@@ -86,8 +86,9 @@ it. Each line is a batch of its own, or part of one.
 | iPad file | Not on Linux yet |
 | :- | :- |
 | APIDoorViews.swift | A drafted API door is signed only when every key of its body is drawn (tafs#2602). |
+| BrowserWaysViews.swift | Ported: Connect apps' two ways (`BrowserWayRow`) and a taf's `BrowsingPanel`: its way, Coach's why, then the refused route's line and sites with no button, or the switch writing tafs cloud's ask in Coach (`browser_ways.rs`, `connect.rs` › `way_row`, `setup_pane.rs` › `browsing_panel`). Not yet: `SignInNeedCard` on Needs you, `SavedSignInRow`, `ConnectionBrowsingSection` and `SiteHealthRow` (tafs#2349). |
 | ChromeViews.swift | A paired Chrome's name drawn with no direction character (tafs#2526). Pairing from the code Chrome shows, with the match question first (tafs#2429), is the phone's side: not for Linux. |
-| ConnectAppsView.swift | Google Sheets reaching only the spreadsheets the owner picks (tafs#2529); a connection's words read with no direction character (tafs#2525); tafs cloud's line when removed tafs couldn't be read (tafs#2440); the browser ways' rows (tafs#2349). |
+| ConnectAppsView.swift | Google Sheets reaching only the spreadsheets the owner picks (tafs#2529); a connection's words read with no direction character (tafs#2525); tafs cloud's line when removed tafs couldn't be read (tafs#2440); the saved sign-ins under the two ways (tafs#2349). |
 | DoorsView.swift | Held replies and writers it couldn't help, on a door (tafs#2381). |
 | HomeSplitView.swift | The first-run v2 and the first taf from tafs cloud (tafs#2255); a sidebar item with no count carries no badge (tafs#2305); one click on Plan & usage opens it (tafs#2289). |
 | NeedsYouView.swift | Held replies (tafs#2381); the held purchase's seller, Card and statement line (tafs#2484); a saved sign-in that needs the owner (tafs#2349); sending invoices (tafs#2348); Card windows and tool names read right to left (tafs#2399). |
@@ -99,7 +100,7 @@ it. Each line is a batch of its own, or part of one.
 | SignInView.swift | Account's Brand row (tafs#2542) and browser ways row (tafs#2349). |
 | TafChatView.swift | A link in a taf's answer opening on one click, and a bare address not a link (tafs#2384, `PageLinks`). |
 | TafDetailView.swift | A taf with no schedule reads tafs cloud's line (tafs#2521); the Card in force in KIFF's words (tafs#2473); why an install didn't finish, next to Finish (tafs#2379); where a version's check moves on Install (tafs#2375); browser ways (tafs#2349). |
-| TafPresentationViews.swift | Held replies (tafs#2381); Remove access says what stops (tafs#2380); a removed connection no longer Connected (tafs#2371); browser ways (tafs#2349). |
+| TafPresentationViews.swift | Held replies (tafs#2381); Remove access says what stops (tafs#2380); a removed connection no longer Connected (tafs#2371); a browser connection's sites and their sign-in health in its sheet (tafs#2349). |
 | TrialViews.swift | Install shows where a version's check moves (tafs#2375). Trying a version with no Card of its own (tafs#2599) is ported. |
 | UsageView.swift | Plan & usage's tiers (tafs#2567); Manage on an App Store plan (tafs#2576) is the App Store's: not for Linux. |
 | WorkLog.swift | Each step in tafs cloud's words, never a tool's name (tafs#2337); links (tafs#2384); right to left (tafs#2399). |
@@ -111,7 +112,6 @@ New at the pin `f72a945`, or at an earlier pin and not counted then (AlertsPromp
 
 | iPad file | Lines | What |
 | :- | -: | :- |
-| BrowserWaysViews.swift | 433 | The browser ways at the account level, a saved sign-in that needs the owner, and the refused route |
 | HeldReplyViews.swift | 111 | A reply tafs cloud held for the owner (Send signed over its hash), and writers it couldn't help |
 | PageLinks.swift | 154 | Links in an answer: the confirm, and "This link won't open". On Linux an answer's links are plain text today, so nothing opens |
 | BrandView.swift | 186 | Account › Brand: the signed brand kit, in tafs cloud's words |
@@ -209,4 +209,4 @@ Not a view file, so not counted: Coach reading the page in front (the Chrome ext
 
 ## Coverage
 
-Ported 34, partial 19, not started 7, not for Linux 6: the 66 view files at the pin (`f72a945`).
+Ported 34, partial 20, not started 6, not for Linux 6: the 66 view files at the pin (`f72a945`).

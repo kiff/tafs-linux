@@ -14,6 +14,7 @@ pub mod app_signin;
 pub mod approval;
 pub mod attach;
 pub mod brief;
+pub mod browser_ways;
 pub mod calendar;
 pub mod card;
 pub mod cards;

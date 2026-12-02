@@ -360,7 +360,12 @@ the iPad's order:
   actions, else one to sign in again, else the first; its name and actions, green while it runs),
   dashed lines to it and a green arc while it runs, and + for whoever manages it, opening Connect
   apps. Under it the workflow, folded: its title and summary, each step (green while it runs) and
-  Change the workflow with Coach. A node opens its sheet (`ConnectedAppSheet`): where it stands
+  Change the workflow with Coach. Between the ring and the workflow, **how it uses websites**
+  (`browsing`, the iPad's `BrowsingPanel`; `tafs-core/src/browser_ways.rs`), every word tafs
+  cloud's, direction characters taken out: the way's title and line, Coach's reason; then a route a
+  site refused (its line and sites, no button), or else the other way's button, for whoever manages
+  it and may use Coach, which writes tafs cloud's `ask` in Coach's box. A refusal in any shape means
+  no switch; a way other than `cloud` or `chrome`, or one without its words, shows nothing. A node opens its sheet (`ConnectedAppSheet`): where it stands
   (Sign in again: signed, refused here), what it may do, its workflow, its calls (opening the
   Activity narrowed to them: tafs cloud's `activity_query` after the filter, as it wrote it, left
   out unless it's a plain query; "All apps" over the list shows every app's again), other

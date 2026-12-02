@@ -648,6 +648,17 @@ pub fn page(w: Rc<WordBook>, source: ConnectSource, open_coach: Rc<dyn Fn()>) ->
                 let used = ctx.used_here(app, &removed);
                 row(&ctx, app, &used, s.narrow, &connect, &open_app)
             };
+            // The two ways a taf can use websites, first, as on the iPad: only what tafs cloud sends.
+            if !apps.ways.is_empty() {
+                let ways = group();
+                for (i, way) in apps.ways.iter().enumerate() {
+                    if i > 0 {
+                        ways.append(&separator());
+                    }
+                    ways.append(&way_row(way));
+                }
+                list.append(&ways);
+            }
             let (yours, discover) = split(&apps.apps);
             if !yours.is_empty() {
                 list.append(&section_header(&l("connect.apps.yours")));
@@ -832,6 +843,31 @@ pub(crate) fn section_header(words: &str) -> gtk::Label {
 }
 
 /// The inset list's group: a white panel with corners of 18.
+/// One of the two ways (the iPad's `BrowserWayRow`): its title, its state on this account as a
+/// pill when tafs cloud has one, its line, and its facts.
+fn way_row(way: &tafs_core::browser_ways::Way) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    row.set_margin_top(12);
+    row.set_margin_bottom(12);
+    row.set_margin_start(16);
+    row.set_margin_end(16);
+    row.set_widget_name(&format!("connect.way.{}", way.way));
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    head.append(&text(&way.title, 15, 600, &["tafs-ink"]));
+    if let Some(status) = &way.status {
+        let pill = gtk::Label::new(Some(status));
+        pill.add_css_class("tafs-way-pill");
+        pill.set_valign(gtk::Align::Center);
+        head.append(&pill);
+    }
+    row.append(&head);
+    row.append(&text(&way.line, 13, 400, &["tafs-soft"]));
+    for fact in &way.facts {
+        row.append(&text(&format!("· {fact}"), 12, 400, &["tafs-dim"]));
+    }
+    row
+}
+
 pub(crate) fn group() -> gtk::Box {
     let g = gtk::Box::new(gtk::Orientation::Vertical, 0);
     g.add_css_class("tafs-group");

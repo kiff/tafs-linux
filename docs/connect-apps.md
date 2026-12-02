@@ -9,6 +9,11 @@ the person's own first, in tafs cloud's order and words. The lines are
 - **The title** and, beside it, the search: as the person types, a moment after the last key, the
   first page is read again for what was typed (`GET /v1/connect/apps?q=…`). Only the newest
   search's answer is kept, and a new search drops the last one's pages at once.
+- **The two ways a taf can use websites** (`ways`, the iPad's `BrowserWayRow`), first: the cloud
+  browser and the owner's Chrome, each with tafs cloud's title, its state on this account as a pill
+  when sent, its line and its facts (`browser_ways::ways`, `connect.rs` › `way_row`). Each is read
+  on its own: a way this app doesn't know, or one without its title and line, is left out, never
+  the page. The saved sign-ins under them aren't drawn yet.
 - **Yours** (`ConnectRow.split`): the apps that are connected, signed in, or to sign in again.
   **Discover**: the rest, without an app already under Yours in another of its catalog forms
   (Stripe connected through a provider's entry leaves out `stripe@3`, by `keys`: the entry's last

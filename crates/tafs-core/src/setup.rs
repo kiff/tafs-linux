@@ -143,11 +143,18 @@ pub struct SetupView {
     pub card_unit_exceptions: Option<Vec<crate::waits::CardUnitException>>,
     #[serde(default)]
     pub connect_again: Option<ConnectAgain>,
+    /// How it uses websites (`browsing`), read on its own: one that can't be read is left out,
+    /// never the page.
+    #[serde(skip)]
+    pub browsing: Option<crate::browser_ways::Browsing>,
 }
 
 /// The Setup read; None when it can't be read as the iPad reads it.
 pub fn read(body: &[u8]) -> Option<SetupView> {
-    serde_json::from_slice(body).ok()
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let mut view: SetupView = serde_json::from_value(v.clone()).ok()?;
+    view.browsing = crate::browser_ways::read(&v);
+    Some(view)
 }
 
 /// `setupView`'s path.

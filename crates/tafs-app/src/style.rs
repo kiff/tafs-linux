@@ -314,6 +314,8 @@ button.tafs-filter-bordered.selected { background-color: alpha(@tafs_amber_text,
 .tafs-face-shade { background-color: black; border-radius: 18px; }
 .tafs-face-clip { border-radius: 18px; box-shadow: 0 -2px 4px alpha(black, 0.16); }
 .tafs-env-pill { font-family: monospace; font-size: 10px; font-weight: 600; letter-spacing: 0.6px; background-color: alpha(white, 0.22); border-radius: 999px; padding: 2px 6px; color: white; }
+/* A way's state on this account (`BrowserWayRow`'s pill): 11 semibold, soft on soft at 12%. */
+.tafs-way-pill { font-size: 11px; font-weight: 600; color: @tafs_soft; background-color: alpha(@tafs_soft, 0.12); border-radius: 999px; padding: 2px 8px; }
 
 /* Plan & usage: a panel's edge in its tone at 50%, the meter's fill, a panel that opens. */
 .tafs-panel.edge-no { border-color: alpha(@tafs_no, 0.5); }

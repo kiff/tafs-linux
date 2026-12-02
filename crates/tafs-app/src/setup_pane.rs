@@ -442,6 +442,44 @@ fn screen_link(
 /// per app, `nodes`), a + to connect one for whoever manages it; then its workflow, folded. Why
 /// the connections couldn't be read, with Try again. The ring's lines are shapes; its words are
 /// buttons over it.
+/// How the taf uses websites (the iPad's `BrowsingPanel`), every word tafs cloud's: its way's
+/// title and line, Coach's reason; then, on a route a site refused, that line and those sites in
+/// the switch's place, with no button; or else the other way's button, for whoever manages the
+/// taf and may use Coach, which writes tafs cloud's ask in Coach's box.
+fn browsing_panel(taf: &Rc<SetupTaf>, browsing: &tafs_core::browser_ways::Browsing) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    b.set_widget_name("taf.browsing");
+    b.append(&text(&browsing.title, 15, 600, &["tafs-ink"]));
+    b.append(&text(&browsing.line, 13, 400, &["tafs-soft"]));
+    if let Some(why) = &browsing.why {
+        b.append(&text(why, 13, 400, &["tafs-dim"]));
+    }
+    if let Some(refused) = &browsing.refused {
+        let said = text(&refused.words, 13, 400, &["tafs-ink"]);
+        said.set_widget_name("taf.browsing.refused");
+        b.append(&said);
+        if !refused.sites.is_empty() {
+            b.append(&text(&refused.sites.join(", "), 13, 400, &["tafs-soft"]));
+        }
+    } else if let Some(change) = browsing
+        .switch
+        .as_ref()
+        .filter(|_| taf.manages && taf.may_use_coach)
+    {
+        let button = outline(&change.button);
+        button.set_hexpand(false);
+        button.set_halign(gtk::Align::Start);
+        button.set_widget_name("taf.browsing.switch");
+        let (ask, open) = (change.ask.clone(), taf.open_coach.clone());
+        button.connect_clicked(move |_| {
+            crate::coach::set_draft(&ask);
+            open();
+        });
+        b.append(&button);
+    }
+    b
+}
+
 fn tools_ring(
     w: &Rc<WordBook>,
     taf: &Rc<SetupTaf>,
@@ -591,6 +629,10 @@ fn tools_ring(
         });
     }
     p.append(&overlay);
+    // How the taf uses websites, when it does: after the ring, as the iPad's.
+    if let Some(browsing) = &view.browsing {
+        p.append(&browsing_panel(taf, browsing));
+    }
     // The workflow, folded (`DisclosureGroup`): its title in the accent and its summary, the
     // chevron at the right, turned down while open; open, each step and Change with Coach.
     let head = gtk::Box::new(gtk::Orientation::Vertical, 2);
