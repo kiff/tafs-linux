@@ -14,6 +14,10 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
   through because its Card changed is the Card's ("Done, within its Card").
 - A taf's Setup is read with this computer's signed read of its grants, as Connect apps is, so it
   shows the taf's connected apps; without one, it says why they're left out, as before.
+- Install this version and Finish are approved here with the security key, for a version with no
+  Card draft (a request signed as tafs cloud asks, `POST /v1/tafs/{id}/versions/{n}/live`), where
+  until v1.1.2 they said this computer can't approve. A version with a Card draft is still installed
+  on the phone. A cardless trial's Install is the key's approval too.
 - Try a version with no Card of its own (a taf that works only from its doors): Try asks tafs
   cloud for a cardless trial, the sheet shows tafs cloud's lines in place of a trial Card, and Start
   trying needs no security key.
