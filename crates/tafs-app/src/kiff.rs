@@ -447,11 +447,16 @@ pub fn kiff_send(
 }
 
 /// KIFF's words for a connection's profile (`POST /v1/profiles/words`), as the session: the
-/// profile's canonical form is the body. It reads nothing of the account and changes nothing.
-pub fn profile_words(token: &str, languages: &[&str], body: Vec<u8>) -> Result<Answer, KiffError> {
-    let call =
-        tafs_core::signed::Unsigned::new("POST", tafs_core::profile_words::PATH.into(), body)
-            .ok_or(KiffError::Unreadable)?;
+/// profile's canonical form is the body, and `lang` the words' language asked for (none for
+/// English, `profile_words::path`). It reads nothing of the account and changes nothing.
+pub fn profile_words(
+    token: &str,
+    languages: &[&str],
+    lang: Option<&str>,
+    body: Vec<u8>,
+) -> Result<Answer, KiffError> {
+    let call = tafs_core::signed::Unsigned::new("POST", tafs_core::profile_words::path(lang), body)
+        .ok_or(KiffError::Unreadable)?;
     kiff_send(token, languages, &call)
 }
 

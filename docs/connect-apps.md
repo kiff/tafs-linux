@@ -138,7 +138,13 @@ sent it (v1), or with the words and their language (`digest_v: 2`), in RFC 8785'
 the session (`POST /v1/profiles/words`, the profile's canonical form), shown only once both digests
 check, each line verbatim and what KIFF can't check in amber; "Reading KIFF's words…" until then,
 and why when they can't be read or don't check (`tafs-core/profile_words.rs`, with KIFF's five
-vectors).
+vectors). They're asked for in the app's own language (`?lang=` and its words' folder, such as
+`fr`, `pt-BR`, `zh-Hant` or `sr-Latn`) when it isn't English and KIFF knows it; English, or a
+language KIFF doesn't know, is asked with no `lang`. KIFF names the language inside the words
+(`words.lang`, none for English), so their digest covers it, and the app reads it from that answer
+only, never from what it asked. A 400 to a request with a `lang` is asked again in English. What
+an approval signs of them (`kiff_profile`: `profile_sha256`, `words_sha256`) carries `words_lang`
+only when KIFF's words had a language; English words sign none. The app never translates a line.
 
 Removing access, cancelling, clearing and signing in again are planque's, signed behind Face ID
 (`signed::Act::Disconnect`, `ClearRemoved`, `SignInAgain`, `at_planque`). Each asks the iPad's

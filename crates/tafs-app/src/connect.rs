@@ -286,8 +286,17 @@ pub(crate) fn read_profile_words(
             .unwrap_or(why)
     };
     let body = body(profile).ok_or_else(|| Failure::OtherProfile.words(w).unwrap_or_default())?;
-    let a = crate::kiff::profile_words(token, languages, body)
-        .map_err(|e| not_read(e.words(w).unwrap_or_default()))?;
+    // Asked in the app's own language when KIFF knows it; a language KIFF refuses is asked again
+    // in English, never drawn in English with a language on it.
+    let lang = tafs_core::profile_words::lang(w.language());
+    let ask = |lang: Option<&str>| {
+        crate::kiff::profile_words(token, languages, lang, body.clone())
+            .map_err(|e| not_read(e.words(w).unwrap_or_default()))
+    };
+    let mut a = ask(lang)?;
+    if tafs_core::profile_words::ask_in_english(a.status, lang) {
+        a = ask(None)?;
+    }
     if !(200..300).contains(&a.status) {
         return Err(not_read(
             tafs_core::signin::refusal(&a, Some(w))
