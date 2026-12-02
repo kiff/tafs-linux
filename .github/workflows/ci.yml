@@ -31,6 +31,8 @@ jobs:
         run: tools/sync.sh
       - name: Public text names no thread, lane or PM
         run: tools/public-text.sh
+      - name: Direction marks in code are escapes
+        run: tools/direction-marks.sh
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
