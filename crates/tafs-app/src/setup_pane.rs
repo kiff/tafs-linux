@@ -438,10 +438,6 @@ fn screen_link(
     b
 }
 
-/// `ConnectedToolsRing`: the taf in the middle, each app it's connected to around it (one node
-/// per app, `nodes`), a + to connect one for whoever manages it; then its workflow, folded. Why
-/// the connections couldn't be read, with Try again. The ring's lines are shapes; its words are
-/// buttons over it.
 /// How the taf uses websites (the iPad's `BrowsingPanel`), every word tafs cloud's: its way's
 /// title and line, Coach's reason; then, on a route a site refused, that line and those sites in
 /// the switch's place, with no button; or else the other way's button, for whoever manages the
@@ -480,6 +476,10 @@ fn browsing_panel(taf: &Rc<SetupTaf>, browsing: &tafs_core::browser_ways::Browsi
     b
 }
 
+/// `ConnectedToolsRing`: the taf in the middle, each app it's connected to around it (one node
+/// per app, `nodes`), a + to connect one for whoever manages it; then its workflow, folded. Why
+/// the connections couldn't be read, with Try again. The ring's lines are shapes; its words are
+/// buttons over it.
 fn tools_ring(
     w: &Rc<WordBook>,
     taf: &Rc<SetupTaf>,
@@ -904,7 +904,7 @@ fn app_sheet(
 /// and line, each site with its sign-in's health (`SiteHealthRow`), and Sign in again for whoever
 /// manages the taf. That opens planque's live view on the phone and the Mac; this computer has no
 /// web view to hold it, so it says this computer can't, as signing in again does. None when tafs
-/// cloud sends none of it.
+/// cloud sends none of it, or when Sign in again is all it has and the viewer doesn't manage the taf.
 fn browsing_section<F: Fn() + 'static>(
     taf: &Rc<SetupTaf>,
     app: &setup::ConnectedApp,
@@ -912,7 +912,9 @@ fn browsing_section<F: Fn() + 'static>(
     refuse: &dyn Fn(tafs_core::signed::Act) -> F,
 ) {
     let browser = &app.browser;
-    if browser.way_words.is_none() && browser.sites.is_empty() && browser.site_sign_in.is_none() {
+    // Sign in again is only for whoever manages the taf: without it, nothing else means no panel.
+    let sign_in = browser.site_sign_in.as_ref().filter(|_| taf.manages);
+    if browser.way_words.is_none() && browser.sites.is_empty() && sign_in.is_none() {
         return;
     }
     let b = section(None);
@@ -925,7 +927,7 @@ fn browsing_section<F: Fn() + 'static>(
     for site in &browser.sites {
         b.append(&site_health_row(site));
     }
-    if let (Some(again), true) = (&browser.site_sign_in, taf.manages) {
+    if let Some(again) = sign_in {
         let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
         if let Some(words) = &again.words {
             v.append(&text(words, 13, 400, &["tafs-soft"]));

@@ -20,14 +20,16 @@ use crate::words::{WordBook, WordsError};
 /// tafs cloud's API.
 pub const TAFS_CLOUD: &str = "https://cloud.tafs.kiff.dev";
 
-/// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
-/// fails the read, as the iPad's date decoding does.
+/// Home's `sign_ins`, each read on its own: any shape, and one that doesn't read is left out,
+/// never Home.
 fn sign_ins<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<crate::sign_in_needs::SignInNeed>, D::Error> {
     Ok(crate::sign_in_needs::read_list(&Value::deserialize(d)?))
 }
 
+/// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
+/// fails the read, as the iPad's date decoding does.
 fn time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
     let s: Option<String> = Option::deserialize(d)?;
     match s {

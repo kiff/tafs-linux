@@ -42,6 +42,7 @@ window, .tafs-ground { background-color: @tafs_background; color: @tafs_ink; }
 .tafs-eyebrow.ideographic, .tafs-day.ideographic, .tafs-env-pill.ideographic { font-family: inherit; letter-spacing: 0; }
 .tafs-eyebrow.amber { color: @tafs_amber; }
 .tafs-eyebrow.tafs-no { color: @tafs_no; }
+.tafs-eyebrow.tafs-amber-text { color: @tafs_amber_text; }
 
 /* Panel: the panel colour, a 1-point edge, corners of 18, padding 16. */
 .tafs-panel { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 18px; padding: 16px; }

@@ -260,14 +260,7 @@ pub fn saved_sign_ins(answer: &Value) -> Vec<SavedSignIn> {
     };
     list.iter()
         .filter_map(|s| {
-            let used_by = match s.get("used_by").and_then(Value::as_array) {
-                Some(a) if a.iter().all(Value::is_string) => a
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter_map(shown)
-                    .collect(),
-                _ => Vec::new(),
-            };
+            let used_by = texts(Some(s), "used_by");
             // `sign_in` read as `{title: String?}`: a title there that isn't text is none.
             let sign_in = s
                 .get("sign_in")
@@ -306,16 +299,17 @@ fn text(v: Option<&Value>, key: &str) -> Option<String> {
     v?.get(key)?.as_str().and_then(shown)
 }
 
+/// A list of text read whole, as the iPad decodes `[String]`: one entry that isn't text lists
+/// none. Blank entries are left out.
 fn texts(v: Option<&Value>, key: &str) -> Vec<String> {
-    v.and_then(|v| v.get(key))
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .filter_map(shown)
-                .collect()
-        })
-        .unwrap_or_default()
+    match v.and_then(|v| v.get(key)).and_then(Value::as_array) {
+        Some(a) if a.iter().all(Value::is_string) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(shown)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Connect apps' `ways`: each read on its own, only the two this app knows, and none without its
@@ -435,7 +429,13 @@ mod tests {
         ]}));
         assert_eq!(ways.len(), 1);
         assert_eq!(ways[0].status.as_deref(), Some("2 sign-ins saved"));
-        assert_eq!(ways[0].facts, ["One"]);
+        // Read whole, as the iPad reads `[String]`: one fact that isn't text lists none.
+        assert!(ways[0].facts.is_empty());
+        let all_text = super::ways(&json!({"ways": [
+            {"way": "chrome", "words": {"title": "Chrome extension", "line": "In your Chrome.",
+                "facts": ["One", "", "Two"]}}
+        ]}));
+        assert_eq!(all_text[0].facts, ["One", "Two"]);
         assert!(super::ways(&json!({"ways": "cloud"})).is_empty());
     }
 

@@ -425,8 +425,12 @@ fn sign_in_card(
     });
     p.set_widget_name("needs-you.sign-in-need");
     if let Some(eyebrow) = &words.eyebrow {
-        let e = text(eyebrow, 12, 600, &["tafs-eyebrow"]);
-        e.add_css_class(if need.stopped() { "tafs-no" } else { "amber" });
+        let e = crate::widgets::eyebrow(eyebrow, false);
+        e.add_css_class(if need.stopped() {
+            "tafs-no"
+        } else {
+            "tafs-amber-text"
+        });
         p.append(&e);
     }
     p.append(&text(&words.title, 15, 600, &["tafs-ink"]));

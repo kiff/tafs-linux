@@ -853,7 +853,6 @@ pub(crate) fn section_header(words: &str) -> gtk::Label {
     h
 }
 
-/// The inset list's group: a white panel with corners of 18.
 /// One of the two ways (the iPad's `BrowserWayRow`): its title, its state on this account as a
 /// pill when tafs cloud has one, its line, and its facts.
 fn way_row(way: &tafs_core::browser_ways::Way) -> gtk::Box {
@@ -980,6 +979,7 @@ fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSign
     row
 }
 
+/// The inset list's group: a white panel with corners of 18.
 pub(crate) fn group() -> gtk::Box {
     let g = gtk::Box::new(gtk::Orientation::Vertical, 0);
     g.add_css_class("tafs-group");
