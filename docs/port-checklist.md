@@ -122,7 +122,8 @@ New at the pin `f72a945`, or at an earlier pin and not counted then (AlertsPromp
 **Changed from `f72a945` to `ef24feb`** (the pin moved to tafs main, 2 Dec, 9 commits; checked here):
 - **New contracts for saved sign-ins** (tafs#2624): Connect apps' saved sign-ins, Home's `sign_ins`, Setup's sign-in
   health and unused offer, a held sign-in's Later and Skip this run, and Disconnect's check. Disconnect's check is
-  not read on Linux yet: an unused connection keeps the plain Disconnect (see TafPresentationViews above).
+  not read on Linux yet: an unused connection keeps the plain Disconnect (see TafPresentationViews above). The
+  rest are read by Linux's own readers in their tests (`browser_ways.rs`, `setup.rs`, `home.rs`, `sign_in_needs.rs`).
 - **HomeSplitView, TafDetailView** (tafs#2611): code nothing called taken away (`HomeSelection.isScreen`, `CardFace`);
   Linux drew neither, so nothing here. No view file is new or gone: still 66.
 - **Approve's `words.words_lang`** (tafs#2632): tafs cloud's, for an app that shows KIFF's words in another language;

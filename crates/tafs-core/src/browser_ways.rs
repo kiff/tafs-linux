@@ -715,4 +715,213 @@ mod tests {
             Connection::default()
         );
     }
+
+    /// A contract at the pin (`shared/contracts`), its `answer`.
+    fn contract(name: &str) -> Value {
+        let path = format!(
+            "{}/../../shared/contracts/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        v["answer"].clone()
+    }
+
+    /// The text a contract sends at `key`, as this app shows it.
+    fn sent(v: &Value, key: &str) -> Option<String> {
+        v.get(key).and_then(Value::as_str).and_then(shown)
+    }
+
+    #[test]
+    fn connect_apps_reads_the_saved_sign_ins_tafs_cloud_sends() {
+        let answer = contract("connect-apps-saved-sign-ins");
+        let raw = answer["saved_sign_ins"].as_array().unwrap();
+        let list = saved_sign_ins(&answer);
+        assert_eq!(
+            list.len(),
+            raw.len(),
+            "every saved sign-in at the pin reads"
+        );
+        assert_eq!(
+            list.iter().map(|s| s.id()).collect::<Vec<_>>(),
+            ["grt_cloud|portal.example", "grt_cloud|shop.example"]
+        );
+        for (s, r) in list.iter().zip(raw) {
+            assert_eq!(Some(s.grant.clone()), sent(r, "grant"));
+            assert_eq!(Some(s.site.clone()), sent(r, "site"));
+            assert_eq!(s.used_by, ["Rae"]);
+            assert_eq!(s.used_by_words, sent(r, "used_by_words"));
+            assert_eq!(s.sign_in, sent(&r["sign_in"], "title"));
+            assert_eq!(s.sign_in.as_deref(), Some("Sign in to a site"));
+            let h = s.health.as_ref().expect("its health reads");
+            assert_eq!(Some(h.state.clone()), sent(&r["health"], "state"));
+            assert_eq!(Some(h.line.clone()), sent(&r["health"]["words"], "line"));
+            assert_eq!(h.why, sent(&r["health"]["words"], "why"));
+            assert!(h.asks_to_sign_in());
+            assert_eq!(
+                s.status_line(),
+                Some(format!(
+                    "{} · {}",
+                    h.line,
+                    s.used_by_words.as_ref().unwrap()
+                ))
+            );
+        }
+        let (soon, stopped) = (&list[0], &list[1]);
+        let (soon_h, stopped_h) = (
+            soon.health.as_ref().unwrap(),
+            stopped.health.as_ref().unwrap(),
+        );
+        assert_eq!(
+            (soon_h.state.as_str(), soon_h.tone(), soon_h.line.as_str()),
+            ("needs_you_soon", Tone::Soon, "Needs you by Mon 30 Nov")
+        );
+        assert_eq!(
+            (
+                stopped_h.state.as_str(),
+                stopped_h.tone(),
+                stopped_h.line.as_str()
+            ),
+            ("stopped", Tone::Stopped, "Stopped working at 06:55")
+        );
+        assert_eq!(
+            soon.status_line().as_deref(),
+            Some("Needs you by Mon 30 Nov · used by Rae")
+        );
+        assert_eq!(
+            (soon.initials(), stopped.initials()),
+            ("PO".into(), "SH".into())
+        );
+        // The two ways above them read as Connect apps lists them, the owner's Chrome with its
+        // state on this account.
+        let ways = ways(&answer);
+        assert_eq!(
+            ways.iter()
+                .map(|w| (w.way.as_str(), w.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("cloud", "Cloud browser"), ("chrome", "Chrome extension")]
+        );
+        assert_eq!(ways[1].status, sent(&answer["ways"][1]["words"], "status"));
+        assert_eq!(ways[1].status.as_deref(), Some("Paired with Work laptop"));
+    }
+
+    #[test]
+    fn a_setups_browser_connections_read_their_sites_health_and_sign_in() {
+        let answer = contract("taf-setup-sign-in-health");
+        let raw = answer["connections"].as_array().unwrap();
+        let by_id = |id: &str| raw.iter().find(|c| c["id"] == id).unwrap();
+        let (cloud_raw, chrome_raw) = (by_id("grt_cloud"), by_id("grt_chrome"));
+
+        let cloud = Connection::read(cloud_raw);
+        assert_eq!(
+            cloud.way_words,
+            Some(WayWords {
+                title: "Cloud browser".into(),
+                line: "Works while your computer is off.".into()
+            })
+        );
+        assert_eq!(
+            cloud
+                .sites
+                .iter()
+                .map(|s| (
+                    s.site.as_str(),
+                    s.health.as_ref().map(|h| (h.state.as_str(), h.tone()))
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("portal.example", Some(("needs_you_soon", Tone::Soon))),
+                ("shop.example", Some(("stopped", Tone::Stopped)))
+            ]
+        );
+        for (site, r) in cloud
+            .sites
+            .iter()
+            .zip(cloud_raw["sites"].as_array().unwrap())
+        {
+            let h = site.health.as_ref().unwrap();
+            assert_eq!(Some(h.line.clone()), sent(&r["health"]["words"], "line"));
+            assert_eq!(h.why, sent(&r["health"]["words"], "why"));
+            assert!(h.why.is_some());
+        }
+        assert_eq!(cloud.unused, None);
+        let sign_in = cloud
+            .site_sign_in
+            .as_ref()
+            .expect("a cloud connection offers it");
+        assert_eq!(sign_in.title, "Sign in to a site");
+        assert_eq!(sign_in.words, sent(&cloud_raw["site_sign_in"], "words"));
+
+        // The owner's Chrome: its sites carry no health. Sign in again is whatever tafs cloud
+        // sends for it, there or not.
+        let chrome = Connection::read(chrome_raw);
+        assert_eq!(
+            chrome.way_words.as_ref().map(|w| w.title.as_str()),
+            Some("Chrome extension")
+        );
+        assert_eq!(
+            chrome
+                .sites
+                .iter()
+                .map(|s| (s.site.as_str(), s.health.clone()))
+                .collect::<Vec<_>>(),
+            [("portal.example", None), ("shop.example", None)]
+        );
+        let sent_sign_in = chrome_raw.get("site_sign_in").filter(|a| a.is_object());
+        assert_eq!(
+            chrome.site_sign_in.as_ref().map(|s| s.title.clone()),
+            sent_sign_in.and_then(|a| sent(a, "title"))
+        );
+        assert_eq!(
+            chrome.site_sign_in.and_then(|s| s.words),
+            sent_sign_in.and_then(|a| sent(a, "words"))
+        );
+
+        // The taf's own way, with the other way's button.
+        let b = read(&answer).expect("its browsing reads");
+        assert_eq!(
+            (b.way.as_str(), b.title.as_str()),
+            ("cloud", "Cloud browser")
+        );
+        assert_eq!(b.sites, ["portal.example", "shop.example"]);
+        assert_eq!(b.refused, None);
+        let switch = b.switch.expect("no refusal, so the switch");
+        assert_eq!(switch.button, "Use your Chrome instead");
+        assert_eq!(Some(switch.ask), sent(&answer["browsing"]["switch"], "ask"));
+    }
+
+    #[test]
+    fn only_the_connection_nothing_uses_offers_disconnect() {
+        let answer = contract("taf-setup-unused");
+        let raw = answer["connections"].as_array().unwrap();
+        let offers: Vec<(String, Unused)> = raw
+            .iter()
+            .filter_map(|c| Some((sent(c, "id")?, Connection::read(c).unused?)))
+            .collect();
+        let sent_offers = raw.iter().filter(|c| c["unused"].is_object()).count();
+        assert_eq!(offers.len(), sent_offers);
+        assert_eq!(offers.len(), 1);
+        let (id, unused) = &offers[0];
+        assert_eq!(id, "g_old");
+        let u = &raw.iter().find(|c| c["id"] == "g_old").unwrap()["unused"];
+        assert_eq!(
+            unused,
+            &Unused {
+                words: sent(u, "words").unwrap(),
+                remove: sent(u, "remove").unwrap(),
+                confirm_title: sent(&u["confirm"], "title").unwrap(),
+                confirm_body: sent(&u["confirm"], "body"),
+            }
+        );
+        assert_eq!(unused.remove, "Disconnect");
+        assert_eq!(unused.confirm_title, "Disconnect Qonto?");
+        assert_eq!(unused.words, "No version of Rae uses this connection.");
+        // These are app connections: no way, no sites, no Sign in again.
+        for c in raw {
+            let read = Connection::read(c);
+            assert_eq!(
+                (read.way_words, read.sites.len(), read.site_sign_in),
+                (None, 0, None)
+            );
+        }
+    }
 }

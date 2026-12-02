@@ -193,4 +193,86 @@ mod tests {
         );
         assert_eq!(skip_path("taf 1"), "/v1/tafs/taf%201/held-sign-in/skip");
     }
+
+    fn contract(name: &str) -> Value {
+        let path = format!(
+            "{}/../../shared/contracts/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+    }
+
+    /// The `POST` a contract's `about` names, its `{…}` filled with `parts` in order.
+    fn route(about: &str, parts: &[&str]) -> String {
+        let path = about
+            .strip_prefix("POST ")
+            .and_then(|a| a.split([',', ' ']).next())
+            .unwrap();
+        let mut out = String::new();
+        let mut parts = parts.iter();
+        for piece in path.split('/').skip(1) {
+            out.push('/');
+            if piece.starts_with('{') && piece.ends_with('}') {
+                out.push_str(&escaped(parts.next().unwrap()));
+            } else {
+                out.push_str(piece);
+            }
+        }
+        assert!(parts.next().is_none());
+        out
+    }
+
+    /// Later on the sign-in Home lists as soon: the route tafs cloud names, and its answer hides
+    /// that very connection and site.
+    #[test]
+    fn later_goes_where_tafs_cloud_says_for_the_item_home_lists() {
+        let home = contract("home-sign-ins");
+        let soon = read(&home["answer"])
+            .into_iter()
+            .find(|n| !n.stopped())
+            .expect("a sign-in that needs the owner soon");
+        let later = contract("needs-you-sign-in-later");
+        let about = later["about"].as_str().unwrap();
+        assert!(about.starts_with("POST /v1/needs-you/sign-in/{grant}/{site}/later"));
+        assert_eq!(
+            soon.put_off_path(),
+            route(about, &[&soon.grant, &soon.site])
+        );
+        assert_eq!(
+            soon.put_off_path(),
+            "/v1/needs-you/sign-in/grt_cloud/portal.example/later"
+        );
+        let answer = &later["answer"]["later"];
+        assert_eq!(answer["grant"].as_str(), Some(soon.grant.as_str()));
+        assert_eq!(answer["site"].as_str(), Some(soon.site.as_str()));
+        assert!(answer["until_check_after"].is_string());
+    }
+
+    /// Skip this run on the run a stopped sign-in holds: the route tafs cloud names, for that
+    /// taf, and its answer is the very run Home said waits.
+    #[test]
+    fn skip_this_run_goes_where_tafs_cloud_says_for_the_run_home_lists() {
+        let home = contract("home-sign-ins");
+        let raw = home["answer"]["sign_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["kind"] == "sign_in_stopped")
+            .unwrap()
+            .clone();
+        let stopped = read(&home["answer"])
+            .into_iter()
+            .find(SignInNeed::stopped)
+            .expect("a run a stopped sign-in holds");
+        let skip = contract("held-sign-in-skip");
+        let about = skip["about"].as_str().unwrap();
+        assert!(about.starts_with("POST /v1/tafs/{id}/held-sign-in/skip"));
+        assert_eq!(stopped.put_off_path(), route(about, &[&stopped.taf_id]));
+        assert_eq!(
+            stopped.put_off_path(),
+            "/v1/tafs/taf-aaaa0000000000000000/held-sign-in/skip"
+        );
+        assert_eq!(skip["answer"]["skipped"], raw["run_at"]);
+        assert_eq!(stopped.words.other, "Skip this run");
+    }
 }

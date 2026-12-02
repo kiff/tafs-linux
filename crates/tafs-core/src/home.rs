@@ -1401,4 +1401,58 @@ mod lists_tests {
             ["t-a"]
         );
     }
+
+    /// Home at the pin with `sign_ins`: a run a stopped sign-in holds and a sign-in that needs
+    /// the owner soon, each with its words, and the other button its kind calls for.
+    #[test]
+    fn home_reads_the_sign_ins_tafs_cloud_sends() {
+        let answer = contract("shared/contracts/home-sign-ins.json");
+        let raw = answer["sign_ins"].as_array().unwrap();
+        let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
+        assert_eq!(
+            home.sign_ins.len(),
+            raw.len(),
+            "every sign-in at the pin reads"
+        );
+        let sent = |v: &Value, key: &str| v[key].as_str().map(str::to_string);
+        for (need, r) in home.sign_ins.iter().zip(raw) {
+            let w = &r["words"];
+            assert_eq!(Some(need.kind.clone()), sent(r, "kind"));
+            assert_eq!(Some(need.grant.clone()), sent(r, "grant"));
+            assert_eq!(Some(need.site.clone()), sent(r, "site"));
+            assert_eq!(Some(need.taf_id.clone()), sent(&r["taf"], "id"));
+            assert_eq!(Some(need.taf_name.clone()), sent(&r["taf"], "name"));
+            assert_eq!(need.words.eyebrow, sent(w, "eyebrow"));
+            assert_eq!(Some(need.words.title.clone()), sent(w, "title"));
+            assert_eq!(Some(need.words.line.clone()), sent(w, "line"));
+            assert_eq!(Some(need.words.sign_in.clone()), sent(w, "sign_in"));
+            let other = if need.stopped() { "skip" } else { "later" };
+            assert_eq!(Some(need.words.other.clone()), sent(w, other));
+            assert_eq!(need.words.why, sent(w, "why"));
+            assert_eq!(need.words.why_title, sent(w, "why_title"));
+        }
+        let (stopped, soon) = (&home.sign_ins[0], &home.sign_ins[1]);
+        assert!(stopped.stopped() && !soon.stopped());
+        assert_eq!(
+            stopped.words.eyebrow.as_deref(),
+            Some("Sign-in · stopped working")
+        );
+        assert_eq!(stopped.words.title, "Your sign-in at shop.example");
+        assert_eq!(
+            (stopped.words.sign_in.as_str(), stopped.words.other.as_str()),
+            ("Sign in again", "Skip this run")
+        );
+        assert_eq!(soon.words.line, "Needs you by Mon 30 Nov");
+        assert_eq!(soon.words.other, "Later");
+        assert_eq!(soon.words.why_title.as_deref(), Some("Why?"));
+        assert_eq!(
+            stopped.put_off_path(),
+            "/v1/tafs/taf-aaaa0000000000000000/held-sign-in/skip"
+        );
+        assert_eq!(
+            soon.put_off_path(),
+            "/v1/needs-you/sign-in/grt_cloud/portal.example/later"
+        );
+        assert_eq!(home.needs_you.as_ref().map(|n| n.count), Some(2));
+    }
 }
