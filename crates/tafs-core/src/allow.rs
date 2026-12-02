@@ -256,6 +256,9 @@ struct TGrant {
     scope: Vec<String>,
     states: Vec<String>,
     next_steps: Vec<String>,
+    /// What it opens, each opening one term, sorted: a draft that opens what the Card in force
+    /// doesn't, or opens it otherwise, isn't what was offered.
+    opens: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -316,8 +319,26 @@ fn grants(card: &DraftCard) -> Vec<TGrant> {
                 .unwrap_or_default(),
             states: g.entity_states.clone().unwrap_or_default(),
             next_steps: g.next_steps.clone().unwrap_or_default(),
+            opens: g
+                .opens
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(open_key)
+                .collect(),
         })
         .collect()
+}
+
+/// One opening as one term: its class, argument and value as a JSON list, so no value can read
+/// as another.
+fn open_key(o: &crate::drafts::Opening) -> String {
+    serde_json::json!([
+        o.class,
+        o.argument.as_deref().unwrap_or_default(),
+        o.value.as_deref().unwrap_or_default()
+    ])
+    .to_string()
 }
 
 fn totals(card: &DraftCard) -> Vec<TTotal> {
@@ -363,6 +384,7 @@ impl Terms {
             .map(|mut g| {
                 g.caps.sort();
                 g.scope.sort();
+                g.opens.sort();
                 g
             })
             .collect();
@@ -625,6 +647,7 @@ pub const KEYS: &[(&str, &[&str])] = &[
             "resources",
             "entity_states",
             "next_steps",
+            "opens",
         ],
     ),
     ("cap", &["quantity", "quantity_of", "max", "unit", "scale"]),
@@ -643,6 +666,7 @@ pub const KEYS: &[(&str, &[&str])] = &[
     ),
     ("resources", &["parameter", "values"]),
     ("quantity_of", &["kind", "parameter"]),
+    ("opening", &["class", "argument", "value"]),
 ];
 
 /// "Allow this from now on", its second half (the iPad's `HoldAllow.keysKnown`): every key of
@@ -718,6 +742,7 @@ pub fn keys_known(body: &[u8]) -> bool {
         };
         list(g.get("per_action_max"), cap)
             && (absent(g.get("resources")) || only(g.get("resources"), "resources").is_some())
+            && list(g.get("opens"), |o| only(Some(o), "opening").is_some())
     }
     fn terms(t: &Object) -> bool {
         list(t.get("grants"), grant) && list(t.get("aggregates"), total)

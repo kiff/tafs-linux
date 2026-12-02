@@ -154,6 +154,28 @@ fn a_draft_is_signed_only_when_its_exactly_what_was_offered() {
     );
     assert!(ok(&d, &o));
 
+    // The same openings in another order, on the Card in force and the draft alike: the same terms.
+    let opens = |c: &mut serde_json::Value, list: serde_json::Value| c["grants"][0]["opens"] = list;
+    let mut d2 = json!({"id": "drf_1", "agent_id": "agt_refunds", "status": "draft", "version": "v2", "from_hold": "exc_1"});
+    let mut card = current();
+    cap(&mut card, 32000);
+    opens(
+        &mut card,
+        json!([{"class": "money"}, {"class": "category", "argument": "mcc", "value": "5411"}]),
+    );
+    card["revises"] = json!("m1");
+    let mut now = current();
+    opens(
+        &mut now,
+        json!([{"class": "category", "argument": "mcc", "value": "5411"}, {"class": "money"}]),
+    );
+    card["current"] = now;
+    d2["cards"] = json!([card]);
+    assert!(ok(
+        &AgentDraft::read(d2.to_string().as_bytes()).unwrap(),
+        &o
+    ));
+
     // Not the figure offered, not the agent, not the held call, or not the action held.
     assert!(!ok(&draft_with(|c| cap(c, 35000), |_| {}), &o));
     assert!(!matches(&d, &o, "agt_other", "exc_1", "refund"));
@@ -172,7 +194,7 @@ fn a_draft_is_signed_only_when_its_exactly_what_was_offered() {
     ));
 
     // Anything else changed too: a total, a scope, a state, a next step, the policy, a holder,
-    // the domain, a date, another grant, a cap's scale.
+    // the domain, a date, another grant, a cap's scale, an opening.
     for edit in [
         (|c: &mut serde_json::Value| c["aggregates"][0]["limit"] = json!(90000))
             as fn(&mut serde_json::Value),
@@ -185,6 +207,12 @@ fn a_draft_is_signed_only_when_its_exactly_what_was_offered() {
         |c| c["valid_until"] = json!("2027-01-01T00:00:00Z"),
         |c| c["grants"][1]["per_action_max"] = json!([{"quantity": "count", "max": 5}]),
         |c| c["grants"][0]["per_action_max"][0]["scale"] = json!(0),
+        // An opening the Card in force doesn't have, or one opened otherwise.
+        |c| c["grants"][0]["opens"] = json!([{"class": "money"}]),
+        |c| {
+            c["grants"][1]["opens"] =
+                json!([{"class": "category", "argument": "mcc", "value": "5411"}])
+        },
     ] {
         let d = draft_with(
             |c| {

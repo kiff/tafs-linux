@@ -2628,7 +2628,7 @@ mod tests {
             l.lines[4],
             Line::Owner {
                 text: "Up to €5 each, €50 a day".into(),
-                answered: Some("Answered the card above".into()),
+                answered: Some("You wrote instead".into()),
                 files: vec![]
             }
         );

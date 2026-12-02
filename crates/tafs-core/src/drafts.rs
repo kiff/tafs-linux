@@ -53,6 +53,17 @@ pub struct Grant {
     pub resources: Option<Resources>,
     pub entity_states: Option<Vec<String>>,
     pub next_steps: Option<Vec<String>>,
+    /// What it opens (KIFF's openings), read so "Allow this from now on" compares each as a term.
+    pub opens: Option<Vec<Opening>>,
+}
+
+/// `DraftCard.Grant.Opening`: what a grant opens, a class (`money`, `delete`…), or a category
+/// only for one argument's value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    pub class: String,
+    pub argument: Option<String>,
+    pub value: Option<String>,
 }
 
 /// `DraftCard.Aggregate`: a total over a window.
@@ -168,6 +179,16 @@ fn grant(v: &Value) -> Read<Grant> {
         resources,
         entity_states: array_if(o, "entity_states", strings)?,
         next_steps: array_if(o, "next_steps", strings)?,
+        opens: array_if(o, "opens", opening)?,
+    })
+}
+
+fn opening(v: &Value) -> Read<Opening> {
+    let o = object(v)?;
+    Ok(Opening {
+        class: text(o, "class")?,
+        argument: text_if(o, "argument")?,
+        value: text_if(o, "value")?,
     })
 }
 

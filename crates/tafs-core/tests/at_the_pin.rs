@@ -570,8 +570,13 @@ fn every_line_at_the_pin_fills_with_no_hole_left() {
                     })
                     .collect()
             } else {
+                // A plain line can carry a {count} of its own ("Show {count} more").
+                let mut plain = given.clone();
+                if names.iter().any(|n| n == "count") {
+                    plain.push(("count", "3"));
+                }
                 vec![w
-                    .get(key, &given)
+                    .get(key, &plain)
                     .unwrap_or_else(|e| panic!("{lang} {key}: {e:?}"))]
             };
             for text in filled {

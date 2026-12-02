@@ -79,13 +79,45 @@ under Your account, and How tafs works is one entry, under Legal.
 
 ## Partial
 
-None: every view file at the pin is ported, or not for Linux and why.
+Recounted when the pin moved from `2cd8f39` to kiff/tafs main `f72a945` (2 Dec). Each file's row under Ported still says
+what Linux draws; what follows is what the iPad's file has at this pin that Linux doesn't yet, by the tafs PR that brought
+it. Each line is a batch of its own, or part of one.
+
+| iPad file | Not on Linux yet |
+| :- | :- |
+| APIDoorViews.swift | A drafted API door is signed only when every key of its body is drawn (tafs#2602). |
+| ChromeViews.swift | A paired Chrome's name drawn with no direction character (tafs#2526). Pairing from the code Chrome shows, with the match question first (tafs#2429), is the phone's side: not for Linux. |
+| ConnectAppsView.swift | Google Sheets reaching only the spreadsheets the owner picks (tafs#2529); a connection's words read with no direction character (tafs#2525); tafs cloud's line when removed tafs couldn't be read (tafs#2440); the browser ways' rows (tafs#2349). |
+| DoorsView.swift | Held replies and writers it couldn't help, on a door (tafs#2381). |
+| HomeSplitView.swift | The first-run v2 and the first taf from tafs cloud (tafs#2255); a sidebar item with no count carries no badge (tafs#2305); one click on Plan & usage opens it (tafs#2289). |
+| NeedsYouView.swift | Held replies (tafs#2381); the held purchase's seller, Card and statement line (tafs#2484); a saved sign-in that needs the owner (tafs#2349); sending invoices (tafs#2348); Card windows and tool names read right to left (tafs#2399). |
+| OnboardingCards.swift | The first-run v2 cards (tafs#2255). |
+| PlanViews.swift | Solo, Solo Plus and Solo Max as KIFF lists them (`kiff-usage-plans.json`), with no buy control; purchase confirming and 12/24-hour times (tafs#2280). Subscribing at the App Store's price (tafs#2578) is the App Store's: not for Linux. |
+| RecordView.swift | A purchase's receipt in its Record line, checked against KIFF's pinned key (tafs#2339; `PurchaseReceiptPanel`). |
+| SetupChatView.swift | A no-app card approved only under tafs cloud's checked words and KIFF's own draft (tafs#2539, tafs#2551); why Approve didn't go, above the button (tafs#2490); a confirm offering Agree only under the rules it shows, and saying so when they didn't come (tafs#2432, tafs#2442); right-to-left Card windows and tool names (tafs#2399); links in an answer (tafs#2384, `PageLinks`). |
+| ShareViews.swift | The first-run v2's share line (tafs#2255). |
+| SignInView.swift | Account's Brand row (tafs#2542) and browser ways row (tafs#2349). |
+| TafChatView.swift | A link in a taf's answer opening on one click, and a bare address not a link (tafs#2384, `PageLinks`). |
+| TafDetailView.swift | A taf with no schedule reads tafs cloud's line (tafs#2521); the Card in force in KIFF's words (tafs#2473); why an install didn't finish, next to Finish (tafs#2379); where a version's check moves on Install (tafs#2375); browser ways (tafs#2349). |
+| TafPresentationViews.swift | Held replies (tafs#2381); Remove access says what stops (tafs#2380); a removed connection no longer Connected (tafs#2371); browser ways (tafs#2349). |
+| TrialViews.swift | Install shows where a version's check moves (tafs#2375). |
+| UsageView.swift | Plan & usage's tiers (tafs#2567); Manage on an App Store plan (tafs#2576) is the App Store's: not for Linux. |
+| WorkLog.swift | Each step in tafs cloud's words, never a tool's name (tafs#2337); links (tafs#2384); right to left (tafs#2399). |
+| YourStepCard.swift | Right to left (tafs#2399). |
 
 ## Not started
 
-New at the pin moved to kiff/tafs `85c8a17`. Each is a batch of its own.
+New at the pin `f72a945`, or at an earlier pin and not counted then (AlertsPrompts, PageLinks). Each is a batch of its own.
 
-None: ChromeViews, the last, is ported (batch (d), to the "Your Chrome" contract).
+| iPad file | Lines | What |
+| :- | -: | :- |
+| BrowserWaysViews.swift | 433 | The browser ways at the account level, a saved sign-in that needs the owner, and the refused route |
+| HeldReplyViews.swift | 111 | A reply tafs cloud held for the owner (Send signed over its hash), and writers it couldn't help |
+| PageLinks.swift | 154 | Links in an answer: the confirm, and "This link won't open". On Linux an answer's links are plain text today, so nothing opens |
+| BrandView.swift | 186 | Account › Brand: the signed brand kit, in tafs cloud's words |
+| BrandEditView.swift | 497 | Changing and signing the brand kit |
+| MailPreviewView.swift | 82 | The kit drawn as the real mail, with no script and no network |
+| PurchaseReceiptPanel.swift | 69 | A purchase's receipt, checked against KIFF's pinned keys |
 
 **Changed from `9843655` to `aa8f202a`** (the pin moved to tafs main, 22 Nov, 23 commits; checked here):
 - **New: `ChromeShotView.swift`** (tafs#1725): the picture kept before a Chrome step, opened from a receipt. Its own
@@ -121,6 +153,7 @@ None: ChromeViews, the last, is ported (batch (d), to the "Your Chrome" contract
 | TafsBar.swift | 121 | The phone's bar along the foot. A wide screen has the sidebar. |
 | PairComputerView.swift | 222 | The phone's side of pairing: the camera reads a computer's code, and pairing grants approval authority, which KIFF takes only signed by a phone's approval key (`approval_key_required`), never a computer's security key. The computer's side is tafs-macos's, ported in [pairing](pairing.md) (`pairing.rs`, `tafs-core/pairing.rs`). |
 | TafKnobRemote.swift | 64 | Keeps the remote above the phone's tab bar. |
+| AlertsPrompts.swift | 31 | The phone's: notifications blocked in its Settings, and its paired watch. Linux's alerts are the app's own switch (Account › Alerts). |
 | MicButton.swift | 122 | The iPad's dictation is on the device only (`requiresOnDeviceRecognition`), and a Linux desktop has no on-device speech recognition: no mic, as the iPad draws none where no on-device locale exists. Nothing of tafs sends a voice off the device. |
 
 Not a view file, so not counted: Coach reading the page in front (the Chrome extension's, `aside`, tafs cloud's `page`) is Chrome's own. Linux has no browser of its own, so it's not for Linux.
@@ -176,4 +209,4 @@ Not a view file, so not counted: Coach reading the page in front (the Chrome ext
 
 ## Coverage
 
-Ported 53, partial 0, not started 0, not for Linux 5: the 58 view files at the pin.
+Ported 34, partial 19, not started 7, not for Linux 6: the 66 view files at the pin (`f72a945`).
