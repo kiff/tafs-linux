@@ -774,6 +774,14 @@ fn app_sheet(
         b.connect_clicked(move |_| go());
         first.append(&b);
     }
+    // A connection no version uses and nothing waits on: tafs cloud's line, for whoever manages
+    // the taf.
+    if let (Some(unused), true) = (&app.browser.unused, taf.manages) {
+        let line = text(&unused.words, 14, 400, &["tafs-amber-text"]);
+        line.set_widget_name(&format!("connection-unused-{}", app.id));
+        first.append(&line);
+    }
+    browsing_section(taf, app, &section, &refuse);
     let may = section(Some(&l("taf.app.what_it_may_do")));
     for action in &app.actions {
         let v = gtk::Box::new(gtk::Orientation::Vertical, 5);
@@ -890,6 +898,104 @@ fn app_sheet(
         });
     }
     s.dialog.present(Some(parent));
+}
+
+/// How a browser connection uses websites (the iPad's `ConnectionBrowsingSection`): its way's title
+/// and line, each site with its sign-in's health (`SiteHealthRow`), and Sign in again for whoever
+/// manages the taf. That opens planque's live view on the phone and the Mac; this computer has no
+/// web view to hold it, so it says this computer can't, as signing in again does. None when tafs
+/// cloud sends none of it.
+fn browsing_section<F: Fn() + 'static>(
+    taf: &Rc<SetupTaf>,
+    app: &setup::ConnectedApp,
+    section: &dyn Fn(Option<&str>) -> gtk::Box,
+    refuse: &dyn Fn(tafs_core::signed::Act) -> F,
+) {
+    let browser = &app.browser;
+    if browser.way_words.is_none() && browser.sites.is_empty() && browser.site_sign_in.is_none() {
+        return;
+    }
+    let b = section(None);
+    if let Some(way) = &browser.way_words {
+        let head = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        head.append(&text(&way.title, 15, 600, &["tafs-ink"]));
+        head.append(&text(&way.line, 13, 400, &["tafs-soft"]));
+        b.append(&head);
+    }
+    for site in &browser.sites {
+        b.append(&site_health_row(site));
+    }
+    if let (Some(again), true) = (&browser.site_sign_in, taf.manages) {
+        let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        if let Some(words) = &again.words {
+            v.append(&text(words, 13, 400, &["tafs-soft"]));
+        }
+        let button = gtk::Button::with_label(&again.title);
+        button.add_css_class("tafs-link");
+        button.set_halign(gtk::Align::Start);
+        button.set_widget_name("taf.site.sign-in");
+        let go = refuse(tafs_core::signed::Act::ConnectAgain {
+            grant: app.id.clone(),
+        });
+        button.connect_clicked(move |_| go());
+        v.append(&button);
+        b.append(&v);
+    }
+}
+
+/// One site of a browser connection (`SiteHealthRow`): its initials and name, its sign-in's health
+/// line in its tone, and Why? behind an ⓘ when tafs cloud says why.
+fn site_health_row(site: &tafs_core::browser_ways::SetupSite) -> gtk::Box {
+    use tafs_core::browser_ways::Tone;
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    row.set_widget_name(&format!("taf.site.{}", site.site));
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let initials = text(
+        &tafs_core::browser_ways::initials(&site.site),
+        11,
+        700,
+        &["tafs-soft"],
+    );
+    initials.add_css_class("tafs-initials");
+    initials.set_size_request(28, 28);
+    initials.set_valign(gtk::Align::Center);
+    initials.set_xalign(0.5);
+    initials.set_accessible_role(gtk::AccessibleRole::Presentation);
+    top.append(&initials);
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    words.set_valign(gtk::Align::Center);
+    words.append(&text(&site.site, 14, 500, &["tafs-ink"]));
+    let mut why_label = None;
+    if let Some(health) = &site.health {
+        let tone = match health.tone() {
+            Tone::Soon => "tafs-amber-text",
+            Tone::Stopped => "tafs-no",
+            Tone::Plain => "tafs-soft",
+        };
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        line.append(&text(&health.line, 12, 400, &[tone]));
+        if let Some(why) = &health.why {
+            let label = text(why, 12, 400, &["tafs-dim"]);
+            label.set_margin_start(38);
+            label.set_visible(false);
+            let info = gtk::Button::from_icon_name("dialog-information-symbolic");
+            info.add_css_class("flat");
+            info.set_valign(gtk::Align::Center);
+            info.set_tooltip_text(Some(why));
+            info.update_property(&[gtk::accessible::Property::Label(why)]);
+            let shown = label.clone();
+            info.connect_clicked(move |_| shown.set_visible(!shown.is_visible()));
+            line.append(&info);
+            why_label = Some(label);
+        }
+        words.append(&line);
+    }
+    top.append(&words);
+    row.append(&top);
+    if let Some(label) = why_label {
+        row.append(&label);
+    }
+    row
 }
 
 /// What closes a sheet once its act went: its closing reads Setup again.

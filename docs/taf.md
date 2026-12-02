@@ -370,7 +370,13 @@ the iPad's order:
   Activity narrowed to them: tafs cloud's `activity_query` after the filter, as it wrote it, left
   out unless it's a plain query; "All apps" over the list shows every app's again), other
   connections, Add actions with Coach, and Remove access, whose question's yes is
-  signed at planque and refused here.
+  signed at planque and refused here. A browser connection's sheet also has, before what it may
+  do, its way's title and line, each site with its initials and its sign-in's health in its tone
+  (amber soon, red stopped) with Why? behind an ⓘ (`SiteHealthRow`), and, for whoever manages the
+  taf, tafs cloud's Sign in again words and button, which opens planque's live view on the phone and
+  the Mac and is refused here as signing in again is (`setup_pane.rs` › `browsing_section`). A
+  connection no version uses shows tafs cloud's line in amber, for whoever manages the taf; its
+  Disconnect, which tafs cloud checks first, follows with Setup's signed read here.
 - **What it remembers** (`MemorySummaryPanel`): tafs cloud's line for its notes (15 semibold), its
   latest (14, soft, two lines), and See all.
   - **See all** opens every note (`MemoryPanel`, `GET /v1/tafs/{id}/memory?all=true`), newest
