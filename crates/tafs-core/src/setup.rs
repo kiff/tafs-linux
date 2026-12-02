@@ -64,6 +64,9 @@ pub struct ConnectedApp {
     pub stats: Stats,
     #[serde(default)]
     pub workflow_words: Option<String>,
+    /// A browser connection's way, sites, unused offer and Sign in again, each read on its own.
+    #[serde(skip)]
+    pub browser: crate::browser_ways::Connection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -154,6 +157,12 @@ pub fn read(body: &[u8]) -> Option<SetupView> {
     let v: Value = serde_json::from_slice(body).ok()?;
     let mut view: SetupView = serde_json::from_value(v.clone()).ok()?;
     view.browsing = crate::browser_ways::read(&v);
+    // The connections read whole above, so each row's place is the same in the answer.
+    if let Some(rows) = v.get("connections").and_then(Value::as_array) {
+        for (app, row) in view.connections.iter_mut().zip(rows) {
+            app.browser = crate::browser_ways::Connection::read(row);
+        }
+    }
     Some(view)
 }
 
@@ -303,6 +312,34 @@ mod tests {
             serde_json::from_str(r#"{"grant":" g ","title":"T","words":7}"#).unwrap();
         assert_eq!(a.grant, "g");
         assert!(!a.usable());
+    }
+
+    /// Each row's browser parts are its own: a second, browser connection carries its sites and
+    /// Sign in again, and the first, an app, carries none.
+    #[test]
+    fn each_connection_reads_its_own_browser_parts() {
+        let mut v: serde_json::Value = serde_json::from_str::<serde_json::Value>(include_str!(
+            "../../../shared/contracts/taf-setup-connected.json"
+        ))
+        .unwrap()["answer"]
+            .clone();
+        let mut browser = v["connections"][0].clone();
+        browser["id"] = "grt_cloud".into();
+        browser["way"] = "cloud".into();
+        browser["way_words"] = serde_json::json!({"title": "Cloud browser", "line": "Works while your computer is off."});
+        browser["sites"] = serde_json::json!([{"site": "portal.example"}]);
+        browser["site_sign_in"] = serde_json::json!({"title": "Sign in again"});
+        v["connections"].as_array_mut().unwrap().push(browser);
+        let view = read(&serde_json::to_vec(&v).unwrap()).unwrap();
+        assert_eq!(view.connections.len(), 2);
+        assert_eq!(
+            view.connections[0].browser,
+            crate::browser_ways::Connection::default()
+        );
+        let b = &view.connections[1].browser;
+        assert_eq!(b.way_words.as_ref().unwrap().title, "Cloud browser");
+        assert_eq!(b.sites[0].site, "portal.example");
+        assert_eq!(b.site_sign_in.as_ref().unwrap().title, "Sign in again");
     }
 
     #[test]

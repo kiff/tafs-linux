@@ -249,6 +249,8 @@ pub struct ConnectApps {
     pub next_cursor: Option<String>,
     /// The two ways a taf can use websites (`ways`), each read on its own.
     pub ways: Vec<crate::browser_ways::Way>,
+    /// Each saved sign-in on a `cloud` connection, with its health (`saved_sign_ins`).
+    pub saved_sign_ins: Vec<crate::browser_ways::SavedSignIn>,
 }
 
 impl ConnectApps {
@@ -282,6 +284,7 @@ impl ConnectApps {
             provider: strict_text(&v, "provider").ok()?,
             next_cursor: strict_text(&v, "next_cursor").ok()?,
             ways: crate::browser_ways::ways(&v),
+            saved_sign_ins: crate::browser_ways::saved_sign_ins(&v),
         })
     }
 
@@ -668,6 +671,7 @@ mod tests {
             provider: Some("p".into()),
             next_cursor: Some("c".into()),
             ways: vec![],
+            saved_sign_ins: vec![],
         };
         shown.add(ConnectApps {
             removed_tafs: vec![],
@@ -676,6 +680,7 @@ mod tests {
             provider: Some("p".into()),
             next_cursor: None,
             ways: vec![],
+            saved_sign_ins: vec![],
         });
         assert_eq!(shown.apps.len(), 2);
         assert!(shown.by_key);

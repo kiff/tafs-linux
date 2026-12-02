@@ -44,6 +44,247 @@ pub struct Browsing {
     pub refused: Option<Refused>,
 }
 
+/// Whether a sign-in's health line warns: soon in amber, stopped in red, else quiet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Soon,
+    Stopped,
+}
+
+/// A saved sign-in's health, as tafs cloud decided it from planque's check (`health`): its state
+/// (`signed_in`, `needs_you_soon`, `stopped`, or `unknown` for anything else), its line, and the
+/// answer to Why? when sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Health {
+    pub state: String,
+    pub line: String,
+    pub why: Option<String>,
+}
+
+impl Health {
+    /// The health a site carries; none when it doesn't read (no `words`, or no line), and the row
+    /// it's on stays. Its times are never read: tafs cloud's line says them.
+    pub fn read(v: Option<&Value>) -> Option<Health> {
+        let h = v.filter(|h| h.is_object())?;
+        let words = h.get("words").filter(|w| w.is_object());
+        let line = text(words, "line")?;
+        let state = h
+            .get("state")
+            .and_then(Value::as_str)
+            .filter(|s| matches!(*s, "signed_in" | "needs_you_soon" | "stopped" | "unknown"))
+            .unwrap_or("unknown")
+            .to_string();
+        Some(Health {
+            state,
+            line,
+            why: text(words, "why"),
+        })
+    }
+
+    pub fn tone(&self) -> Tone {
+        match self.state.as_str() {
+            "needs_you_soon" => Tone::Soon,
+            "stopped" => Tone::Stopped,
+            _ => Tone::Plain,
+        }
+    }
+
+    /// Sign in again is drawn in the accent when the sign-in needs the owner, soon or now.
+    pub fn asks_to_sign_in(&self) -> bool {
+        matches!(self.state.as_str(), "needs_you_soon" | "stopped")
+    }
+}
+
+/// One saved sign-in on a `cloud` connection, as Connect apps lists them (`saved_sign_ins`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedSignIn {
+    pub grant: String,
+    pub site: String,
+    pub used_by: Vec<String>,
+    pub used_by_words: Option<String>,
+    pub health: Option<Health>,
+    /// Sign in again's title, when tafs cloud offers it.
+    pub sign_in: Option<String>,
+}
+
+impl SavedSignIn {
+    pub fn id(&self) -> String {
+        format!("{}|{}", self.grant, self.site)
+    }
+
+    pub fn initials(&self) -> String {
+        initials(&self.site)
+    }
+
+    /// The health line, then who uses it, joined by " · "; either alone; with neither, none.
+    pub fn status_line(&self) -> Option<String> {
+        match (
+            self.health.as_ref().map(|h| h.line.as_str()),
+            self.used_by_words.as_deref(),
+        ) {
+            (Some(line), Some(used)) => Some(format!("{line} · {used}")),
+            (Some(line), None) => Some(line.to_string()),
+            (None, Some(used)) => Some(used.to_string()),
+            (None, None) => None,
+        }
+    }
+}
+
+/// A way's title and line on a taf's connection (`way_words`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WayWords {
+    pub title: String,
+    pub line: String,
+}
+
+/// One site of a `cloud` connection in a taf's setup (`sites[]`), with its sign-in's health.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupSite {
+    pub site: String,
+    pub health: Option<Health>,
+}
+
+/// A connection no version of the taf uses and nothing waits on (`unused`): tafs cloud's line,
+/// its Disconnect button and the confirmation's title and body. All or nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unused {
+    pub words: String,
+    pub remove: String,
+    pub confirm_title: String,
+    pub confirm_body: Option<String>,
+}
+
+/// Sign in again on a connected browser connection (`site_sign_in`), in tafs cloud's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteSignIn {
+    pub title: String,
+    pub words: Option<String>,
+}
+
+/// A taf's browser connection, as its setup row says it: each part read on its own, so one that
+/// doesn't read is none on that row, never the setup.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Connection {
+    /// The way's words, when its way is one this app knows.
+    pub way_words: Option<WayWords>,
+    pub sites: Vec<SetupSite>,
+    pub unused: Option<Unused>,
+    pub site_sign_in: Option<SiteSignIn>,
+}
+
+impl Connection {
+    pub fn read(c: &Value) -> Connection {
+        let way_words = text(Some(c), "way").filter(|w| known(w)).and_then(|_| {
+            let words = c.get("way_words");
+            Some(WayWords {
+                title: text(words, "title")?,
+                line: text(words, "line")?,
+            })
+        });
+        let sites = c
+            .get("sites")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| {
+                        Some(SetupSite {
+                            site: text(Some(s), "site")?,
+                            health: Health::read(s.get("health")),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let unused = c.get("unused").filter(|u| u.is_object()).and_then(|u| {
+            // The iPad decodes `confirm` as `{title: String?, body: String?}`: one there that
+            // isn't text (or null) makes no confirmation, so no offer.
+            let confirm = u
+                .get("confirm")
+                .filter(|c| c.is_object() && text_or_none(c, "title") && text_or_none(c, "body"));
+            Some(Unused {
+                words: text(Some(u), "words")?,
+                remove: text(Some(u), "remove")?,
+                confirm_title: text(confirm, "title")?,
+                confirm_body: text(confirm, "body"),
+            })
+        });
+        let site_sign_in = c
+            .get("site_sign_in")
+            .filter(|a| a.is_object())
+            .and_then(|a| {
+                Some(SiteSignIn {
+                    title: text(Some(a), "title")?,
+                    words: text(Some(a), "words"),
+                })
+            });
+        Connection {
+            way_words,
+            sites,
+            unused,
+            site_sign_in,
+        }
+    }
+}
+
+fn text_or_none(o: &Value, key: &str) -> bool {
+    matches!(
+        o.get(key),
+        None | Some(Value::Null) | Some(Value::String(_))
+    )
+}
+
+/// A site's tile: the first letters of its name's first two words ("supplier-portal.example" is
+/// "SP"), or its first two letters ("books.example" is "BO"), upper-cased, as the iPad's.
+pub fn initials(site: &str) -> String {
+    // Swift's split drops empty parts: ".example" names "example".
+    let name = site.split('.').find(|s| !s.is_empty()).unwrap_or(site);
+    let words: Vec<&str> = name.split(['-', '_']).filter(|w| !w.is_empty()).collect();
+    let letters: String = if words.len() > 1 {
+        words
+            .iter()
+            .take(2)
+            .filter_map(|w| w.chars().next())
+            .collect()
+    } else {
+        name.chars().take(2).collect()
+    };
+    letters.to_uppercase()
+}
+
+/// Connect apps' `saved_sign_ins`: each read on its own, and none without its connection and
+/// site. `used_by` is read whole, as the iPad decodes it: one name that isn't text lists none.
+pub fn saved_sign_ins(answer: &Value) -> Vec<SavedSignIn> {
+    let Some(list) = answer.get("saved_sign_ins").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|s| {
+            let used_by = match s.get("used_by").and_then(Value::as_array) {
+                Some(a) if a.iter().all(Value::is_string) => a
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(shown)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            // `sign_in` read as `{title: String?}`: a title there that isn't text is none.
+            let sign_in = s
+                .get("sign_in")
+                .filter(|a| a.is_object() && text_or_none(a, "title"))
+                .and_then(|a| text(Some(a), "title"));
+            Some(SavedSignIn {
+                grant: text(Some(s), "grant")?,
+                site: text(Some(s), "site")?,
+                used_by,
+                used_by_words: text(Some(s), "used_by_words"),
+                health: Health::read(s.get("health")),
+                sign_in,
+            })
+        })
+        .collect()
+}
+
 /// Whether the app knows this way. A way it doesn't know is left out, never guessed.
 pub fn known(way: &str) -> bool {
     matches!(way, "cloud" | "chrome")
@@ -276,5 +517,202 @@ mod tests {
             ("Chrome", "In your Chrome.")
         );
         assert_eq!(shown("\u{2066}\u{2069}"), None);
+    }
+
+    #[test]
+    fn connect_apps_reads_each_saved_sign_in_on_its_own() {
+        let list = saved_sign_ins(&json!({"saved_sign_ins": [
+            {"grant": "grt_1", "site": "supplier-portal.example", "used_by": ["Month end"],
+             "used_by_words": "used by Month end",
+             "health": {"state": "needs_you_soon", "words": {"line": "Needs you by Tue 2 Dec",
+                 "why": "The site set your saved sign-in to end on 2 Dec."}},
+             "sign_in": {"title": "Sign in again", "words": "Sign in to the site yourself."}},
+            {"grant": "grt_1", "site": "books.example",
+             "health": {"state": "mystery", "words": {"line": "Not checked"}}},
+            {"grant": "grt_2", "site": "shop.example", "health": {"state": "stopped"}},
+            {"site": "no-grant.example"},
+            {"grant": "grt_3", "site": 7},
+            {"grant": "grt_4", "site": "  "}
+        ]}));
+        assert_eq!(
+            list.iter().map(|s| s.site.as_str()).collect::<Vec<_>>(),
+            ["supplier-portal.example", "books.example", "shop.example"]
+        );
+        let soon = &list[0];
+        assert_eq!(
+            (soon.id(), soon.initials(), soon.sign_in.as_deref()),
+            (
+                "grt_1|supplier-portal.example".into(),
+                "SP".into(),
+                Some("Sign in again")
+            )
+        );
+        let health = soon.health.as_ref().unwrap();
+        assert_eq!(
+            (health.tone(), health.asks_to_sign_in()),
+            (Tone::Soon, true)
+        );
+        assert_eq!(
+            soon.status_line().as_deref(),
+            Some("Needs you by Tue 2 Dec · used by Month end")
+        );
+        // A state this app doesn't know reads as unknown, which warns of nothing.
+        let books = list[1].health.as_ref().unwrap();
+        assert_eq!(
+            (books.state.as_str(), books.tone()),
+            ("unknown", Tone::Plain)
+        );
+        assert_eq!(list[1].initials(), "BO");
+        // Health with no words is none: the site stays, with nothing said about its sign-in.
+        assert_eq!(
+            (list[2].health.clone(), list[2].status_line()),
+            (None, None)
+        );
+        assert!(saved_sign_ins(&json!({"apps": []})).is_empty());
+        assert!(saved_sign_ins(&json!({"saved_sign_ins": {"not": "a list"}})).is_empty());
+    }
+
+    #[test]
+    fn health_without_its_line_is_none_and_an_unknown_state_is_unknown() {
+        for h in [
+            json!({"state": "stopped"}),
+            json!({"state": "stopped", "words": "Stopped"}),
+            json!({"state": "stopped", "words": {"line": "  "}}),
+            json!({"state": "stopped", "words": {"line": "\u{202E} \u{2066}"}}),
+            json!("stopped"),
+        ] {
+            assert_eq!(Health::read(Some(&h)), None, "{h}");
+        }
+        for (state, tone, asks) in [
+            (json!("needs_you_soon"), Tone::Soon, true),
+            (json!("stopped"), Tone::Stopped, true),
+            (json!("signed_in"), Tone::Plain, false),
+            (json!(7), Tone::Plain, false),
+            (json!("urgent"), Tone::Plain, false),
+        ] {
+            let h = Health::read(Some(
+                &json!({"state": state, "words": {"line": "l", "why": " "}}),
+            ))
+            .unwrap();
+            assert_eq!((h.tone(), h.asks_to_sign_in(), h.why), (tone, asks, None));
+        }
+    }
+
+    #[test]
+    fn used_by_and_sign_in_read_whole_as_the_ipad_reads_them() {
+        let one = |extra: Value| {
+            let mut s = json!({"grant": "g", "site": "s.example"});
+            for (k, v) in extra.as_object().unwrap() {
+                s[k] = v.clone();
+            }
+            saved_sign_ins(&json!({ "saved_sign_ins": [s] })).remove(0)
+        };
+        assert!(one(json!({"used_by": ["A", 3]})).used_by.is_empty());
+        assert_eq!(
+            one(json!({"used_by": ["A", "  ", "B"]})).used_by,
+            ["A", "B"]
+        );
+        assert_eq!(one(json!({"sign_in": {"title": 3}})).sign_in, None);
+        assert_eq!(one(json!({"sign_in": "Sign in again"})).sign_in, None);
+        assert_eq!(
+            one(json!({"sign_in": {"words": "No title."}})).sign_in,
+            None
+        );
+        // The names alone are never drawn: tafs cloud's words say them.
+        assert_eq!(one(json!({"used_by": ["A"]})).status_line(), None);
+    }
+
+    #[test]
+    fn a_sites_tile_is_its_first_two_letters() {
+        for (site, tile) in [
+            ("supplier-portal.example", "SP"),
+            ("books.example", "BO"),
+            ("my_books.example.com", "MB"),
+            ("a--b.example", "AB"),
+            (".example", "EX"),
+            ("x", "X"),
+            ("éclair.example", "ÉC"),
+        ] {
+            assert_eq!(initials(site), tile, "{site}");
+        }
+    }
+
+    #[test]
+    fn a_browser_connection_reads_its_way_sites_offer_and_sign_in() {
+        let c = Connection::read(&json!({
+            "way": "cloud",
+            "way_words": {"title": "Cloud browser", "line": "Works while your computer is off."},
+            "sites": [
+                {"site": "portal.example", "health": {"state": "stopped",
+                    "words": {"line": "Stopped working at 07:55", "why": "The site asked to sign in again."}}},
+                {"health": {"state": "signed_in", "words": {"line": "x"}}},
+                {"site": "books.example", "health": {"state": "signed_in"}}
+            ],
+            "unused": {"words": "No version of Month end uses this connection.", "remove": "Disconnect",
+                "confirm": {"title": "Disconnect it?", "body": "Its sign-in ends here."}},
+            "site_sign_in": {"title": "Sign in again", "words": "Sign in to the site yourself."}
+        }));
+        assert_eq!(
+            c.way_words,
+            Some(WayWords {
+                title: "Cloud browser".into(),
+                line: "Works while your computer is off.".into()
+            })
+        );
+        assert_eq!(
+            c.sites.iter().map(|s| s.site.as_str()).collect::<Vec<_>>(),
+            ["portal.example", "books.example"]
+        );
+        assert_eq!(c.sites[0].health.as_ref().unwrap().tone(), Tone::Stopped);
+        assert_eq!(c.sites[1].health, None);
+        assert_eq!(
+            c.unused,
+            Some(Unused {
+                words: "No version of Month end uses this connection.".into(),
+                remove: "Disconnect".into(),
+                confirm_title: "Disconnect it?".into(),
+                confirm_body: Some("Its sign-in ends here.".into()),
+            })
+        );
+        assert_eq!(
+            c.site_sign_in,
+            Some(SiteSignIn {
+                title: "Sign in again".into(),
+                words: Some("Sign in to the site yourself.".into())
+            })
+        );
+    }
+
+    #[test]
+    fn an_unused_offer_without_every_word_or_a_field_that_doesnt_read_is_none() {
+        for u in [
+            json!({"words": "w", "remove": "Disconnect"}),
+            json!({"words": "w", "remove": "Disconnect", "confirm": {"body": "No title."}}),
+            json!({"words": "w", "remove": "Disconnect", "confirm": {"title": "t", "body": 3}}),
+            json!({"words": "w", "remove": " ", "confirm": {"title": "t"}}),
+            json!({"remove": "Disconnect", "confirm": {"title": "t"}}),
+            json!("unused"),
+        ] {
+            assert_eq!(
+                Connection::read(&json!({ "unused": u })).unused,
+                None,
+                "{u}"
+            );
+        }
+        let kept = Connection::read(&json!({"unused": {"words": "w", "remove": "Disconnect",
+            "confirm": {"title": "t", "body": null}}}));
+        assert_eq!(kept.unused.unwrap().confirm_body, None);
+        // A way this app doesn't know shows no way, but its sites and Sign in again still read.
+        let tablet = Connection::read(
+            &json!({"way": "tablet", "way_words": {"title": "t", "line": "l"},
+            "sites": [{"site": "portal.example"}], "site_sign_in": {"title": "Sign in again"}}),
+        );
+        assert_eq!(tablet.way_words, None);
+        assert_eq!(tablet.sites.len(), 1);
+        assert_eq!(tablet.site_sign_in.unwrap().words, None);
+        assert_eq!(
+            Connection::read(&json!({"way": 7, "sites": {"site": "x"}})),
+            Connection::default()
+        );
     }
 }
