@@ -80,9 +80,9 @@ under Your account, and How tafs works is one entry, under Legal.
 
 ## Partial
 
-Recounted when the pin moved from `2cd8f39` to kiff/tafs main `f72a945` (2 Dec). Each file's row under Ported still says
-what Linux draws; what follows is what the iPad's file has at this pin that Linux doesn't yet, by the tafs PR that brought
-it. Each line is a batch of its own, or part of one.
+Recounted when the pin moved from `2cd8f39` to kiff/tafs main `f72a945` (2 Dec), and checked again at `ef24feb`. Each
+file's row under Ported still says what Linux draws; what follows is what the iPad's file has at this pin that Linux
+doesn't yet, by the tafs PR that brought it. Each line is a batch of its own, or part of one.
 
 | iPad file | Not on Linux yet |
 | :- | :- |
@@ -118,6 +118,15 @@ New at the pin `f72a945`, or at an earlier pin and not counted then (AlertsPromp
 | BrandEditView.swift | 497 | Changing and signing the brand kit |
 | MailPreviewView.swift | 82 | The kit drawn as the real mail, with no script and no network |
 | PurchaseReceiptPanel.swift | 69 | A purchase's receipt, checked against KIFF's pinned keys |
+
+**Changed from `f72a945` to `ef24feb`** (the pin moved to tafs main, 2 Dec, 9 commits; checked here):
+- **New contracts for saved sign-ins** (tafs#2624): Connect apps' saved sign-ins, Home's `sign_ins`, Setup's sign-in
+  health and unused offer, a held sign-in's Later and Skip this run, and Disconnect's check. Disconnect's check is
+  not read on Linux yet: an unused connection keeps the plain Disconnect (see TafPresentationViews above).
+- **HomeSplitView, TafDetailView** (tafs#2611): code nothing called taken away (`HomeSelection.isScreen`, `CardFace`);
+  Linux drew neither, so nothing here. No view file is new or gone: still 66.
+- **Approve's `words.words_lang`** (tafs#2632): tafs cloud's, for an app that shows KIFF's words in another language;
+  Linux approves no connection, so nothing here.
 
 **Changed from `9843655` to `aa8f202a`** (the pin moved to tafs main, 22 Nov, 23 commits; checked here):
 - **New: `ChromeShotView.swift`** (tafs#1725): the picture kept before a Chrome step, opened from a receipt. Its own
@@ -209,4 +218,4 @@ Not a view file, so not counted: Coach reading the page in front (the Chrome ext
 
 ## Coverage
 
-Ported 35, partial 19, not started 6, not for Linux 6: the 66 view files at the pin (`f72a945`).
+Ported 35, partial 19, not started 6, not for Linux 6: the 66 view files at the pin (`ef24feb`).
