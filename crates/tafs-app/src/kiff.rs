@@ -653,6 +653,16 @@ pub fn usage(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
     )
 }
 
+/// `GET /v1/me/usage/credits` at KIFF as the session (`webSale()`): read only for `can_buy.web`,
+/// what kiff.dev's checkout sells the account now.
+pub fn usage_credits(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
+    get(
+        &format!("{KIFF_API}{}", tafs_core::usage::KIFF_CREDITS_PATH),
+        token,
+        languages,
+    )
+}
+
 /// `GET /v1/me` at KIFF as the session (`me`): the account, and how this session approves.
 pub fn me(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
     get(&format!("{KIFF_API}/v1/me"), token, languages)

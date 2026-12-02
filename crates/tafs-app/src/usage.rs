@@ -67,6 +67,9 @@ struct State {
     /// KIFF's usage read, and why it couldn't be read.
     usage: Option<KiffUsage>,
     usage_error: Option<String>,
+    /// What kiff.dev's checkout sells the account now, as KIFF says (`can_buy.web` on its
+    /// `GET /v1/me/usage/credits`); none until read, or when its read didn't give it.
+    web: Option<tafs_core::usage::WebBuy>,
     /// `planMessage`: why asking or withdrawing didn't go.
     plan_message: Option<String>,
     /// Where a tap would have signed, this computer's words: under the balance's Raise (the iPad's
@@ -75,6 +78,8 @@ struct State {
     plan_refused: Option<NotReady>,
     /// `refreshUsage` is on its way: a pull asks nothing more.
     refreshing: bool,
+    /// A checkout on kiff.dev is on its way: another press asks nothing more.
+    checking_out: bool,
 }
 
 thread_local! {
@@ -83,6 +88,18 @@ thread_local! {
     pub static OPEN: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
     /// A taf's runs to open once Plan & usage is drawn: its Usage row on its Card tab.
     static RUNS_OF: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The session's count: a sign-out or another account moves it on, and an answer to a press
+    /// made before then opens nothing.
+    static SESSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The session whose checkout on kiff.dev is on its way, kept past the page: a press on
+    /// Plan & usage drawn again asks nothing more until it's over.
+    static CHECKOUT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Signed out, or another account: a checkout on its way opens nothing, and the next asks anew.
+pub fn forget() {
+    SESSION.with(|g| g.set(g.get().wrapping_add(1)));
+    CHECKOUT.with(|c| c.set(None));
 }
 
 /// A taf's Usage row (`TafCreditsView` from its page): Plan & usage opens on its runs, this period.
@@ -370,12 +387,23 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
                         }),
                         _ => Ok(KiffUsage::default()),
                     };
-                    (b, c, u)
+                    // What kiff.dev sells, from KIFF with the same session: a read that fails
+                    // in any way offers nothing on the web, and says nothing of it.
+                    let web = match &source {
+                        UsageSource::Cloud {
+                            token, languages, ..
+                        } => crate::kiff::usage_credits(token, languages)
+                            .ok()
+                            .and_then(|a| tafs_core::usage::WebBuy::from_kiff(&a)),
+                        _ => None,
+                    };
+                    (b, c, u, web)
                 })
                 .await;
                 {
                     let mut s = state.borrow_mut();
-                    if let Ok((b, c, u)) = read {
+                    if let Ok((b, c, u, web)) = read {
+                        s.web = web;
                         // A read that works says nothing of the last one's failure.
                         match u {
                             Ok(u) => {
@@ -472,6 +500,7 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
             }
             if let (Some(manages_billing), Some(u)) = (kiff_billing(&source), &s.usage) {
                 billing_panel(&w, &column, u);
+                web_panel(&ctx, &column, u, manages_billing, &s);
                 ask_panel(&ctx, &column, u, manages_billing, &s);
                 requests_panel(&ctx, &column, u, manages_billing, &s);
             }
@@ -1108,6 +1137,123 @@ fn billing_panel(w: &WordBook, column: &gtk::Box, u: &KiffUsage) {
         p.append(&text(&renews, 14, 400, &["tafs-soft"]));
     }
     column.append(&p);
+}
+
+/// Solo, Solo Plus and Max, and credit packs, bought on kiff.dev, for whoever manages billing,
+/// each only when KIFF says kiff.dev's checkout sells it (`can_buy.web`, read from KIFF's
+/// `GET /v1/me/usage/credits`): Solo (`solo_on_web`), one button per tier the account isn't on
+/// (`tiers_on_web`), then one per pack KIFF lists there and in its store (`packs_on_web`), each
+/// opening KIFF's checkout in the browser. The app keeps no rule of its own.
+fn web_panel(ctx: &Ctx, column: &gtk::Box, u: &KiffUsage, manages_billing: bool, s: &State) {
+    use tafs_core::usage::{packs_on_web, solo_on_web, tiers_on_web, Checkout};
+    if !manages_billing {
+        return;
+    }
+    let web = s.web.as_ref();
+    let plans = solo_on_web(u, web).into_iter().chain(tiers_on_web(u, web));
+    let mut offered: Vec<(String, String, Checkout)> = plans
+        .filter_map(|p| {
+            let c = Checkout::plan(&p.id)?;
+            Some((format!("usage.tier-on-web.{}", p.id), p.name.clone(), c))
+        })
+        .collect();
+    offered.extend(packs_on_web(u, web).into_iter().filter_map(|p| {
+        let c = Checkout::pack(&p.id)?;
+        Some((format!("usage.pack-on-web.{}", p.id), p.name.clone(), c))
+    }));
+    if offered.is_empty() {
+        return;
+    }
+    let p = panel(false);
+    p.set_spacing(10);
+    p.set_widget_name("usage.on-web");
+    for (name, words, checkout) in offered {
+        let Ok(words) = tafs_core::usage::on_web(&ctx.w, &words) else {
+            continue;
+        };
+        let b = outline(&words);
+        b.set_widget_name(&name);
+        b.set_halign(gtk::Align::Start);
+        b.set_sensitive(!s.checking_out);
+        let ctx = ctx.clone();
+        b.connect_clicked(move |b| web_checkout(&ctx, &checkout, b.upcast_ref()));
+        p.append(&b);
+    }
+    column.append(&p);
+}
+
+/// `webCheckout`: asks KIFF for a plan's or a pack's checkout as the session (`POST
+/// /v1/me/billing/checkout`) and opens Stripe's page in the browser; nothing else is opened.
+/// When it doesn't open, why, in the plan's message: KIFF's words, else the app's line. A press
+/// while one is on its way asks nothing more, on this page or Plan & usage drawn again; an
+/// answer that comes after a sign-out, another account, or the page left opens nothing; a
+/// screenshot's account sends nothing.
+fn web_checkout(ctx: &Ctx, checkout: &tafs_core::usage::Checkout, from: &gtk::Widget) {
+    use tafs_core::usage::{checkout_answer, checkout_line, CheckoutError};
+    let (
+        Some(call),
+        UsageSource::Cloud {
+            token, languages, ..
+        },
+    ) = (checkout.call(), ctx.source.clone())
+    else {
+        return;
+    };
+    let session = SESSION.with(|g| g.get());
+    if CHECKOUT.with(|c| c.get()) == Some(session) || ctx.state.borrow().checking_out {
+        return;
+    }
+    CHECKOUT.with(|c| c.set(Some(session)));
+    {
+        let mut s = ctx.state.borrow_mut();
+        s.checking_out = true;
+        s.plan_message = None;
+    }
+    // Drawn again once this press is over: the button pressed is redrawn with the rest.
+    let redraw = ctx.redraw.clone();
+    gtk::glib::idle_add_local_once(move || redraw());
+    let window = from.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+    let pressed = from.downgrade();
+    let (words, ctx) = ((*ctx.w).clone(), ctx.clone());
+    gtk::glib::spawn_future_local(async move {
+        let opened = gtk::gio::spawn_blocking(move || {
+            match crate::kiff::kiff_send(&token, &languages, &call) {
+                Ok(a) => checkout_answer(&a),
+                Err(e) => Err(CheckoutError::Failed(e)),
+            }
+        })
+        .await
+        .unwrap_or(Err(CheckoutError::Failed(
+            tafs_core::signin::KiffError::Unreadable,
+        )));
+        // Only for the session that pressed, on the page still showing: a sign-out, another
+        // account or Plan & usage drawn anew in the meantime drops the answer unopened.
+        let same_session = SESSION.with(|g| g.get()) == session;
+        if same_session {
+            CHECKOUT.with(|c| c.set(None));
+        }
+        let on_screen = pressed.upgrade().is_some_and(|b| b.root().is_some());
+        if !(same_session && on_screen) {
+            ctx.state.borrow_mut().checking_out = false;
+            return;
+        }
+        {
+            let mut s = ctx.state.borrow_mut();
+            s.checking_out = false;
+            match &opened {
+                Ok(_) => s.plan_message = None,
+                Err(e) => s.plan_message = checkout_line(&words, e).ok(),
+            }
+        }
+        if let Ok(url) = opened {
+            gtk::UriLauncher::new(&url).launch(
+                window.as_ref(),
+                gtk::gio::Cancellable::NONE,
+                |_| {},
+            );
+        }
+        (ctx.redraw)();
+    });
 }
 
 /// `askPanel`, for someone who doesn't manage billing: their request waiting, with Withdraw;

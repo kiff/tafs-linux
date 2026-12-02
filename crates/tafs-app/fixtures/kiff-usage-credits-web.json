@@ -1,0 +1,14 @@
+{
+  "about": "KIFF's answer to GET /v1/me/usage/credits, read as the session, for someone who manages billing on Solo, Google Play billing it, with KIFF's tiers on: the shared tafs-balance-buy-tiers.json's KIFF side, with can_buy.web added: what kiff.dev's checkout sells the account now. No plan, since Google Play bills it, whatever the app stores' flags say; the packs with a Stripe price, by id, never the First month pack. The app reads can_buy.web from KIFF itself, since tafs cloud's balance doesn't pass it through. Kept with the app's test fixtures.",
+  "answer": {
+    "kind": "solo",
+    "tier": "solo",
+    "can_buy": {
+      "solo": false,
+      "packs": true,
+      "once": false,
+      "tiers": true,
+      "web": { "solo": false, "tiers": false, "packs": ["credits-500", "credits-1500", "credits-5000"] }
+    }
+  }
+}

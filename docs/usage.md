@@ -112,9 +112,10 @@ it signed in with KIFF from a file of synthetic answers (`balance`, `credits`, `
 ## Buying
 
 The iPad sells credit packs and Solo in its store, where tafs cloud's balance offers them
-(`buy`'s `packs` and `solo`), and approving a member's pack buys it there. kiff.dev sells
-neither, only Company. So a computer says where to buy (`tafs-core/usage.rs` ›
-`buying`), signed in with KIFF:
+(`buy`'s `packs` and `solo`), and approving a member's pack buys it there. Those flags are the
+app stores'. kiff.dev sells Company, and Solo, its tiers and credit packs only where KIFF says
+its own checkout sells them (`can_buy.web` on KIFF's `GET /v1/me/usage/credits`). So a
+computer says where to buy (`tafs-core/usage.rs` › `buying`), signed in with KIFF:
 
 - **Under the balance**, where the iPad's Buy credits and Solo are: "Buy Solo or credits in the
   tafs app on your phone." (`billing.buy_on_phone`), then the web plan's link
@@ -122,4 +123,35 @@ neither, only Company. So a computer says where to buy (`tafs-core/usage.rs` ›
   KIFF signs the person in there.
 - **On a member's pack request**, in Approve's place, while the balance offers packs: the same
   line.
-- Nothing is bought or sent from this computer.
+- **Solo, Solo Plus, Solo Max and credit packs on kiff.dev**, for whoever manages billing, under
+  the plan's billing line: "Get {name} on kiff.dev" (`billing.tier_on_web`, with KIFF's store's
+  name for the plan or pack), each only when KIFF says kiff.dev's checkout sells it now:
+  `can_buy.web` (`{"solo": bool, "tiers": bool, "packs": [ids]}`), which the app reads from
+  KIFF itself, `GET /v1/me/usage/credits` as the session, with the same session and languages
+  as KIFF's usage read and alongside it (`WebBuy::from_kiff`, the test fixture
+  `kiff-usage-credits-web.json`). tafs cloud's balance doesn't pass it through, and nothing of
+  it is read there. The read is lenient: a read that fails, a refusal, an answer that isn't
+  JSON, or one without `can_buy` or its `web` offers nothing on the web, and shows no error for
+  it; the app stores' flags (`can_buy.solo`, `tiers`, `packs`, and tafs cloud's `buy`) never
+  stand in for it. What it says is read strictly: a plan only on exactly `true`, the packs only
+  from a list of strings, each id in KIFF's shape (`^[a-z0-9-]{1,40}$`; others are dropped).
+  - Solo (`solo_on_web`) when `web.solo` is `true`, while KIFF's store names Solo and the
+    account isn't on it.
+  - Solo Plus and Max (`tiers_on_web`) when `web.tiers` is `true`: KIFF's store's tiers
+    (`kiff-usage-plans.json`, listed only while KIFF lists more than Solo and marks the one the
+    account is on), less that one. Solo is never among them.
+  - A credit pack (`packs_on_web`) for each id `web.packs` lists that KIFF's store also lists,
+    in the store's order and by its name; never the First month pack, even if listed.
+
+  The app keeps no rule of its own; KIFF checks it all again. A press sends `POST
+  /v1/me/billing/checkout` as the session with one body from a closed set (`Checkout`):
+  `{"plan": "solo"}`, `{"plan": "solo_plus"}` or `{"plan": "solo_max"}`, or `{"pack": id}` with
+  the id in KIFF's shape; anything else is never sent. It opens the link KIFF answers in the
+  browser only when it is Stripe's own checkout (`https://checkout.stripe.com/...`: that exact
+  host, its default port, no user in the link; `stripe_checkout`). Any other link reads as
+  unreadable. A refusal (`already_subscribed`, `packs_need_solo`, `pack_not_sold`,
+  `billed_by_apple`, ...) shows KIFF's own words, in the person's language; with none, "The
+  request didn't go." with the app's line for its status (`error.changed`, `error.down`, ...),
+  never KIFF's code (`checkout_line`). A second press while one is on its way asks nothing
+  more.
+- Nothing else is bought or sent from this computer.
