@@ -337,9 +337,12 @@ once, nothing sent; then Pause or Resume (`togglePause`), which the sidebar's li
 
 A tafs cloud taf's Setup tab, signed in with KIFF (`TafDetailView.setup(_:)`,
 `crates/tafs-app/src/setup_pane.rs`, `tafs-core/src/setup.rs`), read when the tab is first shown
-(`GET /v1/tafs/{id}/setup`, as strictly as the iPad's `SetupView`). Linux reads it without
-planque's grants proof, which this computer can't sign, so tafs cloud sends `connections_error` in
-place of the connections. Until it's read, a spinner; when it can't be, why and Try again. Then, in
+(`GET /v1/tafs/{id}/setup`, as strictly as the iPad's `SetupView`). As the iPad's `loadTafSetup`,
+the read carries planque's grants proof (`Planque-Device-Signature`), signed with this computer's
+device key with no prompt, as Connect apps' read is (`coach::proof`, this computer's id in KIFF read
+once a session, `home_device`), so tafs cloud can read the taf's connections. Without one (no key,
+no tenant, or KIFF doesn't name this computer) it goes as the session alone, and tafs cloud sends
+`connections_error` in place of the connections. Until it's read, a spinner; when it can't be, why and Try again. Then, in
 the iPad's order:
 
 - **Its Card unit requests** (`card_unit_exceptions`), as Needs you draws them.
@@ -351,8 +354,8 @@ the iPad's order:
   conversation on this taf ([Coach on a taf](coach.md)).
 - **Starts when** and, after the connected apps, **Results go to**: rows that open their screens
   (below).
-- **Connected apps** (`ConnectedToolsRing`): why tafs cloud left the connections out (this
-  computer reads Setup without planque's grants proof, so it says so), with Try again; the taf in
+- **Connected apps** (`ConnectedToolsRing`): why tafs cloud left the connections out (when
+  this computer couldn't send planque's grants proof, it says so), with Try again; the taf in
   the middle (its job in an alert), one node per app around it (`setup::nodes`: the connection with
   actions, else one to sign in again, else the first; its name and actions, green while it runs),
   dashed lines to it and a green arc while it runs, and + for whoever manages it, opening Connect

@@ -1014,7 +1014,10 @@ fn ask_revoke(
         gtk::glib::spawn_future_local(async move {
             let words: WordBook = (*w).clone();
             let failed = gtk::gio::spawn_blocking(move || -> Option<String> {
-                let crate::setup_pane::SetupSource::Cloud { token, languages } = &source else {
+                let crate::setup_pane::SetupSource::Cloud {
+                    token, languages, ..
+                } = &source
+                else {
                     // A screenshot's Cards: nothing is sent.
                     return None;
                 };

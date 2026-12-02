@@ -3,8 +3,10 @@
 //! Coach, Starts when, its connected apps (`ConnectedToolsRing` and `ConnectedAppSheet`),
 //! Results go to, what it remembers (`MemorySummaryPanel`, and `MemoryPanel` behind See all, where
 //! a note is forgotten), and Remove for good with its question, drawn up to the signature. tafs cloud's Setup read
-//! (`GET /v1/tafs/{id}/setup`) is made without planque's grants proof, which this computer can't
-//! sign, so tafs cloud sends why it left the connections out. The reads are
+//! (`GET /v1/tafs/{id}/setup`) carries planque's grants proof, signed with this computer's device
+//! key as Connect apps' read is, so tafs cloud can read the taf's connections; without one (no
+//! key, no tenant, or KIFF doesn't name this computer) it goes as the session and tafs cloud says
+//! why it left the connections out. The reads are
 //! `tafs-core/src/setup.rs`; Starts when and Results go to are `starts_when.rs`.
 
 use std::cell::RefCell;
@@ -23,10 +25,12 @@ type Later = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 /// Where a taf's Setup and notes are read, and a note forgotten.
 #[derive(Clone)]
 pub enum SetupSource {
-    /// tafs cloud, as the session.
+    /// tafs cloud, as the session; the Setup read carries this computer's signed read of its grants
+    /// when it can make one, as the iPad's `loadTafSetup` does.
     Cloud {
         token: String,
         languages: Vec<&'static str>,
+        kept: Box<tafs_core::session::KeptSession>,
     },
     /// A screenshot's answers: the Setup read, and the notes (`--memory`) when given. Nothing is
     /// sent, and Forget changes nothing.
@@ -69,8 +73,20 @@ async fn read_setup(w: &WordBook, source: &SetupSource, id: &str) -> Result<Setu
     let (words, source, id) = (w.clone(), source.clone(), id.to_string());
     gio::spawn_blocking(move || {
         let body = match &source {
-            SetupSource::Cloud { token, languages } => {
-                let a = crate::kiff::cloud(token, languages, &setup::path(&id))
+            SetupSource::Cloud {
+                token,
+                languages,
+                kept,
+            } => {
+                // planque's proof (`grantsReadProof`), so tafs cloud can read the taf's connections;
+                // without one, the read goes as the session alone and tafs cloud says why.
+                let proof = crate::home_device(kept, languages)
+                    .and_then(|device| crate::coach::proof(kept, &device));
+                let headers: Vec<(&str, &str)> = proof
+                    .as_deref()
+                    .map(|p| vec![(tafs_core::planque::HEADER, p)])
+                    .unwrap_or_default();
+                let a = crate::kiff::cloud_with(token, languages, &setup::path(&id), &headers)
                     .map_err(|e| e.words(&words).unwrap_or_default())?;
                 if a.status != 200 {
                     return Err(tafs_core::signin::refusal(&a, Some(&words))
@@ -113,7 +129,9 @@ async fn read_notes(w: &WordBook, source: &SetupSource, id: &str) -> Result<Vec<
     let (words, source, id) = (w.clone(), source.clone(), id.to_string());
     let read = gio::spawn_blocking(move || {
         let body = match &source {
-            SetupSource::Cloud { token, languages } => {
+            SetupSource::Cloud {
+                token, languages, ..
+            } => {
                 let a = crate::kiff::cloud(token, languages, &setup::memory_path(&id, true))
                     .map_err(|e| e.words(&words).unwrap_or_default())?;
                 if a.status != 200 {
@@ -332,7 +350,9 @@ fn draw(
 async fn removal_words(source: &SetupSource, id: &str) -> Option<String> {
     let (source, id) = (source.clone(), id.to_string());
     gio::spawn_blocking(move || match &source {
-        SetupSource::Cloud { token, languages } => {
+        SetupSource::Cloud {
+            token, languages, ..
+        } => {
             let a = crate::kiff::cloud(token, languages, &setup::removal_path(&id)).ok()?;
             (a.status == 200)
                 .then(|| setup::removal_words(&a.body))
@@ -1109,7 +1129,9 @@ fn ask_forget(
             );
             let sent = gio::spawn_blocking(move || -> Result<(), String> {
                 match &src {
-                    SetupSource::Cloud { token, languages } => {
+                    SetupSource::Cloud {
+                        token, languages, ..
+                    } => {
                         let a = crate::kiff::cloud_send(
                             token,
                             languages,

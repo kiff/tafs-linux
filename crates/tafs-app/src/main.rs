@@ -1688,6 +1688,7 @@ impl App {
             (Some(kept), _) => setup_pane::SetupSource::Cloud {
                 token: kept.token.clone(),
                 languages: self.languages.clone(),
+                kept: Box::new(kept.clone()),
             },
             (None, Some(home)) => setup_pane::SetupSource::File {
                 setup: self
@@ -3337,7 +3338,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
 
 /// This computer's id in KIFF for Home's grants read, read once per session and kept: each Home
 /// read after the first adds only planque's grants read. A session that changed reads it again.
-fn home_device(kept: &KeptSession, languages: &[&'static str]) -> Option<String> {
+pub(crate) fn home_device(kept: &KeptSession, languages: &[&'static str]) -> Option<String> {
     static DEVICE: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
     if let Some((token, id)) = DEVICE.lock().ok()?.as_ref() {
         if *token == kept.token {
