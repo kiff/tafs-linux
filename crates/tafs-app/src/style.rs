@@ -46,6 +46,7 @@ window, .tafs-ground { background-color: @tafs_background; color: @tafs_ink; }
 /* Panel: the panel colour, a 1-point edge, corners of 18, padding 16. */
 .tafs-panel { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 18px; padding: 16px; }
 .tafs-panel.amber-edge { border-color: alpha(@tafs_amber, 0.4); }
+.tafs-panel.no-edge { border-color: alpha(@tafs_no, 0.45); }
 
 /* VersionsPanel's tags: "Live now" on the green, "Trying" and "not live" on the amber, white 11
    bold in a capsule. TrialScreen's bar on the amber at 8%. */

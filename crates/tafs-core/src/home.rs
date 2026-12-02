@@ -22,6 +22,12 @@ pub const TAFS_CLOUD: &str = "https://cloud.tafs.kiff.dev";
 
 /// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
 /// fails the read, as the iPad's date decoding does.
+fn sign_ins<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::sign_in_needs::SignInNeed>, D::Error> {
+    Ok(crate::sign_in_needs::read_list(&Value::deserialize(d)?))
+}
+
 fn time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
     let s: Option<String> = Option::deserialize(d)?;
     match s {
@@ -606,6 +612,10 @@ pub struct Home {
     /// "Set all aside" (`coach_waiting_clear`).
     #[serde(default)]
     pub coach_waiting_clear: Option<crate::waits::CoachWaitingClear>,
+    /// Saved sign-ins a taf needs the person for (`sign_ins`), each read on its own: one that
+    /// doesn't read is left out, never Home.
+    #[serde(default, deserialize_with = "sign_ins")]
+    pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
     /// The account's labels, in the order to show them (docs/labels.md); absent with no labelled
     /// taf, and no chips are drawn. Read leniently (`LabelList`): never fails Home.
     #[serde(default)]

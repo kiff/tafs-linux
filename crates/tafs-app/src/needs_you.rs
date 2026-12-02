@@ -60,6 +60,10 @@ pub fn page(
             .push((waiting.session.clone(), card.clone()));
         column.append(&card);
     }
+    // A saved sign-in a taf needs the person for, after Coach's chats.
+    for need in &n.sign_ins {
+        column.append(&sign_in_card(&w, need, aside.clone()));
+    }
     // Money calls KIFF can't prove: the person says on the phone whether they happened.
     for happened in &n.happened {
         column.append(&happened_card(happened));
@@ -398,6 +402,152 @@ fn coach_card(
         p.append(&why);
     }
     p
+}
+
+/// `SignInNeedCard`: a saved sign-in a taf needs the person for, every word tafs cloud's, on a panel
+/// with a red edge when it stopped and amber when it's soon; the eyebrow, the title and the line;
+/// Sign in again; Later (soon) or Skip this run (stopped); Why? when tafs cloud titles its answer
+/// (with no title, the answer shows as it is). Sign in again opens planque's live view on the phone
+/// and the Mac: this computer has no web view to hold it, so it says this computer can't, with
+/// "Approve on your phone instead". Later and Skip this run are tafs cloud's "not now", sent as the
+/// session: the card goes once tafs cloud takes it, and Home is read again; else it says why.
+fn sign_in_card(
+    w: &Rc<WordBook>,
+    need: &tafs_core::sign_in_needs::SignInNeed,
+    aside: Option<Rc<SetAsideSource>>,
+) -> gtk::Box {
+    let words = &need.words;
+    let p = panel(false);
+    p.add_css_class(if need.stopped() {
+        "no-edge"
+    } else {
+        "amber-edge"
+    });
+    p.set_widget_name("needs-you.sign-in-need");
+    if let Some(eyebrow) = &words.eyebrow {
+        let e = text(eyebrow, 12, 600, &["tafs-eyebrow"]);
+        e.add_css_class(if need.stopped() { "tafs-no" } else { "amber" });
+        p.append(&e);
+    }
+    p.append(&text(&words.title, 15, 600, &["tafs-ink"]));
+    p.append(&text(&words.line, 14, 400, &["tafs-soft"]));
+    let refused = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    refused.set_visible(false);
+    let sign_in = crate::widgets::primary(&words.sign_in);
+    sign_in.set_widget_name(&format!("needs-you.sign-in.{}", need.id()));
+    {
+        let (w, refused) = (w.clone(), refused.clone());
+        sign_in.connect_clicked(move |_| {
+            while let Some(c) = refused.first_child() {
+                refused.remove(&c);
+            }
+            if let Ok(n) =
+                tafs_core::approval::not_ready(&w, tafs_core::approval::THIS_COMPUTER, None)
+            {
+                refused.append(&crate::approval::not_ready(&n));
+            }
+            if let Ok(label) = tafs_core::security_key::words::on_phone(&w) {
+                let b = outline(&label);
+                b.set_hexpand(false);
+                b.set_halign(gtk::Align::Start);
+                b.set_widget_name("approval.on-phone");
+                let r = refused.clone();
+                b.connect_clicked(move |_| r.set_visible(false));
+                refused.append(&b);
+            }
+            refused.set_visible(true);
+        });
+    }
+    p.append(&sign_in);
+    p.append(&refused);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let other = outline(&words.other);
+    other.set_hexpand(false);
+    other.set_widget_name(if need.stopped() {
+        "needs-you.sign-in.skip"
+    } else {
+        "needs-you.sign-in.later"
+    });
+    row.append(&other);
+    // How it's known, in tafs cloud's words: as it is with no title for it, else behind Why?.
+    let why_words = words.why.as_ref().map(|why| {
+        let l = text(why, 13, 400, &["tafs-dim"]);
+        l.set_widget_name("needs-you.sign-in.why-words");
+        l.set_visible(words.why_title.is_none());
+        l
+    });
+    if let (Some(title), Some(label)) = (&words.why_title, &why_words) {
+        let b = outline(title);
+        b.set_hexpand(false);
+        b.set_widget_name("needs-you.sign-in.why");
+        let label = label.clone();
+        b.connect_clicked(move |_| label.set_visible(!label.is_visible()));
+        row.append(&b);
+    }
+    p.append(&row);
+    if let Some(label) = &why_words {
+        p.append(label);
+    }
+    let why = text("", 13, 400, &["tafs-no"]);
+    why.set_visible(false);
+    p.append(&why);
+    let (w, path, card) = (w.clone(), need.put_off_path(), p.clone());
+    other.connect_clicked(move |b| {
+        // A screenshot's card: nothing is sent.
+        let Some(source) = aside.clone() else {
+            return;
+        };
+        b.set_sensitive(false);
+        card.set_visible(false);
+        why.set_visible(false);
+        let (b, card, why) = (b.clone(), card.clone(), why.clone());
+        put_off(&w, &source, path.clone(), move |r| {
+            b.set_sensitive(true);
+            if let Err(words) = r {
+                card.set_visible(true);
+                why.set_label(&words);
+                why.set_visible(!words.is_empty());
+            }
+        });
+    });
+    p
+}
+
+/// Later or Skip this run (`putOff`): `{}` to tafs cloud as the session, nothing signed. `done` has
+/// why not in tafs cloud's words when it didn't take it; Home is read again once it did.
+fn put_off(
+    w: &Rc<WordBook>,
+    source: &Rc<SetAsideSource>,
+    path: String,
+    done: impl FnOnce(Result<(), String>) + 'static,
+) {
+    let (words, source) = ((**w).clone(), source.clone());
+    let (kept, languages) = (source.kept.clone(), source.languages.clone());
+    glib::spawn_future_local(async move {
+        let sent = gio::spawn_blocking(move || -> Result<(), Option<String>> {
+            let a = crate::kiff::set_aside(&kept.token, &languages, &path, None)
+                .map_err(|e| Some(e.words(&words).unwrap_or_default()))?;
+            match a.status {
+                401 => Err(None),
+                200..=299 => Ok(()),
+                _ => Err(Some(
+                    tafs_core::signin::refusal(&a, Some(&words))
+                        .words(&words)
+                        .unwrap_or_default(),
+                )),
+            }
+        })
+        .await
+        .unwrap_or(Err(Some(String::new())));
+        match sent {
+            Err(None) => (source.signed_out)(),
+            Err(Some(why)) => done(Err(why)),
+            Ok(()) => {
+                done(Ok(()));
+                (source.refresh)();
+            }
+        }
+    });
 }
 
 /// `DidThisHappenCard`: an amber-edged panel with "Did this happen?" in amber, KIFF's words for
