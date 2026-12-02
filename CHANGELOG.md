@@ -3,6 +3,28 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.1.3
+
+**Held calls in full, and the Record says who approved**
+- A held call's Details writes every argument in full, never "…": a list's items and an object's
+  fields below its name, keys in order, every digit of a number kept (one past 100 digits shown as
+  sent), a key sent twice shown as the last, and a line break or direction mark never drawing a
+  line of its own.
+- The Record says "Approved by you" only when KIFF carries your answer on the call; one that went
+  through because its Card changed is the Card's ("Done, within its Card").
+- A taf's Setup is read with this computer's signed read of its grants, as Connect apps is, so it
+  shows the taf's connected apps; without one, it says why they're left out, as before.
+- Try a version with no Card of its own (a taf that works only from its doors): Try asks tafs
+  cloud for a cardless trial, the sheet shows tafs cloud's lines in place of a trial Card, and Start
+  trying needs no security key.
+- Go back on a trial with a Card: once the security key ends KIFF's trial, tafs cloud's trial ends
+  too, and the sheet closes.
+- "Allow this from now on" reads what a Card opens to the taf; a draft that opens anything the Card
+  in force doesn't, or opens it otherwise, is never signed.
+- The first-run card says you approve on your phone, or on this computer if you signed it in with a
+  passkey or security key. Under a message you typed instead of answering Coach's card, Coach says
+  "You wrote instead".
+
 ## v1.1.2
 
 **One layout, and "Allow this from now on" reads every term**
