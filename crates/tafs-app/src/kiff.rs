@@ -225,6 +225,32 @@ pub fn cloud_send(
     })
 }
 
+/// `prepareSwitch`: the switch to version `n` begun at tafs cloud as the session, with its one
+/// body (`{"redraft": false, "stop_blocking": false}`). tafs cloud takes it unsigned; it changes
+/// nothing until the version is made live, which this computer's security key signs. Only the
+/// versions screen calls it, and only where that key can finish the install.
+pub fn begin_switch(
+    token: &str,
+    languages: &[&str],
+    taf: &str,
+    n: i64,
+) -> Result<Answer, KiffError> {
+    let path = tafs_core::versions::switch_path(taf, n);
+    let url = format!("{}{path}", tafs_core::home::TAFS_CLOUD);
+    if !may_send_to(&url) {
+        return Err(KiffError::Unreadable);
+    }
+    Kiff::read(
+        agent()
+            .post(&url)
+            .set("Accept", "application/json")
+            .set("Accept-Language", &accept_language(languages))
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Content-Type", "application/json")
+            .send_bytes(&tafs_core::versions::switch_body()),
+    )
+}
+
 /// Coach's waiting chats set aside (`TafsCloud.setAsideCoach`): one, or every one, at tafs cloud
 /// as the session. It signs nothing; this device's signed read of its connections (`proof`), when
 /// it has one, goes as `Planque-Device-Signature` so tafs cloud can withdraw a connection the chat

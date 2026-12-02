@@ -85,6 +85,37 @@ pub struct OpenTrial {
     pub try_with: Option<String>,
     #[serde(default, deserialize_with = "optional_time")]
     pub ends: Option<DateTime<Utc>>,
+    /// A trial with no Card of its own (a taf that works only from its doors): its `draft` is
+    /// empty, nothing in KIFF is trying, and `words` are tafs cloud's lines for it.
+    #[serde(default)]
+    pub cardless: bool,
+    #[serde(default)]
+    pub words: Vec<String>,
+}
+
+impl OpenTrial {
+    /// The KIFF draft this trial's Card is trying; none for a trial with no Card of its own.
+    pub fn card(&self) -> Option<&str> {
+        (!self.cardless).then_some(self.draft.as_str())
+    }
+
+    /// tafs cloud's lines for a trial with no Card of its own, as they are; none it can't read.
+    pub fn lines(&self) -> Option<Vec<String>> {
+        let l: Vec<String> = self
+            .words
+            .iter()
+            .filter(|w| !w.is_empty())
+            .cloned()
+            .collect();
+        (self.cardless && !l.is_empty()).then_some(l)
+    }
+
+    /// Read only as tafs cloud means it: a trial with a Card names its draft; one with none says
+    /// `cardless: true` and names no draft. Anything else can't be read.
+    fn readable(self) -> Option<OpenTrial> {
+        let named = !self.draft.trim().is_empty();
+        (named != self.cardless).then_some(self)
+    }
 }
 
 /// What a version keeps of a trial once it ended.
@@ -114,36 +145,94 @@ pub fn trial_path(taf: &str) -> String {
     format!("/v1/tafs/{}/trial", escaped(taf))
 }
 
-/// `trialDraft`: the KIFF draft tafs cloud prepares as version n's trial Card, as the session.
+/// `trialDraft`: the KIFF draft tafs cloud prepares as version n's trial Card, as the session,
+/// saying this app can try a version with no Card of its own (`?can=cardless`): a taf that works
+/// only from its doors gets `{draft: null, cardless: true, words}` where it would get 409.
 pub fn try_path(taf: &str, n: i64) -> String {
-    format!("/v1/tafs/{}/versions/{n}/try", escaped(taf))
+    format!("/v1/tafs/{}/versions/{n}/try?can=cardless", escaped(taf))
 }
 
-/// `trialDraft`'s answer: the draft's id; none when it isn't one.
-pub fn read_try(body: &[u8]) -> Option<String> {
+/// What Try answered: the trial Card's KIFF draft, or no Card of its own with tafs cloud's lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tried {
+    Draft(String),
+    Cardless(Vec<String>),
+}
+
+/// `trialDraft`'s answer: a draft is a draft; `draft: null, cardless: true` is a trial with no
+/// Card of its own, with its `words`; any other answer with no draft can't be read, and is never
+/// taken for one with no Card.
+pub fn read_try(body: &[u8]) -> Option<Tried> {
     #[derive(Deserialize)]
     struct Answer {
-        draft: String,
+        #[serde(default)]
+        draft: Option<String>,
+        #[serde(default)]
+        cardless: bool,
+        #[serde(default)]
+        words: Vec<String>,
     }
-    serde_json::from_slice::<Answer>(body)
-        .ok()
-        .map(|a| a.draft)
-        .filter(|d| !d.trim().is_empty())
+    let a = serde_json::from_slice::<Answer>(body).ok()?;
+    match a.draft.filter(|d| !d.trim().is_empty()) {
+        Some(d) if !a.cardless => Some(Tried::Draft(d)),
+        None if a.cardless => Some(Tried::Cardless(
+            a.words.into_iter().filter(|w| !w.is_empty()).collect(),
+        )),
+        _ => None,
+    }
 }
 
-/// `openTrial(_:version:draft:)`'s body: the version and the draft KIFF now has trying. tafs
-/// cloud opens the trial only once KIFF says so (409 before that).
-pub fn open_trial_body(n: i64, draft: &str) -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({ "n": n, "draft": draft })).unwrap_or_default()
+/// `openTrial(_:version:draft:)`'s body: the version and the draft KIFF now has trying (tafs
+/// cloud opens the trial only once KIFF says so, 409 before that); with no Card of its own, the
+/// version alone, and tafs cloud works the case out again.
+pub fn open_trial_body(n: i64, draft: Option<&str>) -> Vec<u8> {
+    serde_json::to_vec(&match draft {
+        Some(d) => serde_json::json!({ "n": n, "draft": d }),
+        None => serde_json::json!({ "n": n }),
+    })
+    .unwrap_or_default()
 }
 
-/// `openTrial`'s answer, `{"trial": …}`: the trial now open.
+/// `openTrial`'s answer, `{"trial": …}`: the trial now open, read as tafs cloud means it.
 pub fn read_opened(body: &[u8]) -> Option<OpenTrial> {
     #[derive(Deserialize)]
     struct Answer {
         trial: OpenTrial,
     }
-    serde_json::from_slice::<Answer>(body).ok().map(|a| a.trial)
+    serde_json::from_slice::<Answer>(body)
+        .ok()
+        .and_then(|a| a.trial.readable())
+}
+
+/// `useVersion`'s last step: version n made live. With no Card draft, signed by this computer's
+/// security key over this `POST` and `{}` (`Act::MakeLive`); with one, once KIFF has it
+/// confirmed, as the session.
+pub fn live_path(taf: &str, n: i64) -> String {
+    format!("/v1/tafs/{}/versions/{n}/live", escaped(taf))
+}
+
+/// `useVersion`'s first step: the switch to version n begun, as the session. It changes nothing
+/// until the version is made live; it's begun only where this computer can finish it.
+pub fn switch_path(taf: &str, n: i64) -> String {
+    format!("/v1/tafs/{}/versions/{n}/switch", escaped(taf))
+}
+
+/// The switch's body: `{"redraft": false, "stop_blocking": false}`. Nothing in the way is stopped
+/// from here: tafs cloud's words for it are shown instead.
+pub fn switch_body() -> Vec<u8> {
+    br#"{"redraft":false,"stop_blocking":false}"#.to_vec()
+}
+
+/// The switch's answer: the KIFF draft it waits on, or none (no Card changes); none at all when
+/// it can't be read.
+pub fn read_switch(body: &[u8]) -> Option<Option<String>> {
+    #[derive(Deserialize)]
+    struct Answer {
+        switching: Switching,
+    }
+    serde_json::from_slice::<Answer>(body)
+        .ok()
+        .map(|a| a.switching.draft.filter(|d| !d.trim().is_empty()))
 }
 
 /// `installTrial`: the version tried goes live and the trial ends, once KIFF has its draft
@@ -173,7 +262,10 @@ pub fn read_trial(body: &[u8]) -> Option<Option<OpenTrial>> {
     struct Answer {
         trial: Option<OpenTrial>,
     }
-    serde_json::from_slice::<Answer>(body).ok().map(|a| a.trial)
+    match serde_json::from_slice::<Answer>(body).ok()?.trial {
+        None => Some(None),
+        Some(t) => t.readable().map(Some),
+    }
 }
 
 /// `trialMessage`'s answer, `{session, run}`, as a message taken: its chat, and no id of its own
@@ -393,7 +485,13 @@ pub struct StartLines {
     pub start: String,
 }
 
-pub fn start_lines(w: &WordBook, v: &Version) -> Result<StartLines, WordsError> {
+/// With no Card of its own to try (`cardless`, tafs cloud's lines), those lines in place of the
+/// app's four, which speak of a trial Card.
+pub fn start_lines(
+    w: &WordBook,
+    v: &Version,
+    cardless: Option<&[String]>,
+) -> Result<StartLines, WordsError> {
     let n = v.n.to_string();
     Ok(StartLines {
         title: w.line("version.try_it")?,
@@ -405,12 +503,15 @@ pub fn start_lines(w: &WordBook, v: &Version) -> Result<StartLines, WordsError> 
             None => w.get("version.try_number", &[("version", &n)])?,
         },
         while_trying: w.line("version.while_trying")?,
-        lines: vec![
-            w.get("version.while_you_try.chat", &[("n", &n)])?,
-            w.line("version.while_you_try.live_keeps_working")?,
-            w.line("version.while_you_try.counts_from_zero")?,
-            w.line("version.while_you_try.ends")?,
-        ],
+        lines: match cardless.filter(|l| !l.is_empty()) {
+            Some(l) => l.to_vec(),
+            None => vec![
+                w.get("version.while_you_try.chat", &[("n", &n)])?,
+                w.line("version.while_you_try.live_keeps_working")?,
+                w.line("version.while_you_try.counts_from_zero")?,
+                w.line("version.while_you_try.ends")?,
+            ],
+        },
         start: w.line("version.start_trying")?,
     })
 }
@@ -446,15 +547,28 @@ pub fn trial_lines(w: &WordBook, t: &OpenTrial, name: &str) -> Result<TrialLines
         foot.push(w.get("version.guide.trial_ends", &[("date", &date(w, ends))])?);
     }
     foot.push(w.line("version.guide.install_or_back")?);
+    // With no Card of its own, tafs cloud's lines say what it is, in the guide and both asks:
+    // the app's own speak of a trial Card there isn't.
+    let own = t.lines();
+    if let Some(l) = &own {
+        guide = l.clone();
+    }
+    let joined = own.map(|l| l.join("\n"));
     Ok(TrialLines {
         trying: w.get("version.trial.trying", &[("n", &n)])?,
         not_live: w.line("version.not_live_tag")?,
         go_back: w.line("version.go_back")?,
         go_back_title: w.line("version.go_back_title")?,
-        go_back_body: w.get("version.go_back_body", &[("version", &n), ("taf", name)])?,
+        go_back_body: match &joined {
+            Some(j) => j.clone(),
+            None => w.get("version.go_back_body", &[("version", &n), ("taf", name)])?,
+        },
         install: w.line("version.install")?,
         install_title: w.get("version.install_title", &[("version", &n)])?,
-        install_body: w.get("version.install_body", &[("version", &n)])?,
+        install_body: match &joined {
+            Some(j) => j.clone(),
+            None => w.get("version.install_body", &[("version", &n)])?,
+        },
         guide,
         guide_foot: foot.join(" "),
     })
@@ -464,14 +578,21 @@ pub fn trial_lines(w: &WordBook, t: &OpenTrial, name: &str) -> Result<TrialLines
 mod tests {
     #[test]
     fn a_trial_is_tried_opened_and_installed_at_tafs_clouds_own_paths() {
-        assert_eq!(try_path("taf 1", 3), "/v1/tafs/taf%201/versions/3/try");
-        assert_eq!(read_try(br#"{"draft":"drf_9"}"#), Some("drf_9".into()));
+        assert_eq!(
+            try_path("taf 1", 3),
+            "/v1/tafs/taf%201/versions/3/try?can=cardless"
+        );
+        assert_eq!(
+            read_try(br#"{"draft":"drf_9"}"#),
+            Some(Tried::Draft("drf_9".into()))
+        );
         assert_eq!(read_try(br#"{"draft":" "}"#), None);
         assert_eq!(read_try(b"{}"), None);
         assert_eq!(
-            open_trial_body(3, "drf_9"),
+            open_trial_body(3, Some("drf_9")),
             br#"{"draft":"drf_9","n":3}"#.to_vec()
         );
+        assert_eq!(open_trial_body(3, None), br#"{"n":3}"#.to_vec());
         let opened = read_opened(
             br#"{"trial":{"id":"tr1","n":3,"draft":"drf_9","started":"2026-11-23T04:00:00Z","used":"2026-11-23T04:00:00Z"}}"#,
         )
@@ -528,6 +649,87 @@ mod tests {
         assert_eq!(
             link(&w, Some(&s), None).unwrap(),
             ("Version 2 · live".into(), None)
+        );
+    }
+
+    fn contract() -> serde_json::Value {
+        let full = format!(
+            "{}/../../shared/contracts/taf-try-cardless.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        serde_json::from_slice(&std::fs::read(&full).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_version_with_no_card_to_try_is_tried_with_tafs_clouds_lines() {
+        let c = contract();
+        let tried = read_try(c["answer"]["try"].to_string().as_bytes()).unwrap();
+        let Tried::Cardless(words) = tried else {
+            panic!("{tried:?}")
+        };
+        assert_eq!(words.len(), 4);
+        assert!(words[0].contains("no Card of its own"));
+        // No draft and no `cardless`, or a draft and `cardless`: never taken for one with no Card.
+        for body in [
+            r#"{"draft":null}"#,
+            r#"{"draft":null,"cardless":false,"words":["x"]}"#,
+            r#"{"draft":"drf_1","cardless":true}"#,
+            r#"{"cardless":"yes"}"#,
+        ] {
+            assert_eq!(read_try(body.as_bytes()), None, "{body}");
+        }
+        // The trial it opens: no draft, `cardless`, its lines.
+        let t = read_opened(c["answer"]["trial"].to_string().as_bytes()).unwrap();
+        assert!(t.cardless && t.card().is_none());
+        assert_eq!(t.lines().unwrap(), words);
+        // A trial with no draft that doesn't say so, or one with a draft that says it has none,
+        // can't be read.
+        for trial in [
+            r#"{"id":"t","n":2,"draft":"","started":"2026-10-16T12:00:00Z","used":"2026-10-16T12:00:00Z"}"#,
+            r#"{"id":"t","n":2,"draft":"drf_1","cardless":true,"started":"2026-10-16T12:00:00Z","used":"2026-10-16T12:00:00Z"}"#,
+        ] {
+            let body = format!(r#"{{"trial":{trial}}}"#);
+            assert_eq!(read_opened(body.as_bytes()), None, "{trial}");
+            assert_eq!(read_trial(body.as_bytes()), None, "{trial}");
+        }
+        // Its sheet, bar, guide and asks say tafs cloud's lines, never the app's about a trial
+        // Card.
+        let w = en();
+        let l = trial_lines(&w, &t, "Rae").unwrap();
+        assert_eq!(l.guide, words);
+        assert_eq!(l.install_body, words.join("\n"));
+        assert_eq!(l.go_back_body, words.join("\n"));
+        let v = Version {
+            n: 2,
+            note: None,
+            by: None,
+            by_words: None,
+            created: t.started,
+            live: false,
+            draft: None,
+            trials: None,
+        };
+        assert_eq!(start_lines(&w, &v, Some(&words)).unwrap().lines, words);
+        assert_eq!(start_lines(&w, &v, None).unwrap().lines.len(), 4);
+        assert_ne!(start_lines(&w, &v, None).unwrap().lines, words);
+    }
+
+    #[test]
+    fn a_switch_names_the_card_it_waits_on_or_none() {
+        assert_eq!(switch_path("t 1", 4), "/v1/tafs/t%201/versions/4/switch");
+        assert_eq!(live_path("t 1", 4), "/v1/tafs/t%201/versions/4/live");
+        assert_eq!(
+            read_switch(br#"{"switching":{"n":4,"draft":"drf_4","at":"2026-11-01T09:00:00Z"}}"#),
+            Some(Some("drf_4".into()))
+        );
+        assert_eq!(
+            read_switch(br#"{"switching":{"n":4,"draft":null,"at":"2026-11-01T09:00:00Z"}}"#),
+            Some(None)
+        );
+        assert_eq!(read_switch(b"{}"), None);
+        assert_eq!(
+            switch_body(),
+            br#"{"redraft":false,"stop_blocking":false}"#.to_vec()
         );
     }
 
