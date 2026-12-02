@@ -247,6 +247,15 @@ pub enum Act {
     /// switch begins (and the Card's confirmation when it brings one). The switch stops the taf
     /// until it's finished, so this computer doesn't begin it.
     MakeLive { taf: String, version: i64 },
+    /// `useVersion` for a version with no Card draft: the install is this computer's signed act,
+    /// as a removal is. Its security key approves `POST /v1/tafs/{id}/versions/{n}/live` and its
+    /// exact body (`{}`), and tafs cloud has KIFF check it. Sent only once the switch to it is
+    /// under way with no Card to confirm.
+    InstallVersion { taf: String, version: i64 },
+    /// `installTrial` for a trial with no Card of its own (a taf that works only from its doors):
+    /// nothing in KIFF to confirm, so the key approves `POST /v1/tafs/{id}/trial/install` and `{}`
+    /// itself. A trial with a Card is installed as the session once KIFF has its draft confirmed.
+    InstallTrial { taf: String },
     /// `removeTaf`: Remove for good, the `DELETE` to tafs cloud signed by the approval key.
     RemoveTaf { taf: String },
     /// `resumeHalt`: a halted taf resumed, or every taf with no agent, confirmed by the device
@@ -399,6 +408,8 @@ impl Act {
             | Act::Resume { .. }
             | Act::DiscardSettingUp { .. }
             | Act::RemoveTaf { .. }
+            | Act::InstallVersion { .. }
+            | Act::InstallTrial { .. }
             | Act::EndTrial { .. } => empty(),
             // `confirmDraftAsTrial`'s and `confirmDraft`'s bodies: the draft version read, and
             // `as: trial` to start trying it.
@@ -469,6 +480,10 @@ impl Act {
             ),
             Act::ConnectAgain { grant } => ("POST", format!("grants/{}/approve", escaped(grant))),
             Act::RemoveTaf { taf } => ("DELETE", format!("/v1/tafs/{}", escaped(taf))),
+            Act::InstallVersion { taf, version } => {
+                ("POST", crate::versions::live_path(taf, *version))
+            }
+            Act::InstallTrial { taf } => ("POST", crate::versions::install_path(taf)),
             Act::Resume { agent } => (
                 "POST",
                 match agent {
@@ -598,7 +613,11 @@ impl Act {
     pub fn at_device(&self) -> bool {
         matches!(
             self,
-            Act::MakeLive { .. } | Act::RemoveTaf { .. } | Act::DiscardSettingUp { .. }
+            Act::MakeLive { .. }
+                | Act::InstallVersion { .. }
+                | Act::InstallTrial { .. }
+                | Act::RemoveTaf { .. }
+                | Act::DiscardSettingUp { .. }
         )
     }
 
@@ -765,6 +784,11 @@ mod tests {
                 version: 8,
             },
             Act::RemoveTaf { taf: "t1".into() },
+            Act::InstallVersion {
+                taf: "t1".into(),
+                version: 8,
+            },
+            Act::InstallTrial { taf: "t1".into() },
             Act::DiscardSettingUp {
                 agent: "agt_1".into(),
             },
@@ -933,11 +957,53 @@ mod tests {
         ] {
             assert!(!signed_at_cloud(m, p), "{m} {p}");
         }
-        // Every act the device signs at tafs cloud is one of them.
+        // Every act the device signs at tafs cloud is one of them, but a trial's install: signed
+        // when the trial has no Card of its own, as the session once KIFF confirmed its Card.
         for act in acts().iter().filter(|a| a.at_device()) {
             let (m, p) = act.route();
-            assert!(signed_at_cloud(m, &p), "{act:?}");
+            assert!(
+                signed_at_cloud(m, &p) || matches!(act, Act::InstallTrial { .. }),
+                "{act:?}"
+            );
         }
+    }
+
+    #[test]
+    fn a_version_or_trial_with_no_card_is_installed_signed_over_the_request_itself() {
+        let v = Act::InstallVersion {
+            taf: "taf 1".into(),
+            version: 3,
+        };
+        assert_eq!(
+            v.request(),
+            Some((
+                "POST",
+                "/v1/tafs/taf%201/versions/3/live".to_string(),
+                b"{}".to_vec()
+            ))
+        );
+        let t = Act::InstallTrial { taf: "t1".into() };
+        assert_eq!(
+            t.request(),
+            Some((
+                "POST",
+                "/v1/tafs/t1/trial/install".to_string(),
+                b"{}".to_vec()
+            ))
+        );
+        // Both go to tafs cloud with the key's assertion, never the device key's alone, never
+        // planque, and something is sent once the key approved.
+        for a in [&v, &t] {
+            assert!(a.at_device() && a.at_cloud() && !a.device_signed() && !a.at_planque());
+            assert!(a.answer().is_none());
+        }
+        // Make live (the dial's, the schedule's) is still drawn up to its signature only.
+        assert!(Act::MakeLive {
+            taf: "t".into(),
+            version: 2
+        }
+        .request()
+        .is_none());
     }
 
     #[test]
@@ -951,8 +1017,14 @@ mod tests {
                 continue;
             }
             if act.at_device() {
-                // The device signs or checks first; the app never sends it, by path too.
-                assert!(signed_at_cloud(method, &path), "{act:?}");
+                // The device signs or checks first; the app never sends it, by path too. A
+                // trial's install is the one route tafs cloud takes both ways: as the session
+                // once KIFF confirmed the trial's Card, signed when it has none (the trial's
+                // sheet sends the unsigned one only for a trial with a Card).
+                assert!(
+                    signed_at_cloud(method, &path) || matches!(act, Act::InstallTrial { .. }),
+                    "{act:?}"
+                );
                 assert!(
                     matches!(method, "POST" | "PUT" | "DELETE"),
                     "{act:?} changes something"

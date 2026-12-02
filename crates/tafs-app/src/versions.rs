@@ -1,12 +1,20 @@
 //! A taf's versions and its trial (`VersionsPanel`, `TrialStartSheet`, `TrialScreen`): the link
 //! under a tafs cloud taf's name ("Version 2 · live", and "Trying v3 · Resume" while a trial is
 //! open), the versions in a sheet, newest first, and the open trial in a sheet of its own, with
-//! its own chat (`tafs-core/versions.rs`). What the phone signs is drawn up to the signature:
-//! Install this version, Finish and Go back say this computer can't approve. With a security key,
-//! Start trying and a trial's Install go from here: the key approves KIFF's confirm of the trial
-//! Card's draft (`Act::ConfirmDraft`), and tafs cloud's own calls go as the session; without one,
-//! they stand disabled with why (`ApprovalNotice`). Cancelling a switch, and chatting with the
-//! trial, are sent.
+//! its own chat (`tafs-core/versions.rs`). What the phone signs is drawn up to the signature, and
+//! goes from here only with this computer's security key:
+//! - Install this version and Finish, for a version with no Card draft: the switch begun as the
+//!   session, then the key approves `POST …/live` and `{}` (`Act::InstallVersion`). A version that
+//!   brings a Card still says this computer can't approve, and its switch isn't begun.
+//! - Start trying and a trial's Install: the key approves KIFF's confirm of the trial Card's draft
+//!   (`Act::ConfirmDraft`), and tafs cloud's own calls go as the session. A version with no Card of
+//!   its own to try (tafs cloud's `cardless`) starts with no key and nothing in KIFF, and its
+//!   Install is the key's approval of `POST …/trial/install` and `{}` (`Act::InstallTrial`).
+//! - Go back: KIFF's trial Card ended with the key (none for a trial with no Card), then tafs
+//!   cloud's trial ended as the session.
+//!
+//! Without a key they stand disabled, or say why (`ApprovalNotice`). Cancelling a switch, and
+//! chatting with the trial, are sent.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -397,6 +405,149 @@ impl Opener {
             )
     }
 
+    /// Whether this computer's security key approves `act` here, signed in with KIFF.
+    fn key_approves(&self, act: &Act) -> bool {
+        let kept = crate::store::load(chrono::Utc::now().timestamp());
+        self.session().is_some() && crate::key_approval::can_approve(kept.as_ref(), act)
+    }
+
+    /// `useVersion`, for a version with no Card draft (`brings_card` false): the switch begun as
+    /// the session, then the key approves `POST …/live` and `{}`; the panel is read again after.
+    /// A switch that waits on a Card after all is dropped, and says this computer can't approve.
+    /// The key's sheet closed drops the switch, so the taf runs as it was. A version that brings a
+    /// Card, or a computer whose key can't approve, says why as before and begins nothing.
+    fn install_version(
+        self: &Rc<Self>,
+        b: &gtk::Button,
+        n: i64,
+        brings_card: bool,
+        slot: &gtk::Box,
+        body: &gtk::Box,
+    ) {
+        let act = Act::InstallVersion {
+            taf: self.taf.id.clone(),
+            version: n,
+        };
+        if brings_card || !self.key_approves(&act) {
+            crate::approval::refuse(&self.w, Mode::Kiff, &version_act(&self.taf.id, n), slot);
+            return;
+        }
+        let Some((token, languages)) = self.session() else {
+            return;
+        };
+        while let Some(c) = slot.first_child() {
+            slot.remove(&c);
+        }
+        b.set_sensitive(false);
+        let (me, b, slot, body) = (self.clone(), b.clone(), slot.clone(), body.clone());
+        glib::spawn_future_local(async move {
+            let say = |why: &str| {
+                slot.append(&text(why, 13, 400, &["tafs-no"]));
+                slot.set_visible(true);
+            };
+            let words = (*me.w).clone();
+            let taf = me.taf.id.clone();
+            let (t2, l2) = (token.clone(), languages.clone());
+            let begun = gio::spawn_blocking(move || {
+                let a = crate::kiff::begin_switch(&t2, &l2, &taf, n)
+                    .map_err(|e| e.words(&words).unwrap_or_default())?;
+                if (200..300).contains(&a.status) {
+                    versions::read_switch(&a.body).ok_or_else(|| {
+                        tafs_core::signin::plain_words(&words, 200).unwrap_or_default()
+                    })
+                } else {
+                    Err(tafs_core::signin::refusal(&a, Some(&words))
+                        .words(&words)
+                        .unwrap_or_default())
+                }
+            })
+            .await
+            .unwrap_or_else(|_| Err(String::new()));
+            let cant = |why: String| {
+                me.w.get(
+                    "version.cant_go_live",
+                    &[("n", &n.to_string()), ("why", &why)],
+                )
+                .unwrap_or(why)
+            };
+            match begun {
+                Err(why) => {
+                    say(&cant(why));
+                    b.set_sensitive(true);
+                }
+                // It waits on a Card: confirmed on the phone, so nothing is left stopped here.
+                Ok(Some(_draft)) => {
+                    let _ = me
+                        .send("DELETE", versions::cancel_switch_path(&me.taf.id), None)
+                        .await;
+                    crate::approval::refuse(&me.w, Mode::Kiff, &version_act(&me.taf.id, n), &slot);
+                    b.set_sensitive(true);
+                }
+                Ok(None) => {
+                    let Some(kept) = crate::store::load(chrono::Utc::now().timestamp()) else {
+                        let _ = me
+                            .send("DELETE", versions::cancel_switch_path(&me.taf.id), None)
+                            .await;
+                        return me.fill(&body);
+                    };
+                    let what =
+                        me.w.get(
+                            "version.prompt.use",
+                            &[("n", &n.to_string()), ("taf", &me.taf.name)],
+                        )
+                        .ok();
+                    let done: crate::key_approval::Approved = {
+                        let (me, slot, body) = (me.clone(), slot.clone(), body.clone());
+                        Rc::new(move |outcome| {
+                            let (me, slot, body) = (me.clone(), slot.clone(), body.clone());
+                            glib::spawn_future_local(async move {
+                                match outcome {
+                                    Some(Ok(())) => {}
+                                    // Sent and refused: the switch stays, with Finish and Cancel.
+                                    Some(Err(why)) => {
+                                        slot.append(&text(
+                                            &me.w
+                                                .get(
+                                                    "version.not_live",
+                                                    &[("n", &n.to_string()), ("why", &why)],
+                                                )
+                                                .unwrap_or(why),
+                                            13,
+                                            400,
+                                            &["tafs-no"],
+                                        ));
+                                        slot.set_visible(true);
+                                    }
+                                    // The key's sheet closed: nothing signed, the switch dropped.
+                                    None => {
+                                        let _ = me
+                                            .send(
+                                                "DELETE",
+                                                versions::cancel_switch_path(&me.taf.id),
+                                                None,
+                                            )
+                                            .await;
+                                    }
+                                }
+                                me.fill(&body);
+                            });
+                        })
+                    };
+                    crate::key_approval::approve(
+                        me.w.clone(),
+                        &slot,
+                        kept,
+                        languages,
+                        &act,
+                        what.as_deref(),
+                        vec![],
+                        done,
+                    );
+                }
+            }
+        });
+    }
+
     /// A draft's Cards, as the owner reads them before the key (`DraftCardsView`): each Card's
     /// lines in a panel, under "Its Card".
     fn draw_card(&self, into: &gtk::Box, draft: &tafs_core::drafts::AgentDraft) {
@@ -466,7 +617,14 @@ impl Opener {
             buttons.set_homogeneous(true);
             if let Some(finish) = &sw.finish {
                 let b = outline(finish);
-                self.refuses(&b, version_act(&self.taf.id, sw.n), &slot);
+                let (me, n, card, slot, body) = (
+                    self.clone(),
+                    sw.n,
+                    state.switching.as_ref().is_none_or(|s| s.draft.is_some()),
+                    slot.clone(),
+                    body.clone(),
+                );
+                b.connect_clicked(move |b| me.install_version(b, n, card, &slot, &body));
                 buttons.append(&b);
             }
             let cancel = outline(&sw.cancel);
@@ -530,7 +688,13 @@ impl Opener {
                     buttons.append(&t);
                     let i = outline(install);
                     i.set_sensitive(*install_open);
-                    self.refuses(&i, version_act(&self.taf.id, row.n), &slot);
+                    let card = state
+                        .versions
+                        .iter()
+                        .find(|v| v.n == row.n)
+                        .is_none_or(|v| v.draft.is_some());
+                    let (me, n, slot, body) = (self.clone(), row.n, slot.clone(), body.clone());
+                    i.connect_clicked(move |b| me.install_version(b, n, card, &slot, &body));
                     buttons.append(&i);
                 }
             }
@@ -541,12 +705,6 @@ impl Opener {
         }
         p.append(&slot);
         body.append(&p);
-    }
-
-    /// A tap that would sign `act`: this computer says it can't approve, in `slot`.
-    fn refuses(&self, b: &gtk::Button, act: Act, slot: &gtk::Box) {
-        let (w, slot) = (self.w.clone(), slot.clone());
-        b.connect_clicked(move |_| crate::approval::refuse(&w, Mode::Kiff, &act, &slot));
     }
 
     /// `cancelSwitch`: the switch dropped at tafs cloud, as the session, then read again.
@@ -580,7 +738,7 @@ impl Opener {
     /// trial, and once KIFF says it's trying, tafs cloud opens the trial and its chat opens.
     /// Without one, it stands disabled with why.
     fn start(self: &Rc<Self>, v: &Version, over: &gtk::Button) {
-        let Ok(l) = versions::start_lines(&self.w, v) else {
+        let Ok(l) = versions::start_lines(&self.w, v, None) else {
             return;
         };
         let sheet = crate::sheet::new(&l.title, &self.l("common.cancel"), Some(&l.start), 520);
@@ -592,25 +750,37 @@ impl Opener {
             .append(&text(&l.heading, 17, 600, &["tafs-ink"]));
         let p = panel(false);
         p.append(&eyebrow(&l.while_trying, false));
+        let lines = gtk::Box::new(gtk::Orientation::Vertical, 6);
         for line in &l.lines {
-            p.append(&text(line, 14, 400, &["tafs-ink"]));
+            lines.append(&text(line, 14, 400, &["tafs-ink"]));
         }
+        p.append(&lines);
         sheet.column.append(&p);
-        // Its Card, then Start trying, with the key.
-        self.trial_card(v, &sheet, over);
-        // Why it can't go from here, unless this computer's security key approves it.
+        // Why it can't go from here, unless this computer's security key approves it: hidden
+        // once tafs cloud says there's no Card of its own to try, which needs no key.
+        let notice = gtk::Box::new(gtk::Orientation::Vertical, 0);
         if let (false, Ok(Some(n))) = (
             self.key_confirms(),
             tafs_core::approval::notice(&self.w, Mode::Kiff, tafs_core::approval::THIS_COMPUTER),
         ) {
-            sheet.column.append(&crate::approval::not_ready(&n));
+            notice.append(&crate::approval::not_ready(&n));
         }
+        // Its Card, then Start trying, with the key.
+        self.trial_card(v, &sheet, over, &lines, &notice);
+        sheet.column.append(&notice);
         sheet.dialog.present(Some(over));
     }
 
     /// The trial's Card in the start sheet, read when it opens (`trialCard`: tafs cloud's draft
     /// for it, then KIFF's), and Start trying wired to the key.
-    fn trial_card(self: &Rc<Self>, v: &Version, sheet: &crate::sheet::Sheet, over: &gtk::Button) {
+    fn trial_card(
+        self: &Rc<Self>,
+        v: &Version,
+        sheet: &crate::sheet::Sheet,
+        over: &gtk::Button,
+        lines: &gtk::Box,
+        notice: &gtk::Box,
+    ) {
         if self.session().is_none() {
             // A screenshot's draft, from its file: drawn, and Start trying stays as it is.
             let file = DRAFT.with(|d| d.borrow().clone());
@@ -638,15 +808,20 @@ impl Opener {
         let slot = crate::approval::refusal_slot();
         sheet.column.append(&slot);
         let shown: Shown = Rc::default();
+        // No Card of its own to try (tafs cloud's answer): its lines, and Start trying with no key.
+        let cardless: Rc<RefCell<Option<Vec<String>>>> = Rc::default();
         let n = v.n;
         let start = sheet.confirm.clone();
         {
-            let (me, card, error, shown, start) = (
+            let (me, card, error, shown, start, cardless, lines, notice) = (
                 self.clone(),
                 card.clone(),
                 error.clone(),
                 shown.clone(),
                 start.clone(),
+                cardless.clone(),
+                lines.clone(),
+                notice.clone(),
             );
             glib::spawn_future_local(async move {
                 let read = match me
@@ -654,7 +829,26 @@ impl Opener {
                     .await
                 {
                     Ok(body) => match versions::read_try(&body) {
-                        Some(id) => me.draft(&id).await,
+                        Some(versions::Tried::Draft(id)) => me.draft(&id).await,
+                        Some(versions::Tried::Cardless(words)) => {
+                            while let Some(c) = card.first_child() {
+                                card.remove(&c);
+                            }
+                            if !words.is_empty() {
+                                while let Some(c) = lines.first_child() {
+                                    lines.remove(&c);
+                                }
+                                for line in &words {
+                                    lines.append(&text(line, 14, 400, &["tafs-ink"]));
+                                }
+                            }
+                            notice.set_visible(false);
+                            *cardless.borrow_mut() = Some(words);
+                            if let Some(start) = &start {
+                                start.set_sensitive(true);
+                            }
+                            return;
+                        }
                         None => Err(tafs_core::signin::plain_words(&me.w, 200).unwrap_or_default()),
                     },
                     Err(why) => Err(why),
@@ -690,6 +884,56 @@ impl Opener {
         let (me, dialog, over) = (self.clone(), sheet.dialog.clone(), over.clone());
         let label = start.label().unwrap_or_default();
         start.connect_clicked(move |b| {
+            // No Card of its own: `PUT …/trial {n}`, nothing in KIFF and no key; only a trial
+            // tafs cloud opens with no Card is taken for one.
+            if cardless.borrow().is_some() {
+                b.set_sensitive(false);
+                b.set_label(&me.l("common.starting"));
+                let (me, b, error, dialog, over, label) = (
+                    me.clone(),
+                    b.clone(),
+                    error.clone(),
+                    dialog.clone(),
+                    over.clone(),
+                    label.clone(),
+                );
+                glib::spawn_future_local(async move {
+                    let opened = me
+                        .send(
+                            "PUT",
+                            versions::trial_path(&me.taf.id),
+                            Some(versions::open_trial_body(n, None)),
+                        )
+                        .await
+                        .and_then(|body| {
+                            versions::read_opened(&body)
+                                .filter(|t| t.cardless)
+                                .ok_or_else(|| {
+                                    tafs_core::signin::plain_words(&me.w, 200).unwrap_or_default()
+                                })
+                        });
+                    match opened {
+                        Ok(t) => {
+                            dialog.close();
+                            me.trial(&t, &over);
+                        }
+                        Err(why) => {
+                            error.set_label(
+                                &me.w
+                                    .get(
+                                        "version.trial.not_started",
+                                        &[("n", &n.to_string()), ("why", &why)],
+                                    )
+                                    .unwrap_or_default(),
+                            );
+                            error.set_visible(true);
+                            b.set_label(&label);
+                            b.set_sensitive(true);
+                        }
+                    }
+                });
+                return;
+            }
             let Some(was) = shown.borrow().clone() else {
                 return;
             };
@@ -830,7 +1074,7 @@ impl Opener {
             .send(
                 "PUT",
                 versions::trial_path(&self.taf.id),
-                Some(versions::open_trial_body(n, draft)),
+                Some(versions::open_trial_body(n, Some(draft))),
             )
             .await
             .and_then(|body| {
@@ -915,15 +1159,37 @@ impl Opener {
                         });
                     })
                 };
-                match me.draft(&t.draft).await {
+                let what =
+                    me.w.get(
+                        "version.prompt.install",
+                        &[("n", &t.n.to_string()), ("taf", &me.taf.name)],
+                    )
+                    .ok();
+                // No Card of its own: nothing in KIFF to confirm, so the install itself is what
+                // the key approves, and tafs cloud has KIFF check it.
+                let Some(draft) = t.card() else {
+                    let done: Rc<dyn Fn()> = {
+                        let dialog = dialog.clone();
+                        Rc::new(move || {
+                            dialog.close();
+                        })
+                    };
+                    crate::approval::refuse_then(
+                        &me.w,
+                        Mode::Kiff,
+                        &Act::InstallTrial {
+                            taf: me.taf.id.clone(),
+                        },
+                        what,
+                        vec![],
+                        &slot,
+                        Some(done),
+                    );
+                    return;
+                };
+                match me.draft(draft).await {
                     Ok(d) if d.confirmed() => installed(),
                     Ok(d) => {
-                        let what =
-                            me.w.get(
-                                "version.prompt.install",
-                                &[("n", &t.n.to_string()), ("taf", &me.taf.name)],
-                            )
-                            .ok();
                         crate::approval::refuse_then(
                             &me.w,
                             Mode::Kiff,
@@ -985,18 +1251,64 @@ impl Opener {
                 l.go_back_body.clone(),
                 l.go_back.clone(),
             );
-            let act = Act::EndTrial {
-                draft: t.draft.clone(),
+            // KIFF's trial Card ended with the key; none for a trial with no Card of its own.
+            let act = t.card().map(|draft| Act::EndTrial {
+                draft: draft.to_string(),
+            });
+            // Then tafs cloud's trial, as the session, and the sheet closes.
+            let ended: Rc<dyn Fn()> = {
+                let (me, slot, dialog) = (self.clone(), slot.clone(), sheet.dialog.clone());
+                Rc::new(move || {
+                    let (me, slot, dialog) = (me.clone(), slot.clone(), dialog.clone());
+                    glib::spawn_future_local(async move {
+                        match me
+                            .send("DELETE", versions::trial_path(&me.taf.id), None)
+                            .await
+                        {
+                            Ok(_) => {
+                                dialog.close();
+                            }
+                            Err(why) => {
+                                slot.append(&text(
+                                    &me.w
+                                        .get("version.trial.not_ended", &[("why", &why)])
+                                        .unwrap_or(why),
+                                    13,
+                                    400,
+                                    &["tafs-no"],
+                                ));
+                                slot.set_visible(true);
+                            }
+                        }
+                    });
+                })
             };
             back.connect_clicked(move |b| {
-                ask(&w, b, &title, &body, &yes, true, act.clone(), &slot)
+                ask(
+                    &w,
+                    b,
+                    &title,
+                    &body,
+                    &yes,
+                    true,
+                    act.clone(),
+                    &slot,
+                    ended.clone(),
+                )
             });
         }
         buttons.append(&back);
         // Install: with a security key, from here (asked, then the key confirms the draft live,
-        // then tafs cloud installs it); without one, disabled, with why under the bar.
+        // then tafs cloud installs it; with no Card of its own, the key approves the install
+        // itself); without one, disabled, with why under the bar.
+        let keyed = match t.card() {
+            Some(_) => self.key_confirms(),
+            None => self.key_approves(&Act::InstallTrial {
+                taf: self.taf.id.clone(),
+            }),
+        };
         let install = outline(&l.install);
-        install.set_sensitive(self.key_confirms());
+        install.set_sensitive(keyed);
         {
             let (me, t, l, slot, dialog) = (
                 self.clone(),
@@ -1011,7 +1323,7 @@ impl Opener {
         bar.append(&buttons);
         // Why it can't go from here, unless this computer's security key approves it.
         if let (false, Ok(Some(n))) = (
-            self.key_confirms(),
+            keyed,
             tafs_core::approval::notice(&self.w, Mode::Kiff, tafs_core::approval::THIS_COMPUTER),
         ) {
             bar.append(&crate::approval::not_ready(&n));
@@ -1071,8 +1383,9 @@ fn tag(words: &str, tone: &str) -> gtk::Label {
     l
 }
 
-/// An ask before a signed act (`confirmationDialog`): its title, its words, and its yes; the yes
-/// says this computer can't approve, in `slot`, and nothing is sent.
+/// An ask before a signed act (`confirmationDialog`): its title, its words, and its yes. The yes
+/// has the security key approve `act` and then runs `then`, or says this computer can't approve,
+/// in `slot`, and nothing is sent; with no act to sign, it runs `then` straight away.
 #[allow(clippy::too_many_arguments)]
 fn ask(
     w: &Rc<WordBook>,
@@ -1081,8 +1394,9 @@ fn ask(
     body: &str,
     yes: &str,
     destructive: bool,
-    act: Act,
+    act: Option<Act>,
     slot: &gtk::Box,
+    then: Rc<dyn Fn()>,
 ) {
     let a = adw::AlertDialog::new(Some(title), Some(body));
     a.add_response("no", &w.line("common.cancel").unwrap_or_default());
@@ -1094,8 +1408,20 @@ fn ask(
     a.set_close_response("no");
     let (w, slot) = (w.clone(), slot.clone());
     a.connect_response(None, move |_, r| {
-        if r == "yes" {
-            crate::approval::refuse(&w, Mode::Kiff, &act, &slot);
+        if r != "yes" {
+            return;
+        }
+        match &act {
+            Some(act) => crate::approval::refuse_then(
+                &w,
+                Mode::Kiff,
+                act,
+                None,
+                vec![],
+                &slot,
+                Some(then.clone()),
+            ),
+            None => then(),
         }
     });
     a.present(Some(over));

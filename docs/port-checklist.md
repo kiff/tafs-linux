@@ -100,7 +100,7 @@ it. Each line is a batch of its own, or part of one.
 | TafChatView.swift | A link in a taf's answer opening on one click, and a bare address not a link (tafs#2384, `PageLinks`). |
 | TafDetailView.swift | A taf with no schedule reads tafs cloud's line (tafs#2521); the Card in force in KIFF's words (tafs#2473); why an install didn't finish, next to Finish (tafs#2379); where a version's check moves on Install (tafs#2375); browser ways (tafs#2349). |
 | TafPresentationViews.swift | Held replies (tafs#2381); Remove access says what stops (tafs#2380); a removed connection no longer Connected (tafs#2371); browser ways (tafs#2349). |
-| TrialViews.swift | Install shows where a version's check moves (tafs#2375). |
+| TrialViews.swift | Install shows where a version's check moves (tafs#2375). Trying a version with no Card of its own (tafs#2599) is ported. |
 | UsageView.swift | Plan & usage's tiers (tafs#2567); Manage on an App Store plan (tafs#2576) is the App Store's: not for Linux. |
 | WorkLog.swift | Each step in tafs cloud's words, never a tool's name (tafs#2337); links (tafs#2384); right to left (tafs#2399). |
 | YourStepCard.swift | Right to left (tafs#2399). |

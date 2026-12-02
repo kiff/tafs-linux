@@ -337,9 +337,12 @@ once, nothing sent; then Pause or Resume (`togglePause`), which the sidebar's li
 
 A tafs cloud taf's Setup tab, signed in with KIFF (`TafDetailView.setup(_:)`,
 `crates/tafs-app/src/setup_pane.rs`, `tafs-core/src/setup.rs`), read when the tab is first shown
-(`GET /v1/tafs/{id}/setup`, as strictly as the iPad's `SetupView`). Linux reads it without
-planque's grants proof, which this computer can't sign, so tafs cloud sends `connections_error` in
-place of the connections. Until it's read, a spinner; when it can't be, why and Try again. Then, in
+(`GET /v1/tafs/{id}/setup`, as strictly as the iPad's `SetupView`). As the iPad's `loadTafSetup`,
+the read carries planque's grants proof (`Planque-Device-Signature`), signed with this computer's
+device key with no prompt, as Connect apps' read is (`coach::proof`, this computer's id in KIFF read
+once a session, `home_device`), so tafs cloud can read the taf's connections. Without one (no key,
+no tenant, or KIFF doesn't name this computer) it goes as the session alone, and tafs cloud sends
+`connections_error` in place of the connections. Until it's read, a spinner; when it can't be, why and Try again. Then, in
 the iPad's order:
 
 - **Its Card unit requests** (`card_unit_exceptions`), as Needs you draws them.
@@ -351,8 +354,8 @@ the iPad's order:
   conversation on this taf ([Coach on a taf](coach.md)).
 - **Starts when** and, after the connected apps, **Results go to**: rows that open their screens
   (below).
-- **Connected apps** (`ConnectedToolsRing`): why tafs cloud left the connections out (this
-  computer reads Setup without planque's grants proof, so it says so), with Try again; the taf in
+- **Connected apps** (`ConnectedToolsRing`): why tafs cloud left the connections out (when
+  this computer couldn't send planque's grants proof, it says so), with Try again; the taf in
   the middle (its job in an alert), one node per app around it (`setup::nodes`: the connection with
   actions, else one to sign in again, else the first; its name and actions, green while it runs),
   dashed lines to it and a green arc while it runs, and + for whoever manages it, opening Connect
@@ -476,13 +479,28 @@ nothing shows until they're read, or when they can't be. A 401 signs this comput
   one being tried offers Resume the trial; the rest offer Try it and Install this version, both
   closed while a trial is open, and Install closed while another version's switch is under way.
 - **What's sent:** Cancel on a switch (`DELETE /v1/tafs/{id}/switching`), and the trial's chat.
-- **What's drawn up to the signature:**
-  - Install this version, Finish: the switch the device begins and signs (`Act::MakeLive`); the tap
-    shows the can't-approve line, and nothing is sent.
+- **Install this version, Finish**, for a version with no Card draft, **with a security key**: the
+  switch is begun as the session (`POST /v1/tafs/{id}/versions/{n}/switch`
+  `{"redraft":false,"stop_blocking":false}`); a run in the way says tafs cloud's words, and
+  nothing is stopped from here. Then the install is this computer's signed act, as a removal is:
+  the key approves `POST /v1/tafs/{id}/versions/{n}/live` and its exact body `{}`
+  (`Act::InstallVersion`, "Use version 3 of Rae"), sent with `KIFF-Passkey-Assertion`, and tafs
+  cloud has KIFF check it. The key's sheet closed drops the switch, so the taf runs as it was; tafs
+  cloud refusing it leaves the switch, with Finish and Cancel. The versions are read again after.
+  A version that brings a Card (or a switch that waits on one) is installed on the phone: the tap
+  shows the can't-approve line, and its switch isn't begun (one begun is dropped). Without a key,
+  the same line.
+- **Trying a version:**
   - Try it opens what trying it means ("While you try it" and its four lines), then its Card, as
     the owner reads it before approving (`trialCard`): tafs cloud prepares it as a KIFF draft
-    (`POST /v1/tafs/{id}/versions/{n}/try`, as the session) and KIFF's draft is read and drawn
-    under "Its Card"; one that can't be read says why. **With a security key**, Start trying
+    (`POST /v1/tafs/{id}/versions/{n}/try?can=cardless`, as the session) and KIFF's draft is read
+    and drawn under "Its Card"; one that can't be read says why.
+  - **A version with no Card of its own to try** (a taf that works only from its doors): tafs
+    cloud answers `{draft: null, cardless: true, words}` (`contracts/taf-try-cardless.json`). The
+    sheet shows its `words` in place of the four lines, and no Card; Start trying needs no key
+    (nothing to confirm in KIFF) and opens the trial with `PUT /v1/tafs/{id}/trial` `{n}`. Only a
+    trial tafs cloud opens with `cardless: true` and no draft is taken for one; any other answer
+    with no draft can't be read. **With a security key**, Start trying
     (`startTrying`) reads the draft again (changed since it was shown, it's drawn again with "What
     you're asked to approve changed…", to read first), the key approves KIFF's
     `POST /v1/me/agent-drafts/{id}/confirm` with `{"as":"trial","version":…}`, exactly the version
@@ -491,8 +509,14 @@ nothing shows until they're read, or when they can't be. A 401 signs this comput
     `{n, draft}`, as the session), whose sheet opens. A KIFF that answers anything else starts no
     trial, and says so. Without a key, Start trying stays disabled with why (`ApprovalNotice`).
 - **The trial** (`TrialScreen`), in a sheet named "Rae · v3": its bar on the amber (Trying version
-  3, "not live"), Go back with its ask, whose yes shows the can't-approve line (the trial's KIFF
-  draft is ended with the device's key first, `Act::EndTrial`); Install, **with a security key**:
+  3, "not live"), Go back with its ask: **with a security key**, the trial's KIFF draft is ended
+  with the key (`Act::EndTrial`), then tafs cloud's trial as the session
+  (`DELETE /v1/tafs/{id}/trial`) and the sheet closes; a trial with no Card of its own has nothing
+  in KIFF to end, so only tafs cloud's, with no key; without a key, the can't-approve line.
+  Install, for a trial with no Card of its own, **with a security key**: asked first, then the key
+  approves `POST /v1/tafs/{id}/trial/install` and `{}` itself (`Act::InstallTrial`), and tafs
+  cloud has KIFF check it. Its guide and both asks are tafs cloud's `words`. Install of a trial with a
+  Card, **with a security key**:
   asked first ("Install version 3?"), then KIFF's draft is read and, not confirmed live yet, the
   key approves its confirm (`{"version":…}`, "Install version 3 of Rae, with its Card"), then
   tafs cloud installs it as the session (`POST /v1/tafs/{id}/trial/install`), the version going
