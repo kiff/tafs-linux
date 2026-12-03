@@ -375,11 +375,18 @@ the iPad's order:
   (amber soon, red stopped) with Why? behind an ⓘ (`SiteHealthRow`), and, for whoever manages the
   taf, tafs cloud's Sign in again words and button, which opens planque's live view on the phone and
   the Mac and is refused here as signing in again is (`setup_pane.rs` › `browsing_section`). A
-  connection no version uses shows tafs cloud's line in amber, for whoever manages the taf. For
-  now it keeps the plain Disconnect (Remove access, as any connection has it): the Disconnect
-  that tafs cloud checks first, with its own question's title and words, is read but not yet
-  used, and follows once Setup's signed read is here. The panel is drawn only when it has
-  something for this person: a way, a site, or Sign in again for whoever manages the taf.
+  connection no version uses shows tafs cloud's line in amber and, under it, tafs cloud's
+  Disconnect, for whoever manages the taf. It asks tafs cloud's question (its title, its body when
+  sent, its Disconnect in red, Cancel); the yes asks tafs cloud to check again
+  (`POST /v1/tafs/{id}/connections/{grant}/disconnect-check`, as the session with planque's grants
+  proof, as Setup's read; `tafs-core/disconnect_check.rs`), which disconnects nothing itself.
+  Still unused (2xx), it goes on as any connection's Disconnect, with the security key; in use now
+  (409), tafs cloud's words are said in the sheet (else the app's changed line), Setup is read
+  again and nothing is disconnected; any other answer says the app's line for it, and nothing is
+  disconnected. Pressed once, it waits for its answer; an answer for a session that's no longer
+  this computer's is dropped, and a taf or connection id that is empty, "." or ".." sends nothing.
+  The panel is drawn only when it has something for this person: a way, a site, or Sign in again
+  for whoever manages the taf.
 - **What it remembers** (`MemorySummaryPanel`): tafs cloud's line for its notes (15 semibold), its
   latest (14, soft, two lines), and See all.
   - **See all** opens every note (`MemoryPanel`, `GET /v1/tafs/{id}/memory?all=true`), newest
