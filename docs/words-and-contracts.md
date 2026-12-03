@@ -36,7 +36,10 @@ in every shipped language with English's values. One line of the batch isn't rea
 `plans.buy_web` ("Buy on kiff.dev"), since Buy reads the pin's `billing.tier_on_web` ("Get {plan}
 on kiff.dev") with the item's name, as on the Mac and Windows. KIFF's offering contracts
 (`kiff-offering-*.json`) and tafs cloud's checklist contracts (`tafs-ready*.json`) are read at the
-pin too.
+pin too, and so is the vector for buying from KIFF's offering (`vectors/offering-buy.json`): a
+Buy is drawn only where its rule draws one (KIFF's `buy`, a `product`, not current; a plan also
+not while another channel bills the account's plan, and never where it would replace one, since
+kiff.dev doesn't change plans), and the tests walk its web cases.
 
 ## Languages
 

@@ -1267,7 +1267,7 @@ fn plans_entry(ctx: &Ctx, column: &gtk::Box, s: &State) {
 
 /// Choose a plan's wide view, from KIFF's offering (`tafs-core/src/offering.rs` › `view`): the
 /// plans side by side, the featured one outlined with the only filled button; Get {plan} on kiff.dev
-/// only where KIFF says `buy`, for whoever manages billing; why a plan has none, once; the
+/// only where the offering draws one (`Offering::draw`), for whoever manages billing; why a plan has none, once; the
 /// renewal line; then the packs. The figures are all KIFF's. With nothing on sale, KIFF's line alone; with no offering, nothing.
 fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
     while let Some(c) = column.first_child() {
@@ -1356,7 +1356,7 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
 }
 
 /// One plan's card: its name and badge, who it's for, the price, the credits and their bar, the
-/// price per 1,000, What you get, and Get {plan} on kiff.dev where KIFF says `buy`.
+/// price per 1,000, What you get, and Get {plan} on kiff.dev where the offering draws one.
 fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, buying: bool) -> gtk::Box {
     let p = panel(false);
     p.set_widget_name(&format!("plans.card.{}", card.id));
@@ -1912,8 +1912,8 @@ fn buys(source: &UsageSource) -> bool {
     kiff_billing(source) == Some(true)
 }
 
-/// A Buy KIFF's offering has (only where it says `buy: true`), and only for whoever manages
-/// billing.
+/// A Buy KIFF's offering draws (`tafs_core::offering::Offering::draw`: with `buy: true` and a
+/// product, and never a plan change), and only for whoever manages billing.
 fn offered<'a, T>(buy: Option<&'a T>, source: &UsageSource) -> Option<&'a T> {
     buy.filter(|_| buys(source))
 }
@@ -1954,8 +1954,8 @@ mod tests {
         let o = serde_json::json!({
             "channel": "web",
             "items": [
-                {"id": "solo_plus", "kind": "plan", "name": "Solo Plus", "buy": serde_json::from_str::<serde_json::Value>(buy).unwrap()},
-                {"id": "credits-500", "kind": "pack", "name": "500 credits", "buy": serde_json::from_str::<serde_json::Value>(buy).unwrap()}
+                {"id": "solo_plus", "kind": "plan", "name": "Solo Plus", "product": "kiff_solo_plus_monthly", "buy": serde_json::from_str::<serde_json::Value>(buy).unwrap()},
+                {"id": "credits-500", "kind": "pack", "name": "500 credits", "product": "kiff_credits_500", "buy": serde_json::from_str::<serde_json::Value>(buy).unwrap()}
             ]
         });
         let o = tafs_core::offering::Offering::read(&o).unwrap();
@@ -1987,5 +1987,129 @@ mod tests {
             assert!(v.packs[0].buy.is_none(), "{buy}");
             assert!(offered(v.plans[0].buy.as_ref(), &cloud(true)).is_none());
         }
+    }
+
+    /// The shared rule's walk (`shared/vectors/offering-buy.json`): every case whose contract's
+    /// answer is for the web, patched as it says, drawn as this app draws it for whoever manages
+    /// billing. The other stores' cases are the phones'.
+    #[test]
+    fn the_shared_offering_buy_vector_draws_and_buys_as_on_the_web() {
+        use serde_json::Value;
+        let shared = format!("{}/../../shared", env!("CARGO_MANIFEST_DIR"));
+        let read = |path: &str| -> Value {
+            serde_json::from_slice(&std::fs::read(format!("{shared}/{path}")).unwrap()).unwrap()
+        };
+        let vector = read("vectors/offering-buy.json");
+        // RFC 6901: the parent of a pointer's last token, and that token.
+        fn parent<'a>(doc: &'a mut Value, pointer: &str) -> (&'a mut Value, String) {
+            let tokens: Vec<String> = pointer
+                .split('/')
+                .skip(1)
+                .map(|t| t.replace("~1", "/").replace("~0", "~"))
+                .collect();
+            let (last, path) = tokens.split_last().unwrap();
+            let mut at = doc;
+            for t in path {
+                at = match at {
+                    Value::Array(a) => &mut a[t.parse::<usize>().unwrap()],
+                    Value::Object(o) => o.get_mut(t).unwrap(),
+                    _ => panic!("no {pointer}"),
+                };
+            }
+            (at, last.clone())
+        }
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let manager = cloud(true);
+        let mut ran = 0;
+        for c in vector["cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let contract = c["contract"].as_str().unwrap();
+            let mut answer = read(contract)["answer"].clone();
+            if answer["store"] != "web" {
+                continue;
+            }
+            ran += 1;
+            if let Some(set) = c["set"].as_object() {
+                for (pointer, value) in set {
+                    let (p, key) = parent(&mut answer, pointer);
+                    match p {
+                        Value::Array(a) => a[key.parse::<usize>().unwrap()] = value.clone(),
+                        Value::Object(o) => {
+                            o.insert(key, value.clone());
+                        }
+                        _ => panic!("{name}: no {pointer}"),
+                    }
+                }
+            }
+            for pointer in c["remove"].as_array().into_iter().flatten() {
+                let pointer = pointer.as_str().unwrap();
+                let (p, key) = parent(&mut answer, pointer);
+                match p {
+                    Value::Array(a) => {
+                        a.remove(key.parse::<usize>().unwrap());
+                    }
+                    Value::Object(o) => {
+                        assert!(o.remove(&key).is_some(), "{name}: no {pointer}");
+                    }
+                    _ => panic!("{name}: no {pointer}"),
+                }
+            }
+            let body = serde_json::to_vec(&answer).unwrap();
+            let o = tafs_core::offering::Offering::from_kiff(&tafs_core::signin::Answer {
+                status: 200,
+                body,
+            })
+            .unwrap();
+            let v = tafs_core::offering::view(&w, &o).unwrap();
+            // Each item drawn: whether it has a Buy, and whether it's the current plan.
+            let mut drawn: Vec<(&str, bool, bool)> = v
+                .plans
+                .iter()
+                .map(|p| {
+                    let buy = offered(p.buy.as_ref(), &manager).is_some();
+                    (p.id.as_str(), buy, p.current.is_some())
+                })
+                .collect();
+            drawn.extend(v.packs.iter().map(|p| {
+                let buy = offered(p.buy.as_ref(), &manager).is_some();
+                (p.id.as_str(), buy, false)
+            }));
+            let expect = c["expect"]["draw"].as_object().unwrap();
+            let mut ids: Vec<&str> = drawn.iter().map(|d| d.0).collect();
+            let mut want: Vec<&str> = expect.keys().map(String::as_str).collect();
+            ids.sort_unstable();
+            want.sort_unstable();
+            assert_eq!(ids, want, "{name}: what's drawn");
+            for (id, buy, current) in &drawn {
+                let (buy, current) = (*buy, *current);
+                match expect[*id].as_str().unwrap() {
+                    "choose" => assert!(buy && !current, "{name}: {id} draws a Buy"),
+                    "current" => assert!(!buy && current, "{name}: {id} is current"),
+                    "none" => assert!(!buy && !current, "{name}: {id} draws nothing"),
+                    other => panic!("{name}: {id} draws {other}"),
+                }
+            }
+            // The tap: a purchase is the tapped item's Buy, of its product; anything else, none.
+            let tap = c["tap"].as_str().unwrap();
+            let tapped = drawn.iter().find(|d| d.0 == tap);
+            let expect = &c["expect"]["tap"];
+            match expect["do"].as_str().unwrap() {
+                "purchase" => {
+                    assert!(tapped.is_some_and(|d| d.1), "{name}: {tap} has a Buy");
+                    let item = o.items.iter().find(|i| i.id == tap).unwrap();
+                    assert_eq!(
+                        item.product.as_deref(),
+                        expect["product"].as_str(),
+                        "{name}: {tap}'s product"
+                    );
+                }
+                "nothing" => {
+                    assert!(!tapped.is_some_and(|d| d.1), "{name}: {tap} has no Buy");
+                }
+                other => panic!("{name}: the web never does {other}"),
+            }
+        }
+        eprintln!("offering-buy: {ran} web cases ran");
+        assert!(ran >= 7, "only {ran} web cases");
     }
 }

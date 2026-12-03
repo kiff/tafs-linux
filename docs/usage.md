@@ -151,16 +151,22 @@ tests, and the who line and badge are drawn as KIFF sends them.
   (the first marked, if more than one) is outlined and has the only filled button.
 - **Buy**, "Get {plan} on kiff.dev" (`billing.tier_on_web`, the pin's line in every shipped
   language, as on the Mac and Windows) filled with the plan's name as KIFF sends it: "Get Solo
-  Plus on kiff.dev". On a card only where KIFF says `buy` (exactly `true`), and only for whoever
-  manages billing (`manages_billing`), as Choose a plan itself. A screen reader hears it with what
+  Plus on kiff.dev". Only for whoever manages billing (`manages_billing`), as Choose a plan
+  itself, and only where the shared rule draws one (`Offering::draw`, the rule kiff/tafs's
+  `vectors/offering-buy.json` walks on every app): KIFF says `buy` (exactly `true`), the item has
+  its `product`, and it isn't the current plan. A plan also has none while another channel bills
+  the account's plan (`billed_by` sent and not `stripe`, kiff.dev's own), whatever `buy` says
+  and whether or not KIFF sends `billed_elsewhere`; and none where it would replace the account's
+  plan (it names a `change`, the plan is billed, or a plan is current), since checkout on
+  kiff.dev never changes a plan. So with a plan, only packs are bought here. A screen reader hears it with what
   it chooses (`plans.choose_price`): "Get Solo Plus on kiff.dev, Choose Solo Plus · €49 a month".
   A plan without it says why once, under the cards, not on each: KIFF's `cancel_first` (kiff.dev
   bills the plan, and its billing portal doesn't switch plans) or `billed_elsewhere` (an app store
   bills it).
 - **The renewal line** (`renews`), then **the packs** under KIFF's `packs_title` and `packs_sub`,
-  each with its price and price per 1,000, and Buy where KIFF says `buy`, filled with the pack's
-  name: "Get 500 credits on kiff.dev".
-- **With nothing on sale** (no item with `buy`: `items` empty, or only the current plan, which KIFF lists
+  each with its price and price per 1,000, and Buy where KIFF says `buy` and the pack has its
+  `product`, filled with the pack's name: "Get 500 credits on kiff.dev".
+- **With nothing on sale** (no item draws a Buy: `items` empty, or only the current plan, which KIFF lists
   even when it isn't on sale), KIFF's `none` line, drawn instead of any Buy.
 - **Compare plans**, top right, opens a table of the cards' figures and What you get, a column
   per plan, under the packs, and closes it again.
@@ -207,5 +213,8 @@ kiff.dev shows as the current one once the person is back.
 The view's own labels are app 1.2's `plans.*` lines (`plans.current`, `plans.per_thousand`,
 `plans.what_you_get`, `plans.choose_price`, `plans.compare`), at the pin in every language
 ([words and contracts](words-and-contracts.md#new-lines-and-contracts)). The tests read KIFF's
-offering contracts at the pin (`shared/contracts/kiff-offering-*.json`). `--usage <file>` draws the view from the file's `offering`, an answer as KIFF
+offering contracts at the pin (`shared/contracts/kiff-offering-*.json`), and walk every web case
+of the shared rule's vector (`shared/vectors/offering-buy.json`) through the app's own view, for
+someone who manages billing: each item drawn with a Buy, as the current plan, or with neither,
+and a tap that buys the item's product or nothing. `--usage <file>` draws the view from the file's `offering`, an answer as KIFF
 sends it.
