@@ -197,12 +197,16 @@ impl Offering {
         self.items.iter().filter(|i| i.kind == Kind::Pack)
     }
 
-    /// Who bills a plan bought where the answer is for: the store's own, `stripe` on the web.
-    fn own_biller(&self) -> &str {
+    /// Who bills a plan bought where the answer is for: the store's own, `stripe` on the web (an
+    /// answer that names no store is kiff.dev's, which is the only one this app asks for). A
+    /// store this app doesn't know bills nothing of its own, so any `billed_by` is elsewhere, as
+    /// on Windows and the iPhone.
+    fn own_biller(&self) -> Option<&str> {
         match self.store.as_deref() {
-            Some("apple") => "apple",
-            Some("google") => "google",
-            _ => "stripe",
+            Some("apple") => Some("apple"),
+            Some("google") => Some("google"),
+            Some("web") | None => Some("stripe"),
+            Some(_) => None,
         }
     }
 
@@ -211,7 +215,7 @@ impl Offering {
     fn billed_elsewhere(&self) -> bool {
         self.billed_by
             .as_deref()
-            .is_some_and(|b| b != self.own_biller())
+            .is_some_and(|b| Some(b) != self.own_biller())
     }
 
     /// A plan that would replace the account's plan: it names a change, the account's plan is
@@ -930,6 +934,15 @@ mod tests {
         answer["billed_by"] = "stripe".into();
         let o = Offering::read(&answer).unwrap();
         assert!(o.items.iter().all(|i| o.draw(i) == Draw::None));
+        // Stripe is kiff.dev's own biller, a missing store reads as kiff.dev, and a store this
+        // app doesn't know bills nothing of its own: any billed_by is then elsewhere.
+        assert!(!o.billed_elsewhere());
+        let mut unknown = answer.clone();
+        unknown["store"] = "somewhere".into();
+        assert!(Offering::read(&unknown).unwrap().billed_elsewhere());
+        let mut absent = answer.clone();
+        absent.as_object_mut().unwrap().remove("store");
+        assert!(!Offering::read(&absent).unwrap().billed_elsewhere());
         let v = view(&en(), &o).unwrap();
         assert!(v
             .plans
