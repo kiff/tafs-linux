@@ -562,7 +562,6 @@ mod tests {
             [
                 ("credits-500", Some(br#"{"pack":"credits-500"}"#.to_vec())),
                 ("credits-1500", Some(br#"{"pack":"credits-1500"}"#.to_vec())),
-                ("credits-5000", Some(br#"{"pack":"credits-5000"}"#.to_vec())),
             ]
         );
         let labels: Vec<&str> = v
@@ -575,7 +574,6 @@ mod tests {
             [
                 "Get 500 credits on kiff.dev",
                 "Get 1,500 credits on kiff.dev",
-                "Get 5,000 credits on kiff.dev",
             ]
         );
         assert_eq!(
@@ -606,7 +604,8 @@ mod tests {
         assert!(v.plans[1..]
             .iter()
             .all(|p| p.why_not == Some(NoBuy::NotAvailable)));
-        assert_eq!(v.packs.len(), 3);
+        // The 5,000 pack is off sale: the contract lists the two left.
+        assert_eq!(v.packs.len(), 2);
         assert!(v.packs.iter().all(|p| p.buy.is_some()));
     }
 
@@ -730,7 +729,7 @@ mod tests {
             v.plans[1].who.as_deref(),
             Some("For one person whose tafs run every day.")
         );
-        assert_eq!(v.packs[2].price.as_deref(), Some("€84.99"));
+        assert_eq!(v.packs[1].price.as_deref(), Some("€29.99"));
     }
 
     #[test]
