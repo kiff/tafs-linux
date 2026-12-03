@@ -6,6 +6,10 @@
 //! grant's request (`POST /v1/profiles/words`, the profile's canonical form as its body), and
 //! checked before they're shown: KIFF's digest of the profile must be the profile's, and the
 //! words' own digest theirs.
+//!
+//! They're asked for in the app's own language (`?lang=`, its words' folder) when it isn't English
+//! and KIFF knows it; KIFF says the language inside the words (`lang`, none for English), so their
+//! digest covers it. The app never translates a line: what KIFF answered is what's drawn and signed.
 
 use serde_json::Value;
 
@@ -17,6 +21,39 @@ pub const VERSION: &str = "kiff.words.v1";
 
 /// Where they're read: KIFF, as the session.
 pub const PATH: &str = "/v1/profiles/words";
+
+/// The languages KIFF writes words in, by the app's words' folder names. English is asked for
+/// with no `lang`.
+pub const LANGS: &[&str] = &[
+    "en", "ar", "az", "bg", "bn", "ca", "cs", "de", "dv", "dz", "el", "es", "et", "fr", "he", "hi",
+    "hr", "hu", "hy", "id", "it", "ja", "ka", "km", "ko", "lo", "lt", "lv", "mk", "mn", "ne", "nl",
+    "pl", "pt", "pt-BR", "ro", "si", "sk", "sl", "sq", "sr-Latn", "ta", "tg", "th", "tk", "tr",
+    "ur", "vi", "zh-Hant",
+];
+
+/// The `lang` to ask KIFF for, given the app's language (its words' folder): none for English,
+/// and none for a language KIFF doesn't know, which is then asked for in English.
+pub fn lang(app_language: &str) -> Option<&'static str> {
+    LANGS
+        .iter()
+        .find(|l| **l == app_language)
+        .copied()
+        .filter(|l| *l != "en")
+}
+
+/// The path asked: `PATH`, with `?lang=` only for a language other than English.
+pub fn path(lang: Option<&str>) -> String {
+    match lang {
+        Some(l) if l != "en" => format!("{PATH}?lang={l}"),
+        _ => PATH.to_string(),
+    }
+}
+
+/// Whether to ask again in English, with no `lang`: KIFF refused (400) a language it was asked for.
+/// A 400 to a request in English is KIFF's answer as it stands.
+pub fn ask_in_english(status: u16, sent_lang: Option<&str>) -> bool {
+    status == 400 && sent_lang.is_some()
+}
 
 /// One line, verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +76,23 @@ pub struct ProfileWords {
     pub lines: Vec<Line>,
     pub profile_sha256: String,
     pub words_sha256: String,
+    /// The words' language as KIFF's answer says it (`words.lang`), none for English. Never the
+    /// language asked for: only what the digest covers.
+    pub lang: Option<String>,
+}
+
+impl ProfileWords {
+    /// What an approval signs of these words (`kiff_profile`): both digests, and `words_lang` only
+    /// when KIFF's words carried a language. English signs none.
+    pub fn kiff_profile(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        out.insert("profile_sha256".into(), self.profile_sha256.clone().into());
+        out.insert("words_sha256".into(), self.words_sha256.clone().into());
+        if let Some(lang) = &self.lang {
+            out.insert("words_lang".into(), lang.clone().into());
+        }
+        Value::Object(out)
+    }
 }
 
 /// Why KIFF's answer isn't shown.
@@ -77,6 +131,12 @@ pub fn checked(answer: &[u8], profile: &Value) -> Result<ProfileWords, Failure> 
     if words.get("v").and_then(Value::as_str) != Some(VERSION) {
         return Err(Failure::NotWords);
     }
+    // The language is read from the words themselves, where the digest covers it.
+    let lang = match words.get("lang") {
+        None => None,
+        Some(Value::String(l)) => Some(l.clone()),
+        Some(_) => return Err(Failure::NotWords),
+    };
     let (Some(profile_sha), Some(words_sha), Some(raw)) = (
         str_of(&a, "profile_sha256"),
         str_of(&a, "words_sha256"),
@@ -105,6 +165,7 @@ pub fn checked(answer: &[u8], profile: &Value) -> Result<ProfileWords, Failure> 
         lines,
         profile_sha256: profile_sha,
         words_sha256: words_sha,
+        lang,
     })
 }
 
@@ -193,6 +254,115 @@ mod tests {
             Err(Failure::NotWords)
         );
         assert_eq!(checked(b"nope", &profile), Err(Failure::NotWords));
+    }
+
+    /// KIFF's answer for `name`, its words in French: `lang` inside the words, a line in French,
+    /// and the words' digest computed again over them, as KIFF does.
+    fn in_french(name: &str) -> (Value, Vec<u8>, String) {
+        let (profile, expected) = vector(name);
+        let mut answer: Value = serde_json::from_slice(&expected).unwrap();
+        answer["words"]["lang"] = Value::from("fr");
+        let text = "Rembourse un paiement, jusqu'au montant pay\u{e9}.".to_string();
+        answer["words"]["lines"][0]["text"] = Value::from(text.clone());
+        answer["words_sha256"] = Value::from(jcs::digest(&answer["words"]).unwrap());
+        (profile, serde_json::to_vec(&answer).unwrap(), text)
+    }
+
+    #[test]
+    fn french_words_are_drawn_and_sign_their_language() {
+        let (profile, answer, text) = in_french("stripe-refunds");
+        let words = checked(&answer, &profile).unwrap();
+        assert_eq!(words.lang.as_deref(), Some("fr"));
+        assert_eq!(words.lines[0].text, text);
+        let a: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(
+            words.kiff_profile(),
+            serde_json::json!({
+                "profile_sha256": a["profile_sha256"],
+                "words_sha256": a["words_sha256"],
+                "words_lang": "fr",
+            })
+        );
+        // The language is under the digest: changed, the words don't check.
+        let mut other: Value = a.clone();
+        other["words"]["lang"] = Value::from("de");
+        assert_eq!(
+            checked(&serde_json::to_vec(&other).unwrap(), &profile),
+            Err(Failure::WordsChanged)
+        );
+    }
+
+    #[test]
+    fn english_words_sign_no_language() {
+        for name in VECTORS {
+            let (profile, expected) = vector(name);
+            let words = checked(&expected, &profile).unwrap();
+            assert_eq!(words.lang, None, "{name}");
+            let signed = words.kiff_profile();
+            let keys: Vec<&String> = signed.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["profile_sha256", "words_sha256"], "{name}");
+            assert!(!jcs::canonical(&signed).unwrap().contains("words_lang"));
+        }
+    }
+
+    #[test]
+    fn a_language_that_isnt_a_string_is_not_words() {
+        let (profile, expected) = vector("gmail-drafts");
+        for lang in [Value::from(1), Value::Null, serde_json::json!(["fr"])] {
+            let mut answer: Value = serde_json::from_slice(&expected).unwrap();
+            answer["words"]["lang"] = lang;
+            answer["words_sha256"] = Value::from(jcs::digest(&answer["words"]).unwrap());
+            assert_eq!(
+                checked(&serde_json::to_vec(&answer).unwrap(), &profile),
+                Err(Failure::NotWords)
+            );
+        }
+    }
+
+    #[test]
+    fn the_language_asked_for_is_the_apps_own() {
+        assert_eq!(lang("fr"), Some("fr"));
+        assert_eq!(path(lang("fr")), "/v1/profiles/words?lang=fr");
+        assert_eq!(lang("en"), None);
+        assert_eq!(path(lang("en")), "/v1/profiles/words");
+        assert_eq!(path(None), "/v1/profiles/words");
+        assert_eq!(path(Some("en")), "/v1/profiles/words");
+        // Not a language KIFF knows: asked for in English.
+        assert_eq!(lang("xx"), None);
+        assert_eq!(lang("pt_BR"), None);
+        // The folders with a region or a script are asked for by that folder's name.
+        for (tag, folder) in [
+            ("pt_BR.UTF-8", "pt-BR"),
+            ("zh_TW", "zh-Hant"),
+            ("zh-Hant", "zh-Hant"),
+            ("sr_RS@latin", "sr-Latn"),
+            ("sr-Latn", "sr-Latn"),
+        ] {
+            let app = crate::language::words_language(tag).unwrap();
+            assert_eq!(app, folder, "{tag}");
+            assert_eq!(lang(app), Some(folder), "{tag}");
+            assert_eq!(
+                path(lang(app)),
+                format!("/v1/profiles/words?lang={folder}"),
+                "{tag}"
+            );
+        }
+        assert_eq!(path(lang("pt")), "/v1/profiles/words?lang=pt");
+        // Every language the app ships, KIFF knows.
+        for l in crate::words::SHIPPED {
+            assert!(LANGS.contains(&l), "{l}");
+        }
+        // The path asked stays one this computer may send as the session.
+        assert!(!crate::signed::signed("POST", &path(Some("fr"))));
+    }
+
+    #[test]
+    fn a_refused_language_is_asked_again_in_english() {
+        assert!(ask_in_english(400, Some("fr")));
+        assert!(!ask_in_english(400, None));
+        assert!(!ask_in_english(200, Some("fr")));
+        assert!(!ask_in_english(401, Some("fr")));
+        assert!(!ask_in_english(500, Some("fr")));
     }
 
     #[test]
