@@ -1,6 +1,7 @@
-name: Verify a draft release
+name: Verify a release
 
-# Run by hand with a draft's tag, before it's published: its SHA256SUMS, checked as signed by the
+# Run by hand with a release's tag, a draft before it's published or a published one after: its
+# SHA256SUMS, checked as signed by the
 # release key (tools/verify-signature.sh), then its own AppImage checked against it, then started
 # on a clean Ubuntu 24.04 by tools/check-appimage.sh, which fails on a
 # library missing, an image loader that can't find its own, or an icon GTK can't load. Its three
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The draft's tag, as v1.0.0"
+        description: "The release's tag, a draft or published, as v1.0.0"
         required: true
 
 permissions:
@@ -32,18 +33,26 @@ jobs:
             echo "The version is v and three numbers, as v1.0.0: not '$VERSION'." >&2
             exit 1
           fi
-      - name: The draft's AppImage, SHA256SUMS and its signature, downloaded
+      - name: The release's AppImage, SHA256SUMS and its signature, downloaded
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
           mkdir release
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"$VERSION\" and .draft) | .id")
+          # The published release with this tag when there is one, so a later draft beside it (a
+          # second release run) is never what's verified; else the newest draft with it.
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          id=$(jq -r --arg v "$VERSION" \
+            '([.[] | select(.tag_name == $v and (.draft | not))] + [.[] | select(.tag_name == $v and .draft)]) | first | .id // empty' \
+            <<<"$releases")
           if [ -z "$id" ]; then
-            echo "No draft release $VERSION." >&2
+            echo "No release $VERSION, draft or published." >&2
             exit 1
           fi
+          # Which one was read, in the run's summary: its id, draft or published, and when.
+          jq -r --argjson id "$id" \
+            '.[] | select(.id == $id) | "Verified release \(.id) (\(if .draft then "draft" else "published" end), published_at \(.published_at // "none")), tag \(.tag_name)"' \
+            <<<"$releases" | tee -a "$GITHUB_STEP_SUMMARY"
           gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq '.[] | "\(.id) \(.name)"' |
             while read -r asset name; do
               case "$name" in

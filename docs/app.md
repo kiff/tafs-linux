@@ -170,7 +170,8 @@ building those two from source on 22.04, or shipping a Flatpak.
   then attaches it with its `SHA256SUMS` to a **draft** release, its only copy. Publishing it is
   the owner's yes, never the workflow's.
 - Before a draft is published, `.github/workflows/verify-release.yml`, run by hand with its tag,
-  downloads the draft's own AppImage, `SHA256SUMS` and `SHA256SUMS.asc`, checks that the
+  downloads the draft's own AppImage (and after, the same run on a published tag reads the
+  published files), `SHA256SUMS` and `SHA256SUMS.asc`, checks that the
   signature is a good one by the release key (`tools/verify-signature.sh --require`: only
   `packaging/tafs-release-key.asc`, which must hold that one key alone, by its pinned fingerprint;
   a signature by it, or by a signing subkey of it, passes; another key, a bad signature or none
