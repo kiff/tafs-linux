@@ -179,7 +179,8 @@ item's own id as KIFF listed it, `{"plan": id}` or `{"pack": id}` (`Upgrade`); n
 ever sent. The answer is read leniently, its `url` alone, and opened in the browser only when it
 is that page: `https`, the host `app.kiff.dev` exactly, its default port, no user in the link,
 the path `/upgrade` exactly, no query or tafs cloud's own (`key=value` pairs joined by `&`, each
-key one of `plan`, `pack`, `lang` and `from` and at most once, each value 1 to 40 of `A`-`Z`,
+key one of `plan`, `pack` and `lang` and at most once, never `from`, which only names an app the
+page offers a way back to and this app sends none; each value 1 to 40 of `A`-`Z`,
 `a`-`z`, `0`-`9`, `-`, `_`, as "pt-BR"; no empty `?`, no empty value, no escapes, no `+`, no
 other character, invisible ones such as U+200B and U+FEFF included), and either no fragment or
 the one-time token alone as the fragment: `#t=` and 16 to 512 base64url characters (`A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`),

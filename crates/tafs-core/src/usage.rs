@@ -1030,7 +1030,7 @@ pub fn kiff_language(language: &str) -> Option<&'static str> {
 
 /// The page opened in the browser: only kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`,
 /// that exact host, no port written in the link (not even `:443`), no user in the link, that
-/// exact path, no query or one of only `plan`, `pack`, `lang` and `from` (`upgrade_query`)), with
+/// exact path, no query or one of only `plan`, `pack` and `lang` (`upgrade_query`)), with
 /// no fragment or with its one-time token alone as the fragment (`#t=` and 16 to 512 base64url characters, `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`, and
 /// nothing else); none for any other link. The link opens exactly as KIFF wrote it, never
 /// rebuilt, so it is taken only when it is already in its plain written form, and the token
@@ -1059,17 +1059,19 @@ pub fn upgrade_page(link: &str) -> Option<String> {
         .then(|| link.to_string())
 }
 
-/// The upgrade page's query, as tafs cloud allows it: `key=value` pairs joined by `&`, each key
-/// one of `plan`, `pack`, `lang` and `from` and at most once, each value 1 to 40 of `A`-`Z`,
-/// `a`-`z`, `0`-`9`, `-`, `_` ("pt-BR"), and nothing else: no empty query, no empty pair, no
-/// escapes, no `+`, no other character, seen or not.
+/// The upgrade page's query, as tafs cloud allows it for this app: `key=value` pairs joined by
+/// `&`, each key one of `plan`, `pack` and `lang` and at most once, each value 1 to 40 of
+/// `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_` ("pt-BR"), and nothing else: no empty query, no empty
+/// pair, no escapes, no `+`, no other character, seen or not. Never `from`: it names the app the
+/// page offers a way back to, and this app sends none, so a `from` in KIFF's link isn't its own
+/// (`from=windows` would show an Open tafs that goes nowhere here). Windows takes only its own.
 fn upgrade_query(query: &str) -> bool {
     let mut seen: Vec<&str> = Vec::new();
     query.split('&').all(|pair| {
         let Some((key, value)) = pair.split_once('=') else {
             return false;
         };
-        let fresh = ["plan", "pack", "lang", "from"].contains(&key) && !seen.contains(&key);
+        let fresh = ["plan", "pack", "lang"].contains(&key) && !seen.contains(&key);
         seen.push(key);
         fresh
             && (1..=40).contains(&value.len())
@@ -1510,9 +1512,7 @@ mod tests {
             "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr",
             "https://app.kiff.dev/upgrade?pack=credits-500&lang=pt-BR",
             "https://app.kiff.dev/upgrade?lang=zh-Hant&plan=solo_plus",
-            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr&from=linux",
-            "https://app.kiff.dev/upgrade?from=windows",
-            "https://app.kiff.dev/upgrade?plan=a&pack=b&lang=c&from=d",
+            "https://app.kiff.dev/upgrade?plan=a&pack=b&lang=c",
             "https://app.kiff.dev/upgrade?plan=Solo_Plus-2",
         ] {
             assert_eq!(upgrade_page(good), Some(good.to_string()), "{good}");
@@ -1548,6 +1548,11 @@ mod tests {
             "https://app.kiff.dev/upgrade?plan=a:b",
             "https://app.kiff.dev/upgrade?plan=a.b",
             "https://app.kiff.dev/upgrade?from=https://evil.example",
+            // A `from` is only ever the app's own, and this app sends none.
+            "https://app.kiff.dev/upgrade?from=windows",
+            "https://app.kiff.dev/upgrade?from=linux",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr&from=linux",
+            "https://app.kiff.dev/upgrade?plan=a&pack=b&lang=c&from=d",
             "https://app.kiff.dev/upgrade?plan=a;lang=fr",
             "https://app.kiff.dev/upgrade?plan=a?lang=fr",
             "https://app.kiff.dev/upgrade?plan=a b",
