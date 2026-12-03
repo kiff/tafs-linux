@@ -115,7 +115,10 @@ agrees on every device. With Home on the recipes (no taf yet), it sits over them
 - **Not drawn** when every counted step is done, when the read fails in any way (a refusal, an
   answer that isn't JSON, no `steps` list), or once the person pressed Hide on this computer (kept
   as `ready-hidden` in the config folder). A step id the app doesn't know is skipped; a step
-  listed twice counts once.
+  listed twice counts once, as the first listed.
+- **The shared vector:** kiff/tafs's `vectors/ready-read.json` holds every case of this read (the
+  steps, done, total, complete and shows), and `ready.rs`'s tests walk all of it at the pin; the
+  app's step ids are its `known`.
 
 The words are the app's own (tafs cloud sends none). The ones the word book at the pin carries
 already are read under their own keys: Choose a plan (`usage.choose_plan`), Turn on alerts
