@@ -108,6 +108,11 @@ impl Ready {
     pub fn shows(&self) -> bool {
         self.left() > 0
     }
+
+    /// Every counted step done; never with none counted (a list read as empty is never complete).
+    pub fn complete(&self) -> bool {
+        self.total() > 0 && self.left() == 0
+    }
 }
 
 /// What a step's button opens on this computer.
@@ -447,5 +452,118 @@ mod tests {
             };
             assert_eq!(Ready::from_cloud(&a), None, "{body}");
         }
+    }
+
+    /// The shared vector for reading Get tafs ready (`shared/vectors/ready-read.json`), every
+    /// case: each starts from its contract's answer, sets then removes JSON pointers (on a list,
+    /// its length appends, as the reference walk does), and what's read is the case's steps (none
+    /// where it says null), with its done, total, complete and shows. The app's ids are the
+    /// vector's `known`.
+    #[test]
+    fn every_case_of_the_ready_vector_reads_as_it_says() {
+        let path = format!(
+            "{}/../../shared/vectors/ready-read.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let vector: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for id in vector["known"].as_array().unwrap() {
+            assert!(
+                Step::of(id.as_str().unwrap()).is_some(),
+                "{id} isn't known here"
+            );
+        }
+        // RFC 6901: the parent of a pointer's last token, and that token.
+        fn parent<'a>(doc: &'a mut Value, pointer: &str) -> (&'a mut Value, String) {
+            let tokens: Vec<String> = pointer
+                .split('/')
+                .skip(1)
+                .map(|t| t.replace("~1", "/").replace("~0", "~"))
+                .collect();
+            let (last, path) = tokens.split_last().unwrap();
+            let mut at = doc;
+            for t in path {
+                at = match at {
+                    Value::Array(a) => &mut a[t.parse::<usize>().unwrap()],
+                    Value::Object(o) => o.get_mut(t).unwrap(),
+                    _ => panic!("no {pointer}"),
+                };
+            }
+            (at, last.clone())
+        }
+        let mut ran = 0;
+        for c in vector["cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let file = c["contract"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("contracts/");
+            let mut answer = contract(file)["answer"].clone();
+            for (pointer, value) in c["set"].as_object().into_iter().flatten() {
+                let (p, key) = parent(&mut answer, pointer);
+                match p {
+                    Value::Array(a) => {
+                        let i = key.parse::<usize>().unwrap();
+                        assert!(i <= a.len(), "{name}: no {pointer}");
+                        if i == a.len() {
+                            a.push(value.clone());
+                        } else {
+                            a[i] = value.clone();
+                        }
+                    }
+                    Value::Object(o) => {
+                        o.insert(key, value.clone());
+                    }
+                    _ => panic!("{name}: no {pointer}"),
+                }
+            }
+            for pointer in c["remove"].as_array().into_iter().flatten() {
+                let pointer = pointer.as_str().unwrap();
+                let (p, key) = parent(&mut answer, pointer);
+                match p {
+                    Value::Array(a) => {
+                        let i = key.parse::<usize>().unwrap();
+                        assert!(i < a.len(), "{name}: no {pointer}");
+                        a.remove(i);
+                    }
+                    Value::Object(o) => assert!(o.remove(&key).is_some(), "{name}: no {pointer}"),
+                    _ => panic!("{name}: no {pointer}"),
+                }
+            }
+            let read = Ready::from_cloud(&Answer {
+                status: 200,
+                body: serde_json::to_vec(&answer).unwrap(),
+            });
+            let expect = &c["expect"];
+            match expect["steps"].as_array() {
+                None => assert!(read.is_none(), "{name}"),
+                Some(steps) => {
+                    let want: Vec<Said> = steps
+                        .iter()
+                        .map(|s| Said {
+                            step: Step::of(s["id"].as_str().unwrap()).unwrap(),
+                            done: s["done"].as_bool().unwrap(),
+                            optional: s["optional"].as_bool().unwrap(),
+                        })
+                        .collect();
+                    assert_eq!(read.as_ref().map(|r| &r.steps), Some(&want), "{name}");
+                }
+            }
+            let r = read.unwrap_or_default();
+            assert_eq!(r.done() as u64, expect["done"].as_u64().unwrap(), "{name}");
+            assert_eq!(
+                r.total() as u64,
+                expect["total"].as_u64().unwrap(),
+                "{name}"
+            );
+            assert_eq!(
+                r.complete(),
+                expect["complete"].as_bool().unwrap(),
+                "{name}"
+            );
+            assert_eq!(r.shows(), expect["shows"].as_bool().unwrap(), "{name}");
+            ran += 1;
+        }
+        // Eleven cases at the pin: a lost one fails here.
+        assert!(ran >= 11, "{ran} cases ran");
     }
 }
