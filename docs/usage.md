@@ -125,7 +125,7 @@ computer says where to buy (`tafs-core/usage.rs` › `buying`), signed in with K
   line.
 - **Choose a plan**, signed in with KIFF as someone who manages billing, under the plan's
   billing line once KIFF's offering is read: it opens the wide view below. Anyone else has no
-  Choose a plan and no Buy on kiff.dev: they ask an admin (`askPanel`), and Get tafs ready's
+  Choose a plan and no Buy: they ask an admin (`askPanel`), and Get tafs ready's
   Choose opens Plan & usage there, not the wide view.
 - Nothing else is bought or sent from this computer.
 
@@ -149,14 +149,17 @@ tests, and the who line and badge are drawn as KIFF sends them.
   language's digits), and What you get:
   KIFF's `included` lines. The plan the account is on says "Current plan". The `featured` plan
   (the first marked, if more than one) is outlined and has the only filled button.
-- **Buy on kiff.dev** on a card only where KIFF says `buy` (exactly `true`), and only for whoever
+- **Buy**, "Get {plan} on kiff.dev" (`billing.tier_on_web`, the pin's line in every shipped
+  language, as on the Mac and Windows) filled with the plan's name as KIFF sends it: "Get Solo
+  Plus on kiff.dev". On a card only where KIFF says `buy` (exactly `true`), and only for whoever
   manages billing (`manages_billing`), as Choose a plan itself. A screen reader hears it with what
-  it chooses: "Buy on kiff.dev, Choose Solo Plus · €49 a month".
+  it chooses (`plans.choose_price`): "Get Solo Plus on kiff.dev, Choose Solo Plus · €49 a month".
   A plan without it says why once, under the cards, not on each: KIFF's `cancel_first` (kiff.dev
   bills the plan, and its billing portal doesn't switch plans) or `billed_elsewhere` (an app store
   bills it).
 - **The renewal line** (`renews`), then **the packs** under KIFF's `packs_title` and `packs_sub`,
-  each with its price and price per 1,000, and Buy on kiff.dev where KIFF says `buy`.
+  each with its price and price per 1,000, and Buy where KIFF says `buy`, filled with the pack's
+  name: "Get 500 credits on kiff.dev".
 - **With nothing on sale** (`items` empty), KIFF's `none` line alone.
 - **Compare plans**, top right, opens a table of the cards' figures and What you get, a column
   per plan, under the packs, and closes it again.
@@ -192,7 +195,7 @@ KIFF's offering and the plan again, and Home reads Get tafs ready again, so a pl
 kiff.dev shows as the current one once the person is back.
 
 The view's own labels are app 1.2's `plans.*` lines (`plans.current`, `plans.per_thousand`,
-`plans.what_you_get`, `plans.choose_price`, `plans.buy_web`, `plans.compare`), read with `WordBook::ahead` until the word
+`plans.what_you_get`, `plans.choose_price`, `plans.compare`), read with `WordBook::ahead` until the word
 book at the pin carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)). The tests
 read KIFF's offering contracts, copied into `crates/tafs-core/tests/contracts-ahead/` until the
 pin carries them. `--usage <file>` draws the view from the file's `offering`, an answer as KIFF

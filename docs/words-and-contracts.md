@@ -40,7 +40,9 @@ commit named in its README, and a test checks every key and its English against 
 pin already carries is read under its own key with `get`, not listed again.
 
 Today `AHEAD` holds Choose a plan's fixed labels (`plans.*`) and Get tafs ready's lines
-(`ready.*`, on Home), for app 1.2.
+(`ready.*`, on Home), for app 1.2. One line of those files isn't read: `plans.buy_web` ("Buy on kiff.dev"), since
+Buy reads the pin's `billing.tier_on_web` ("Get {plan} on kiff.dev") with the item's name, as on
+the Mac and Windows; the test names it as the one file line `AHEAD` leaves out.
 
 ## Contracts ahead of the pin
 

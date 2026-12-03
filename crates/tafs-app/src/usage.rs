@@ -1266,7 +1266,7 @@ fn plans_entry(ctx: &Ctx, column: &gtk::Box, s: &State) {
 }
 
 /// Choose a plan's wide view, from KIFF's offering (`tafs-core/src/offering.rs` › `view`): the
-/// plans side by side, the featured one outlined with the only filled button; Buy on kiff.dev
+/// plans side by side, the featured one outlined with the only filled button; Get {plan} on kiff.dev
 /// only where KIFF says `buy`, for whoever manages billing; why a plan has none, once; the
 /// renewal line; then the packs. The figures are all KIFF's. With nothing on sale, KIFF's line alone; with no offering, nothing.
 fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
@@ -1339,11 +1339,8 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
                 let b = outline(label);
                 b.set_hexpand(false);
                 b.set_valign(gtk::Align::Center);
+                // "Get 500 credits on kiff.dev" names the pack itself, so it's said as it reads.
                 b.set_widget_name(&format!("plans.buy.{}", pack.id));
-                b.update_property(&[gtk::accessible::Property::Label(&format!(
-                    "{label}, {}",
-                    pack.name
-                ))]);
                 b.set_sensitive(!s.buying);
                 let (ctx, upgrade) = (ctx.clone(), upgrade.clone());
                 b.connect_clicked(move |b| web_upgrade(&ctx, &upgrade, b.upcast_ref()));
@@ -1359,7 +1356,7 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
 }
 
 /// One plan's card: its name and badge, who it's for, the price, the credits and their bar, the
-/// price per 1,000, What you get, and Buy on kiff.dev where KIFF says `buy`.
+/// price per 1,000, What you get, and Get {plan} on kiff.dev where KIFF says `buy`.
 fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, buying: bool) -> gtk::Box {
     let p = panel(false);
     p.set_widget_name(&format!("plans.card.{}", card.id));
@@ -1419,12 +1416,13 @@ fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, buying: bool) -> g
             outline(label)
         };
         b.set_widget_name(&format!("plans.buy.{}", card.id));
-        // Said with what it chooses: "Buy on kiff.dev, Choose Solo Plus · €49 a month".
-        let said = match &card.choose {
-            Some(choose) => format!("{label}, {choose}"),
-            None => format!("{label}, {}", card.name),
-        };
-        b.update_property(&[gtk::accessible::Property::Label(&said)]);
+        // Said with what it chooses and its price: "Get Solo Plus on kiff.dev, Choose Solo Plus ·
+        // €49 a month"; without a price, the label alone, which names the plan.
+        if let Some(choose) = &card.choose {
+            b.update_property(&[gtk::accessible::Property::Label(&format!(
+                "{label}, {choose}"
+            ))]);
+        }
         b.set_sensitive(!buying);
         let (ctx, upgrade) = (ctx.clone(), upgrade.clone());
         b.connect_clicked(move |b| web_upgrade(&ctx, &upgrade, b.upcast_ref()));

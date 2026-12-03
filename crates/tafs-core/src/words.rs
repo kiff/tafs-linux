@@ -203,7 +203,6 @@ pub const AHEAD: &[(&str, &str)] = &[
     ("plans.what_you_get", "What you get"),
     ("plans.current", "Current plan"),
     ("plans.choose_price", "Choose {plan} · {price} a month"),
-    ("plans.buy_web", "Buy on kiff.dev"),
     ("plans.compare", "Compare plans"),
     ("ready.title", "Get tafs ready"),
     ("ready.progress", "{done} of {total} done"),
@@ -614,10 +613,15 @@ mod tests {
                 "{key}"
             );
         }
-        // Every 1.2 line is read, and none twice.
+        // Every 1.2 line is read, and none twice, but `plans.buy_web`: Buy reads the pin's
+        // `billing.tier_on_web` instead, as on the Mac and Windows.
+        let unread = ["plans.buy_web"];
         for key in theirs.keys() {
-            assert!(AHEAD.iter().any(|(k, _)| k == key), "{key}");
+            assert!(
+                unread.contains(&key.as_str()) || AHEAD.iter().any(|(k, _)| k == key),
+                "{key}"
+            );
         }
-        assert_eq!(AHEAD.len(), theirs.len());
+        assert_eq!(AHEAD.len() + unread.len(), theirs.len());
     }
 }

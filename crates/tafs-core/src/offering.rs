@@ -203,8 +203,8 @@ pub struct PlanCard {
     pub featured: bool,
     /// "Current plan", on the plan the account is on.
     pub current: Option<String>,
-    /// "Buy on kiff.dev" and what it opens kiff.dev's upgrade page for, only where KIFF says
-    /// `buy`.
+    /// "Get Solo Plus on kiff.dev" and what it opens kiff.dev's upgrade page for, only where KIFF
+    /// says `buy`.
     pub buy: Option<(String, Upgrade)>,
     /// "Choose Solo Plus · €49 a month": what the Buy is, said to a screen reader with it.
     pub choose: Option<String>,
@@ -249,9 +249,14 @@ fn per_thousand(w: &WordBook, p: Option<&Price>) -> Result<Option<String>, Words
         .transpose()
 }
 
+/// Buy's label, "Get {plan} on kiff.dev" (`billing.tier_on_web`, at the pin), filled with the
+/// item's own name as KIFF sends it, a plan's or a pack's, as on the Mac and Windows.
 fn buy(w: &WordBook, item: &Item) -> Result<Option<(String, Upgrade)>, WordsError> {
     match item.upgrade() {
-        Some(c) => Ok(Some((w.ahead("plans.buy_web", &[])?, c))),
+        Some(c) => Ok(Some((
+            w.get("billing.tier_on_web", &[("plan", &item.name)])?,
+            c,
+        ))),
         None => Ok(None),
     }
 }
@@ -405,10 +410,19 @@ mod tests {
                 ("credits-5000", Some(br#"{"pack":"credits-5000"}"#.to_vec())),
             ]
         );
-        assert!(v
+        let labels: Vec<&str> = v
             .packs
             .iter()
-            .all(|p| p.buy.as_ref().unwrap().0 == "Buy on kiff.dev"));
+            .map(|p| p.buy.as_ref().unwrap().0.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Get 500 credits on kiff.dev",
+                "Get 1,500 credits on kiff.dev",
+                "Get 5,000 credits on kiff.dev",
+            ]
+        );
         assert_eq!(
             v.renews.as_deref(),
             Some("Renews monthly until you cancel in kiff.dev's billing portal. Unused credits don't roll over; packs never expire.")
@@ -448,10 +462,19 @@ mod tests {
                 br#"{"plan":"solo_max"}"#.to_vec(),
             ]
         );
-        assert!(v
+        let labels: Vec<&str> = v
             .plans
             .iter()
-            .all(|p| p.buy.as_ref().unwrap().0 == "Buy on kiff.dev"));
+            .map(|p| p.buy.as_ref().unwrap().0.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Get Solo on kiff.dev",
+                "Get Solo Plus on kiff.dev",
+                "Get Solo Max on kiff.dev",
+            ]
+        );
         assert!(v.packs.is_empty());
         assert_eq!(v.packs_title, None);
         assert_eq!(v.note, None);
@@ -729,5 +752,40 @@ mod tests {
         answer["items"][1]["name"] = "Solo\u{202e} Plus".into();
         let o = Offering::read(&answer).unwrap();
         assert_eq!(o.items[1].name, "Solo Plus");
+    }
+
+    #[test]
+    fn buy_reads_get_the_item_on_kiff_dev_in_every_language() {
+        let plans = view(&en(), &offering("kiff-offering-web-no-plan.json")).unwrap();
+        let packs = view(&en(), &offering("kiff-offering-web.json")).unwrap();
+        for lang in crate::words::SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            // The pin's own line, the same one the Mac and Windows read.
+            let Some(Value::String(at_pin)) = w.raw("billing.tier_on_web") else {
+                panic!("{lang}: no billing.tier_on_web at the pin");
+            };
+            let v = view(&w, &offering("kiff-offering-web-no-plan.json")).unwrap();
+            let p = view(&w, &offering("kiff-offering-web.json")).unwrap();
+            for (name, label) in [
+                (&plans.plans[1].name, &v.plans[1].buy.as_ref().unwrap().0),
+                (&packs.packs[0].name, &p.packs[0].buy.as_ref().unwrap().0),
+            ] {
+                let want = at_pin.replace("{plan}", &crate::words::isolated(name, lang));
+                assert_eq!(label, &want, "{lang}");
+                assert!(
+                    !label.contains('{') && label.contains(name.as_str()),
+                    "{lang}"
+                );
+            }
+        }
+        // In English, a plan's name and a pack's, as KIFF sends them.
+        assert_eq!(
+            plans.plans[1].buy.as_ref().unwrap().0,
+            "Get Solo Plus on kiff.dev"
+        );
+        assert_eq!(
+            packs.packs[0].buy.as_ref().unwrap().0,
+            "Get 500 credits on kiff.dev"
+        );
     }
 }
