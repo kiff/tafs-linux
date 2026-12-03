@@ -127,9 +127,17 @@ struct Ctx {
     reload: Rc<dyn Fn()>,
     /// Choose a plan, over the screen.
     open_plans: Rc<dyn Fn()>,
+    /// Plan & usage's own screens, kept through every redraw: while they are in a window, the
+    /// page is still showing.
+    page: gtk::glib::WeakRef<gtk::Stack>,
 }
 
 impl Ctx {
+    /// Signed in with KIFF and managing billing: only they buy on kiff.dev.
+    fn buys(&self) -> bool {
+        kiff_billing(&self.source) == Some(true)
+    }
+
     /// Signed in with KIFF, or a screenshot's account: the iPad signs only there.
     fn mode(&self) -> Mode {
         if kiff_billing(&self.source).is_some() {
@@ -514,6 +522,7 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
             let screens = screens.clone();
             Rc::new(move || screens.set_visible_child_name("plans"))
         },
+        page: screens.downgrade(),
     };
     {
         // Compare plans: the cards' lines in one table under them, or closed again.
@@ -534,8 +543,9 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
             }
         });
     }
-    // Get tafs ready's Choose: on Choose a plan at once.
-    if PLANS_FIRST.with(|p| p.replace(false)) {
+    // Get tafs ready's Choose: on Choose a plan at once, for whoever manages billing; anyone else
+    // stays on Plan & usage, with Ask an admin.
+    if PLANS_FIRST.with(|p| p.replace(false)) && ctx.buys() {
         let open = ctx.open_plans.clone();
         gtk::glib::idle_add_local_once(move || open());
     }
@@ -583,7 +593,7 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
                 ask_panel(&ctx, &column, u, manages_billing, &s);
                 requests_panel(&ctx, &column, u, manages_billing, &s);
             }
-            if kiff_billing(&source).is_some() {
+            if ctx.buys() {
                 plans_entry(&ctx, &column, &s);
             }
             // Left out where tafs cloud says so: no plan and no run lately.
@@ -1222,8 +1232,8 @@ fn billing_panel(w: &WordBook, column: &gtk::Box, u: &KiffUsage) {
     column.append(&p);
 }
 
-/// Choose a plan, from Plan & usage, signed in with KIFF once KIFF's offering is read: it opens
-/// the wide view. Nothing when the offering couldn't be read.
+/// Choose a plan, from Plan & usage, signed in with KIFF as someone who manages billing, once
+/// KIFF's offering is read: it opens the wide view. Nothing when the offering couldn't be read.
 fn plans_entry(ctx: &Ctx, column: &gtk::Box, s: &State) {
     if s.offering.is_none() {
         return;
@@ -1243,8 +1253,8 @@ fn plans_entry(ctx: &Ctx, column: &gtk::Box, s: &State) {
 
 /// Choose a plan's wide view, from KIFF's offering (`tafs-core/src/offering.rs` › `view`): the
 /// plans side by side, the featured one outlined with the only filled button; Buy on kiff.dev
-/// only where KIFF says `buy`; why a plan has none, once; the renewal line; then the packs. The
-/// figures are all KIFF's. With nothing on sale, KIFF's line alone; with no offering, nothing.
+/// only where KIFF says `buy`, for whoever manages billing; why a plan has none, once; the
+/// renewal line; then the packs. The figures are all KIFF's. With nothing on sale, KIFF's line alone; with no offering, nothing.
 fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
     while let Some(c) = column.first_child() {
         column.remove(&c);
@@ -1311,7 +1321,7 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
                 words.append(&text(&price, 13, 400, &["tafs-dim"]));
             }
             line.append(&words);
-            if let Some((label, checkout)) = &pack.buy {
+            if let Some((label, checkout)) = pack.buy.as_ref().filter(|_| ctx.buys()) {
                 let b = outline(label);
                 b.set_hexpand(false);
                 b.set_valign(gtk::Align::Center);
@@ -1388,7 +1398,7 @@ fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, checking_out: bool
     if let Some(current) = &card.current {
         foot.append(&eyebrow(current, false));
     }
-    if let Some((label, checkout)) = &card.buy {
+    if let Some((label, checkout)) = card.buy.as_ref().filter(|_| ctx.buys()) {
         let b = if card.featured {
             primary(label)
         } else {
@@ -1466,11 +1476,11 @@ fn web_checkout(ctx: &Ctx, checkout: &tafs_core::usage::Checkout, from: &gtk::Wi
         s.checking_out = true;
         s.plan_message = None;
     }
-    // Drawn again once this press is over: the button pressed is redrawn with the rest.
+    // Drawn now with the buttons insensitive, and again once the answer is in.
     let redraw = ctx.redraw.clone();
     gtk::glib::idle_add_local_once(move || redraw());
     let window = from.root().and_then(|r| r.downcast::<gtk::Window>().ok());
-    let pressed = from.downgrade();
+    let page = ctx.page.clone();
     let (words, ctx) = ((*ctx.w).clone(), ctx.clone());
     gtk::glib::spawn_future_local(async move {
         let opened = gtk::gio::spawn_blocking(move || {
@@ -1484,14 +1494,16 @@ fn web_checkout(ctx: &Ctx, checkout: &tafs_core::usage::Checkout, from: &gtk::Wi
             tafs_core::signin::KiffError::Unreadable,
         )));
         // Only for the session that pressed, on the page still showing: a sign-out, another
-        // account or Plan & usage drawn anew in the meantime drops the answer unopened.
+        // account or Plan & usage left in the meantime drops the answer unopened.
         let same_session = SESSION.with(|g| g.get()) == session;
         if same_session {
             CHECKOUT.with(|c| c.set(None));
         }
-        let on_screen = pressed.upgrade().is_some_and(|b| b.root().is_some());
+        // Not the pressed button: the redraw after the press has already replaced it.
+        let on_screen = page.upgrade().is_some_and(|p| p.root().is_some());
         if !(same_session && on_screen) {
             ctx.state.borrow_mut().checking_out = false;
+            (ctx.redraw)();
             return;
         }
         {

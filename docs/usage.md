@@ -123,8 +123,10 @@ computer says where to buy (`tafs-core/usage.rs` › `buying`), signed in with K
   KIFF signs the person in there.
 - **On a member's pack request**, in Approve's place, while the balance offers packs: the same
   line.
-- **Choose a plan**, signed in with KIFF, under the plan's billing line once KIFF's offering is
-  read: it opens the wide view below.
+- **Choose a plan**, signed in with KIFF as someone who manages billing, under the plan's
+  billing line once KIFF's offering is read: it opens the wide view below. Anyone else has no
+  Choose a plan and no Buy on kiff.dev: they ask an admin (`askPanel`), and Get tafs ready's
+  Choose opens Plan & usage there, not the wide view.
 - Nothing else is bought or sent from this computer.
 
 ## Choose a plan
@@ -143,7 +145,8 @@ text, the price per 1,000 credits, and the bar's length (`bar_pct`); the app com
   month"), KIFF's credits line with a bar at `bar_pct`, "{price} per 1,000", and What you get:
   KIFF's `included` lines. The plan the account is on says "Current plan". The `featured` plan
   (the first marked, if more than one) is outlined and has the only filled button.
-- **Buy on kiff.dev** on a card only where KIFF says `buy` (exactly `true`): `buy` is the one gate.
+- **Buy on kiff.dev** on a card only where KIFF says `buy` (exactly `true`), and only for whoever
+  manages billing (`manages_billing`), as Choose a plan itself.
   A plan without it says why once, under the cards, not on each: KIFF's `cancel_first` (kiff.dev
   bills the plan, and its billing portal doesn't switch plans) or `billed_elsewhere` (an app store
   bills it).
@@ -162,7 +165,8 @@ link KIFF answers in the browser only when it is Stripe's own checkout
 person's language; with none, "The request didn't go." with the app's line for its status
 (`error.changed`, `error.down`, ...), never KIFF's code (`checkout_line`). A second press while
 one is on its way asks nothing more, and an answer that comes after a sign-out, another account,
-or the page left opens nothing.
+or Plan & usage left opens nothing. Plan & usage drawn again in the meantime (the press itself
+draws it again, the buttons greyed) still opens it; an answer dropped greys nothing.
 
 The view's own labels (a month, VAT included; per 1,000; What you get; Current plan; Buy on
 kiff.dev; Compare plans) are the app's, read with `WordBook::ahead` until the word book at the pin
