@@ -1,6 +1,7 @@
-name: Verify a draft release
+name: Verify a release
 
-# Run by hand with a draft's tag, before it's published: its SHA256SUMS, checked as signed by the
+# Run by hand with a release's tag, a draft before it's published or a published one after: its
+# SHA256SUMS, checked as signed by the
 # release key (tools/verify-signature.sh), then its own AppImage checked against it, then started
 # on a clean Ubuntu 24.04 by tools/check-appimage.sh, which fails on a
 # library missing, an image loader that can't find its own, or an icon GTK can't load. Its three
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The draft's tag, as v1.0.0"
+        description: "The release's tag, a draft or published, as v1.0.0"
         required: true
 
 permissions:
@@ -32,16 +33,18 @@ jobs:
             echo "The version is v and three numbers, as v1.0.0: not '$VERSION'." >&2
             exit 1
           fi
-      - name: The draft's AppImage, SHA256SUMS and its signature, downloaded
+      - name: The release's AppImage, SHA256SUMS and its signature, downloaded
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
           mkdir release
+          # The newest release with this tag, a draft or published: a second run for one version
+          # makes a second draft beside the first, and the newest is the one to read.
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"$VERSION\" and .draft) | .id")
+            --jq "[.[] | select(.tag_name == \"$VERSION\")] | first | .id // empty")
           if [ -z "$id" ]; then
-            echo "No draft release $VERSION." >&2
+            echo "No release $VERSION, draft or published." >&2
             exit 1
           fi
           gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq '.[] | "\(.id) \(.name)"' |
