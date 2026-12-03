@@ -353,14 +353,12 @@ pub fn builds(plan: &Item, before: &Item) -> bool {
         .iter()
         .filter(|l| !plan.included.contains(l))
         .collect();
-    !before.included.is_empty()
-        && missing.len() <= 1
-        && missing.iter().all(|l| {
-            before
-                .line
-                .as_deref()
-                .is_some_and(|c| !c.is_empty() && l.starts_with(c))
-        })
+    // The plan before must have lines and a credits line of its own, even when nothing is missing: without one there's
+    // no credits line to replace, and no heading (the reference and iOS, plan-cards.json's `line: ""`).
+    let Some(line) = before.line.as_deref().filter(|c| !c.is_empty()) else {
+        return false;
+    };
+    !before.included.is_empty() && missing.len() <= 1 && missing.iter().all(|l| l.starts_with(line))
 }
 
 impl Offering {
@@ -690,6 +688,17 @@ mod tests {
         assert_eq!(v.plans[1].builds_on, None);
         assert_eq!(v.plans[1].everything_in, None);
         assert_eq!(v.plans[1].lines, o.items[1].included);
+        // A plan before with no credits line, empty or absent, gives no heading, even with nothing missing.
+        for line in [Some(String::new()), None] {
+            let mut o = offering("kiff-offering-web.json");
+            o.items[0].line = line;
+            let mut more = o.items[0].included.clone();
+            more.push("More".into());
+            o.items[1].included = more.clone();
+            let v = view(&en(), &o).unwrap();
+            assert_eq!(v.plans[1].builds_on, None);
+            assert_eq!(v.plans[1].lines, more);
+        }
         // A plan before with no lines: nothing to build on.
         let mut o = offering("kiff-offering-web.json");
         o.items[0].included.clear();
