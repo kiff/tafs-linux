@@ -1030,9 +1030,17 @@ pub fn kiff_language(language: &str) -> Option<&'static str> {
 
 /// The page opened in the browser: only kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`,
 /// that exact host, no port written in the link (not even `:443`), no user in the link, that
-/// exact path, a query allowed, no fragment); none for any other link.
+/// exact path, a query allowed), with no fragment or with its one-time token alone as the
+/// fragment (`#t=` and 16 to 512 base64url characters, `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`, and
+/// nothing else); none for any other link. The link opens exactly as KIFF wrote it, never
+/// rebuilt, so it is taken only when it is already in its plain written form, and the token
+/// in its fragment, which the page swaps itself, goes to no server.
 pub fn upgrade_page(link: &str) -> Option<String> {
-    if link.contains('#') || !link.starts_with("https://app.kiff.dev/") {
+    let (rest, fragment) = match link.split_once('#') {
+        Some((rest, fragment)) => (rest, Some(fragment)),
+        None => (link, None),
+    };
+    if fragment.is_some_and(|f| !upgrade_token(f)) || !rest.starts_with("https://app.kiff.dev/") {
         return None;
     }
     let url = url::Url::parse(link).ok()?;
@@ -1042,8 +1050,19 @@ pub fn upgrade_page(link: &str) -> Option<String> {
         && url.port().is_none()
         && url.host_str() == Some("app.kiff.dev")
         && url.path() == "/upgrade"
-        && url.fragment().is_none())
-    .then(|| url.to_string())
+        && url.fragment() == fragment
+        && url.as_str() == link)
+        .then(|| link.to_string())
+}
+
+/// The one-time token's fragment, as KIFF writes it: `t=` and 16 to 512 base64url characters,
+/// and nothing else (no other key, no `&`, no escapes).
+fn upgrade_token(fragment: &str) -> bool {
+    fragment.strip_prefix("t=").is_some_and(|t| {
+        (16..=512).contains(&t.len())
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
 }
 
 /// Why kiff.dev's upgrade page didn't open.
@@ -1471,6 +1490,24 @@ mod tests {
             upgrade_page("https://app.kiff.dev/upgrade?t=abc"),
             Some("https://app.kiff.dev/upgrade?t=abc".into())
         );
+        // KIFF's one-time link: the token alone in the fragment, opened exactly as written.
+        let token = "Ab0-_".repeat(4);
+        for good in [
+            format!("https://app.kiff.dev/upgrade#t={token}"),
+            format!("https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr#t={token}"),
+            format!("https://app.kiff.dev/upgrade#t={}", "a".repeat(16)),
+            format!("https://app.kiff.dev/upgrade#t={}", "Z9_-".repeat(128)),
+        ] {
+            assert_eq!(upgrade_page(&good), Some(good.clone()), "{good}");
+        }
+        for long in [
+            format!("https://app.kiff.dev/upgrade#t={}", "a".repeat(15)),
+            format!("https://app.kiff.dev/upgrade#t={}", "a".repeat(513)),
+            format!("https://app.kiff.dev/upgrade#t={token}#t={token}"),
+            format!("https://app.kiff.dev/upgrade#t=%41{token}"),
+        ] {
+            assert_eq!(upgrade_page(&long), None, "{long}");
+        }
         for other in [
             "http://app.kiff.dev/upgrade",
             "https://kiff.dev/upgrade",
@@ -1491,6 +1528,30 @@ mod tests {
             "https://app.kiff.dev/dashboard",
             "https://app.kiff.dev/",
             "https://app.kiff.dev/upgrade#x",
+            "https://app.kiff.dev/upgrade#",
+            "https://app.kiff.dev/upgrade#t=",
+            "https://app.kiff.dev/upgrade#t=short",
+            "https://app.kiff.dev/upgrade#t=abcdefghijklmnop&x=1",
+            "https://app.kiff.dev/upgrade#t=abcdefghijklmnop#b",
+            "https://app.kiff.dev/upgrade#t=a#bcdefghijklmnopq",
+            "https://app.kiff.dev/upgrade#t=%41bcdefghijklmnop",
+            "https://app.kiff.dev/upgrade#T=abcdefghijklmnop",
+            "https://app.kiff.dev/upgrade#x=1&t=abcdefghijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh ijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh\u{200f}ijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh\u{202e}ijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh\tijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefghijklmnop\n",
+            "https://app.kiff.dev/upgrade#t=abcdefgh.ijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh+ijklmno=",
+            "https://app.kiff.dev:443/upgrade#t=abcdefghijklmnop",
+            "https://user@app.kiff.dev/upgrade#t=abcdefghijklmnop",
+            "https://app.kiff.dev/upgrade/#t=abcdefghijklmnop",
+            "https://evil.example/upgrade#t=abcdefghijklmnop",
+            "http://app.kiff.dev/upgrade#t=abcdefghijklmnop",
+            // Not in its plain written form: it would open other than as written.
+            "https://app.kiff.dev/x/../upgrade",
+            "https://app.kiff.dev/upgrade?plan=a b",
             "/upgrade",
             "//app.kiff.dev/upgrade",
             "app.kiff.dev/upgrade",
@@ -1522,7 +1583,20 @@ mod tests {
             ),
             Ok("https://app.kiff.dev/upgrade?t=abc".into())
         );
+        // The real shape: the one-time token in the fragment, kept as KIFF wrote it.
+        let real = "https://app.kiff.dev/upgrade#t=Zx9_kQ-3vT0aBcDeFgHiJkLmNoPqRsTu";
+        assert_eq!(
+            upgrade_answer(
+                reply(200, &serde_json::json!({ "url": real }).to_string()),
+                &plus,
+                "fr"
+            ),
+            Ok(real.into())
+        );
         for other in [
+            "https://app.kiff.dev/upgrade#t=short",
+            "https://app.kiff.dev/upgrade#t=Zx9_kQ-3vT0aBcDe&x=1",
+            "https://app.kiff.dev/upgrade#x",
             "https://checkout.stripe.com/c/pay/x",
             "http://app.kiff.dev/upgrade?t=abc",
             "https://app.kiff.dev.evil.example/upgrade",
@@ -1595,6 +1669,8 @@ mod tests {
                 "{odd}"
             );
             assert!(upgrade_page(&page).is_some());
+            // The app's own page never has a fragment.
+            assert!(!page.contains('#'), "{odd}");
         }
         // Each one is the upgrade page, its query escaped as a query.
         for lang in crate::words::SHIPPED {

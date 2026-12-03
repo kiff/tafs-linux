@@ -171,8 +171,14 @@ in the app. First it asks KIFF for a one-time link, signed in to this account:
 item's own id as KIFF listed it, `{"plan": id}` or `{"pack": id}` (`Upgrade`); nothing else is
 ever sent. The answer is read leniently, its `url` alone, and opened in the browser only when it
 is that page: `https`, the host `app.kiff.dev` exactly, its default port, no user in the link,
-the path `/upgrade` exactly, a query allowed, no fragment (`upgrade_page`). Any other link, or
-none, reads as unreadable and opens nothing.
+the path `/upgrade` exactly, a query allowed, and either no fragment or the one-time token alone
+as the fragment: `#t=` and 16 to 512 base64url characters (`A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`),
+no other key, no `&`, no second `#`, no escapes (`upgrade_page`). The token rides in the fragment
+so it never reaches a server's log or a `Referer`; the page swaps it for the session itself. The
+link opens exactly as KIFF wrote it, never rebuilt or escaped again, so the fragment is kept, and
+a link not already in its plain written form is refused. Any other link, or none, reads as
+unreadable and opens nothing. The plain page below, which the app writes itself, never has a
+fragment.
 
 - **No one-time link at KIFF** (404, 405 or 501), or KIFF not reached at all: the plain page
   opens instead, `https://app.kiff.dev/upgrade?plan=<id>` (or `?pack=<id>`), then `&lang=` with
