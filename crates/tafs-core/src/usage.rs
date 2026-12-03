@@ -48,63 +48,21 @@ pub struct Buy {
     pub coach: Option<String>,
 }
 
-/// `GET /v1/me/usage/credits` at KIFF: its balance, with what each place sells (`can_buy`).
-pub const KIFF_CREDITS_PATH: &str = "/v1/me/usage/credits";
-
-/// What kiff.dev's checkout sells this account now, as KIFF says (`can_buy.web` on `GET
-/// /v1/me/usage/credits`): Solo, Solo Plus and Max, and credit packs by KIFF's id. Read
-/// strictly: only `true` offers a plan, and the packs are only a list of strings, each id in
-/// KIFF's shape. The app stores' flags (`can_buy.solo`, `packs`, `tiers`) never stand in for it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct WebBuy {
-    pub solo: bool,
-    pub tiers: bool,
-    pub packs: Vec<String>,
-}
-
-impl WebBuy {
-    /// KIFF's answer to `GET /v1/me/usage/credits`, read leniently: none for a refusal, an
-    /// answer that isn't JSON, or one without `can_buy.web` as an object. None sells nothing on
-    /// the web, and is never an error shown.
-    pub fn from_kiff(answer: &Answer) -> Option<WebBuy> {
-        if !(200..300).contains(&answer.status) {
-            return None;
-        }
-        let v: Value = serde_json::from_slice(&answer.body).ok()?;
-        v.get("can_buy")
-            .filter(|c| c.is_object())?
-            .get("web")
-            .filter(|w| w.is_object())
-            .map(WebBuy::read)
-    }
-
-    fn read(v: &Value) -> WebBuy {
-        let packs = match v.get("packs") {
-            Some(Value::Array(ids)) if ids.iter().all(Value::is_string) => {
-                let mut packs: Vec<String> = Vec::new();
-                for id in ids.iter().filter_map(Value::as_str) {
-                    if pack_id(id) && !packs.iter().any(|p| p == id) {
-                        packs.push(id.to_string());
-                    }
-                }
-                packs
-            }
-            _ => Vec::new(),
-        };
-        WebBuy {
-            solo: flag(v, "solo") == Some(true),
-            tiers: flag(v, "tiers") == Some(true),
-            packs,
-        }
-    }
-}
-
 /// A credit pack's id in KIFF's shape (`^[a-z0-9-]{1,40}$`): only such an id is ever sent.
 pub fn pack_id(id: &str) -> bool {
     (1..=40).contains(&id.len())
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A plan's id in KIFF's shape (`^[a-z0-9_-]{1,40}$`, as `solo_plus`): only such an id is ever
+/// sent.
+pub fn plan_id(id: &str) -> bool {
+    (1..=40).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
 impl Buy {
@@ -549,38 +507,13 @@ pub struct Pack {
     pub once: bool,
 }
 
-/// One of the Solo plans KIFF lists (`Usage.Store.Plan`, `kiff-usage-plans.json`): Solo, Solo
-/// Plus, Solo Max, in display order, each in KIFF's words.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plan {
-    pub id: String,
-    /// "Solo Plus", as KIFF names it in every language.
-    pub name: String,
-    /// KIFF's line for it ("3,000 credits a month"), in the reader's language.
-    pub line: String,
-    /// The plan the account is on, as KIFF says: never the app's own reading.
-    pub current: bool,
-}
-
 /// What the app sells (`Usage.Store`); its products are the App Store's.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Store {
     pub packs: Vec<Pack>,
-    /// The Solo plans, read leniently: a row that doesn't read is left out, never the store.
-    pub plans: Vec<Plan>,
 }
 
 impl Store {
-    /// `tiers`: the plans, only when KIFF lists more than Solo (its tiers are on) and marks the
-    /// one the account is on; otherwise none.
-    pub fn tiers(&self) -> &[Plan] {
-        if self.plans.len() > 1 && self.plans.iter().any(|p| p.current) {
-            &self.plans
-        } else {
-            &[]
-        }
-    }
-
     /// `offered(firstMonth:)`: the First month pack first, only while it can be bought, then
     /// the packs that can be bought again.
     pub fn offered(&self, first_month: bool) -> Vec<&Pack> {
@@ -648,14 +581,6 @@ impl KiffUsage {
                             name: text(p, "name")?,
                             line: text(p, "line")?,
                             once: flag(p, "once").unwrap_or(false),
-                        })
-                    }),
-                    plans: each(s, "plans", |p| {
-                        Some(Plan {
-                            id: text(p, "id")?,
-                            name: crate::held::visible(&text(p, "name")?),
-                            line: crate::held::visible(&text(p, "line")?),
-                            current: flag(p, "current").unwrap_or(false),
                         })
                     }),
                 })
@@ -1024,32 +949,21 @@ pub fn buying(w: &WordBook, buy: Option<&Buy>) -> Result<Option<Buying>, WordsEr
 /// `POST /v1/me/billing/checkout` at KIFF: its checkout on kiff.dev, as the session.
 pub const CHECKOUT_PATH: &str = "/v1/me/billing/checkout";
 
-/// The Solo plans kiff.dev sells, by KIFF's id, with the plan its checkout names: a closed set,
-/// and a plan that isn't in it is never sent.
-const WEB_PLANS: &[(&str, &str)] = &[("solo", "solo"), ("plus", "solo_plus"), ("max", "solo_max")];
-
-/// `webPlan`: the checkout's plan for a plan KIFF lists; none for any other.
-pub fn web_plan(id: &str) -> Option<&'static str> {
-    WEB_PLANS
-        .iter()
-        .find(|(plan, _)| *plan == id)
-        .map(|(_, checkout)| *checkout)
-}
-
 /// What KIFF's checkout is opened for (`WebCheckout`): each kind writes its own body, and
-/// nothing else is ever sent.
+/// nothing else is ever sent. The id is the offering item's own (`GET /v1/offering`), posted as
+/// it is, and only when it has KIFF's shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Checkout {
-    /// A plan, as the checkout names it (`{"plan": "solo_plus"}`), from the closed set.
-    Plan(&'static str),
-    /// A credit pack, by KIFF's id (`{"pack": "credits-500"}`), in KIFF's shape.
+    /// A plan, by the offering's id (`{"plan": "solo_plus"}`).
+    Plan(String),
+    /// A credit pack, by the offering's id (`{"pack": "credits-500"}`).
     Pack(String),
 }
 
 impl Checkout {
-    /// A Solo plan's checkout; none for a plan kiff.dev doesn't sell.
+    /// A plan's checkout; none for an id that isn't KIFF's shape.
     pub fn plan(id: &str) -> Option<Checkout> {
-        web_plan(id).map(Checkout::Plan)
+        plan_id(id).then(|| Checkout::Plan(id.to_string()))
     }
 
     /// A credit pack's checkout; none for an id that isn't KIFF's shape.
@@ -1070,64 +984,6 @@ impl Checkout {
     pub fn call(&self) -> Option<crate::signed::Unsigned> {
         crate::signed::Unsigned::new("POST", CHECKOUT_PATH.to_string(), self.body())
     }
-}
-
-/// `soloOnWeb`: Solo on kiff.dev, when KIFF says its checkout sells it (`can_buy.web.solo`,
-/// exactly `true`), by KIFF's store's name for it; none when the store doesn't name it or the
-/// account is on it, or before KIFF has said. KIFF checks it all again at checkout.
-pub fn solo_on_web<'a>(u: &'a KiffUsage, web: Option<&WebBuy>) -> Option<&'a Plan> {
-    if !web.is_some_and(|w| w.solo) {
-        return None;
-    }
-    u.store
-        .as_ref()?
-        .plans
-        .iter()
-        .find(|p| p.id == "solo" && !p.current && !p.name.trim().is_empty())
-}
-
-/// `tiersOnWeb`: Solo Plus and Max on kiff.dev, when KIFF says its checkout sells them
-/// (`can_buy.web.tiers`, exactly `true`); KIFF's store gives the list, less the one the account
-/// is on. Solo is never among them: it has its own flag.
-pub fn tiers_on_web<'a>(u: &'a KiffUsage, web: Option<&WebBuy>) -> Vec<&'a Plan> {
-    match (&u.store, web.is_some_and(|w| w.tiers)) {
-        (Some(store), true) => store
-            .tiers()
-            .iter()
-            .filter(|p| {
-                !p.current
-                    && p.id != "solo"
-                    && web_plan(&p.id).is_some()
-                    && !p.name.trim().is_empty()
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// `packsOnWeb`: the credit packs on kiff.dev, each one KIFF's checkout says it sells
-/// (`can_buy.web.packs`) that KIFF's store also lists, named as the store names it, in the
-/// store's order. Never the First month pack, which is bought once in the app stores.
-pub fn packs_on_web<'a>(u: &'a KiffUsage, web: Option<&WebBuy>) -> Vec<&'a Pack> {
-    let sold: &[String] = web.map_or(&[], |w| &w.packs);
-    match &u.store {
-        Some(store) => store
-            .packs
-            .iter()
-            .filter(|p| {
-                !p.once && pack_id(&p.id) && sold.contains(&p.id) && !p.name.trim().is_empty()
-            })
-            .collect(),
-        None => Vec::new(),
-    }
-}
-
-/// "Get Solo Plus on kiff.dev" (`billing.tier_on_web`), with KIFF's name for the plan or pack.
-pub fn on_web(w: &WordBook, name: &str) -> Result<String, WordsError> {
-    w.get(
-        "billing.tier_on_web",
-        &[("plan", &crate::held::visible(name))],
-    )
 }
 
 /// The page opened in the browser: only Stripe's own checkout (`https://checkout.stripe.com/…`,
@@ -1307,7 +1163,6 @@ mod tests {
         };
         let s = Store {
             packs: vec![pack("a", false), pack("first", true), pack("b", false)],
-            ..Store::default()
         };
         let ids = |f| {
             s.offered(f)
@@ -1491,319 +1346,12 @@ mod tests {
         }
     }
 
-    /// A store with Solo, Plus and Max listed, the account on `current` (`none` for no plan),
-    /// and the credit packs, the First month one too.
-    fn tiered(current: &str) -> KiffUsage {
-        let plans: Vec<String> = ["solo", "plus", "max"]
-            .iter()
-            .map(|id| {
-                format!(
-                    r#"{{"id":"{id}","name":"N {id}","line":"l","current":{}}}"#,
-                    *id == current
-                )
-            })
-            .collect();
-        let packs: Vec<String> = [
-            ("credits-firstmonth", true),
-            ("credits-500", false),
-            ("credits-1500", false),
-        ]
-        .iter()
-        .map(|(id, once)| {
-            format!(
-                r#"{{"id":"{id}","name":"N {id}","line":"l","apple_product":"a","once":{once}}}"#
-            )
-        })
-        .collect();
-        let plan = if current == "none" {
-            String::new()
-        } else {
-            r#""plan":"solo","#.to_string()
-        };
-        let body = format!(
-            r#"{{{plan}"store":{{"solo_product":"s","plans":[{}],"packs":[{}]}}}}"#,
-            plans.join(","),
-            packs.join(",")
-        );
-        KiffUsage::read(body.as_bytes()).unwrap()
-    }
-
-    /// KIFF's answer to `GET /v1/me/usage/credits`, read for what kiff.dev sells.
-    fn kiff(status: u16, body: &str) -> Option<WebBuy> {
-        WebBuy::from_kiff(&Answer {
-            status,
-            body: body.as_bytes().to_vec(),
-        })
-    }
-
-    /// `can_buy` with only `web` set, as given.
-    fn web(web: &str) -> WebBuy {
-        kiff(200, &format!(r#"{{"can_buy":{{"web":{web}}}}}"#)).unwrap()
-    }
-
-    fn contract(name: &str) -> Value {
-        let path = format!(
-            "{}/../../shared/contracts/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    }
-
-    /// KIFF's answer to `GET /v1/me/usage/credits` with `can_buy.web`: the shared tiers
-    /// contract's KIFF side with `web` added, kept with the app's test fixtures.
-    fn web_fixture() -> Value {
-        let path = format!(
-            "{}/../tafs-app/fixtures/kiff-usage-credits-web.json",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    }
-
-    fn ids<T>(listed: Vec<&T>, id: fn(&T) -> &str) -> Vec<String> {
-        listed.iter().map(|p| id(p).to_string()).collect()
-    }
-
-    fn plan_ids(listed: Vec<&Plan>) -> Vec<String> {
-        ids(listed, |p| &p.id)
-    }
-
-    fn pack_ids(listed: Vec<&Pack>) -> Vec<String> {
-        ids(listed, |p| &p.id)
-    }
-
     #[test]
-    fn the_web_fixture_is_kiffs_credits_answer_with_web_added() {
-        let fixture = web_fixture();
-        let mut answer = fixture["answer"].clone();
-        let web = answer["can_buy"].as_object_mut().unwrap().remove("web");
-        assert!(web.is_some_and(|w| w.is_object()));
-        assert_eq!(answer, contract("tafs-balance-buy-tiers.json")["kiff"]);
-        // The app stores' flags say yes, kiff.dev's say no plan: only kiff.dev's are read.
-        let said = kiff(200, &fixture["answer"].to_string()).unwrap();
-        assert!(!said.solo && !said.tiers);
-        assert_eq!(said.packs, ["credits-500", "credits-1500", "credits-5000"]);
-        assert!(solo_on_web(&tiered("none"), Some(&said)).is_none());
-        assert!(tiers_on_web(&tiered("solo"), Some(&said)).is_empty());
-        assert_eq!(
-            pack_ids(packs_on_web(&tiered("solo"), Some(&said))),
-            ["credits-500", "credits-1500"]
-        );
-    }
-
-    #[test]
-    fn kiffs_web_word_is_read_leniently_and_anything_else_is_none() {
-        let all = r#"{"can_buy":{"solo":false,"web":{"solo":true,"tiers":true,"packs":["credits-500"]}}}"#;
-        assert_eq!(
-            kiff(200, all),
-            Some(WebBuy {
-                solo: true,
-                tiers: true,
-                packs: vec!["credits-500".into()],
-            })
-        );
-        // A refusal, whatever it says: none.
-        for status in [401, 403, 404, 409, 500, 503, 302, 199] {
-            assert_eq!(kiff(status, all), None, "{status}");
-        }
-        // The app stores' flags all say yes; with no `can_buy.web`, or one that isn't an
-        // object, or an answer that isn't JSON: none.
-        for body in [
-            r#"{"can_buy":{"solo":true,"tiers":true,"packs":true}}"#,
-            r#"{"can_buy":{"solo":true,"tiers":true,"packs":true,"web":null}}"#,
-            r#"{"can_buy":{"solo":true,"tiers":true,"packs":true,"web":true}}"#,
-            r#"{"can_buy":{"solo":true,"tiers":true,"packs":true,"web":["credits-500"]}}"#,
-            r#"{"can_buy":{"solo":true,"tiers":true,"packs":true,"web":"solo"}}"#,
-            r#"{"web":{"solo":true,"tiers":true,"packs":["credits-500"]}}"#,
-            r#"{"can_buy":null}"#,
-            r#"{"can_buy":[{"web":{"solo":true}}]}"#,
-            r#"{"can_buy":"web"}"#,
-            r#"{}"#,
-            r#"[]"#,
-            r#"null"#,
-            "",
-            "<html>",
-            r#"{"can_buy":{"web":{"solo":true}"#,
-        ] {
-            assert_eq!(kiff(200, body), None, "{body}");
-        }
-        // The shared tiers contract's KIFF side (can_buy.tiers true, no web): none.
-        let older = contract("tafs-balance-buy-tiers.json")["kiff"].to_string();
-        assert_eq!(kiff(200, &older), None);
-    }
-
-    #[test]
-    fn nothing_is_offered_on_the_web_without_kiffs_web_word() {
-        // KIFF not read yet, its read failed, or it said no web: nothing.
-        for u in [tiered("none"), tiered("solo"), tiered("plus")] {
-            assert!(solo_on_web(&u, None).is_none());
-            assert!(tiers_on_web(&u, None).is_empty());
-            assert!(packs_on_web(&u, None).is_empty());
-        }
-        // An empty `web` sells nothing either.
-        let empty = web("{}");
-        assert!(solo_on_web(&tiered("none"), Some(&empty)).is_none());
-        assert!(tiers_on_web(&tiered("solo"), Some(&empty)).is_empty());
-        assert!(packs_on_web(&tiered("solo"), Some(&empty)).is_empty());
-        // No store: nothing, whatever web says.
-        let all = web(r#"{"solo":true,"tiers":true,"packs":["credits-500"]}"#);
-        assert!(solo_on_web(&KiffUsage::default(), Some(&all)).is_none());
-        assert!(tiers_on_web(&KiffUsage::default(), Some(&all)).is_empty());
-        assert!(packs_on_web(&KiffUsage::default(), Some(&all)).is_empty());
-    }
-
-    #[test]
-    fn solo_is_offered_on_the_web_only_when_web_solo_is_true() {
-        let yes = web(r#"{"solo":true}"#);
-        assert_eq!(
-            solo_on_web(&tiered("none"), Some(&yes)).map(|p| p.name.clone()),
-            Some("N solo".into())
-        );
-        // On Solo already: not offered.
-        assert!(solo_on_web(&tiered("solo"), Some(&yes)).is_none());
-        for other in [
-            r#"{"solo":false}"#,
-            r#"{}"#,
-            r#"{"solo":null}"#,
-            r#"{"solo":"true"}"#,
-            r#"{"solo":1}"#,
-            r#"{"solo":{}}"#,
-            r#"{"solo":["solo"]}"#,
-            r#"{"tiers":true,"packs":["credits-500"]}"#,
-        ] {
-            assert!(
-                solo_on_web(&tiered("none"), Some(&web(other))).is_none(),
-                "{other}"
-            );
-        }
-        // KIFF's store doesn't name Solo, or names it with nothing: not shown.
-        let unnamed = KiffUsage::read(
-            br#"{"store":{"solo_product":"s","plans":[{"id":"solo","name":"  ","line":"l"},{"id":"plus","name":"Solo Plus","line":"l"}]}}"#,
-        )
-        .unwrap();
-        assert!(solo_on_web(&unnamed, Some(&yes)).is_none());
-        let unlisted = KiffUsage::read(br#"{"store":{"solo_product":"s"}}"#).unwrap();
-        assert!(solo_on_web(&unlisted, Some(&yes)).is_none());
-    }
-
-    #[test]
-    fn solo_plus_and_max_are_offered_on_the_web_only_when_web_tiers_is_true() {
-        let yes = web(r#"{"tiers":true}"#);
-        assert_eq!(
-            plan_ids(tiers_on_web(&tiered("solo"), Some(&yes))),
-            ["plus", "max"]
-        );
-        // The tier the account is on isn't offered; Solo is never among the tiers.
-        assert_eq!(plan_ids(tiers_on_web(&tiered("plus"), Some(&yes))), ["max"]);
-        assert_eq!(plan_ids(tiers_on_web(&tiered("max"), Some(&yes))), ["plus"]);
-        // KIFF's own plans contract: Plus and Max, named as KIFF names them.
-        let plans = contract("kiff-usage-plans.json")["answer"].to_string();
-        let u =
-            KiffUsage::read(format!(r#"{{"plan":"solo","store":{plans}}}"#).as_bytes()).unwrap();
-        let names: Vec<_> = tiers_on_web(&u, Some(&yes))
-            .iter()
-            .map(|p| p.name.clone())
-            .collect();
-        assert_eq!(names, ["Solo Plus", "Solo Max"]);
-        // Only true offers them.
-        for other in [
-            r#"{"tiers":false}"#,
-            r#"{}"#,
-            r#"{"tiers":null}"#,
-            r#"{"tiers":"yes"}"#,
-            r#"{"tiers":{}}"#,
-            r#"{"tiers":1}"#,
-            r#"{"tiers":["plus"]}"#,
-            r#"{"solo":true,"packs":["credits-500"]}"#,
-        ] {
-            assert!(
-                tiers_on_web(&tiered("solo"), Some(&web(other))).is_empty(),
-                "web {other}"
-            );
-        }
-        // While KIFF's tiers are off (Solo alone), or none is marked current: nothing listed.
-        let off = KiffUsage::read(
-            br#"{"store":{"solo_product":"s","plans":[{"id":"solo","name":"Solo","line":"l","current":true}]}}"#,
-        )
-        .unwrap();
-        assert!(tiers_on_web(&off, Some(&yes)).is_empty());
-        let unmarked = KiffUsage::read(
-            br#"{"store":{"solo_product":"s","plans":[{"id":"solo","name":"Solo","line":"l"},{"id":"plus","name":"Solo Plus","line":"l"}]}}"#,
-        )
-        .unwrap();
-        assert!(tiers_on_web(&unmarked, Some(&yes)).is_empty());
-        // A tier outside the closed set is never listed.
-        let ultra = KiffUsage::read(
-            br#"{"store":{"solo_product":"s","plans":[{"id":"solo","name":"Solo","line":"l","current":true},{"id":"ultra","name":"Ultra","line":"l"},{"id":"max","name":"Solo Max","line":"l"}]}}"#,
-        )
-        .unwrap();
-        assert_eq!(plan_ids(tiers_on_web(&ultra, Some(&yes))), ["max"]);
-    }
-
-    #[test]
-    fn packs_are_offered_on_the_web_only_listed_and_in_the_store() {
-        let listed = |packs: &str| {
-            pack_ids(packs_on_web(
-                &tiered("solo"),
-                Some(&web(&format!(r#"{{"packs":{packs}}}"#))),
-            ))
-        };
-        assert_eq!(
-            listed(r#"["credits-500","credits-1500"]"#),
-            ["credits-500", "credits-1500"]
-        );
-        // In the store's order, each once.
-        assert_eq!(
-            listed(r#"["credits-1500","credits-500","credits-500"]"#),
-            ["credits-500", "credits-1500"]
-        );
-        assert_eq!(listed(r#"["credits-1500"]"#), ["credits-1500"]);
-        // Listed but not in KIFF's store: not shown.
-        assert_eq!(listed(r#"["credits-9000","credits-500"]"#), ["credits-500"]);
-        // The First month pack never, even listed.
-        assert_eq!(
-            listed(r#"["credits-firstmonth","credits-500"]"#),
-            ["credits-500"]
-        );
-        // Ids out of KIFF's shape are dropped; anything but a list of strings is none.
-        assert_eq!(
-            listed(r#"["Credits-1500","credits 500","../x","","credits-500"]"#),
-            ["credits-500"]
-        );
-        for other in [
-            r#"[]"#,
-            r#"true"#,
-            r#"null"#,
-            r#""credits-500""#,
-            r#"{"credits-500":true}"#,
-            r#"["credits-500",7]"#,
-            r#"[["credits-500"]]"#,
-        ] {
-            assert!(listed(other).is_empty(), "packs {other}");
-        }
-        let long = "a".repeat(41);
-        assert!(listed(&format!(r#"["{long}"]"#)).is_empty());
-        assert!(pack_id(&"a".repeat(40)) && !pack_id(&long) && !pack_id(""));
-        // No packs in web: none, whatever can_buy.packs says.
-        let said = kiff(
-            200,
-            r#"{"can_buy":{"packs":true,"web":{"solo":true,"tiers":true}}}"#,
-        );
-        assert!(packs_on_web(&tiered("solo"), said.as_ref()).is_empty());
-    }
-
-    #[test]
-    fn a_plan_or_a_pack_is_checked_out_by_its_body_and_nothing_else() {
-        assert_eq!(web_plan("solo"), Some("solo"));
-        assert_eq!(web_plan("plus"), Some("solo_plus"));
-        assert_eq!(web_plan("max"), Some("solo_max"));
-        for other in ["ultra", "team", "company", "Solo", "solo_plus", ""] {
-            assert_eq!(web_plan(other), None, "{other}");
-            assert_eq!(Checkout::plan(other), None, "{other}");
-        }
+    fn a_plan_or_a_pack_is_checked_out_by_its_id_and_nothing_else() {
         for (plan, sent) in [
             ("solo", br#"{"plan":"solo"}"#.as_slice()),
-            ("plus", br#"{"plan":"solo_plus"}"#),
-            ("max", br#"{"plan":"solo_max"}"#),
+            ("solo_plus", br#"{"plan":"solo_plus"}"#),
+            ("solo_max", br#"{"plan":"solo_max"}"#),
         ] {
             let call = Checkout::plan(plan).unwrap().call().unwrap();
             assert_eq!(call.method(), "POST");
@@ -1814,6 +1362,11 @@ mod tests {
         assert_eq!(call.method(), "POST");
         assert_eq!(call.path(), "/v1/me/billing/checkout");
         assert_eq!(call.body(), br#"{"pack":"credits-500"}"#);
+        for other in ["Solo", "solo plus", "../x", "", "a\"b", "solo\u{202e}"] {
+            assert_eq!(Checkout::plan(other), None, "{other}");
+        }
+        assert_eq!(Checkout::plan(&"a".repeat(41)), None);
+        assert!(plan_id(&"a".repeat(40)));
         for other in [
             "Credits-500",
             "credits 500",
@@ -1826,25 +1379,7 @@ mod tests {
             assert_eq!(Checkout::pack(other), None, "{other}");
         }
         assert_eq!(Checkout::pack(&"a".repeat(41)), None);
-        // The button's words, with KIFF's name, in every shipped language.
-        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
-        assert_eq!(
-            on_web(&w, "Solo Plus").unwrap(),
-            "Get Solo Plus on kiff.dev"
-        );
-        assert_eq!(on_web(&w, "Solo").unwrap(), "Get Solo on kiff.dev");
-        assert_eq!(
-            on_web(&w, "500 credits").unwrap(),
-            "Get 500 credits on kiff.dev"
-        );
-        assert_eq!(on_web(&w, "a\u{202e}b").unwrap(), "Get ab on kiff.dev");
-        for lang in crate::words::SHIPPED {
-            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
-            assert!(
-                on_web(&w, "Solo Plus").unwrap().contains("Solo Plus"),
-                "{lang}"
-            );
-        }
+        assert!(pack_id(&"a".repeat(40)));
     }
 
     #[test]

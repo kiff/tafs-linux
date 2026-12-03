@@ -160,6 +160,7 @@ button.tafs-tools-row:hover { background-color: alpha(@tafs_ink, 0.04); }
 .tafs-panel.edge-ok { border-color: @tafs_ok; }
 .tafs-panel.edge-no { border-color: @tafs_no; }
 .tafs-panel.edge-ink { border-color: @tafs_ink; }
+.tafs-panel.featured { border: 2px solid @tafs_ink; }
 .tafs-eyebrow.ok { color: @tafs_ok; }
 .tafs-outcome { background-color: alpha(@tafs_raised, 0.6); border-radius: 12px; padding: 10px 12px; }
 button.tafs-outcome-button { background: none; border: none; box-shadow: none; padding: 0; min-height: 0; }

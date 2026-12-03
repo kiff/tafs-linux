@@ -368,7 +368,7 @@ pub enum PageColumn {
     /// Account and its pages, Devices, People, Alerts, Chrome, Needs you, Connect apps, a
     /// connection, Plan & usage.
     Reading = 720,
-    /// Overview and an app's connections.
+    /// Overview, an app's connections, and Choose a plan's cards side by side.
     List = 980,
     /// The recipe gallery.
     Gallery = 640,

@@ -1,0 +1,11 @@
+{
+  "about": "GET /v1/offering?channel=google (KIFF; by hand, as data): nothing on sale in this channel for this account. items is [] and words.none is the line drawn instead of any Buy. buy, featured and billed_by are as in the other offering files.",
+  "answer": {
+    "channel": "google",
+    "store": "google",
+    "items": [],
+    "words": {
+      "none": "Nothing can be bought here right now. Your plan and credits keep working."
+    }
+  }
+}

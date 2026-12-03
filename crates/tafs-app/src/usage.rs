@@ -21,7 +21,7 @@ use tafs_core::usage::{
 };
 use tafs_core::words::WordBook;
 
-use crate::widgets::{eyebrow, one_line, outline, panel, symbol, text};
+use crate::widgets::{eyebrow, one_line, outline, panel, primary, symbol, text};
 
 /// Where Plan & usage is read from.
 #[derive(Clone)]
@@ -67,9 +67,11 @@ struct State {
     /// KIFF's usage read, and why it couldn't be read.
     usage: Option<KiffUsage>,
     usage_error: Option<String>,
-    /// What kiff.dev's checkout sells the account now, as KIFF says (`can_buy.web` on its
-    /// `GET /v1/me/usage/credits`); none until read, or when its read didn't give it.
-    web: Option<tafs_core::usage::WebBuy>,
+    /// What kiff.dev sells the account now, as KIFF says (`GET /v1/offering?channel=web`);
+    /// none until read, or when its read failed in any way.
+    offering: Option<tafs_core::offering::Offering>,
+    /// Choose a plan's compare table is open.
+    comparing: bool,
     /// `planMessage`: why asking or withdrawing didn't go.
     plan_message: Option<String>,
     /// Where a tap would have signed, this computer's words: under the balance's Raise (the iPad's
@@ -116,6 +118,8 @@ struct Ctx {
     source: UsageSource,
     /// `refreshUsage`: KIFF's usage and the balance, read again.
     reload: Rc<dyn Fn()>,
+    /// Choose a plan, over the screen.
+    open_plans: Rc<dyn Fn()>,
 }
 
 impl Ctx {
@@ -261,6 +265,45 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
     )));
     outer.append(&scroller);
     screens.add_named(&outer, Some("usage"));
+    // Choose a plan over it, with a way back (the wide view: the plans side by side).
+    let plans_column = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    plans_column.set_margin_start(16);
+    plans_column.set_margin_end(16);
+    plans_column.set_margin_top(12);
+    plans_column.set_margin_bottom(12);
+    let plans_head = gtk::CenterBox::new();
+    plans_head.set_margin_start(12);
+    plans_head.set_margin_end(12);
+    let back = gtk::Button::from_icon_name("go-previous-symbolic");
+    back.add_css_class("flat");
+    back.set_tooltip_text(w.line("common.back").ok().as_deref());
+    plans_head.set_start_widget(Some(&back));
+    plans_head.set_center_widget(Some(&one_line(
+        &w.line("usage.choose_plan").unwrap_or_default(),
+        17,
+        600,
+        &["tafs-ink"],
+    )));
+    let compare = gtk::Button::with_label(&w.ahead("plans.compare", &[]).unwrap_or_default());
+    compare.add_css_class("flat");
+    compare.set_widget_name("plans.compare");
+    plans_head.set_end_widget(Some(&compare));
+    let plans_outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    plans_outer.set_margin_top(12);
+    plans_outer.append(&plans_head);
+    let plans_scroller = gtk::ScrolledWindow::new();
+    plans_scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+    plans_scroller.set_vexpand(true);
+    plans_scroller.set_child(Some(&crate::widgets::page_column(
+        &plans_column,
+        crate::widgets::PageColumn::List,
+    )));
+    plans_outer.append(&plans_scroller);
+    screens.add_named(&plans_outer, Some("plans"));
+    {
+        let screens = screens.clone();
+        back.connect_clicked(move |_| screens.set_visible_child_name("usage"));
+    }
 
     let state = Rc::new(RefCell::new(State::default()));
     let draw: Rc<RefCell<Option<Redraw>>> = Rc::new(RefCell::new(None));
@@ -389,21 +432,21 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
                     };
                     // What kiff.dev sells, from KIFF with the same session: a read that fails
                     // in any way offers nothing on the web, and says nothing of it.
-                    let web = match &source {
+                    let offering = match &source {
                         UsageSource::Cloud {
                             token, languages, ..
-                        } => crate::kiff::usage_credits(token, languages)
+                        } => crate::kiff::offering(token, languages)
                             .ok()
-                            .and_then(|a| tafs_core::usage::WebBuy::from_kiff(&a)),
+                            .and_then(|a| tafs_core::offering::Offering::from_kiff(&a)),
                         _ => None,
                     };
-                    (b, c, u, web)
+                    (b, c, u, offering)
                 })
                 .await;
                 {
                     let mut s = state.borrow_mut();
-                    if let Ok((b, c, u, web)) = read {
-                        s.web = web;
+                    if let Ok((b, c, u, offering)) = read {
+                        s.offering = offering;
                         // A read that works says nothing of the last one's failure.
                         match u {
                             Ok(u) => {
@@ -460,8 +503,32 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
         redraw: redraw.clone(),
         source: source.clone(),
         reload: reload.clone(),
+        open_plans: {
+            let screens = screens.clone();
+            Rc::new(move || screens.set_visible_child_name("plans"))
+        },
     };
+    {
+        // Compare plans: the cards' lines in one table under them, or closed again.
+        let (state, redraw, scroller) = (state.clone(), redraw.clone(), plans_scroller.clone());
+        compare.connect_clicked(move |_| {
+            let open = {
+                let mut s = state.borrow_mut();
+                s.comparing = !s.comparing;
+                s.comparing
+            };
+            redraw();
+            if open {
+                let scroller = scroller.clone();
+                gtk::glib::idle_add_local_once(move || {
+                    let a = scroller.vadjustment();
+                    a.set_value(a.upper());
+                });
+            }
+        });
+    }
     *draw.borrow_mut() = Some(Rc::new({
+        let plans_column = plans_column.clone();
         let (w, column, state, read_previous, redraw, source, ctx) = (
             w.clone(),
             column.clone(),
@@ -476,6 +543,7 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
                 column.remove(&c);
             }
             let s = state.borrow();
+            plans_page(&ctx, &plans_column, &s);
             if !s.read {
                 // Loading draws the screen at its full width, never a narrow strip.
                 let p = panel(false);
@@ -500,9 +568,11 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
             }
             if let (Some(manages_billing), Some(u)) = (kiff_billing(&source), &s.usage) {
                 billing_panel(&w, &column, u);
-                web_panel(&ctx, &column, u, manages_billing, &s);
                 ask_panel(&ctx, &column, u, manages_billing, &s);
                 requests_panel(&ctx, &column, u, manages_billing, &s);
+            }
+            if kiff_billing(&source).is_some() {
+                plans_entry(&ctx, &column, &s);
             }
             // Left out where tafs cloud says so: no plan and no run lately.
             let shows_credits = s.balance.as_ref().is_none_or(|b| b.balance.credits_panel);
@@ -546,6 +616,7 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
             s.balance = Balance::read(&part("balance"));
             s.credits = Credits::read(&part("credits"));
             s.usage = KiffUsage::read(&part("usage"));
+            s.offering = tafs_core::offering::Offering::read(&v["offering"]);
             s.read = true;
         }
         UsageSource::Cloud { .. } => {}
@@ -652,7 +723,7 @@ fn tone_class(t: Tone, calm: &'static str) -> &'static str {
 
 /// `Meter`: a capsule 5 high, the ink at 10% under the part used, in the tone's colour (the
 /// calm one green).
-fn meter(fraction: f64, t: Tone) -> gtk::Widget {
+pub(crate) fn meter(fraction: f64, t: Tone) -> gtk::Widget {
     let bar = gtk::DrawingArea::new();
     bar.set_content_height(5);
     bar.set_hexpand(true);
@@ -1139,47 +1210,221 @@ fn billing_panel(w: &WordBook, column: &gtk::Box, u: &KiffUsage) {
     column.append(&p);
 }
 
-/// Solo, Solo Plus and Max, and credit packs, bought on kiff.dev, for whoever manages billing,
-/// each only when KIFF says kiff.dev's checkout sells it (`can_buy.web`, read from KIFF's
-/// `GET /v1/me/usage/credits`): Solo (`solo_on_web`), one button per tier the account isn't on
-/// (`tiers_on_web`), then one per pack KIFF lists there and in its store (`packs_on_web`), each
-/// opening KIFF's checkout in the browser. The app keeps no rule of its own.
-fn web_panel(ctx: &Ctx, column: &gtk::Box, u: &KiffUsage, manages_billing: bool, s: &State) {
-    use tafs_core::usage::{packs_on_web, solo_on_web, tiers_on_web, Checkout};
-    if !manages_billing {
+/// Choose a plan, from Plan & usage, signed in with KIFF once KIFF's offering is read: it opens
+/// the wide view. Nothing when the offering couldn't be read.
+fn plans_entry(ctx: &Ctx, column: &gtk::Box, s: &State) {
+    if s.offering.is_none() {
         return;
     }
-    let web = s.web.as_ref();
-    let plans = solo_on_web(u, web).into_iter().chain(tiers_on_web(u, web));
-    let mut offered: Vec<(String, String, Checkout)> = plans
-        .filter_map(|p| {
-            let c = Checkout::plan(&p.id)?;
-            Some((format!("usage.tier-on-web.{}", p.id), p.name.clone(), c))
-        })
-        .collect();
-    offered.extend(packs_on_web(u, web).into_iter().filter_map(|p| {
-        let c = Checkout::pack(&p.id)?;
-        Some((format!("usage.pack-on-web.{}", p.id), p.name.clone(), c))
-    }));
-    if offered.is_empty() {
+    let Ok(label) = ctx.w.line("usage.choose_plan") else {
         return;
-    }
+    };
+    let b = outline(&label);
+    b.set_widget_name("usage.choose-plan");
+    b.set_halign(gtk::Align::Start);
+    let open = ctx.open_plans.clone();
+    b.connect_clicked(move |_| open());
     let p = panel(false);
-    p.set_spacing(10);
-    p.set_widget_name("usage.on-web");
-    for (name, words, checkout) in offered {
-        let Ok(words) = tafs_core::usage::on_web(&ctx.w, &words) else {
-            continue;
-        };
-        let b = outline(&words);
-        b.set_widget_name(&name);
-        b.set_halign(gtk::Align::Start);
-        b.set_sensitive(!s.checking_out);
-        let ctx = ctx.clone();
-        b.connect_clicked(move |b| web_checkout(&ctx, &checkout, b.upcast_ref()));
-        p.append(&b);
-    }
+    p.append(&b);
     column.append(&p);
+}
+
+/// Choose a plan's wide view, from KIFF's offering (`tafs-core/src/offering.rs` › `view`): the
+/// plans side by side, the featured one outlined with the only filled button; Buy on kiff.dev
+/// only where KIFF says `buy`; why a plan has none, once; the renewal line; then the packs. The
+/// figures are all KIFF's. With nothing on sale, KIFF's line alone; with no offering, nothing.
+fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
+    while let Some(c) = column.first_child() {
+        column.remove(&c);
+    }
+    if !s.read {
+        let spinner = gtk::Spinner::new();
+        spinner.start();
+        spinner.set_halign(gtk::Align::Start);
+        column.append(&spinner);
+        return;
+    }
+    let Some(view) = s
+        .offering
+        .as_ref()
+        .and_then(|o| tafs_core::offering::view(&ctx.w, o).ok())
+    else {
+        return;
+    };
+    if let Some(message) = &s.plan_message {
+        column.append(&text(message, 14, 400, &["tafs-soft"]));
+    }
+    if let Some(none) = &view.none {
+        let p = panel(false);
+        p.append(&text(none, 14, 400, &["tafs-soft"]));
+        column.append(&p);
+        return;
+    }
+    if !view.plans.is_empty() {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.set_homogeneous(true);
+        for card in &view.plans {
+            row.append(&plan_card(ctx, card, s.checking_out));
+        }
+        column.append(&row);
+    }
+    if let Some(note) = &view.note {
+        column.append(&text(note, 13, 400, &["tafs-soft"]));
+    }
+    if let Some(renews) = &view.renews {
+        column.append(&text(renews, 12, 400, &["tafs-dim"]));
+    }
+    if !view.packs.is_empty() {
+        let head = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        if let Some(title) = &view.packs_title {
+            head.append(&text(title, 15, 600, &["tafs-ink"]));
+        }
+        if let Some(sub) = &view.packs_sub {
+            head.append(&text(sub, 13, 400, &["tafs-dim"]));
+        }
+        column.append(&head);
+        let p = panel(false);
+        p.set_widget_name("plans.packs");
+        for pack in &view.packs {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            words.set_hexpand(true);
+            words.append(&text(&pack.name, 14, 600, &["tafs-ink"]));
+            let price = [pack.price.as_deref(), pack.per_thousand.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !price.is_empty() {
+                words.append(&text(&price, 13, 400, &["tafs-dim"]));
+            }
+            line.append(&words);
+            if let Some((label, checkout)) = &pack.buy {
+                let b = outline(label);
+                b.set_hexpand(false);
+                b.set_valign(gtk::Align::Center);
+                b.set_widget_name(&format!("plans.buy.{}", pack.id));
+                b.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "{label}, {}",
+                    pack.name
+                ))]);
+                b.set_sensitive(!s.checking_out);
+                let (ctx, checkout) = (ctx.clone(), checkout.clone());
+                b.connect_clicked(move |b| web_checkout(&ctx, &checkout, b.upcast_ref()));
+                line.append(&b);
+            }
+            p.append(&line);
+        }
+        column.append(&p);
+    }
+    if s.comparing && !view.plans.is_empty() {
+        column.append(&compare_table(&view));
+    }
+}
+
+/// One plan's card: its name and badge, who it's for, the price, the credits and their bar, the
+/// price per 1,000, What you get, and Buy on kiff.dev where KIFF says `buy`.
+fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, checking_out: bool) -> gtk::Box {
+    let p = panel(false);
+    p.set_widget_name(&format!("plans.card.{}", card.id));
+    if card.featured {
+        p.add_css_class("featured");
+    }
+    let name = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    name.append(&text(&card.name, 17, 700, &["tafs-ink"]));
+    if let Some(badge) = &card.badge {
+        let b = eyebrow(badge, card.featured);
+        b.set_valign(gtk::Align::Center);
+        name.append(&b);
+    }
+    p.append(&name);
+    if let Some(who) = &card.who {
+        p.append(&text(who, 13, 400, &["tafs-dim"]));
+    }
+    if let Some(price) = &card.price {
+        let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        line.append(&text(price, 26, 700, &["tafs-ink"]));
+        if let Some(note) = &card.price_note {
+            line.append(&text(note, 12, 400, &["tafs-dim"]));
+        }
+        p.append(&line);
+    }
+    if let Some(credits) = &card.credits {
+        p.append(&text(credits, 14, 600, &["tafs-ink"]));
+    }
+    if let Some(pct) = card.bar_pct {
+        p.append(&meter(pct as f64 / 100.0, Tone::Calm));
+    }
+    if let Some(per) = &card.per_thousand {
+        p.append(&text(per, 13, 400, &["tafs-dim"]));
+    }
+    if !card.included.is_empty() {
+        p.append(&eyebrow(&card.what_you_get, false));
+        for line in &card.included {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let tick = symbol(crate::widgets::icon_for("checkmark"), 12);
+            tick.set_valign(gtk::Align::Start);
+            row.append(&tick);
+            row.append(&text(line, 13, 400, &["tafs-soft"]));
+            p.append(&row);
+        }
+    }
+    // The buttons sit at the card's foot, level across the row.
+    let foot = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    foot.set_vexpand(true);
+    foot.set_valign(gtk::Align::End);
+    if let Some(current) = &card.current {
+        foot.append(&eyebrow(current, false));
+    }
+    if let Some((label, checkout)) = &card.buy {
+        let b = if card.featured {
+            primary(label)
+        } else {
+            outline(label)
+        };
+        b.set_widget_name(&format!("plans.buy.{}", card.id));
+        let price = card
+            .price
+            .as_deref()
+            .map(|p| format!(", {p}"))
+            .unwrap_or_default();
+        b.update_property(&[gtk::accessible::Property::Label(&format!(
+            "{label}, {}{price}",
+            card.name
+        ))]);
+        b.set_sensitive(!checking_out);
+        let (ctx, checkout) = (ctx.clone(), checkout.clone());
+        b.connect_clicked(move |b| web_checkout(&ctx, &checkout, b.upcast_ref()));
+        foot.append(&b);
+    }
+    p.append(&foot);
+    p
+}
+
+/// Compare plans: the cards' figures and What you get, line by line, a column per plan.
+fn compare_table(view: &tafs_core::offering::PlansView) -> gtk::Box {
+    let p = panel(false);
+    p.set_widget_name("plans.compare-table");
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(16);
+    grid.set_row_spacing(10);
+    grid.set_column_homogeneous(true);
+    for (c, card) in view.plans.iter().enumerate() {
+        grid.attach(&text(&card.name, 14, 600, &["tafs-ink"]), c as i32, 0, 1, 1);
+        let figures = [&card.price, &card.credits, &card.per_thousand];
+        let lines = figures.into_iter().flatten().chain(card.included.iter());
+        for (r, line) in lines.enumerate() {
+            grid.attach(
+                &text(line, 13, 400, &["tafs-soft"]),
+                c as i32,
+                r as i32 + 1,
+                1,
+                1,
+            );
+        }
+    }
+    p.append(&grid);
+    p
 }
 
 /// `webCheckout`: asks KIFF for a plan's or a pack's checkout as the session (`POST

@@ -1,0 +1,616 @@
+//! What kiff.dev sells the account, read from KIFF (`GET /v1/offering?channel=web`), and Choose a
+//! plan's wide view drawn from it: the plans side by side, then the credit packs. Every figure is
+//! KIFF's (the price's text, the price per 1,000 credits, the bar's length); the app computes
+//! none. `buy` is the one gate: an item without it draws no Buy, whatever else it says.
+
+use serde_json::Value;
+
+use crate::signin::Answer;
+use crate::usage::{pack_id, plan_id, Checkout};
+use crate::words::{WordBook, WordsError};
+
+/// `GET /v1/offering?channel=web` at KIFF, as the session.
+pub const PATH: &str = "/v1/offering?channel=web";
+
+/// What an item is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Plan,
+    Pack,
+}
+
+/// Its price on the web, as KIFF wrote it (`price`): never computed here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Price {
+    pub cents: i64,
+    pub currency: String,
+    /// "€49", in the reader's language.
+    pub text: String,
+    /// "€16.33", the price per 1,000 credits.
+    pub per_thousand: Option<String>,
+    /// `vat` is `included`.
+    pub vat_included: bool,
+}
+
+/// A plan or a pack (`items[]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub id: String,
+    pub kind: Kind,
+    pub name: String,
+    pub who: Option<String>,
+    /// "3,000 credits a month".
+    pub line: Option<String>,
+    /// The bar's length, as KIFF says (Max's 12,000 is 100).
+    pub bar_pct: Option<u8>,
+    /// What you get, in KIFF's words.
+    pub included: Vec<String>,
+    pub price: Option<Price>,
+    pub current: bool,
+    pub badge: Option<String>,
+    pub featured: bool,
+    /// `buy` is exactly `true`: this account can buy it here now.
+    pub buy: bool,
+}
+
+impl Item {
+    /// The checkout a Buy posts: only for an item KIFF says can be bought, by its own id in
+    /// KIFF's shape; none otherwise.
+    pub fn checkout(&self) -> Option<Checkout> {
+        if !self.buy {
+            return None;
+        }
+        match self.kind {
+            Kind::Plan => Checkout::plan(&self.id),
+            Kind::Pack => Checkout::pack(&self.id),
+        }
+    }
+}
+
+/// `words`: the lines that depend on the account or the channel, each absent unless sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Words {
+    pub renews: Option<String>,
+    pub packs_title: Option<String>,
+    pub packs_sub: Option<String>,
+    pub cancel_first: Option<String>,
+    pub billed_elsewhere: Option<String>,
+    pub none: Option<String>,
+}
+
+/// KIFF's offering.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Offering {
+    pub items: Vec<Item>,
+    pub words: Words,
+}
+
+/// A string that isn't empty, with no direction or control character.
+fn said(v: &Value, key: &str) -> Option<String> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .map(crate::held::visible)
+        .filter(|t| !t.trim().is_empty())
+}
+
+fn read_price(v: &Value) -> Option<Price> {
+    Some(Price {
+        cents: v.get("cents")?.as_i64()?,
+        currency: said(v, "currency")?,
+        text: said(v, "text")?,
+        per_thousand: said(v, "per_thousand"),
+        vat_included: v.get("vat").and_then(Value::as_str) == Some("included"),
+    })
+}
+
+fn read_item(v: &Value) -> Option<Item> {
+    let id = v.get("id")?.as_str()?.to_string();
+    let kind = match v.get("kind")?.as_str()? {
+        "plan" if plan_id(&id) => Kind::Plan,
+        "pack" if pack_id(&id) => Kind::Pack,
+        _ => return None,
+    };
+    let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+    Some(Item {
+        name: said(v, "name")?,
+        who: said(v, "who"),
+        line: said(v, "line"),
+        bar_pct: v
+            .get("bar_pct")
+            .and_then(Value::as_u64)
+            .filter(|p| *p <= 100)
+            .map(|p| p as u8),
+        included: v
+            .get("included")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|l| l.as_str().map(crate::held::visible))
+                    .filter(|l| !l.trim().is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        price: v.get("price").and_then(read_price),
+        current: flag("current"),
+        badge: said(v, "badge"),
+        featured: flag("featured"),
+        buy: flag("buy"),
+        id,
+        kind,
+    })
+}
+
+impl Offering {
+    /// KIFF's answer, read leniently: none for a refusal, an answer that isn't JSON, or one
+    /// without `items` as a list. None draws no plan and no Buy, and shows no error; nothing
+    /// else (the app stores' flags) stands in for it. An item that doesn't read, or whose kind
+    /// or id isn't KIFF's, is left out.
+    pub fn from_kiff(answer: &Answer) -> Option<Offering> {
+        if !(200..300).contains(&answer.status) {
+            return None;
+        }
+        Offering::read(&serde_json::from_slice(&answer.body).ok()?)
+    }
+
+    /// The answer's JSON.
+    pub fn read(v: &Value) -> Option<Offering> {
+        let items = v.get("items")?.as_array()?;
+        let words = v.get("words").cloned().unwrap_or(Value::Null);
+        Some(Offering {
+            items: items.iter().filter_map(read_item).collect(),
+            words: Words {
+                renews: said(&words, "renews"),
+                packs_title: said(&words, "packs_title"),
+                packs_sub: said(&words, "packs_sub"),
+                cancel_first: said(&words, "cancel_first"),
+                billed_elsewhere: said(&words, "billed_elsewhere"),
+                none: said(&words, "none"),
+            },
+        })
+    }
+
+    pub fn plans(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(|i| i.kind == Kind::Plan)
+    }
+
+    pub fn packs(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(|i| i.kind == Kind::Pack)
+    }
+}
+
+/// One plan's card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanCard {
+    pub id: String,
+    pub name: String,
+    pub badge: Option<String>,
+    pub who: Option<String>,
+    /// "€49", then "a month, VAT included" (or "€49 a month" where VAT isn't included).
+    pub price: Option<String>,
+    pub price_note: Option<String>,
+    pub credits: Option<String>,
+    pub bar_pct: Option<u8>,
+    /// "€16.33 per 1,000".
+    pub per_thousand: Option<String>,
+    pub what_you_get: String,
+    pub included: Vec<String>,
+    /// Outlined, with the only filled button.
+    pub featured: bool,
+    /// "Current plan", on the plan the account is on.
+    pub current: Option<String>,
+    /// "Buy on kiff.dev" and what it posts, only where KIFF says `buy`.
+    pub buy: Option<(String, Checkout)>,
+}
+
+/// One pack's row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackCard {
+    pub id: String,
+    pub name: String,
+    pub price: Option<String>,
+    pub per_thousand: Option<String>,
+    pub buy: Option<(String, Checkout)>,
+}
+
+/// Choose a plan's wide view, every line in the reader's language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlansView {
+    pub title: String,
+    pub compare: String,
+    pub plans: Vec<PlanCard>,
+    /// `cancel_first` or `billed_elsewhere`, said once under the plans, when a plan has no Buy.
+    pub note: Option<String>,
+    pub renews: Option<String>,
+    pub packs_title: Option<String>,
+    pub packs_sub: Option<String>,
+    pub packs: Vec<PackCard>,
+    /// `words.none`, with nothing on sale.
+    pub none: Option<String>,
+}
+
+fn per_thousand(w: &WordBook, p: Option<&Price>) -> Result<Option<String>, WordsError> {
+    p.and_then(|p| p.per_thousand.as_deref())
+        .map(|t| w.ahead("plans.per_thousand", &[("price", t)]))
+        .transpose()
+}
+
+fn buy(w: &WordBook, item: &Item) -> Result<Option<(String, Checkout)>, WordsError> {
+    match item.checkout() {
+        Some(c) => Ok(Some((w.ahead("plans.buy_on_web", &[])?, c))),
+        None => Ok(None),
+    }
+}
+
+/// The view drawn from KIFF's offering, its words for what it sent and the app's own for the
+/// fixed labels.
+pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
+    let mut plans = Vec::new();
+    let featured = o.plans().position(|p| p.featured);
+    for (n, p) in o.plans().enumerate() {
+        let (price, price_note) = match &p.price {
+            Some(pr) if pr.vat_included => (
+                Some(pr.text.clone()),
+                Some(w.ahead("plans.vat_included", &[])?),
+            ),
+            Some(pr) => (
+                Some(w.get(
+                    "billing.price_per",
+                    &[("price", &pr.text), ("period", &w.line("usage.month")?)],
+                )?),
+                None,
+            ),
+            None => (None, None),
+        };
+        plans.push(PlanCard {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            badge: p.badge.clone(),
+            who: p.who.clone(),
+            price,
+            price_note,
+            credits: p.line.clone(),
+            bar_pct: p.bar_pct,
+            per_thousand: per_thousand(w, p.price.as_ref())?,
+            what_you_get: w.ahead("plans.what_you_get", &[])?,
+            included: p.included.clone(),
+            featured: featured == Some(n),
+            current: if p.current {
+                Some(w.ahead("plans.current", &[])?)
+            } else {
+                None
+            },
+            buy: buy(w, p)?,
+        });
+    }
+    // A plan without Buy (the account's own aside) says why once, not on each card.
+    let note = if o.plans().any(|p| !p.buy && !p.current) {
+        o.words
+            .cancel_first
+            .clone()
+            .or_else(|| o.words.billed_elsewhere.clone())
+    } else {
+        None
+    };
+    let mut packs = Vec::new();
+    for p in o.packs() {
+        packs.push(PackCard {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            price: p.price.as_ref().map(|p| p.text.clone()),
+            per_thousand: per_thousand(w, p.price.as_ref())?,
+            buy: buy(w, p)?,
+        });
+    }
+    let has_packs = !packs.is_empty();
+    Ok(PlansView {
+        title: w.line("usage.choose_plan")?,
+        compare: w.ahead("plans.compare", &[])?,
+        note,
+        renews: if plans.is_empty() {
+            None
+        } else {
+            o.words.renews.clone()
+        },
+        packs_title: o.words.packs_title.clone().filter(|_| has_packs),
+        packs_sub: o.words.packs_sub.clone().filter(|_| has_packs),
+        none: if o.items.is_empty() {
+            o.words.none.clone()
+        } else {
+            None
+        },
+        plans,
+        packs,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The offering contracts, copied byte for byte into the test tree until the pin carries
+    /// them (`tests/contracts-ahead/README.md`).
+    fn contract(name: &str) -> Value {
+        let path = format!(
+            "{}/tests/contracts-ahead/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    fn offering(name: &str) -> Offering {
+        let body = serde_json::to_vec(&contract(name)["answer"]).unwrap();
+        Offering::from_kiff(&Answer { status: 200, body }).unwrap()
+    }
+
+    fn en() -> WordBook {
+        WordBook::load(&WordBook::default_root(), "en").unwrap()
+    }
+
+    fn drawn(name: &str) -> PlansView {
+        view(&en(), &offering(name)).unwrap()
+    }
+
+    fn names(v: &PlansView) -> Vec<&str> {
+        v.plans.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    fn bought(v: &PlansView) -> Vec<&str> {
+        v.plans
+            .iter()
+            .filter(|p| p.buy.is_some())
+            .map(|p| p.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn on_solo_billed_by_kiff_dev_no_other_plan_is_bought_and_cancel_first_says_why() {
+        let v = drawn("kiff-offering-web.json");
+        assert_eq!(names(&v), ["Solo", "Solo Plus", "Solo Max"]);
+        assert!(bought(&v).is_empty());
+        assert_eq!(
+            v.note.as_deref(),
+            Some("Cancel your current plan in the billing portal. Once it ends, choose the new plan here.")
+        );
+        assert_eq!(v.plans[0].current.as_deref(), Some("Current plan"));
+        assert!(v.plans[1..].iter().all(|p| p.current.is_none()));
+        // The packs can be bought, each by its own id.
+        assert_eq!(v.packs_title.as_deref(), Some("Packs of credits"));
+        assert_eq!(
+            v.packs_sub.as_deref(),
+            Some("For when a month runs out, on any Solo plan. Packs never expire.")
+        );
+        let packs: Vec<_> = v
+            .packs
+            .iter()
+            .map(|p| (p.id.as_str(), p.buy.as_ref().map(|b| b.1.body())))
+            .collect();
+        assert_eq!(
+            packs,
+            [
+                ("credits-500", Some(br#"{"pack":"credits-500"}"#.to_vec())),
+                ("credits-1500", Some(br#"{"pack":"credits-1500"}"#.to_vec())),
+                ("credits-5000", Some(br#"{"pack":"credits-5000"}"#.to_vec())),
+            ]
+        );
+        assert!(v
+            .packs
+            .iter()
+            .all(|p| p.buy.as_ref().unwrap().0 == "Buy on kiff.dev"));
+        assert_eq!(
+            v.renews.as_deref(),
+            Some("Renews monthly until you cancel in kiff.dev's billing portal. Unused credits don't roll over; packs never expire.")
+        );
+        assert_eq!(v.none, None);
+        assert_eq!(v.title, "Choose a plan");
+        assert_eq!(v.compare, "Compare plans");
+    }
+
+    #[test]
+    fn billed_elsewhere_says_where_once_and_the_packs_stay_on_sale() {
+        let v = drawn("kiff-offering-web-billed-elsewhere.json");
+        assert_eq!(names(&v), ["Solo", "Solo Plus", "Solo Max"]);
+        assert!(bought(&v).is_empty());
+        assert_eq!(
+            v.note.as_deref(),
+            Some("Your plan is billed by Google Play. Change it in the tafs app on Android.")
+        );
+        assert_eq!(v.packs.len(), 3);
+        assert!(v.packs.iter().all(|p| p.buy.is_some()));
+    }
+
+    #[test]
+    fn with_no_plan_the_three_plans_are_bought_by_their_ids_and_no_pack_is_listed() {
+        let v = drawn("kiff-offering-web-no-plan.json");
+        assert_eq!(bought(&v), ["solo", "solo_plus", "solo_max"]);
+        let bodies: Vec<Vec<u8>> = v
+            .plans
+            .iter()
+            .map(|p| p.buy.as_ref().unwrap().1.body())
+            .collect();
+        assert_eq!(
+            bodies,
+            [
+                br#"{"plan":"solo"}"#.to_vec(),
+                br#"{"plan":"solo_plus"}"#.to_vec(),
+                br#"{"plan":"solo_max"}"#.to_vec(),
+            ]
+        );
+        assert!(v
+            .plans
+            .iter()
+            .all(|p| p.buy.as_ref().unwrap().0 == "Buy on kiff.dev"));
+        assert!(v.packs.is_empty());
+        assert_eq!(v.packs_title, None);
+        assert_eq!(v.note, None);
+        assert!(v.plans.iter().all(|p| p.current.is_none()));
+    }
+
+    #[test]
+    fn nothing_on_sale_draws_words_none_alone() {
+        let v = drawn("kiff-offering-none.json");
+        assert!(v.plans.is_empty() && v.packs.is_empty());
+        assert_eq!(
+            v.none.as_deref(),
+            Some("Nothing can be bought here right now. Your plan and credits keep working.")
+        );
+        assert_eq!(v.renews, None);
+        assert_eq!(v.note, None);
+    }
+
+    #[test]
+    fn the_featured_plan_is_the_highlighted_one() {
+        for f in [
+            "kiff-offering-web.json",
+            "kiff-offering-web-billed-elsewhere.json",
+            "kiff-offering-web-no-plan.json",
+        ] {
+            let v = drawn(f);
+            let featured: Vec<_> = v
+                .plans
+                .iter()
+                .filter(|p| p.featured)
+                .map(|p| p.id.as_str())
+                .collect();
+            assert_eq!(featured, ["solo_plus"], "{f}");
+        }
+        // Two marked: only the first is drawn so.
+        let mut o = offering("kiff-offering-web.json");
+        o.items[2].featured = true;
+        let v = view(&en(), &o).unwrap();
+        assert_eq!(v.plans.iter().filter(|p| p.featured).count(), 1);
+        assert!(v.plans[1].featured);
+        // None marked: none.
+        o.items.iter_mut().for_each(|i| i.featured = false);
+        assert!(view(&en(), &o).unwrap().plans.iter().all(|p| !p.featured));
+    }
+
+    #[test]
+    fn prices_per_thousand_and_bars_are_kiffs_as_given() {
+        let v = drawn("kiff-offering-web.json");
+        let cards: Vec<_> = v
+            .plans
+            .iter()
+            .map(|p| {
+                (
+                    p.price.as_deref().unwrap(),
+                    p.price_note.as_deref().unwrap(),
+                    p.per_thousand.as_deref().unwrap(),
+                    p.bar_pct.unwrap(),
+                    p.credits.as_deref().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            cards,
+            [
+                (
+                    "€12.49",
+                    "a month, VAT included",
+                    "€24.98 per 1,000",
+                    4,
+                    "500 credits a month"
+                ),
+                (
+                    "€49",
+                    "a month, VAT included",
+                    "€16.33 per 1,000",
+                    25,
+                    "3,000 credits a month"
+                ),
+                (
+                    "€149",
+                    "a month, VAT included",
+                    "€12.42 per 1,000",
+                    100,
+                    "12,000 credits a month"
+                ),
+            ]
+        );
+        assert_eq!(v.plans[1].badge.as_deref(), Some("New"));
+        assert_eq!(v.plans[2].badge.as_deref(), Some("Best value"));
+        assert_eq!(v.plans[0].badge, None);
+        assert_eq!(
+            v.plans[1].who.as_deref(),
+            Some("For one person whose tafs run every day.")
+        );
+        assert_eq!(v.plans[1].what_you_get, "What you get");
+        assert_eq!(v.plans[1].included.len(), 4);
+        assert_eq!(v.packs[2].price.as_deref(), Some("€84.99"));
+        assert_eq!(v.packs[2].per_thousand.as_deref(), Some("€17.00 per 1,000"));
+        // A bar KIFF didn't send, or past 100, isn't drawn: never computed from the credits.
+        let mut answer = contract("kiff-offering-web.json")["answer"].clone();
+        answer["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("bar_pct");
+        answer["items"][1]["bar_pct"] = 250.into();
+        let o = Offering::read(&answer).unwrap();
+        assert_eq!(o.items[0].bar_pct, None);
+        assert_eq!(o.items[1].bar_pct, None);
+        // Without VAT included, the price reads "a month" on its own line.
+        let mut o = offering("kiff-offering-web.json");
+        o.items[0].price.as_mut().unwrap().vat_included = false;
+        let v = view(&en(), &o).unwrap();
+        assert_eq!(v.plans[0].price.as_deref(), Some("€12.49 a month"));
+        assert_eq!(v.plans[0].price_note, None);
+    }
+
+    #[test]
+    fn no_buy_without_buy_true_and_no_odd_id_is_ever_posted() {
+        let mut answer = contract("kiff-offering-web-no-plan.json")["answer"].clone();
+        answer["items"][0]["buy"] = "true".into();
+        answer["items"][1]["buy"] = 1.into();
+        answer["items"][2].as_object_mut().unwrap().remove("buy");
+        let o = Offering::read(&answer).unwrap();
+        assert!(view(&en(), &o)
+            .unwrap()
+            .plans
+            .iter()
+            .all(|p| p.buy.is_none()));
+        // An id out of KIFF's shape, or an unknown kind, is left out whole.
+        let mut answer = contract("kiff-offering-web-no-plan.json")["answer"].clone();
+        answer["items"][0]["id"] = "Solo Plus".into();
+        answer["items"][1]["kind"] = "bundle".into();
+        let o = Offering::read(&answer).unwrap();
+        assert_eq!(
+            o.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["solo_max"]
+        );
+    }
+
+    #[test]
+    fn a_failed_read_offers_nothing() {
+        let body =
+            serde_json::to_vec(&contract("kiff-offering-web-no-plan.json")["answer"]).unwrap();
+        for status in [401, 403, 404, 409, 500, 503, 302, 199] {
+            let a = Answer {
+                status,
+                body: body.clone(),
+            };
+            assert_eq!(Offering::from_kiff(&a), None, "{status}");
+        }
+        for body in [
+            "",
+            "<html>",
+            "null",
+            "[]",
+            "{}",
+            r#"{"items":null}"#,
+            r#"{"items":{}}"#,
+        ] {
+            let a = Answer {
+                status: 200,
+                body: body.as_bytes().to_vec(),
+            };
+            assert_eq!(Offering::from_kiff(&a), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn kiffs_words_are_drawn_with_no_direction_mark() {
+        let mut answer = contract("kiff-offering-web.json")["answer"].clone();
+        answer["items"][1]["name"] = "Solo\u{202e} Plus".into();
+        let o = Offering::read(&answer).unwrap();
+        assert_eq!(o.items[1].name, "Solo Plus");
+    }
+}

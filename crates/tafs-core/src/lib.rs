@@ -47,6 +47,7 @@ pub mod language;
 pub mod locale;
 pub mod money;
 pub mod needs_you;
+pub mod offering;
 pub mod onboarding;
 pub mod overview;
 pub mod pairing;

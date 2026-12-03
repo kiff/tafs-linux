@@ -24,6 +24,26 @@ unreserved path, and no user, port, query or fragment).
 values English has. It also fills every line at the pin, in every language, and fails if a `{`
 is left, so a form this app doesn't read yet fails CI before the pin moves. A new key goes into kiff/tafs first, then the pin moves, in its own PR.
 
+## Lines ahead of the pin
+
+A line a screen needs before kiff/tafs's word book carries it is listed in `words::AHEAD` with its
+English, and read with `WordBook::ahead(key, values)`: the word book's own line, in the person's
+language, once the pin carries the key; until then, the English, filled the same way. Only the
+keys `AHEAD` lists read this way; any other key is `get`'s, with no fallback. Each listed key goes
+into kiff/tafs's `app/strings` with its release's other lines, and leaves `AHEAD` once the pin
+carries it in every language. A test fills every listed line in every language, and checks that a
+key the pin carries asks for the same values as its English.
+
+Today `AHEAD` holds Choose a plan's fixed labels (`plans.*`) and the lines of Home's checklist
+(`ready.*`), for app 1.2.
+
+## Contracts ahead of the pin
+
+A contract kiff/tafs has approved but not yet merged is copied byte for byte into
+`crates/tafs-core/tests/contracts-ahead/`, with its commit in that folder's README, and the tests
+read it there. Once the pin carries it, the tests read it from `shared/contracts/` and the copy
+goes.
+
 ## Languages
 
 The app speaks every language tafs ships (`languages.json`'s `shipped`: 40, with pt-BR,

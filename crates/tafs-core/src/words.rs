@@ -157,6 +157,19 @@ impl WordBook {
         self.get(key, &[])
     }
 
+    /// A line the word book at the pin doesn't have yet (`AHEAD`): the word book's own once the
+    /// pin carries the key, else its English, filled the same way. Only the keys `AHEAD` lists
+    /// read this way; any other is `get`'s.
+    pub fn ahead(&self, key: &str, values: &[(&str, &str)]) -> Result<String, WordsError> {
+        if self.lines.contains_key(key) {
+            return self.get(key, values);
+        }
+        match AHEAD.iter().find(|(k, _)| *k == key) {
+            Some((_, english)) => fill(key, english, values, &self.language),
+            None => Err(WordsError::MissingKey(key.to_string())),
+        }
+    }
+
     /// A count: the form the language gives `n`, with `{count}` and its values filled.
     pub fn count(&self, key: &str, n: i64, values: &[(&str, &str)]) -> Result<String, WordsError> {
         let forms = match self.lines.get(key) {
@@ -178,6 +191,70 @@ impl WordBook {
         fill(key, line, &all, &self.language)
     }
 }
+
+/// The lines the desktop's Choose a plan and Get tafs ready read that the word book at the pin
+/// doesn't carry yet, with their English. Each goes into kiff/tafs's `app/strings` with the
+/// release's other lines; once the pin carries a key, the word book's line is read in every
+/// language and its English here is no longer used (`WordBook::ahead`).
+pub const AHEAD: &[(&str, &str)] = &[
+    ("plans.vat_included", "a month, VAT included"),
+    ("plans.per_thousand", "{price} per 1,000"),
+    ("plans.what_you_get", "What you get"),
+    ("plans.current", "Current plan"),
+    ("plans.buy_on_web", "Buy on kiff.dev"),
+    ("plans.compare", "Compare plans"),
+    ("ready.title", "Get tafs ready"),
+    ("ready.progress", "{done} of {total} done"),
+    ("ready.plan.title", "Choose a plan"),
+    ("ready.plan.why", "Credits for your tafs' AI each month."),
+    ("ready.plan.button", "Choose"),
+    ("ready.alerts.title", "Turn on alerts"),
+    (
+        "ready.alerts.why",
+        "So a yes never waits, on your phone or watch.",
+    ),
+    ("ready.alerts.button", "Turn on"),
+    (
+        "ready.alerts.on_phone",
+        "Turn alerts on in the tafs app on your phone.",
+    ),
+    ("ready.app.title", "Connect your first app"),
+    (
+        "ready.app.why",
+        "Your helpdesk, shop, mail or CRM: where the work is.",
+    ),
+    ("ready.app.button", "Connect"),
+    ("ready.job.title", "Tell Coach the first job"),
+    (
+        "ready.job.why",
+        "In your own words, or pick a ready-made one.",
+    ),
+    ("ready.job.button", "Start"),
+    ("ready.card.title", "Sign the first Card"),
+    (
+        "ready.card.why",
+        "What the taf does alone, asks first, and never does.",
+    ),
+    ("ready.card.button", "Review"),
+    (
+        "ready.optional",
+        "Optional: add Chrome, your computer or your watch",
+    ),
+    ("ready.show", "Show"),
+    ("ready.hide", "Hide"),
+    ("ready.chrome.title", "Add Chrome"),
+    ("ready.computer.title", "Add your computer"),
+    ("ready.watch.title", "Add your watch"),
+    (
+        "ready.watch.on_phone",
+        "Add it from the tafs app on your phone.",
+    ),
+    ("ready.open", "Open"),
+    (
+        "ready.leaves",
+        "The checklist leaves Home once every step is done, or when you hide it.",
+    ),
+];
 
 /// The CLDR plural form of a whole number in a shipped language: the forms the files have.
 pub fn plural_form(language: &str, n: i64) -> &'static str {
@@ -478,5 +555,51 @@ mod tests {
         assert!(ideographic("等待你"));
         assert!(!ideographic("NEEDS YOU"));
         assert!(!ideographic("ЧАКА ВИ"));
+    }
+
+    /// The `{holes}` of a line.
+    fn holes(line: &str) -> Vec<String> {
+        let mut h: Vec<String> = line
+            .split('{')
+            .skip(1)
+            .filter_map(|p| p.split_once('}').map(|(n, _)| n.to_string()))
+            .collect();
+        h.sort();
+        h
+    }
+
+    #[test]
+    fn the_lines_ahead_of_the_pin_read_in_every_language_and_keep_their_holes() {
+        let mut keys: Vec<&str> = AHEAD.iter().map(|(k, _)| *k).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), AHEAD.len(), "a key twice");
+        for lang in SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            for (key, english) in AHEAD {
+                // Once the pin carries a key, its line asks for the same values.
+                if let Some(Value::String(at_pin)) = w.raw(key) {
+                    assert_eq!(holes(at_pin), holes(english), "{lang} {key}");
+                }
+                let values: Vec<(String, String)> = holes(english)
+                    .into_iter()
+                    .map(|h| (h, "1".to_string()))
+                    .collect();
+                let values: Vec<(&str, &str)> = values
+                    .iter()
+                    .map(|(a, b)| (a.as_str(), b.as_str()))
+                    .collect();
+                let line = w.ahead(key, &values).unwrap();
+                assert!(!line.contains('{'), "{lang} {key}");
+            }
+        }
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        assert_eq!(
+            w.ahead("ready.progress", &[("done", "3"), ("total", "5")])
+                .unwrap(),
+            "3 of 5 done"
+        );
+        // Only the keys listed read this way.
+        assert!(w.ahead("plans.nowhere", &[]).is_err());
     }
 }
