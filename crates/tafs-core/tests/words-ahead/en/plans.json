@@ -1,8 +1,8 @@
 {
-  "plans.a_month_vat": "a month, VAT included",
   "plans.buy_web": "Buy on kiff.dev",
   "plans.choose_price": "Choose {plan} · {price} a month",
   "plans.compare": "Compare plans",
+  "plans.current": "Current plan",
   "plans.per_thousand": "{price} per {thousand} credits",
   "plans.what_you_get": "What you get"
 }

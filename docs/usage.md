@@ -145,8 +145,7 @@ tests, and the who line and badge are drawn as KIFF sends them.
 - **The plans side by side**, each a card: its name and badge ("New", "Best value"), who it's for,
   the price with KIFF's `per_month` under it ("a month, VAT included" or "a month", as KIFF
   decides for the channel and the country, so the app holds no tax rule; an offering without it
-  falls back to the app's "a month, VAT included" where `vat` is `included`, else "{price} a
-  month"), KIFF's credits line with a bar at `bar_pct`, "{price} per 1,000 credits" (1,000 in the
+  has the price alone, with nothing after it: the app never says "a month" or VAT itself), KIFF's credits line with a bar at `bar_pct`, "{price} per 1,000 credits" (1,000 in the
   language's digits), and What you get:
   KIFF's `included` lines. The plan the account is on says "Current plan". The `featured` plan
   (the first marked, if more than one) is outlined and has the only filled button.
@@ -174,9 +173,8 @@ one is on its way asks nothing more, and an answer that comes after a sign-out, 
 or Plan & usage left opens nothing. Plan & usage drawn again in the meantime (the press itself
 draws it again, the buttons greyed) still opens it; an answer dropped greys nothing.
 
-The view's own labels are app 1.2's `plans.*` lines (`plans.a_month_vat`, `plans.per_thousand`,
-`plans.what_you_get`, `plans.choose_price`, `plans.buy_web`, `plans.compare`), and Current plan
-(`plans.current`, not in kiff/tafs's 1.2 lines yet), read with `WordBook::ahead` until the word
+The view's own labels are app 1.2's `plans.*` lines (`plans.current`, `plans.per_thousand`,
+`plans.what_you_get`, `plans.choose_price`, `plans.buy_web`, `plans.compare`), read with `WordBook::ahead` until the word
 book at the pin carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)). The tests
 read KIFF's offering contracts, copied into `crates/tafs-core/tests/contracts-ahead/` until the
 pin carries them. `--usage <file>` draws the view from the file's `offering`, an answer as KIFF

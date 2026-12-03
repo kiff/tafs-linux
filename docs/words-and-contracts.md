@@ -40,7 +40,7 @@ commit named in its README, and a test checks every key and its English against 
 pin already carries is read under its own key with `get`, not listed again.
 
 Today `AHEAD` holds Choose a plan's fixed labels (`plans.*`) and Get tafs ready's lines
-(`ready.*`, on Home), for app 1.2. `plans.current` alone isn't in kiff/tafs's 1.2 lines yet.
+(`ready.*`, on Home), for app 1.2.
 
 ## Contracts ahead of the pin
 

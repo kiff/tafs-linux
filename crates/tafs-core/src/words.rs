@@ -197,9 +197,8 @@ impl WordBook {
 /// English as it's written there (`tests/words-ahead/`). Once the pin carries a key, the word
 /// book's line is read in every language and its English here is no longer used
 /// (`WordBook::ahead`). A line these screens need that the pin already carries is read with
-/// `get`, under its own key. `plans.current` alone isn't in kiff/tafs's 1.2 lines yet.
+/// `get`, under its own key.
 pub const AHEAD: &[(&str, &str)] = &[
-    ("plans.a_month_vat", "a month, VAT included"),
     ("plans.per_thousand", "{price} per {thousand} credits"),
     ("plans.what_you_get", "What you get"),
     ("plans.current", "Current plan"),
@@ -609,11 +608,6 @@ mod tests {
     fn the_lines_ahead_are_kiff_tafs_s_keys_with_its_english() {
         let theirs = english_ahead();
         for (key, english) in AHEAD {
-            if *key == "plans.current" {
-                // Not in kiff/tafs's 1.2 lines yet: the app's own until it is.
-                assert!(!theirs.contains_key(*key));
-                continue;
-            }
             assert_eq!(
                 theirs.get(*key).map(String::as_str),
                 Some(*english),
@@ -624,6 +618,6 @@ mod tests {
         for key in theirs.keys() {
             assert!(AHEAD.iter().any(|(k, _)| k == key), "{key}");
         }
-        assert_eq!(AHEAD.len(), theirs.len() + 1);
+        assert_eq!(AHEAD.len(), theirs.len());
     }
 }

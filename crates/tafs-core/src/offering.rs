@@ -190,7 +190,7 @@ pub struct PlanCard {
     pub name: String,
     pub badge: Option<String>,
     pub who: Option<String>,
-    /// "€49", then KIFF's `per_month` under it.
+    /// "€49", then KIFF's `per_month` under it when it sends it; nothing when it doesn't.
     pub price: Option<String>,
     pub price_note: Option<String>,
     pub credits: Option<String>,
@@ -256,28 +256,14 @@ fn buy(w: &WordBook, item: &Item) -> Result<Option<(String, Checkout)>, WordsErr
 }
 
 /// The view drawn from KIFF's offering, its words for what it sent and the app's own for the
-/// fixed labels. The line after a plan's price is KIFF's `per_month`; only an offering without
-/// it falls back to the app's "a month, VAT included", and then only where `vat` is `included`
-/// ("€49 a month" on one line otherwise).
+/// fixed labels. The line after a plan's price is KIFF's `per_month`; an offering without it
+/// has the price alone, with nothing after it: the app never says "a month" or VAT itself.
 pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
     let mut plans = Vec::new();
     let featured = o.plans().position(|p| p.featured);
     for (n, p) in o.plans().enumerate() {
         let (price, price_note) = match &p.price {
-            Some(pr) if o.words.per_month.is_some() => {
-                (Some(pr.text.clone()), o.words.per_month.clone())
-            }
-            Some(pr) if pr.vat_included => (
-                Some(pr.text.clone()),
-                Some(w.ahead("plans.a_month_vat", &[])?),
-            ),
-            Some(pr) => (
-                Some(w.get(
-                    "billing.price_per",
-                    &[("price", &pr.text), ("period", &w.line("usage.month")?)],
-                )?),
-                None,
-            ),
+            Some(pr) => (Some(pr.text.clone()), o.words.per_month.clone()),
             None => (None, None),
         };
         plans.push(PlanCard {
@@ -598,17 +584,15 @@ mod tests {
             v.plans[0].price_note.as_deref(),
             Some("a month, VAT included")
         );
-        // Without it, the app's own line, only where `vat` is `included`; else "a month" on the
-        // price's line.
+        // Without it, the price alone, with nothing after it, whatever `vat` says.
         o.words.per_month = None;
-        let v = view(&en(), &o).unwrap();
-        assert_eq!(v.plans[0].price.as_deref(), Some("€12.49 a month"));
-        assert_eq!(v.plans[0].price_note, None);
-        assert_eq!(v.plans[1].price.as_deref(), Some("€49"));
-        assert_eq!(
-            v.plans[1].price_note.as_deref(),
-            Some("a month, VAT included")
-        );
+        for vat in [true, false] {
+            o.items[0].price.as_mut().unwrap().vat_included = vat;
+            let v = view(&en(), &o).unwrap();
+            assert_eq!(v.plans[0].price.as_deref(), Some("€12.49"));
+            assert_eq!(v.plans[1].price.as_deref(), Some("€49"));
+            assert!(v.plans.iter().all(|p| p.price_note.is_none()));
+        }
     }
 
     #[test]
