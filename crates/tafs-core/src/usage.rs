@@ -997,7 +997,7 @@ impl Upgrade {
     }
 
     /// The plain page, opened when KIFF has no one-time link: `?plan=<id>` or `?pack=<id>`,
-    /// then `&lang=` with the app's language as KIFF knows it, only when it's one KIFF ships.
+    /// then `&lang=` with the app's language by KIFF's exact tag, only when it's one of KIFF's.
     /// The page asks the person to sign in; nothing else goes in the link.
     pub fn plain_page(&self, language: &str) -> String {
         let mut url = url::Url::parse(UPGRADE_PAGE).expect("the upgrade page is a link");
@@ -1013,19 +1013,28 @@ impl Upgrade {
     }
 }
 
-/// The app's language by the tag KIFF knows it by ("pt-BR" is "pt"), only when it's one of the
-/// languages shipped, by its words' folder or KIFF's tag; none for anything else.
+/// KIFF's language tags, the same ones KIFF's words take: English and every language KIFF
+/// writes. A words folder that is one of these is sent as it is ("pt-BR", "zh-Hant", "sr-Latn").
+pub const KIFF_LANGS: [&str; 49] = [
+    "ar", "az", "bg", "bn", "ca", "cs", "de", "dv", "dz", "el", "en", "es", "et", "fr", "he", "hi",
+    "hr", "hu", "hy", "id", "it", "ja", "ka", "km", "ko", "lo", "lt", "lv", "mk", "mn", "ne", "nl",
+    "pl", "pt", "pt-BR", "ro", "si", "sk", "sl", "sq", "sr-Latn", "ta", "tg", "th", "tk", "tr",
+    "ur", "vi", "zh-Hant",
+];
+
+/// The app's language by KIFF's exact tag: its words folder when that is one of KIFF's tags;
+/// none for anything else.
 pub fn kiff_language(language: &str) -> Option<&'static str> {
-    crate::words::SHIPPED
-        .iter()
-        .find(|s| **s == language || crate::language::kiff_code(s) == language)
-        .map(|s| crate::language::kiff_code(s))
+    KIFF_LANGS.iter().find(|t| **t == language).copied()
 }
 
 /// The page opened in the browser: only kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`,
-/// that exact host, its default port, no user in the link, that exact path, a query allowed);
-/// none for any other link.
+/// that exact host, no port written in the link (not even `:443`), no user in the link, that
+/// exact path, a query allowed, no fragment); none for any other link.
 pub fn upgrade_page(link: &str) -> Option<String> {
+    if link.contains('#') || !link.starts_with("https://app.kiff.dev/") {
+        return None;
+    }
     let url = url::Url::parse(link).ok()?;
     (url.scheme() == "https"
         && url.username().is_empty()
@@ -1455,7 +1464,6 @@ mod tests {
             "https://app.kiff.dev/upgrade",
             "https://app.kiff.dev/upgrade?t=abc123",
             "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr",
-            "https://app.kiff.dev:443/upgrade?t=1",
         ] {
             assert!(upgrade_page(good).is_some(), "{good}");
         }
@@ -1473,6 +1481,10 @@ mod tests {
             "https://user@app.kiff.dev/upgrade",
             "https://user:pw@app.kiff.dev/upgrade",
             "https://app.kiff.dev:8443/upgrade",
+            "https://app.kiff.dev:443/upgrade",
+            "https://app.kiff.dev:443/upgrade?t=1",
+            "https://app.kiff.dev:/upgrade",
+            "https://app.kiff.dev/upgrade?t=1#",
             "https://app.kiff.dev/upgradeX",
             "https://app.kiff.dev/upgrade/",
             "https://app.kiff.dev/upgrade/x",
@@ -1554,14 +1566,18 @@ mod tests {
             pack.plain_page("de"),
             "https://app.kiff.dev/upgrade?pack=credits-500&lang=de"
         );
-        // The app's language as KIFF knows it.
+        // The app's language by KIFF's exact tag, never shortened.
         assert_eq!(
             plus.plain_page("pt-BR"),
-            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=pt"
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=pt-BR"
         );
         assert_eq!(
             plus.plain_page("zh-Hant"),
-            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=zh"
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=zh-Hant"
+        );
+        assert_eq!(
+            plus.plain_page("sr-Latn"),
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=sr-Latn"
         );
         // A language KIFF doesn't ship, or anything that isn't one, is left out whole.
         for odd in [
@@ -1589,11 +1605,13 @@ mod tests {
             assert_eq!(pairs[0], ("plan".into(), "solo_plus".into()));
             assert_eq!(pairs.len(), 2, "{lang}");
             assert_eq!(pairs[1].0, "lang");
-            assert_eq!(Some(pairs[1].1.as_str()), kiff_language(lang), "{lang}");
+            assert_eq!(pairs[1].1, *lang, "{lang}");
         }
-        assert_eq!(kiff_language("sr-Latn"), Some("sr"));
-        assert_eq!(kiff_language("zh"), Some("zh"));
-        for odd in ["xx", "en-US", "zh-Hans", "FR", " fr"] {
+        // Every shipped words folder is one of KIFF's tags, and maps to itself.
+        for lang in crate::words::SHIPPED {
+            assert_eq!(kiff_language(lang), Some(lang), "{lang}");
+        }
+        for odd in ["xx", "en-US", "zh-Hans", "FR", " fr", "zh", "sr", "pt-br"] {
             assert_eq!(kiff_language(odd), None, "{odd}");
         }
         // KIFF without the link, or not reached at all.
