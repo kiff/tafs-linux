@@ -24,6 +24,23 @@ unreserved path, and no user, port, query or fragment).
 values English has. It also fills every line at the pin, in every language, and fails if a `{`
 is left, so a form this app doesn't read yet fails CI before the pin moves. A new key goes into kiff/tafs first, then the pin moves, in its own PR.
 
+## New lines and contracts
+
+A line a screen needs goes into kiff/tafs's `app/strings` first, in every language, and the pin
+moves; the app reads it with `get`, with no English of its own to fall back on. A contract goes
+into kiff/tafs's `contracts/` first, and the tests read it from `shared/contracts/` at the pin.
+
+App 1.2's lines came that way (kiff/tafs#2649): Choose a plan's labels (`plans.*`) and Get tafs
+ready's (`ready.*`, on Home). A test checks that every one of them the screens read is at the pin
+in every shipped language with English's values. One line of the batch isn't read:
+`plans.buy_web` ("Buy on kiff.dev"), since Buy reads the pin's `billing.tier_on_web` ("Get {plan}
+on kiff.dev") with the item's name, as on the Mac and Windows. KIFF's offering contracts
+(`kiff-offering-*.json`) and tafs cloud's checklist contracts (`tafs-ready*.json`) are read at the
+pin too, and so is the vector for buying from KIFF's offering (`vectors/offering-buy.json`): a
+Buy is drawn only where its rule draws one (KIFF's `buy`, a `product`, not current; a plan also
+not while another channel bills the account's plan, and never where it would replace one, since
+kiff.dev doesn't change plans), and the tests walk its web cases.
+
 ## Languages
 
 The app speaks every language tafs ships (`languages.json`'s `shipped`: 40, with pt-BR,

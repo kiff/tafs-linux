@@ -1,12 +1,13 @@
 {
   "repo": "kiff/tafs",
-  "commit": "ef24feb0d96aa68d4273d8cbe5b0217fbb1ca0da",
+  "commit": "d8f892344ac97b076dc96a5362418f807ee0c41f",
   "paths": [
     "app/strings",
     "app/hosts.json",
     "contracts",
     "ios/Tafs/Samples/connect-apps.json",
     "vectors/api-door-endpoint.json",
-    "vectors/agent-draft-keys.json"
+    "vectors/agent-draft-keys.json",
+    "vectors/offering-buy.json"
   ]
 }

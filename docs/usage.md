@@ -112,9 +112,10 @@ it signed in with KIFF from a file of synthetic answers (`balance`, `credits`, `
 ## Buying
 
 The iPad sells credit packs and Solo in its store, where tafs cloud's balance offers them
-(`buy`'s `packs` and `solo`), and approving a member's pack buys it there. kiff.dev sells
-neither, only Company. So a computer says where to buy (`tafs-core/usage.rs` ›
-`buying`), signed in with KIFF:
+(`buy`'s `packs` and `solo`), and approving a member's pack buys it there. Those flags are the
+app stores'. kiff.dev sells Company, and Solo, its tiers and credit packs as KIFF's offering for
+the web says (`GET /v1/offering?channel=web`). So a
+computer says where to buy (`tafs-core/usage.rs` › `buying`), signed in with KIFF:
 
 - **Under the balance**, where the iPad's Buy credits and Solo are: "Buy Solo or credits in the
   tafs app on your phone." (`billing.buy_on_phone`), then the web plan's link
@@ -122,4 +123,99 @@ neither, only Company. So a computer says where to buy (`tafs-core/usage.rs` ›
   KIFF signs the person in there.
 - **On a member's pack request**, in Approve's place, while the balance offers packs: the same
   line.
-- Nothing is bought or sent from this computer.
+- **Choose a plan**, signed in with KIFF as someone who manages billing, under the plan's
+  billing line once KIFF's offering is read: it opens the wide view below. Anyone else has no
+  Choose a plan and no Buy: they ask an admin (`askPanel`), and Get tafs ready's
+  Choose opens Plan & usage there, not the wide view.
+- Nothing else is bought or sent from this computer.
+
+## Choose a plan
+
+The desktop's wide view, from KIFF's offering for the web (`tafs-core/src/offering.rs`,
+`usage.rs` › `plans_page`): `GET /v1/offering?channel=web` at KIFF with the session and
+languages of KIFF's usage read, alongside it. The read is lenient: a read that fails, a refusal,
+an answer that isn't JSON, or one without `items` as a list draws nothing and shows no error,
+and Choose a plan isn't offered; the app stores' flags never stand in for it. An item whose
+kind isn't `plan` or `pack`, or whose id isn't in KIFF's shape (`^[a-z0-9_-]{1,40}$` for a
+plan, `^[a-z0-9-]{1,40}$` for a pack), is left out. Every figure is KIFF's as sent: the price's
+text, the price per 1,000 credits, and the bar's length (`bar_pct`); the app computes none.
+KIFF's `country` is for display only and isn't read; `who_key` and `badge_key` are ids for its
+tests, and the who line and badge are drawn as KIFF sends them.
+
+- **The plans side by side**, each a card: its name and badge ("New", "Best value"), who it's for,
+  the price with KIFF's `per_month` under it ("a month, VAT included" or "a month", as KIFF
+  decides for the channel and the country, so the app holds no tax rule; an offering without it
+  has the price alone, with nothing after it: the app never says "a month" or VAT itself), KIFF's credits line with a bar at `bar_pct`, "{price} per 1,000 credits" (1,000 in the
+  language's digits), and What you get:
+  KIFF's `included` lines. The plan the account is on says "Current plan". The `featured` plan
+  (the first marked, if more than one) is outlined and has the only filled button.
+- **Buy**, "Get {plan} on kiff.dev" (`billing.tier_on_web`, the pin's line in every shipped
+  language, as on the Mac and Windows) filled with the plan's name as KIFF sends it: "Get Solo
+  Plus on kiff.dev". Only for whoever manages billing (`manages_billing`), as Choose a plan
+  itself, and only where the shared rule draws one (`Offering::draw`, the rule kiff/tafs's
+  `vectors/offering-buy.json` walks on every app): KIFF says `buy` (exactly `true`), the item has
+  its `product`, and it isn't the current plan. A plan also has none while another channel bills
+  the account's plan (`billed_by` sent and not `stripe`, kiff.dev's own), whatever `buy` says
+  and whether or not KIFF sends `billed_elsewhere`; and none where it would replace the account's
+  plan (it names a `change`, the plan is billed, or a plan is current), since checkout on
+  kiff.dev never changes a plan. So with a plan, only packs are bought here. A screen reader hears it with what
+  it chooses (`plans.choose_price`): "Get Solo Plus on kiff.dev, Choose Solo Plus · €49 a month".
+  A plan without it says why once, under the cards, not on each: KIFF's `cancel_first` (kiff.dev
+  bills the plan, and its billing portal doesn't switch plans) or `billed_elsewhere` (an app store
+  bills it).
+- **The renewal line** (`renews`), then **the packs** under KIFF's `packs_title` and `packs_sub`,
+  each with its price and price per 1,000, and Buy where KIFF says `buy` and the pack has its
+  `product`, filled with the pack's name: "Get 500 credits on kiff.dev".
+- **With nothing on sale** (no item draws a Buy: `items` empty, or only the current plan, which KIFF lists
+  even when it isn't on sale), KIFF's `none` line, drawn instead of any Buy.
+- **Compare plans**, top right, opens a table of the cards' figures and What you get, a column
+  per plan, under the packs, and closes it again.
+
+A press opens kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`), the one place the plans
+and packs are bought on the web; the page starts Stripe's Checkout itself, and nothing is bought
+in the app. First it asks KIFF for a one-time link, signed in to this account:
+`POST /v1/me/upgrade-link` as the session, with the languages of KIFF's other calls and the
+item's own id as KIFF listed it, `{"plan": id}` or `{"pack": id}` (`Upgrade`); nothing else is
+ever sent. The answer is read leniently, its `url` alone, and opened in the browser only when it
+is that page: `https`, the host `app.kiff.dev` exactly, its default port, no user in the link,
+the path `/upgrade` exactly, no query or tafs cloud's own (`key=value` pairs joined by `&`, each
+key one of `plan`, `pack` and `lang` and at most once, never `from`, which only names an app the
+page offers a way back to and this app sends none; each value 1 to 40 of `A`-`Z`,
+`a`-`z`, `0`-`9`, `-`, `_`, as "pt-BR"; no empty `?`, no empty value, no escapes, no `+`, no
+other character, invisible ones such as U+200B and U+FEFF included), and either no fragment or
+the one-time token alone as the fragment: `#t=` and 16 to 512 base64url characters (`A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`),
+no other key, no `&`, no second `#`, no escapes (`upgrade_page`). The token rides in the fragment
+so it never reaches a server's log or a `Referer`; the page swaps it for the session itself. The
+link opens exactly as KIFF wrote it, never rebuilt or escaped again, so the fragment is kept, and
+a link not already in its plain written form is refused. Any other link, or none, reads as
+unreadable and opens nothing. The plain page below, which the app writes itself, never has a
+fragment, and takes the same check as KIFF's link.
+
+- **No one-time link at KIFF** (404, 405 or 501), or KIFF not reached at all: the plain page
+  opens instead, `https://app.kiff.dev/upgrade?plan=<id>` (or `?pack=<id>`), then `&lang=` with
+  the app's language as KIFF knows it ("pt-BR" is `pt`), only when it is one of the shipped
+  languages (`plain_page`, `kiff_language`). The query is escaped as a query, and nothing else
+  goes in it. kiff.dev asks the person to sign in there, and once paid says "Go back to the tafs
+  app": Linux sends no `from`, so the page offers no link back into the app.
+- **A refusal** (401, 403, 409, 429, 5xx: `already_subscribed`, `billed_by_apple`, ...) opens
+  nothing and shows KIFF's own words, in the person's language; with none, "The request didn't
+  go." with the app's line for its status (`error.changed`, `error.busy`, `error.down`, ...),
+  never KIFF's code (`upgrade_line`).
+
+A second press while one is on its way asks nothing more, and an answer that comes after a
+sign-out, another account, or Plan & usage left opens nothing. Plan & usage drawn again in the
+meantime (the press itself draws it again, the buttons greyed) still opens it; an answer dropped
+greys nothing.
+
+When the app's window comes back to the front, Choose a plan or Plan & usage, if showing, reads
+KIFF's offering and the plan again, and Home reads Get tafs ready again, so a plan bought on
+kiff.dev shows as the current one once the person is back.
+
+The view's own labels are app 1.2's `plans.*` lines (`plans.current`, `plans.per_thousand`,
+`plans.what_you_get`, `plans.choose_price`, `plans.compare`), at the pin in every language
+([words and contracts](words-and-contracts.md#new-lines-and-contracts)). The tests read KIFF's
+offering contracts at the pin (`shared/contracts/kiff-offering-*.json`), and walk every web case
+of the shared rule's vector (`shared/vectors/offering-buy.json`) through the app's own view, for
+someone who manages billing: each item drawn with a Buy, as the current plan, or with neither,
+and a tap that buys the item's product or nothing. `--usage <file>` draws the view from the file's `offering`, an answer as KIFF
+sends it.

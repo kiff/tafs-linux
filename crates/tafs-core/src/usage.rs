@@ -48,6 +48,23 @@ pub struct Buy {
     pub coach: Option<String>,
 }
 
+/// A credit pack's id in KIFF's shape (`^[a-z0-9-]{1,40}$`): only such an id is ever sent.
+pub fn pack_id(id: &str) -> bool {
+    (1..=40).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A plan's id in KIFF's shape (`^[a-z0-9_-]{1,40}$`, as `solo_plus`): only such an id is ever
+/// sent.
+pub fn plan_id(id: &str) -> bool {
+    (1..=40).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
 impl Buy {
     fn read(v: &Value) -> Option<Buy> {
         if !v.is_object() {
@@ -929,6 +946,217 @@ pub fn buying(w: &WordBook, buy: Option<&Buy>) -> Result<Option<Buying>, WordsEr
     }))
 }
 
+/// `POST /v1/me/upgrade-link` at KIFF, as the session: a one-time link that opens kiff.dev's
+/// upgrade page signed in to this account.
+pub const UPGRADE_LINK_PATH: &str = "/v1/me/upgrade-link";
+
+/// kiff.dev's upgrade page, where tafs's plans and packs are bought on the web: it starts
+/// Checkout itself.
+pub const UPGRADE_PAGE: &str = "https://app.kiff.dev/upgrade";
+
+/// What a Buy opens kiff.dev's upgrade page for: each kind writes its own body and its own
+/// query, and nothing else is ever sent. The id is the offering item's own (`GET /v1/offering`),
+/// as it is, and only when it has KIFF's shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Upgrade {
+    /// A plan, by the offering's id (`{"plan": "solo_plus"}`).
+    Plan(String),
+    /// A credit pack, by the offering's id (`{"pack": "credits-500"}`).
+    Pack(String),
+}
+
+impl Upgrade {
+    /// A plan's; none for an id that isn't KIFF's shape.
+    pub fn plan(id: &str) -> Option<Upgrade> {
+        plan_id(id).then(|| Upgrade::Plan(id.to_string()))
+    }
+
+    /// A credit pack's; none for an id that isn't KIFF's shape.
+    pub fn pack(id: &str) -> Option<Upgrade> {
+        pack_id(id).then(|| Upgrade::Pack(id.to_string()))
+    }
+
+    fn pair(&self) -> (&'static str, &str) {
+        match self {
+            Upgrade::Plan(id) => ("plan", id),
+            Upgrade::Pack(id) => ("pack", id),
+        }
+    }
+
+    /// The link's body, and nothing else.
+    pub fn body(&self) -> Vec<u8> {
+        let (key, id) = self.pair();
+        let mut body = serde_json::Map::new();
+        body.insert(key.to_string(), Value::String(id.to_string()));
+        serde_json::to_vec(&body).unwrap_or_default()
+    }
+
+    /// The call for the one-time link, as the session, unsigned.
+    pub fn call(&self) -> Option<crate::signed::Unsigned> {
+        crate::signed::Unsigned::new("POST", UPGRADE_LINK_PATH.to_string(), self.body())
+    }
+
+    /// The plain page, opened when KIFF has no one-time link: `?plan=<id>` or `?pack=<id>`,
+    /// then `&lang=` with the app's language by KIFF's exact tag, only when it's one of KIFF's.
+    /// The page asks the person to sign in; nothing else goes in the link.
+    pub fn plain_page(&self, language: &str) -> String {
+        let mut url = url::Url::parse(UPGRADE_PAGE).expect("the upgrade page is a link");
+        {
+            let (key, id) = self.pair();
+            let mut q = url.query_pairs_mut();
+            q.append_pair(key, id);
+            if let Some(lang) = kiff_language(language) {
+                q.append_pair("lang", lang);
+            }
+        }
+        url.to_string()
+    }
+}
+
+/// KIFF's language tags, the same ones KIFF's words take: English and every language KIFF
+/// writes. A words folder that is one of these is sent as it is ("pt-BR", "zh-Hant", "sr-Latn").
+pub const KIFF_LANGS: [&str; 49] = [
+    "ar", "az", "bg", "bn", "ca", "cs", "de", "dv", "dz", "el", "en", "es", "et", "fr", "he", "hi",
+    "hr", "hu", "hy", "id", "it", "ja", "ka", "km", "ko", "lo", "lt", "lv", "mk", "mn", "ne", "nl",
+    "pl", "pt", "pt-BR", "ro", "si", "sk", "sl", "sq", "sr-Latn", "ta", "tg", "th", "tk", "tr",
+    "ur", "vi", "zh-Hant",
+];
+
+/// The app's language by KIFF's exact tag: its words folder when that is one of KIFF's tags;
+/// none for anything else.
+pub fn kiff_language(language: &str) -> Option<&'static str> {
+    KIFF_LANGS.iter().find(|t| **t == language).copied()
+}
+
+/// The page opened in the browser: only kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`,
+/// that exact host, no port written in the link (not even `:443`), no user in the link, that
+/// exact path, no query or one of only `plan`, `pack` and `lang` (`upgrade_query`)), with
+/// no fragment or with its one-time token alone as the fragment (`#t=` and 16 to 512 base64url characters, `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`, and
+/// nothing else); none for any other link. The link opens exactly as KIFF wrote it, never
+/// rebuilt, so it is taken only when it is already in its plain written form, and the token
+/// in its fragment, which the page swaps itself, goes to no server.
+pub fn upgrade_page(link: &str) -> Option<String> {
+    let (rest, fragment) = match link.split_once('#') {
+        Some((rest, fragment)) => (rest, Some(fragment)),
+        None => (link, None),
+    };
+    let query = rest.split_once('?').map(|(_, q)| q);
+    if fragment.is_some_and(|f| !upgrade_token(f))
+        || query.is_some_and(|q| !upgrade_query(q))
+        || !rest.starts_with("https://app.kiff.dev/")
+    {
+        return None;
+    }
+    let url = url::Url::parse(link).ok()?;
+    (url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.host_str() == Some("app.kiff.dev")
+        && url.path() == "/upgrade"
+        && url.fragment() == fragment
+        && url.as_str() == link)
+        .then(|| link.to_string())
+}
+
+/// The upgrade page's query, as tafs cloud allows it for this app: `key=value` pairs joined by
+/// `&`, each key one of `plan`, `pack` and `lang` and at most once, each value 1 to 40 of
+/// `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_` ("pt-BR"), and nothing else: no empty query, no empty
+/// pair, no escapes, no `+`, no other character, seen or not. Never `from`: it names the app the
+/// page offers a way back to, and this app sends none, so a `from` in KIFF's link isn't its own
+/// (`from=windows` would show an Open tafs that goes nowhere here). Windows takes only its own.
+fn upgrade_query(query: &str) -> bool {
+    let mut seen: Vec<&str> = Vec::new();
+    query.split('&').all(|pair| {
+        let Some((key, value)) = pair.split_once('=') else {
+            return false;
+        };
+        let fresh = ["plan", "pack", "lang"].contains(&key) && !seen.contains(&key);
+        seen.push(key);
+        fresh
+            && (1..=40).contains(&value.len())
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// The one-time token's fragment, as KIFF writes it: `t=` and 16 to 512 base64url characters,
+/// and nothing else (no other key, no `&`, no escapes).
+fn upgrade_token(fragment: &str) -> bool {
+    fragment.strip_prefix("t=").is_some_and(|t| {
+        (16..=512).contains(&t.len())
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// Why kiff.dev's upgrade page didn't open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpgradeError {
+    /// KIFF refused: its status, its code and its words, in the person's language, when it
+    /// sent them.
+    Refused {
+        status: u16,
+        code: String,
+        message: Option<String>,
+    },
+    /// The answer couldn't be read, or its link isn't kiff.dev's upgrade page.
+    Failed(crate::signin::KiffError),
+}
+
+/// What a Buy opens, from KIFF's answer to the one-time link: the link it sent, when it is
+/// kiff.dev's upgrade page; the plain page when KIFF has no such link (404, 405, 501) or
+/// couldn't be reached at all; else why nothing opens.
+pub fn upgrade_answer(
+    answer: Result<Answer, crate::signin::KiffError>,
+    upgrade: &Upgrade,
+    language: &str,
+) -> Result<String, UpgradeError> {
+    let answer = match answer {
+        Ok(a) => a,
+        Err(crate::signin::KiffError::Offline) => return Ok(upgrade.plain_page(language)),
+        Err(e) => return Err(UpgradeError::Failed(e)),
+    };
+    if matches!(answer.status, 404 | 405 | 501) {
+        return Ok(upgrade.plain_page(language));
+    }
+    let v: Option<Value> = serde_json::from_slice(&answer.body).ok();
+    if !(200..300).contains(&answer.status) {
+        let said = |k: &str| v.as_ref().and_then(|v| text(v, k));
+        return Err(UpgradeError::Refused {
+            status: answer.status,
+            code: said("error").unwrap_or_default(),
+            message: said("message")
+                .map(|m| crate::held::visible(&m))
+                .filter(|m| !m.trim().is_empty()),
+        });
+    }
+    v.as_ref()
+        .and_then(|v| text(v, "url"))
+        .and_then(|u| upgrade_page(&u))
+        .ok_or(UpgradeError::Failed(crate::signin::KiffError::Unreadable))
+}
+
+/// The line under the plans when the page didn't open: KIFF's own words when it sent them;
+/// else "The request didn't go." with the app's line for why, never a code.
+pub fn upgrade_line(w: &WordBook, e: &UpgradeError) -> Result<String, WordsError> {
+    use crate::signin::KiffError;
+    let why = match e {
+        UpgradeError::Refused {
+            message: Some(m), ..
+        } => return Ok(m.clone()),
+        UpgradeError::Refused { status: 401, .. } => KiffError::Unauthorized.words(w)?,
+        UpgradeError::Refused { status, code, .. } => KiffError::Server {
+            status: *status,
+            message: code.clone(),
+        }
+        .words(w)?,
+        UpgradeError::Failed(e) => e.words(w)?,
+    };
+    not_sent(w, &why)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1223,5 +1451,410 @@ mod tests {
                 "{lang}"
             );
         }
+    }
+
+    #[test]
+    fn the_one_time_link_is_asked_for_a_plan_or_a_pack_by_its_id_and_nothing_else() {
+        for (plan, sent) in [
+            ("solo", br#"{"plan":"solo"}"#.as_slice()),
+            ("solo_plus", br#"{"plan":"solo_plus"}"#),
+            ("solo_max", br#"{"plan":"solo_max"}"#),
+        ] {
+            let call = Upgrade::plan(plan).unwrap().call().unwrap();
+            assert_eq!(call.method(), "POST");
+            assert_eq!(call.path(), "/v1/me/upgrade-link");
+            assert_eq!(call.body(), sent);
+        }
+        for (pack, sent) in [
+            ("credits-500", br#"{"pack":"credits-500"}"#.as_slice()),
+            ("credits-5000", br#"{"pack":"credits-5000"}"#),
+        ] {
+            let call = Upgrade::pack(pack).unwrap().call().unwrap();
+            assert_eq!(call.method(), "POST");
+            assert_eq!(call.path(), "/v1/me/upgrade-link");
+            assert_eq!(call.body(), sent);
+        }
+        for other in [
+            "Solo",
+            "solo plus",
+            "../x",
+            "",
+            "a\"b",
+            "solo\u{202e}",
+            "a&b=c",
+        ] {
+            assert_eq!(Upgrade::plan(other), None, "{other}");
+        }
+        assert_eq!(Upgrade::plan(&"a".repeat(41)), None);
+        assert!(plan_id(&"a".repeat(40)));
+        for other in [
+            "Credits-500",
+            "credits 500",
+            "../x",
+            "",
+            "credits_500",
+            "crédits",
+            "a\"b",
+            "a#b",
+        ] {
+            assert_eq!(Upgrade::pack(other), None, "{other}");
+        }
+        assert_eq!(Upgrade::pack(&"a".repeat(41)), None);
+        assert!(pack_id(&"a".repeat(40)));
+    }
+
+    #[test]
+    fn only_kiff_devs_upgrade_page_is_opened() {
+        for good in [
+            "https://app.kiff.dev/upgrade",
+            "https://app.kiff.dev/upgrade?plan=solo_plus",
+            "https://app.kiff.dev/upgrade?pack=credits-500",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr",
+            "https://app.kiff.dev/upgrade?pack=credits-500&lang=pt-BR",
+            "https://app.kiff.dev/upgrade?lang=zh-Hant&plan=solo_plus",
+            "https://app.kiff.dev/upgrade?plan=a&pack=b&lang=c",
+            "https://app.kiff.dev/upgrade?plan=Solo_Plus-2",
+        ] {
+            assert_eq!(upgrade_page(good), Some(good.to_string()), "{good}");
+        }
+        let forty = format!("https://app.kiff.dev/upgrade?pack={}", "a".repeat(40));
+        assert_eq!(upgrade_page(&forty), Some(forty.clone()));
+        // tafs cloud's query: only plan, pack, lang and from, each once, in plain characters.
+        for odd in [
+            "https://app.kiff.dev/upgrade?",
+            "https://app.kiff.dev/upgrade?t=abc",
+            "https://app.kiff.dev/upgrade?t=abc123",
+            "https://app.kiff.dev/upgrade?u=1",
+            "https://app.kiff.dev/upgrade?next=x",
+            "https://app.kiff.dev/upgrade?return=x",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&next=x",
+            "https://app.kiff.dev/upgrade?Plan=solo_plus",
+            "https://app.kiff.dev/upgrade?plan=a&plan=b",
+            "https://app.kiff.dev/upgrade?lang=fr&plan=a&lang=de",
+            "https://app.kiff.dev/upgrade?plan=",
+            "https://app.kiff.dev/upgrade?plan",
+            "https://app.kiff.dev/upgrade?=x",
+            "https://app.kiff.dev/upgrade?plan=a&",
+            "https://app.kiff.dev/upgrade?&plan=a",
+            "https://app.kiff.dev/upgrade?plan=a&&lang=fr",
+            "https://app.kiff.dev/upgrade?plan=a=b",
+            "https://app.kiff.dev/upgrade?plan=%41",
+            "https://app.kiff.dev/upgrade?pl%61n=a",
+            "https://app.kiff.dev/upgrade?plan=solo+plus",
+            "https://app.kiff.dev/upgrade?plan=solo\u{200b}plus",
+            "https://app.kiff.dev/upgrade?\u{feff}plan=solo_plus",
+            "https://app.kiff.dev/upgrade?plan=solo_plus\u{feff}",
+            "https://app.kiff.dev/upgrade?plan=a/b",
+            "https://app.kiff.dev/upgrade?plan=a:b",
+            "https://app.kiff.dev/upgrade?plan=a.b",
+            "https://app.kiff.dev/upgrade?from=https://evil.example",
+            // A `from` is only ever the app's own, and this app sends none.
+            "https://app.kiff.dev/upgrade?from=windows",
+            "https://app.kiff.dev/upgrade?from=linux",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr&from=linux",
+            "https://app.kiff.dev/upgrade?plan=a&pack=b&lang=c&from=d",
+            "https://app.kiff.dev/upgrade?plan=a;lang=fr",
+            "https://app.kiff.dev/upgrade?plan=a?lang=fr",
+            "https://app.kiff.dev/upgrade?plan=a b",
+        ] {
+            assert_eq!(upgrade_page(odd), None, "{odd}");
+        }
+        let long = format!("https://app.kiff.dev/upgrade?pack={}", "a".repeat(41));
+        assert_eq!(upgrade_page(&long), None);
+        // KIFF's one-time link: the token alone in the fragment, opened exactly as written.
+        let token = "Ab0-_".repeat(4);
+        for good in [
+            format!("https://app.kiff.dev/upgrade#t={token}"),
+            format!("https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr#t={token}"),
+            format!("https://app.kiff.dev/upgrade#t={}", "a".repeat(16)),
+            format!("https://app.kiff.dev/upgrade#t={}", "Z9_-".repeat(128)),
+        ] {
+            assert_eq!(upgrade_page(&good), Some(good.clone()), "{good}");
+        }
+        for long in [
+            format!("https://app.kiff.dev/upgrade#t={}", "a".repeat(15)),
+            format!("https://app.kiff.dev/upgrade#t={}", "a".repeat(513)),
+            format!("https://app.kiff.dev/upgrade#t={token}#t={token}"),
+            format!("https://app.kiff.dev/upgrade#t=%41{token}"),
+        ] {
+            assert_eq!(upgrade_page(&long), None, "{long}");
+        }
+        for other in [
+            "http://app.kiff.dev/upgrade",
+            "https://kiff.dev/upgrade",
+            "https://evil.example/upgrade",
+            "https://app.kiff.dev.evil.example/upgrade",
+            "https://evilapp.kiff.dev/upgrade",
+            "https://app.kiff.dev@evil.example/upgrade",
+            "https://user@app.kiff.dev/upgrade",
+            "https://user:pw@app.kiff.dev/upgrade",
+            "https://app.kiff.dev:8443/upgrade",
+            "https://app.kiff.dev:443/upgrade",
+            "https://app.kiff.dev:443/upgrade?plan=a",
+            "https://app.kiff.dev:/upgrade",
+            "https://app.kiff.dev/upgrade?plan=a#",
+            "https://app.kiff.dev/upgradeX",
+            "https://app.kiff.dev/upgrade/",
+            "https://app.kiff.dev/upgrade/x",
+            "https://app.kiff.dev/dashboard",
+            "https://app.kiff.dev/",
+            "https://app.kiff.dev/upgrade#x",
+            "https://app.kiff.dev/upgrade#",
+            "https://app.kiff.dev/upgrade#t=",
+            "https://app.kiff.dev/upgrade#t=short",
+            "https://app.kiff.dev/upgrade#t=abcdefghijklmnop&x=1",
+            "https://app.kiff.dev/upgrade#t=abcdefghijklmnop#b",
+            "https://app.kiff.dev/upgrade#t=a#bcdefghijklmnopq",
+            "https://app.kiff.dev/upgrade#t=%41bcdefghijklmnop",
+            "https://app.kiff.dev/upgrade#T=abcdefghijklmnop",
+            "https://app.kiff.dev/upgrade#x=1&t=abcdefghijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh ijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh\u{200f}ijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh\u{202e}ijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh\tijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefghijklmnop\n",
+            "https://app.kiff.dev/upgrade#t=abcdefgh.ijklmnop",
+            "https://app.kiff.dev/upgrade#t=abcdefgh+ijklmno=",
+            "https://app.kiff.dev:443/upgrade#t=abcdefghijklmnop",
+            "https://user@app.kiff.dev/upgrade#t=abcdefghijklmnop",
+            "https://app.kiff.dev/upgrade/#t=abcdefghijklmnop",
+            "https://evil.example/upgrade#t=abcdefghijklmnop",
+            "http://app.kiff.dev/upgrade#t=abcdefghijklmnop",
+            // Not in its plain written form: it would open other than as written.
+            "https://app.kiff.dev/x/../upgrade",
+            "https://app.kiff.dev/upgrade?plan=a b",
+            "/upgrade",
+            "//app.kiff.dev/upgrade",
+            "app.kiff.dev/upgrade",
+            "javascript:alert(1)",
+            "",
+        ] {
+            assert_eq!(upgrade_page(other), None, "{other}");
+        }
+    }
+
+    fn reply(status: u16, body: &str) -> Result<Answer, crate::signin::KiffError> {
+        Ok(Answer {
+            status,
+            body: body.as_bytes().to_vec(),
+        })
+    }
+
+    #[test]
+    fn kiffs_link_is_opened_only_when_it_is_the_upgrade_page() {
+        let plus = Upgrade::plan("solo_plus").unwrap();
+        assert_eq!(
+            upgrade_answer(
+                reply(
+                    200,
+                    r#"{"url":"https://app.kiff.dev/upgrade?plan=solo_plus","extra":1}"#
+                ),
+                &plus,
+                "fr"
+            ),
+            Ok("https://app.kiff.dev/upgrade?plan=solo_plus".into())
+        );
+        // The real shape: the one-time token in the fragment, kept as KIFF wrote it.
+        let real = "https://app.kiff.dev/upgrade#t=Zx9_kQ-3vT0aBcDeFgHiJkLmNoPqRsTu";
+        assert_eq!(
+            upgrade_answer(
+                reply(200, &serde_json::json!({ "url": real }).to_string()),
+                &plus,
+                "fr"
+            ),
+            Ok(real.into())
+        );
+        for other in [
+            "https://app.kiff.dev/upgrade#t=short",
+            "https://app.kiff.dev/upgrade#t=Zx9_kQ-3vT0aBcDe&x=1",
+            "https://app.kiff.dev/upgrade#x",
+            "https://app.kiff.dev/upgrade?t=abc",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&next=https://evil.example",
+            "https://checkout.stripe.com/c/pay/x",
+            "http://app.kiff.dev/upgrade?t=abc",
+            "https://app.kiff.dev.evil.example/upgrade",
+            "https://app.kiff.dev/dashboard",
+            "/upgrade?t=abc",
+        ] {
+            let body = serde_json::json!({ "url": other }).to_string();
+            assert_eq!(
+                upgrade_answer(reply(200, &body), &plus, "en"),
+                Err(UpgradeError::Failed(crate::signin::KiffError::Unreadable)),
+                "{other}"
+            );
+        }
+        // No link, or no JSON: unreadable, with the app's line, and nothing opened.
+        for body in [r#"{}"#, r#"{"url":7}"#, "not json", ""] {
+            assert_eq!(
+                upgrade_answer(reply(200, body), &plus, "en"),
+                Err(UpgradeError::Failed(crate::signin::KiffError::Unreadable))
+            );
+        }
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        assert_eq!(
+            upgrade_line(
+                &w,
+                &UpgradeError::Failed(crate::signin::KiffError::Unreadable)
+            )
+            .unwrap(),
+            not_sent(&w, &w.line("error.ours").unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_apps_own_page_takes_the_same_check_as_kiffs_link() {
+        let ids = ["solo_plus", "credits-500", "a", "0", "_", "-"];
+        let long = "a".repeat(40);
+        let mut items: Vec<Upgrade> = ids
+            .iter()
+            .flat_map(|id| [Upgrade::plan(id), Upgrade::pack(id)])
+            .flatten()
+            .collect();
+        items.extend(Upgrade::plan(&long));
+        items.extend(Upgrade::pack(&long));
+        assert!(items.len() >= 10);
+        let langs = KIFF_LANGS
+            .iter()
+            .copied()
+            .chain(crate::words::SHIPPED.iter().copied())
+            .chain(["", "xx", "en&from=windows", "fr#x", "e n"]);
+        for item in &items {
+            for lang in langs.clone() {
+                let page = item.plain_page(lang);
+                assert_eq!(upgrade_page(&page), Some(page.clone()), "{page}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_the_link_the_plain_page_opens_for_the_plan_or_the_pack() {
+        let plus = Upgrade::plan("solo_plus").unwrap();
+        let pack = Upgrade::pack("credits-500").unwrap();
+        assert_eq!(
+            plus.plain_page("fr"),
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr"
+        );
+        assert_eq!(
+            pack.plain_page("de"),
+            "https://app.kiff.dev/upgrade?pack=credits-500&lang=de"
+        );
+        // The app's language by KIFF's exact tag, never shortened.
+        assert_eq!(
+            plus.plain_page("pt-BR"),
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=pt-BR"
+        );
+        assert_eq!(
+            plus.plain_page("zh-Hant"),
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=zh-Hant"
+        );
+        assert_eq!(
+            plus.plain_page("sr-Latn"),
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=sr-Latn"
+        );
+        // A language KIFF doesn't ship, or anything that isn't one, is left out whole.
+        for odd in [
+            "xx",
+            "",
+            "fa",
+            "en&from=windows",
+            "fr#x",
+            "e n",
+            "zh-Hans&plan=x",
+        ] {
+            let page = pack.plain_page(odd);
+            assert_eq!(
+                page, "https://app.kiff.dev/upgrade?pack=credits-500",
+                "{odd}"
+            );
+            assert!(upgrade_page(&page).is_some());
+            // The app's own page never has a fragment.
+            assert!(!page.contains('#'), "{odd}");
+        }
+        // Each one is the upgrade page, its query escaped as a query.
+        for lang in crate::words::SHIPPED {
+            let page = plus.plain_page(lang);
+            let url = url::Url::parse(&page).unwrap();
+            assert!(upgrade_page(&page).is_some(), "{lang}");
+            let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+            assert_eq!(pairs[0], ("plan".into(), "solo_plus".into()));
+            assert_eq!(pairs.len(), 2, "{lang}");
+            assert_eq!(pairs[1].0, "lang");
+            assert_eq!(pairs[1].1, *lang, "{lang}");
+        }
+        // Every shipped words folder is one of KIFF's tags, and maps to itself.
+        for lang in crate::words::SHIPPED {
+            assert_eq!(kiff_language(lang), Some(lang), "{lang}");
+        }
+        for odd in ["xx", "en-US", "zh-Hans", "FR", " fr", "zh", "sr", "pt-br"] {
+            assert_eq!(kiff_language(odd), None, "{odd}");
+        }
+        // KIFF without the link, or not reached at all.
+        for status in [404, 405, 501] {
+            assert_eq!(
+                upgrade_answer(reply(status, "<html>"), &plus, "fr"),
+                Ok("https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr".into()),
+                "{status}"
+            );
+        }
+        assert_eq!(
+            upgrade_answer(Err(crate::signin::KiffError::Offline), &pack, "xx"),
+            Ok("https://app.kiff.dev/upgrade?pack=credits-500".into())
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_kiffs_words_else_the_apps_line_for_its_status_and_opens_nothing() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let plus = Upgrade::plan("solo_plus").unwrap();
+        let refused =
+            |status, body: &str| upgrade_answer(reply(status, body), &plus, "en").unwrap_err();
+        let e = refused(
+            409,
+            r#"{"error":"billed_by_apple","message":"Apple bills this account's plan. Change it there.","url":"https://app.kiff.dev/upgrade"}"#,
+        );
+        assert_eq!(
+            e,
+            UpgradeError::Refused {
+                status: 409,
+                code: "billed_by_apple".into(),
+                message: Some("Apple bills this account's plan. Change it there.".into()),
+            }
+        );
+        assert_eq!(
+            upgrade_line(&w, &e).unwrap(),
+            "Apple bills this account's plan. Change it there."
+        );
+        // KIFF's words are drawn with no direction mark.
+        let marked = refused(403, "{\"error\":\"x\",\"message\":\"a\\u202eb\"}");
+        assert_eq!(upgrade_line(&w, &marked).unwrap(), "ab");
+        // No words: the app's line for the status, never the code.
+        let line = |status, key: &str| {
+            let said =
+                upgrade_line(&w, &refused(status, r#"{"error":"not_billing_manager"}"#)).unwrap();
+            assert_eq!(
+                said,
+                not_sent(&w, &w.line(key).unwrap()).unwrap(),
+                "{status}"
+            );
+            assert!(!said.contains("not_billing_manager"));
+        };
+        line(401, "error.signed_out");
+        line(403, "error.not_allowed");
+        line(409, "error.changed");
+        line(429, "error.busy");
+        line(500, "error.down");
+        line(503, "error.down");
+        line(400, "error.ours");
+        // Empty words, or none that read: the same.
+        let blank = upgrade_line(&w, &refused(409, r#"{"message":"  "}"#)).unwrap();
+        assert_eq!(
+            blank,
+            not_sent(&w, &w.line("error.changed").unwrap()).unwrap()
+        );
+        let unread = upgrade_line(&w, &refused(502, "<html>")).unwrap();
+        assert_eq!(
+            unread,
+            not_sent(&w, &w.line("error.down").unwrap()).unwrap()
+        );
     }
 }

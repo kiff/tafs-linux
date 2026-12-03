@@ -151,6 +151,8 @@ pub struct Screens {
     pub account_email: Option<String>,
     /// Signed in with KIFF from a kept session: where Coach's waiting chats are set aside.
     pub set_aside: Option<Rc<crate::needs_you::SetAsideSource>>,
+    /// Signed in with KIFF from a kept session: where Get tafs ready is read.
+    pub ready: Option<crate::ready::ReadySource>,
 }
 
 /// Builds the shell. `view_only` shows the notice that this computer can't approve yet.
@@ -193,6 +195,7 @@ pub fn build(
         share_agents,
         account_email,
         set_aside,
+        ready,
     } = screens;
     // How tafs works reads whether Chrome and code sign-in apply, wherever it opens.
     crate::onboarding::help_reads(crate::onboarding::HelpReads {
@@ -307,10 +310,19 @@ pub fn build(
             // `tafOnScreen`: none, unless a taf's page this person manages is built below.
             crate::coach_start::on_screen(None);
             let page = match s {
-                Selection::Overview => match &recipes {
-                    Some(pane) => crate::recipes::page(pane.clone()),
-                    None => crate::overview::page(&overview, open.clone(), w.clone()),
-                },
+                // Get tafs ready over Home, read again each time Home is drawn.
+                Selection::Overview => {
+                    let top = crate::ready::checklist(w.clone(), ready.as_ref(), open.clone());
+                    match &recipes {
+                        Some(pane) => crate::recipes::page(pane.clone(), top.upcast_ref()),
+                        None => crate::overview::page(
+                            &overview,
+                            open.clone(),
+                            w.clone(),
+                            top.upcast_ref(),
+                        ),
+                    }
+                }
                 // "Your brief" in its place once there is one; Needs you, as today, otherwise.
                 Selection::NeedsYou => {
                     let list: Rc<dyn Fn() -> gtk::Widget> = {

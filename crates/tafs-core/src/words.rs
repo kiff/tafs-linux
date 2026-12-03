@@ -479,4 +479,72 @@ mod tests {
         assert!(!ideographic("NEEDS YOU"));
         assert!(!ideographic("ЧАКА ВИ"));
     }
+
+    /// The `{holes}` of a line.
+    fn holes(line: &str) -> Vec<String> {
+        let mut h: Vec<String> = line
+            .split('{')
+            .skip(1)
+            .filter_map(|p| p.split_once('}').map(|(n, _)| n.to_string()))
+            .collect();
+        h.sort();
+        h
+    }
+
+    /// Every app 1.2 line the desktop's Choose a plan and Get tafs ready read. The batch's
+    /// `plans.buy_web` isn't one: Buy reads `billing.tier_on_web`, as on the Mac and Windows.
+    const READ_1_2: &[&str] = &[
+        "plans.per_thousand",
+        "plans.what_you_get",
+        "plans.current",
+        "plans.choose_price",
+        "plans.compare",
+        "ready.title",
+        "ready.progress",
+        "ready.plan_why",
+        "ready.alerts_why",
+        "ready.alerts_desktop",
+        "ready.app",
+        "ready.app_why",
+        "ready.job",
+        "ready.job_why",
+        "ready.card",
+        "ready.card_why",
+        "ready.review",
+        "ready.optional",
+        "ready.leaves",
+        "ready.computer",
+        "ready.watch",
+    ];
+
+    #[test]
+    fn the_1_2_lines_are_the_pin_s_in_every_language_with_english_s_holes() {
+        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        for lang in SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            for key in READ_1_2 {
+                let Some(Value::String(english)) = en.raw(key) else {
+                    panic!("en {key}")
+                };
+                let Some(Value::String(line)) = w.raw(key) else {
+                    panic!("{lang} {key}")
+                };
+                assert_eq!(holes(line), holes(english), "{lang} {key}");
+            }
+        }
+        assert_eq!(
+            en.get("ready.progress", &[("done", "3"), ("total", "5")])
+                .unwrap(),
+            "3 of 5 done"
+        );
+        assert_eq!(
+            en.get(
+                "plans.choose_price",
+                &[("plan", "Solo Plus"), ("price", "€49")]
+            )
+            .unwrap(),
+            "Choose Solo Plus · €49 a month"
+        );
+        assert!(en.raw("billing.tier_on_web").is_some());
+    }
 }

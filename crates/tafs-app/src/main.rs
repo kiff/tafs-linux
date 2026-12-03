@@ -40,6 +40,7 @@ mod pairing;
 mod payment_report_sheet;
 mod people;
 mod pin_sheet;
+mod ready;
 mod receipt_sheet;
 mod receipts;
 mod recipes;
@@ -1306,6 +1307,8 @@ impl App {
         // Signed out: nothing written to Coach for the last account stays.
         coach::forget();
         coach_start::forget();
+        // Signed out: a Buy on its way opens nothing.
+        usage::forget();
         // And the app's tries at reading the last account.
         self.account_reads.set(self.account_reads.get() + 1);
         self.unreachable.set(None);
@@ -1475,6 +1478,8 @@ impl App {
     fn open_account(self: &Rc<Self>, kept: KeptSession) {
         // A new account's consent is its own: Not now from the last one doesn't carry over.
         ai_consent::forget();
+        // Nor does a Buy the last one pressed: it opens nothing.
+        usage::forget();
         let view_only = kept.approval_mode.is_view_only();
         *self.kept.borrow_mut() = Some(kept.clone());
         self.unreachable.set(None);
@@ -2771,6 +2776,14 @@ impl App {
         });
         let screens = shell::Screens {
             set_aside,
+            // Get tafs ready, read at tafs cloud as the session, as Home is.
+            ready: match (mode, self.kept.borrow().as_ref()) {
+                (Mode::Kiff, Some(kept)) => Some(ready::ReadySource {
+                    token: kept.token.clone(),
+                    languages: self.languages.clone(),
+                }),
+                _ => None,
+            },
             share,
             share_agents,
             account_email: account.as_ref().and_then(|a| a.email.clone()),
