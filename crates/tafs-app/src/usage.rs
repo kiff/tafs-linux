@@ -80,8 +80,8 @@ struct State {
     plan_refused: Option<NotReady>,
     /// `refreshUsage` is on its way: a pull asks nothing more.
     refreshing: bool,
-    /// A checkout on kiff.dev is on its way: another press asks nothing more.
-    checking_out: bool,
+    /// A Buy is asking KIFF for kiff.dev's upgrade page: another press asks nothing more.
+    buying: bool,
 }
 
 thread_local! {
@@ -95,15 +95,15 @@ thread_local! {
     /// The session's count: a sign-out or another account moves it on, and an answer to a press
     /// made before then opens nothing.
     static SESSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// The session whose checkout on kiff.dev is on its way, kept past the page: a press on
-    /// Plan & usage drawn again asks nothing more until it's over.
-    static CHECKOUT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// The session whose Buy is asking KIFF for kiff.dev's upgrade page, kept past the page: a
+    /// press on Plan & usage drawn again asks nothing more until it's over.
+    static BUYING: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
-/// Signed out, or another account: a checkout on its way opens nothing, and the next asks anew.
+/// Signed out, or another account: a Buy on its way opens nothing, and the next asks anew.
 pub fn forget() {
     SESSION.with(|g| g.set(g.get().wrapping_add(1)));
-    CHECKOUT.with(|c| c.set(None));
+    BUYING.with(|c| c.set(None));
 }
 
 /// Get tafs ready's Choose: Plan & usage opens on Choose a plan.
@@ -135,7 +135,7 @@ struct Ctx {
 impl Ctx {
     /// Signed in with KIFF and managing billing: only they buy on kiff.dev.
     fn buys(&self) -> bool {
-        kiff_billing(&self.source) == Some(true)
+        buys(&self.source)
     }
 
     /// Signed in with KIFF, or a screenshot's account: the iPad signs only there.
@@ -511,7 +511,21 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
             }
         })
     };
-    crate::widgets::refreshable(&scroller, &outer, refresh);
+    crate::widgets::refreshable(&scroller, &outer, refresh.clone());
+    // Back from kiff.dev's upgrade page: the offering and the plan read again, so the plan just
+    // bought shows as the current one; on Choose a plan or Plan & usage, not a taf's runs.
+    {
+        let (weak, refresh) = (screens.downgrade(), refresh.clone());
+        crate::widgets::on_front(
+            &screens,
+            Rc::new(move || {
+                let showing = weak.upgrade().and_then(|s| s.visible_child_name());
+                if matches!(showing.as_deref(), Some("plans" | "usage")) {
+                    refresh();
+                }
+            }),
+        );
+    }
     let ctx = Ctx {
         w: w.clone(),
         state: state.clone(),
@@ -1286,7 +1300,7 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         row.set_homogeneous(true);
         for card in &view.plans {
-            row.append(&plan_card(ctx, card, s.checking_out));
+            row.append(&plan_card(ctx, card, s.buying));
         }
         column.append(&row);
     }
@@ -1321,7 +1335,7 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
                 words.append(&text(&price, 13, 400, &["tafs-dim"]));
             }
             line.append(&words);
-            if let Some((label, checkout)) = pack.buy.as_ref().filter(|_| ctx.buys()) {
+            if let Some((label, upgrade)) = offered(pack.buy.as_ref(), &ctx.source) {
                 let b = outline(label);
                 b.set_hexpand(false);
                 b.set_valign(gtk::Align::Center);
@@ -1330,9 +1344,9 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
                     "{label}, {}",
                     pack.name
                 ))]);
-                b.set_sensitive(!s.checking_out);
-                let (ctx, checkout) = (ctx.clone(), checkout.clone());
-                b.connect_clicked(move |b| web_checkout(&ctx, &checkout, b.upcast_ref()));
+                b.set_sensitive(!s.buying);
+                let (ctx, upgrade) = (ctx.clone(), upgrade.clone());
+                b.connect_clicked(move |b| web_upgrade(&ctx, &upgrade, b.upcast_ref()));
                 line.append(&b);
             }
             p.append(&line);
@@ -1346,7 +1360,7 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
 
 /// One plan's card: its name and badge, who it's for, the price, the credits and their bar, the
 /// price per 1,000, What you get, and Buy on kiff.dev where KIFF says `buy`.
-fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, checking_out: bool) -> gtk::Box {
+fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, buying: bool) -> gtk::Box {
     let p = panel(false);
     p.set_widget_name(&format!("plans.card.{}", card.id));
     if card.featured {
@@ -1398,7 +1412,7 @@ fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, checking_out: bool
     if let Some(current) = &card.current {
         foot.append(&eyebrow(current, false));
     }
-    if let Some((label, checkout)) = card.buy.as_ref().filter(|_| ctx.buys()) {
+    if let Some((label, upgrade)) = offered(card.buy.as_ref(), &ctx.source) {
         let b = if card.featured {
             primary(label)
         } else {
@@ -1411,9 +1425,9 @@ fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, checking_out: bool
             None => format!("{label}, {}", card.name),
         };
         b.update_property(&[gtk::accessible::Property::Label(&said)]);
-        b.set_sensitive(!checking_out);
-        let (ctx, checkout) = (ctx.clone(), checkout.clone());
-        b.connect_clicked(move |b| web_checkout(&ctx, &checkout, b.upcast_ref()));
+        b.set_sensitive(!buying);
+        let (ctx, upgrade) = (ctx.clone(), upgrade.clone());
+        b.connect_clicked(move |b| web_upgrade(&ctx, &upgrade, b.upcast_ref()));
         foot.append(&b);
     }
     p.append(&foot);
@@ -1446,31 +1460,32 @@ fn compare_table(view: &tafs_core::offering::PlansView) -> gtk::Box {
     p
 }
 
-/// `webCheckout`: asks KIFF for a plan's or a pack's checkout as the session (`POST
-/// /v1/me/billing/checkout`) and opens Stripe's page in the browser; nothing else is opened.
-/// When it doesn't open, why, in the plan's message: KIFF's words, else the app's line. A press
-/// while one is on its way asks nothing more, on this page or Plan & usage drawn again; an
-/// answer that comes after a sign-out, another account, or the page left opens nothing; a
-/// screenshot's account sends nothing.
-fn web_checkout(ctx: &Ctx, checkout: &tafs_core::usage::Checkout, from: &gtk::Widget) {
-    use tafs_core::usage::{checkout_answer, checkout_line, CheckoutError};
+/// Buy: asks KIFF for a one-time link to kiff.dev's upgrade page for a plan or a pack, as the
+/// session (`POST /v1/me/upgrade-link`), and opens it in the browser only when it is that page;
+/// where KIFF has no such link yet, or can't be reached, the plain page, which asks the person
+/// to sign in. The page starts Checkout itself. When nothing opens, why, in the plan's message:
+/// KIFF's words, else the app's line. A press while one is on its way asks nothing more, on this
+/// page or Plan & usage drawn again; an answer that comes after a sign-out, another account, or
+/// the page left opens nothing; a screenshot's account sends nothing.
+fn web_upgrade(ctx: &Ctx, upgrade: &tafs_core::usage::Upgrade, from: &gtk::Widget) {
+    use tafs_core::usage::{upgrade_answer, upgrade_line};
     let (
         Some(call),
         UsageSource::Cloud {
             token, languages, ..
         },
-    ) = (checkout.call(), ctx.source.clone())
+    ) = (upgrade.call(), ctx.source.clone())
     else {
         return;
     };
     let session = SESSION.with(|g| g.get());
-    if CHECKOUT.with(|c| c.get()) == Some(session) || ctx.state.borrow().checking_out {
+    if BUYING.with(|c| c.get()) == Some(session) || ctx.state.borrow().buying {
         return;
     }
-    CHECKOUT.with(|c| c.set(Some(session)));
+    BUYING.with(|c| c.set(Some(session)));
     {
         let mut s = ctx.state.borrow_mut();
-        s.checking_out = true;
+        s.buying = true;
         s.plan_message = None;
     }
     // Drawn now with the buttons insensitive, and again once the answer is in.
@@ -1478,40 +1493,43 @@ fn web_checkout(ctx: &Ctx, checkout: &tafs_core::usage::Checkout, from: &gtk::Wi
     gtk::glib::idle_add_local_once(move || redraw());
     let window = from.root().and_then(|r| r.downcast::<gtk::Window>().ok());
     let page = ctx.page.clone();
-    let (words, ctx) = ((*ctx.w).clone(), ctx.clone());
+    let (words, ctx, upgrade) = ((*ctx.w).clone(), ctx.clone(), upgrade.clone());
     gtk::glib::spawn_future_local(async move {
+        let language = words.language().to_string();
         let opened = gtk::gio::spawn_blocking(move || {
-            match crate::kiff::kiff_send(&token, &languages, &call) {
-                Ok(a) => checkout_answer(&a),
-                Err(e) => Err(CheckoutError::Failed(e)),
-            }
+            upgrade_answer(
+                crate::kiff::kiff_send(&token, &languages, &call),
+                &upgrade,
+                &language,
+            )
         })
         .await
-        .unwrap_or(Err(CheckoutError::Failed(
+        .unwrap_or(Err(tafs_core::usage::UpgradeError::Failed(
             tafs_core::signin::KiffError::Unreadable,
         )));
         // Only for the session that pressed, on the page still showing: a sign-out, another
         // account or Plan & usage left in the meantime drops the answer unopened.
         let same_session = SESSION.with(|g| g.get()) == session;
         if same_session {
-            CHECKOUT.with(|c| c.set(None));
+            BUYING.with(|c| c.set(None));
         }
         // Not the pressed button: the redraw after the press has already replaced it.
         let on_screen = page.upgrade().is_some_and(|p| p.root().is_some());
         if !(same_session && on_screen) {
-            ctx.state.borrow_mut().checking_out = false;
+            ctx.state.borrow_mut().buying = false;
             (ctx.redraw)();
             return;
         }
         {
             let mut s = ctx.state.borrow_mut();
-            s.checking_out = false;
+            s.buying = false;
             match &opened {
                 Ok(_) => s.plan_message = None,
-                Err(e) => s.plan_message = checkout_line(&words, e).ok(),
+                Err(e) => s.plan_message = upgrade_line(&words, e).ok(),
             }
         }
-        if let Ok(url) = opened {
+        // Only kiff.dev's upgrade page, checked again where it opens.
+        if let Some(url) = opened.ok().and_then(|u| tafs_core::usage::upgrade_page(&u)) {
             gtk::UriLauncher::new(&url).launch(
                 window.as_ref(),
                 gtk::gio::Cancellable::NONE,
@@ -1891,6 +1909,17 @@ fn requests_panel(ctx: &Ctx, column: &gtk::Box, u: &KiffUsage, manages_billing: 
     column.append(&p);
 }
 
+/// Signed in with KIFF and managing billing: only they buy on kiff.dev.
+fn buys(source: &UsageSource) -> bool {
+    kiff_billing(source) == Some(true)
+}
+
+/// A Buy KIFF's offering has (only where it says `buy: true`), and only for whoever manages
+/// billing.
+fn offered<'a, T>(buy: Option<&'a T>, source: &UsageSource) -> Option<&'a T> {
+    buy.filter(|_| buys(source))
+}
+
 /// Signed in with KIFF (or its synthetic file): whether the person manages billing. None for
 /// the sample and signed out, which draw no KIFF panel.
 fn kiff_billing(source: &UsageSource) -> Option<bool> {
@@ -1906,5 +1935,59 @@ fn kiff_billing(source: &UsageSource) -> Option<bool> {
                 .unwrap_or(true),
         ),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cloud(manages_billing: bool) -> UsageSource {
+        UsageSource::Cloud {
+            token: "t".into(),
+            languages: vec!["en"],
+            manages_billing,
+            may_use_coach: true,
+        }
+    }
+
+    fn offering(buy: &str) -> tafs_core::offering::PlansView {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let o = serde_json::json!({
+            "channel": "web",
+            "items": [
+                {"id": "solo_plus", "kind": "plan", "name": "Solo Plus", "buy": serde_json::from_str::<serde_json::Value>(buy).unwrap()},
+                {"id": "credits-500", "kind": "pack", "name": "500 credits", "buy": serde_json::from_str::<serde_json::Value>(buy).unwrap()}
+            ]
+        });
+        let o = tafs_core::offering::Offering::read(&o).unwrap();
+        tafs_core::offering::view(&w, &o).unwrap()
+    }
+
+    #[test]
+    fn a_buy_shows_only_where_the_offering_says_buy_and_for_whoever_manages_billing() {
+        let v = offering("true");
+        let (plan, pack) = (v.plans[0].buy.as_ref(), v.packs[0].buy.as_ref());
+        assert!(plan.is_some() && pack.is_some());
+        assert_eq!(
+            offered(plan, &cloud(true)).map(|b| b.1.body()),
+            Some(br#"{"plan":"solo_plus"}"#.to_vec())
+        );
+        assert_eq!(
+            offered(pack, &cloud(true)).map(|b| b.1.body()),
+            Some(br#"{"pack":"credits-500"}"#.to_vec())
+        );
+        // Not for someone who doesn't manage billing, signed out, or the sample.
+        for source in [cloud(false), UsageSource::None, UsageSource::Sample] {
+            assert!(offered(plan, &source).is_none());
+            assert!(offered(pack, &source).is_none());
+        }
+        // Not without `buy: true`, whoever it is.
+        for buy in ["false", "\"true\"", "1", "null"] {
+            let v = offering(buy);
+            assert!(v.plans[0].buy.is_none(), "{buy}");
+            assert!(v.packs[0].buy.is_none(), "{buy}");
+            assert!(offered(v.plans[0].buy.as_ref(), &cloud(true)).is_none());
+        }
     }
 }

@@ -946,78 +946,131 @@ pub fn buying(w: &WordBook, buy: Option<&Buy>) -> Result<Option<Buying>, WordsEr
     }))
 }
 
-/// `POST /v1/me/billing/checkout` at KIFF: its checkout on kiff.dev, as the session.
-pub const CHECKOUT_PATH: &str = "/v1/me/billing/checkout";
+/// `POST /v1/me/upgrade-link` at KIFF, as the session: a one-time link that opens kiff.dev's
+/// upgrade page signed in to this account.
+pub const UPGRADE_LINK_PATH: &str = "/v1/me/upgrade-link";
 
-/// What KIFF's checkout is opened for (`WebCheckout`): each kind writes its own body, and
-/// nothing else is ever sent. The id is the offering item's own (`GET /v1/offering`), posted as
-/// it is, and only when it has KIFF's shape.
+/// kiff.dev's upgrade page, where tafs's plans and packs are bought on the web: it starts
+/// Checkout itself.
+pub const UPGRADE_PAGE: &str = "https://app.kiff.dev/upgrade";
+
+/// What a Buy opens kiff.dev's upgrade page for: each kind writes its own body and its own
+/// query, and nothing else is ever sent. The id is the offering item's own (`GET /v1/offering`),
+/// as it is, and only when it has KIFF's shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Checkout {
+pub enum Upgrade {
     /// A plan, by the offering's id (`{"plan": "solo_plus"}`).
     Plan(String),
     /// A credit pack, by the offering's id (`{"pack": "credits-500"}`).
     Pack(String),
 }
 
-impl Checkout {
-    /// A plan's checkout; none for an id that isn't KIFF's shape.
-    pub fn plan(id: &str) -> Option<Checkout> {
-        plan_id(id).then(|| Checkout::Plan(id.to_string()))
+impl Upgrade {
+    /// A plan's; none for an id that isn't KIFF's shape.
+    pub fn plan(id: &str) -> Option<Upgrade> {
+        plan_id(id).then(|| Upgrade::Plan(id.to_string()))
     }
 
-    /// A credit pack's checkout; none for an id that isn't KIFF's shape.
-    pub fn pack(id: &str) -> Option<Checkout> {
-        pack_id(id).then(|| Checkout::Pack(id.to_string()))
+    /// A credit pack's; none for an id that isn't KIFF's shape.
+    pub fn pack(id: &str) -> Option<Upgrade> {
+        pack_id(id).then(|| Upgrade::Pack(id.to_string()))
     }
 
-    /// The body sent, and nothing else.
+    fn pair(&self) -> (&'static str, &str) {
+        match self {
+            Upgrade::Plan(id) => ("plan", id),
+            Upgrade::Pack(id) => ("pack", id),
+        }
+    }
+
+    /// The link's body, and nothing else.
     pub fn body(&self) -> Vec<u8> {
-        let body = match self {
-            Checkout::Plan(plan) => serde_json::json!({ "plan": plan }),
-            Checkout::Pack(id) => serde_json::json!({ "pack": id }),
-        };
+        let (key, id) = self.pair();
+        let mut body = serde_json::Map::new();
+        body.insert(key.to_string(), Value::String(id.to_string()));
         serde_json::to_vec(&body).unwrap_or_default()
     }
 
-    /// The call, as the session, unsigned.
+    /// The call for the one-time link, as the session, unsigned.
     pub fn call(&self) -> Option<crate::signed::Unsigned> {
-        crate::signed::Unsigned::new("POST", CHECKOUT_PATH.to_string(), self.body())
+        crate::signed::Unsigned::new("POST", UPGRADE_LINK_PATH.to_string(), self.body())
+    }
+
+    /// The plain page, opened when KIFF has no one-time link: `?plan=<id>` or `?pack=<id>`,
+    /// then `&lang=` with the app's language as KIFF knows it, only when it's one KIFF ships.
+    /// The page asks the person to sign in; nothing else goes in the link.
+    pub fn plain_page(&self, language: &str) -> String {
+        let mut url = url::Url::parse(UPGRADE_PAGE).expect("the upgrade page is a link");
+        {
+            let (key, id) = self.pair();
+            let mut q = url.query_pairs_mut();
+            q.append_pair(key, id);
+            if let Some(lang) = kiff_language(language) {
+                q.append_pair("lang", lang);
+            }
+        }
+        url.to_string()
     }
 }
 
-/// The page opened in the browser: only Stripe's own checkout (`https://checkout.stripe.com/…`,
-/// that exact host, its default port, no user in the link); none for any other link.
-pub fn stripe_checkout(link: &str) -> Option<String> {
+/// The app's language by the tag KIFF knows it by ("pt-BR" is "pt"), only when it's one of the
+/// languages shipped, by its words' folder or KIFF's tag; none for anything else.
+pub fn kiff_language(language: &str) -> Option<&'static str> {
+    crate::words::SHIPPED
+        .iter()
+        .find(|s| **s == language || crate::language::kiff_code(s) == language)
+        .map(|s| crate::language::kiff_code(s))
+}
+
+/// The page opened in the browser: only kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`,
+/// that exact host, its default port, no user in the link, that exact path, a query allowed);
+/// none for any other link.
+pub fn upgrade_page(link: &str) -> Option<String> {
     let url = url::Url::parse(link).ok()?;
     (url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && url.port().is_none()
-        && url.host_str() == Some("checkout.stripe.com"))
+        && url.host_str() == Some("app.kiff.dev")
+        && url.path() == "/upgrade"
+        && url.fragment().is_none())
     .then(|| url.to_string())
 }
 
-/// Why a checkout didn't open.
+/// Why kiff.dev's upgrade page didn't open.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CheckoutError {
-    /// KIFF refused: its status, its code (`tiers_not_sold`, `billed_by_apple`, …) and its
-    /// words, in the person's language, when it sent them.
+pub enum UpgradeError {
+    /// KIFF refused: its status, its code and its words, in the person's language, when it
+    /// sent them.
     Refused {
         status: u16,
         code: String,
         message: Option<String>,
     },
-    /// It didn't reach KIFF, or the answer couldn't be read, or its link isn't Stripe's.
+    /// The answer couldn't be read, or its link isn't kiff.dev's upgrade page.
     Failed(crate::signin::KiffError),
 }
 
-/// KIFF's answer to a checkout: Stripe's page to open, or why not.
-pub fn checkout_answer(answer: &Answer) -> Result<String, CheckoutError> {
+/// What a Buy opens, from KIFF's answer to the one-time link: the link it sent, when it is
+/// kiff.dev's upgrade page; the plain page when KIFF has no such link (404, 405, 501) or
+/// couldn't be reached at all; else why nothing opens.
+pub fn upgrade_answer(
+    answer: Result<Answer, crate::signin::KiffError>,
+    upgrade: &Upgrade,
+    language: &str,
+) -> Result<String, UpgradeError> {
+    let answer = match answer {
+        Ok(a) => a,
+        Err(crate::signin::KiffError::Offline) => return Ok(upgrade.plain_page(language)),
+        Err(e) => return Err(UpgradeError::Failed(e)),
+    };
+    if matches!(answer.status, 404 | 405 | 501) {
+        return Ok(upgrade.plain_page(language));
+    }
     let v: Option<Value> = serde_json::from_slice(&answer.body).ok();
     if !(200..300).contains(&answer.status) {
         let said = |k: &str| v.as_ref().and_then(|v| text(v, k));
-        return Err(CheckoutError::Refused {
+        return Err(UpgradeError::Refused {
             status: answer.status,
             code: said("error").unwrap_or_default(),
             message: said("message")
@@ -1027,25 +1080,25 @@ pub fn checkout_answer(answer: &Answer) -> Result<String, CheckoutError> {
     }
     v.as_ref()
         .and_then(|v| text(v, "url"))
-        .and_then(|u| stripe_checkout(&u))
-        .ok_or(CheckoutError::Failed(crate::signin::KiffError::Unreadable))
+        .and_then(|u| upgrade_page(&u))
+        .ok_or(UpgradeError::Failed(crate::signin::KiffError::Unreadable))
 }
 
-/// The line under the plan for a checkout that didn't open: KIFF's own words when it sent them;
+/// The line under the plans when the page didn't open: KIFF's own words when it sent them;
 /// else "The request didn't go." with the app's line for why, never a code.
-pub fn checkout_line(w: &WordBook, e: &CheckoutError) -> Result<String, WordsError> {
+pub fn upgrade_line(w: &WordBook, e: &UpgradeError) -> Result<String, WordsError> {
     use crate::signin::KiffError;
     let why = match e {
-        CheckoutError::Refused {
+        UpgradeError::Refused {
             message: Some(m), ..
         } => return Ok(m.clone()),
-        CheckoutError::Refused { status: 401, .. } => KiffError::Unauthorized.words(w)?,
-        CheckoutError::Refused { status, code, .. } => KiffError::Server {
+        UpgradeError::Refused { status: 401, .. } => KiffError::Unauthorized.words(w)?,
+        UpgradeError::Refused { status, code, .. } => KiffError::Server {
             status: *status,
             message: code.clone(),
         }
         .words(w)?,
-        CheckoutError::Failed(e) => e.words(w)?,
+        UpgradeError::Failed(e) => e.words(w)?,
     };
     not_sent(w, &why)
 }
@@ -1347,25 +1400,38 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_or_a_pack_is_checked_out_by_its_id_and_nothing_else() {
+    fn the_one_time_link_is_asked_for_a_plan_or_a_pack_by_its_id_and_nothing_else() {
         for (plan, sent) in [
             ("solo", br#"{"plan":"solo"}"#.as_slice()),
             ("solo_plus", br#"{"plan":"solo_plus"}"#),
             ("solo_max", br#"{"plan":"solo_max"}"#),
         ] {
-            let call = Checkout::plan(plan).unwrap().call().unwrap();
+            let call = Upgrade::plan(plan).unwrap().call().unwrap();
             assert_eq!(call.method(), "POST");
-            assert_eq!(call.path(), "/v1/me/billing/checkout");
+            assert_eq!(call.path(), "/v1/me/upgrade-link");
             assert_eq!(call.body(), sent);
         }
-        let call = Checkout::pack("credits-500").unwrap().call().unwrap();
-        assert_eq!(call.method(), "POST");
-        assert_eq!(call.path(), "/v1/me/billing/checkout");
-        assert_eq!(call.body(), br#"{"pack":"credits-500"}"#);
-        for other in ["Solo", "solo plus", "../x", "", "a\"b", "solo\u{202e}"] {
-            assert_eq!(Checkout::plan(other), None, "{other}");
+        for (pack, sent) in [
+            ("credits-500", br#"{"pack":"credits-500"}"#.as_slice()),
+            ("credits-5000", br#"{"pack":"credits-5000"}"#),
+        ] {
+            let call = Upgrade::pack(pack).unwrap().call().unwrap();
+            assert_eq!(call.method(), "POST");
+            assert_eq!(call.path(), "/v1/me/upgrade-link");
+            assert_eq!(call.body(), sent);
         }
-        assert_eq!(Checkout::plan(&"a".repeat(41)), None);
+        for other in [
+            "Solo",
+            "solo plus",
+            "../x",
+            "",
+            "a\"b",
+            "solo\u{202e}",
+            "a&b=c",
+        ] {
+            assert_eq!(Upgrade::plan(other), None, "{other}");
+        }
+        assert_eq!(Upgrade::plan(&"a".repeat(41)), None);
         assert!(plan_id(&"a".repeat(40)));
         for other in [
             "Credits-500",
@@ -1375,60 +1441,101 @@ mod tests {
             "credits_500",
             "crédits",
             "a\"b",
+            "a#b",
         ] {
-            assert_eq!(Checkout::pack(other), None, "{other}");
+            assert_eq!(Upgrade::pack(other), None, "{other}");
         }
-        assert_eq!(Checkout::pack(&"a".repeat(41)), None);
+        assert_eq!(Upgrade::pack(&"a".repeat(41)), None);
         assert!(pack_id(&"a".repeat(40)));
     }
 
     #[test]
-    fn only_stripes_own_checkout_page_is_opened() {
-        let ok = |status, body: &str| Answer {
-            status,
-            body: body.as_bytes().to_vec(),
-        };
+    fn only_kiff_devs_upgrade_page_is_opened() {
+        for good in [
+            "https://app.kiff.dev/upgrade",
+            "https://app.kiff.dev/upgrade?t=abc123",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr",
+            "https://app.kiff.dev:443/upgrade?t=1",
+        ] {
+            assert!(upgrade_page(good).is_some(), "{good}");
+        }
         assert_eq!(
-            checkout_answer(&ok(
-                200,
-                r#"{"url":"https://checkout.stripe.com/c/pay/cs_live_1"}"#
-            )),
-            Ok("https://checkout.stripe.com/c/pay/cs_live_1".into())
+            upgrade_page("https://app.kiff.dev/upgrade?t=abc"),
+            Some("https://app.kiff.dev/upgrade?t=abc".into())
         );
         for other in [
-            "https://evil.example/pay",
-            "http://checkout.stripe.com/c/pay/x",
-            "https://checkout.stripe.com.evil.example/x",
-            "https://evilcheckout.stripe.com/x",
-            "https://stripe.com/x",
-            "https://checkout.stripe.com@evil.example/x",
-            "https://user@checkout.stripe.com/x",
-            "https://user:pw@checkout.stripe.com/x",
-            "https://checkout.stripe.com:8443/x",
+            "http://app.kiff.dev/upgrade",
+            "https://kiff.dev/upgrade",
+            "https://evil.example/upgrade",
+            "https://app.kiff.dev.evil.example/upgrade",
+            "https://evilapp.kiff.dev/upgrade",
+            "https://app.kiff.dev@evil.example/upgrade",
+            "https://user@app.kiff.dev/upgrade",
+            "https://user:pw@app.kiff.dev/upgrade",
+            "https://app.kiff.dev:8443/upgrade",
+            "https://app.kiff.dev/upgradeX",
+            "https://app.kiff.dev/upgrade/",
+            "https://app.kiff.dev/upgrade/x",
+            "https://app.kiff.dev/dashboard",
+            "https://app.kiff.dev/",
+            "https://app.kiff.dev/upgrade#x",
+            "/upgrade",
+            "//app.kiff.dev/upgrade",
+            "app.kiff.dev/upgrade",
             "javascript:alert(1)",
-            "checkout.stripe.com/x",
             "",
+        ] {
+            assert_eq!(upgrade_page(other), None, "{other}");
+        }
+    }
+
+    fn reply(status: u16, body: &str) -> Result<Answer, crate::signin::KiffError> {
+        Ok(Answer {
+            status,
+            body: body.as_bytes().to_vec(),
+        })
+    }
+
+    #[test]
+    fn kiffs_link_is_opened_only_when_it_is_the_upgrade_page() {
+        let plus = Upgrade::plan("solo_plus").unwrap();
+        assert_eq!(
+            upgrade_answer(
+                reply(
+                    200,
+                    r#"{"url":"https://app.kiff.dev/upgrade?t=abc","extra":1}"#
+                ),
+                &plus,
+                "fr"
+            ),
+            Ok("https://app.kiff.dev/upgrade?t=abc".into())
+        );
+        for other in [
+            "https://checkout.stripe.com/c/pay/x",
+            "http://app.kiff.dev/upgrade?t=abc",
+            "https://app.kiff.dev.evil.example/upgrade",
+            "https://app.kiff.dev/dashboard",
+            "/upgrade?t=abc",
         ] {
             let body = serde_json::json!({ "url": other }).to_string();
             assert_eq!(
-                checkout_answer(&ok(200, &body)),
-                Err(CheckoutError::Failed(crate::signin::KiffError::Unreadable)),
+                upgrade_answer(reply(200, &body), &plus, "en"),
+                Err(UpgradeError::Failed(crate::signin::KiffError::Unreadable)),
                 "{other}"
             );
         }
-        // No link, or no JSON: unreadable, with the app's line.
-        for body in [r#"{}"#, r#"{"url":7}"#, "not json"] {
-            let e = checkout_answer(&ok(200, body)).unwrap_err();
+        // No link, or no JSON: unreadable, with the app's line, and nothing opened.
+        for body in [r#"{}"#, r#"{"url":7}"#, "not json", ""] {
             assert_eq!(
-                e,
-                CheckoutError::Failed(crate::signin::KiffError::Unreadable)
+                upgrade_answer(reply(200, body), &plus, "en"),
+                Err(UpgradeError::Failed(crate::signin::KiffError::Unreadable))
             );
         }
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         assert_eq!(
-            checkout_line(
+            upgrade_line(
                 &w,
-                &CheckoutError::Failed(crate::signin::KiffError::Unreadable)
+                &UpgradeError::Failed(crate::signin::KiffError::Unreadable)
             )
             .unwrap(),
             not_sent(&w, &w.line("error.ours").unwrap()).unwrap()
@@ -1436,69 +1543,126 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_is_kiffs_words_else_the_apps_line_for_its_status() {
+    fn without_the_link_the_plain_page_opens_for_the_plan_or_the_pack() {
+        let plus = Upgrade::plan("solo_plus").unwrap();
+        let pack = Upgrade::pack("credits-500").unwrap();
+        assert_eq!(
+            plus.plain_page("fr"),
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr"
+        );
+        assert_eq!(
+            pack.plain_page("de"),
+            "https://app.kiff.dev/upgrade?pack=credits-500&lang=de"
+        );
+        // The app's language as KIFF knows it.
+        assert_eq!(
+            plus.plain_page("pt-BR"),
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=pt"
+        );
+        assert_eq!(
+            plus.plain_page("zh-Hant"),
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=zh"
+        );
+        // A language KIFF doesn't ship, or anything that isn't one, is left out whole.
+        for odd in [
+            "xx",
+            "",
+            "fa",
+            "en&from=windows",
+            "fr#x",
+            "e n",
+            "zh-Hans&plan=x",
+        ] {
+            let page = pack.plain_page(odd);
+            assert_eq!(
+                page, "https://app.kiff.dev/upgrade?pack=credits-500",
+                "{odd}"
+            );
+            assert!(upgrade_page(&page).is_some());
+        }
+        // Each one is the upgrade page, its query escaped as a query.
+        for lang in crate::words::SHIPPED {
+            let page = plus.plain_page(lang);
+            let url = url::Url::parse(&page).unwrap();
+            assert!(upgrade_page(&page).is_some(), "{lang}");
+            let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+            assert_eq!(pairs[0], ("plan".into(), "solo_plus".into()));
+            assert_eq!(pairs.len(), 2, "{lang}");
+            assert_eq!(pairs[1].0, "lang");
+            assert_eq!(Some(pairs[1].1.as_str()), kiff_language(lang), "{lang}");
+        }
+        assert_eq!(kiff_language("sr-Latn"), Some("sr"));
+        assert_eq!(kiff_language("zh"), Some("zh"));
+        for odd in ["xx", "en-US", "zh-Hans", "FR", " fr"] {
+            assert_eq!(kiff_language(odd), None, "{odd}");
+        }
+        // KIFF without the link, or not reached at all.
+        for status in [404, 405, 501] {
+            assert_eq!(
+                upgrade_answer(reply(status, "<html>"), &plus, "fr"),
+                Ok("https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr".into()),
+                "{status}"
+            );
+        }
+        assert_eq!(
+            upgrade_answer(Err(crate::signin::KiffError::Offline), &pack, "xx"),
+            Ok("https://app.kiff.dev/upgrade?pack=credits-500".into())
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_kiffs_words_else_the_apps_line_for_its_status_and_opens_nothing() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
-        let refused = |status, body: &str| {
-            checkout_answer(&Answer {
-                status,
-                body: body.as_bytes().to_vec(),
-            })
-            .unwrap_err()
-        };
+        let plus = Upgrade::plan("solo_plus").unwrap();
+        let refused =
+            |status, body: &str| upgrade_answer(reply(status, body), &plus, "en").unwrap_err();
         let e = refused(
             409,
-            r#"{"error":"billed_by_apple","message":"Apple bills this account's plan. Change it there."}"#,
+            r#"{"error":"billed_by_apple","message":"Apple bills this account's plan. Change it there.","url":"https://app.kiff.dev/upgrade"}"#,
         );
         assert_eq!(
             e,
-            CheckoutError::Refused {
+            UpgradeError::Refused {
                 status: 409,
                 code: "billed_by_apple".into(),
                 message: Some("Apple bills this account's plan. Change it there.".into()),
             }
         );
         assert_eq!(
-            checkout_line(&w, &e).unwrap(),
+            upgrade_line(&w, &e).unwrap(),
             "Apple bills this account's plan. Change it there."
         );
         // KIFF's words are drawn with no direction mark.
-        let marked = refused(409, "{\"error\":\"x\",\"message\":\"a\\u202eb\"}");
-        assert_eq!(checkout_line(&w, &marked).unwrap(), "ab");
+        let marked = refused(403, "{\"error\":\"x\",\"message\":\"a\\u202eb\"}");
+        assert_eq!(upgrade_line(&w, &marked).unwrap(), "ab");
         // No words: the app's line for the status, never the code.
         let line = |status, key: &str| {
             let said =
-                checkout_line(&w, &refused(status, r#"{"error":"tiers_not_sold"}"#)).unwrap();
+                upgrade_line(&w, &refused(status, r#"{"error":"not_billing_manager"}"#)).unwrap();
             assert_eq!(
                 said,
                 not_sent(&w, &w.line(key).unwrap()).unwrap(),
                 "{status}"
             );
-            assert!(!said.contains("tiers_not_sold"));
+            assert!(!said.contains("not_billing_manager"));
         };
-        line(409, "error.changed");
-        line(503, "error.down");
-        line(403, "error.not_allowed");
         line(401, "error.signed_out");
+        line(403, "error.not_allowed");
+        line(409, "error.changed");
+        line(429, "error.busy");
+        line(500, "error.down");
+        line(503, "error.down");
         line(400, "error.ours");
         // Empty words, or none that read: the same.
-        let blank = checkout_line(&w, &refused(409, r#"{"message":"  "}"#)).unwrap();
+        let blank = upgrade_line(&w, &refused(409, r#"{"message":"  "}"#)).unwrap();
         assert_eq!(
             blank,
             not_sent(&w, &w.line("error.changed").unwrap()).unwrap()
         );
-        let unread = checkout_line(&w, &refused(500, "<html>")).unwrap();
+        let unread = upgrade_line(&w, &refused(502, "<html>")).unwrap();
         assert_eq!(
             unread,
             not_sent(&w, &w.line("error.down").unwrap()).unwrap()
-        );
-        // It didn't reach KIFF.
-        assert_eq!(
-            checkout_line(
-                &w,
-                &CheckoutError::Failed(crate::signin::KiffError::Offline)
-            )
-            .unwrap(),
-            not_sent(&w, &w.line("error.offline").unwrap()).unwrap()
         );
     }
 }

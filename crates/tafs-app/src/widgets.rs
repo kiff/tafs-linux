@@ -241,6 +241,36 @@ pub fn ground<W: IsA<gtk::Widget>>(w: &W) {
     w.add_css_class("tafs-ground");
 }
 
+/// Each time the app's window comes back to the front while `widget` is on screen, `again`:
+/// a step taken in the browser shows once the person is back. Held only while `widget` is
+/// mapped, so `again` should hold `widget` weakly.
+pub fn on_front<W: IsA<gtk::Widget>>(widget: &W, again: std::rc::Rc<dyn Fn()>) {
+    type Held = std::rc::Rc<std::cell::RefCell<Option<(gtk::Window, gtk::glib::SignalHandlerId)>>>;
+    let held: Held = Default::default();
+    let let_go = |held: &Held| {
+        if let Some((window, id)) = held.borrow_mut().take() {
+            window.disconnect(id);
+        }
+    };
+    {
+        let held = held.clone();
+        widget.connect_map(move |w| {
+            let_go(&held);
+            let Some(window) = w.root().and_then(|r| r.downcast::<gtk::Window>().ok()) else {
+                return;
+            };
+            let again = again.clone();
+            let id = window.connect_is_active_notify(move |win| {
+                if win.is_active() {
+                    again();
+                }
+            });
+            *held.borrow_mut() = Some((window, id));
+        });
+    }
+    widget.connect_unmap(move |_| let_go(&held));
+}
+
 /// Pull to refresh (`.refreshable`): `refresh` runs when `scroller` is pulled past its top (a
 /// touchpad's or a touch screen's pull, as GTK reports it), and on Ctrl+R or F5 while the focus is
 /// in `host`, a computer's way to ask: only there (`Local`), so the sidebar and the screen beside

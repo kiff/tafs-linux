@@ -1,9 +1,9 @@
 //! Get tafs ready, at the top of Home, signed in with KIFF: tafs cloud's checklist (`GET
-//! /v1/ready`, read as the session each time Home is drawn, so a step taken elsewhere and come
-//! back from is ticked), "{done} of {total} done" over a bar, each step's title, why and button,
-//! and the optional ones behind Show. It isn't drawn when every counted step is done, when the
-//! read fails, or once the person hides it on this computer. The lines are in
-//! `tafs-core/src/ready.rs`.
+//! /v1/ready`, read as the session each time Home is drawn and each time the window comes back to
+//! the front, so a step taken elsewhere and come back from is ticked), "{done} of {total} done"
+//! over a bar, each step's title, why and button, and the optional ones behind Show. It isn't drawn
+//! when every counted step is done, when the read fails, or once the person hides it on this
+//! computer. The lines are in `tafs-core/src/ready.rs`.
 
 use std::rc::Rc;
 
@@ -35,6 +35,36 @@ pub fn checklist(
     if crate::store::ready_hidden() {
         return slot;
     }
+    let reading = Rc::new(std::cell::Cell::new(false));
+    read(&w, &source, &slot, &open, &reading);
+    // Back from the browser (a plan bought on kiff.dev, a step taken there): read again.
+    let weak = slot.downgrade();
+    crate::widgets::on_front(
+        &slot,
+        Rc::new(move || {
+            if let Some(slot) = weak.upgrade() {
+                if !crate::store::ready_hidden() {
+                    read(&w, &source, &slot, &open, &reading);
+                }
+            }
+        }),
+    );
+    slot
+}
+
+/// Reads the checklist and draws it in `slot` in place of what was there; one that fails
+/// leaves `slot` as it was, and nothing left to do empties it. One read at a time.
+fn read(
+    w: &Rc<WordBook>,
+    source: &ReadySource,
+    slot: &gtk::Box,
+    open: &Rc<dyn Fn(Selection)>,
+    reading: &Rc<std::cell::Cell<bool>>,
+) {
+    if reading.replace(true) {
+        return;
+    }
+    let (w, source, open, reading) = (w.clone(), source.clone(), open.clone(), reading.clone());
     let weak = slot.downgrade();
     gtk::glib::spawn_future_local(async move {
         let read = gtk::gio::spawn_blocking(move || {
@@ -45,18 +75,25 @@ pub fn checklist(
         .await
         .ok()
         .flatten();
+        reading.set(false);
         let Some(slot) = weak.upgrade() else {
             return;
         };
-        // A read that failed, or nothing left: not drawn.
-        let Some(r) = read.filter(Ready::shows) else {
+        // A read that failed: what was drawn stays.
+        let Some(r) = read else {
             return;
         };
+        while let Some(c) = slot.first_child() {
+            slot.remove(&c);
+        }
+        // Nothing left: not drawn.
+        if !r.shows() || crate::store::ready_hidden() {
+            return;
+        }
         if let Ok(l) = lines(&w, &r) {
             slot.append(&drawn(&l, &slot, &open));
         }
     });
-    slot
 }
 
 fn drawn(l: &ReadyLines, slot: &gtk::Box, open: &Rc<dyn Fn(Selection)>) -> gtk::Box {

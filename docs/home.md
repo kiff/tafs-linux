@@ -89,10 +89,11 @@ page is `crates/tafs-app/src/overview.rs`.
 ## Get tafs ready
 
 A checklist at the top of Home, signed in with KIFF from a kept session (`tafs-core/src/ready.rs`,
-`crates/tafs-app/src/ready.rs`): `GET /v1/ready` at tafs cloud as the session, as Home is read,
-and read again each time Home is drawn, so a step taken from its button and come back from is
-ticked. Each step is ticked from tafs cloud's state, never a local flag, so it agrees on every
-device. With Home on the recipes (no taf yet), it sits over them.
+`crates/tafs-app/src/ready.rs`): `GET /v1/ready` at tafs cloud as the session, as Home is read, and
+read again each time Home is drawn and each time the window comes back to the front (a read that
+fails then leaves it as it was), so a step taken from its button, or a plan bought on kiff.dev, and
+come back from is ticked. Each step is ticked from tafs cloud's state, never a local flag, so it
+agrees on every device. With Home on the recipes (no taf yet), it sits over them.
 
 - **"Get tafs ready"** (17 bold), Hide at the right, then "{done} of {total} done" over a bar,
   both over the five counted steps: Choose a plan, Turn on alerts, Connect your first app, Tell

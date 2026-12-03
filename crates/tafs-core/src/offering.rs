@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 use crate::signin::Answer;
-use crate::usage::{pack_id, plan_id, Checkout};
+use crate::usage::{pack_id, plan_id, Upgrade};
 use crate::words::{WordBook, WordsError};
 
 /// `GET /v1/offering?channel=web` at KIFF, as the session.
@@ -54,15 +54,15 @@ pub struct Item {
 }
 
 impl Item {
-    /// The checkout a Buy posts: only for an item KIFF says can be bought, by its own id in
-    /// KIFF's shape; none otherwise.
-    pub fn checkout(&self) -> Option<Checkout> {
+    /// What a Buy opens kiff.dev's upgrade page for: only an item KIFF says can be bought, by
+    /// its own id in KIFF's shape; none otherwise.
+    pub fn upgrade(&self) -> Option<Upgrade> {
         if !self.buy {
             return None;
         }
         match self.kind {
-            Kind::Plan => Checkout::plan(&self.id),
-            Kind::Pack => Checkout::pack(&self.id),
+            Kind::Plan => Upgrade::plan(&self.id),
+            Kind::Pack => Upgrade::pack(&self.id),
         }
     }
 }
@@ -203,8 +203,9 @@ pub struct PlanCard {
     pub featured: bool,
     /// "Current plan", on the plan the account is on.
     pub current: Option<String>,
-    /// "Buy on kiff.dev" and what it posts, only where KIFF says `buy`.
-    pub buy: Option<(String, Checkout)>,
+    /// "Buy on kiff.dev" and what it opens kiff.dev's upgrade page for, only where KIFF says
+    /// `buy`.
+    pub buy: Option<(String, Upgrade)>,
     /// "Choose Solo Plus · €49 a month": what the Buy is, said to a screen reader with it.
     pub choose: Option<String>,
 }
@@ -216,7 +217,7 @@ pub struct PackCard {
     pub name: String,
     pub price: Option<String>,
     pub per_thousand: Option<String>,
-    pub buy: Option<(String, Checkout)>,
+    pub buy: Option<(String, Upgrade)>,
 }
 
 /// Choose a plan's wide view, every line in the reader's language.
@@ -248,8 +249,8 @@ fn per_thousand(w: &WordBook, p: Option<&Price>) -> Result<Option<String>, Words
         .transpose()
 }
 
-fn buy(w: &WordBook, item: &Item) -> Result<Option<(String, Checkout)>, WordsError> {
-    match item.checkout() {
+fn buy(w: &WordBook, item: &Item) -> Result<Option<(String, Upgrade)>, WordsError> {
+    match item.upgrade() {
         Some(c) => Ok(Some((w.ahead("plans.buy_web", &[])?, c))),
         None => Ok(None),
     }

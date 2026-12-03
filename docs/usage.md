@@ -161,17 +161,35 @@ tests, and the who line and badge are drawn as KIFF sends them.
 - **Compare plans**, top right, opens a table of the cards' figures and What you get, a column
   per plan, under the packs, and closes it again.
 
-A press sends `POST /v1/me/billing/checkout` as the session with the item's own id, as KIFF
-listed it: `{"plan": id}` or `{"pack": id}` (`Checkout`); nothing else is ever sent. It opens the
-link KIFF answers in the browser only when it is Stripe's own checkout
-(`https://checkout.stripe.com/...`: that exact host, its default port, no user in the link;
-`stripe_checkout`). Any other link reads as unreadable. A refusal (`already_subscribed`,
-`packs_need_solo`, `pack_not_sold`, `billed_by_apple`, ...) shows KIFF's own words, in the
-person's language; with none, "The request didn't go." with the app's line for its status
-(`error.changed`, `error.down`, ...), never KIFF's code (`checkout_line`). A second press while
-one is on its way asks nothing more, and an answer that comes after a sign-out, another account,
-or Plan & usage left opens nothing. Plan & usage drawn again in the meantime (the press itself
-draws it again, the buttons greyed) still opens it; an answer dropped greys nothing.
+A press opens kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`), the one place the plans
+and packs are bought on the web; the page starts Stripe's Checkout itself, and nothing is bought
+in the app. First it asks KIFF for a one-time link, signed in to this account:
+`POST /v1/me/upgrade-link` as the session, with the languages of KIFF's other calls and the
+item's own id as KIFF listed it, `{"plan": id}` or `{"pack": id}` (`Upgrade`); nothing else is
+ever sent. The answer is read leniently, its `url` alone, and opened in the browser only when it
+is that page: `https`, the host `app.kiff.dev` exactly, its default port, no user in the link,
+the path `/upgrade` exactly, a query allowed, no fragment (`upgrade_page`). Any other link, or
+none, reads as unreadable and opens nothing.
+
+- **No one-time link at KIFF** (404, 405 or 501), or KIFF not reached at all: the plain page
+  opens instead, `https://app.kiff.dev/upgrade?plan=<id>` (or `?pack=<id>`), then `&lang=` with
+  the app's language as KIFF knows it ("pt-BR" is `pt`), only when it is one of the shipped
+  languages (`plain_page`, `kiff_language`). The query is escaped as a query, and nothing else
+  goes in it. kiff.dev asks the person to sign in there, and once paid says "Go back to the tafs
+  app": Linux sends no `from`, so the page offers no link back into the app.
+- **A refusal** (401, 403, 409, 429, 5xx: `already_subscribed`, `billed_by_apple`, ...) opens
+  nothing and shows KIFF's own words, in the person's language; with none, "The request didn't
+  go." with the app's line for its status (`error.changed`, `error.busy`, `error.down`, ...),
+  never KIFF's code (`upgrade_line`).
+
+A second press while one is on its way asks nothing more, and an answer that comes after a
+sign-out, another account, or Plan & usage left opens nothing. Plan & usage drawn again in the
+meantime (the press itself draws it again, the buttons greyed) still opens it; an answer dropped
+greys nothing.
+
+When the app's window comes back to the front, Choose a plan or Plan & usage, if showing, reads
+KIFF's offering and the plan again, and Home reads Get tafs ready again, so a plan bought on
+kiff.dev shows as the current one once the person is back.
 
 The view's own labels are app 1.2's `plans.*` lines (`plans.current`, `plans.per_thousand`,
 `plans.what_you_get`, `plans.choose_price`, `plans.buy_web`, `plans.compare`), read with `WordBook::ahead` until the word

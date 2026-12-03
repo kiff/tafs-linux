@@ -1307,7 +1307,7 @@ impl App {
         // Signed out: nothing written to Coach for the last account stays.
         coach::forget();
         coach_start::forget();
-        // Signed out: a checkout on kiff.dev on its way opens nothing.
+        // Signed out: a Buy on its way opens nothing.
         usage::forget();
         // And the app's tries at reading the last account.
         self.account_reads.set(self.account_reads.get() + 1);
@@ -1478,7 +1478,7 @@ impl App {
     fn open_account(self: &Rc<Self>, kept: KeptSession) {
         // A new account's consent is its own: Not now from the last one doesn't carry over.
         ai_consent::forget();
-        // Nor does a checkout the last one pressed: it opens nothing.
+        // Nor does a Buy the last one pressed: it opens nothing.
         usage::forget();
         let view_only = kept.approval_mode.is_view_only();
         *self.kept.borrow_mut() = Some(kept.clone());
