@@ -80,8 +80,7 @@ async fn read_setup(w: &WordBook, source: &SetupSource, id: &str) -> Result<Setu
             } => {
                 // planque's proof (`grantsReadProof`), so tafs cloud can read the taf's connections;
                 // without one, the read goes as the session alone and tafs cloud says why.
-                let proof = crate::home_device(kept, languages)
-                    .and_then(|device| crate::coach::proof(kept, &device));
+                let proof = grants_proof(kept, languages);
                 let headers: Vec<(&str, &str)> = proof
                     .as_deref()
                     .map(|p| vec![(tafs_core::planque::HEADER, p)])
@@ -103,6 +102,15 @@ async fn read_setup(w: &WordBook, source: &SetupSource, id: &str) -> Result<Setu
     })
     .await
     .unwrap_or_else(|_| Err(String::new()))
+}
+
+/// planque's grants proof (`grantsReadProof`), signed with this computer's device key; none
+/// with no key, no tenant, or when KIFF doesn't name this computer.
+fn grants_proof(
+    kept: &tafs_core::session::KeptSession,
+    languages: &[&'static str],
+) -> Option<String> {
+    crate::home_device(kept, languages).and_then(|device| crate::coach::proof(kept, &device))
 }
 
 /// The taf's versions as Setup's read says them (`tafSetups[taf].versions`): their title and
@@ -287,7 +295,7 @@ fn draw(
             crate::starts_when::Screen::StartsWhen,
         ));
     }
-    root.append(&tools_ring(w, taf, view.as_ref(), load));
+    root.append(&tools_ring(w, taf, source, view.as_ref(), load));
     if let Some(knobs) = &taf.knobs {
         root.append(&screen_link(
             &l("setup.results_go_to"),
@@ -483,6 +491,7 @@ fn browsing_panel(taf: &Rc<SetupTaf>, browsing: &tafs_core::browser_ways::Browsi
 fn tools_ring(
     w: &Rc<WordBook>,
     taf: &Rc<SetupTaf>,
+    source: &SetupSource,
     view: Option<&SetupView>,
     load: &Later,
 ) -> gtk::Box {
@@ -569,8 +578,14 @@ fn tools_ring(
         b.set_child(Some(&v));
         b.add_css_class("tafs-ring-node");
         b.set_size_request(88, -1);
-        let (w, taf, node, load) = (w.clone(), taf.clone(), node.clone(), load.clone());
-        b.connect_clicked(move |b| app_sheet(&w, &taf, &node, b.upcast_ref(), &load));
+        let (w, taf, source, node, load) = (
+            w.clone(),
+            taf.clone(),
+            source.clone(),
+            node.clone(),
+            load.clone(),
+        );
+        b.connect_clicked(move |b| app_sheet(&w, &taf, &source, &node, b.upcast_ref(), &load));
         widgets.push(b.upcast());
     }
     if taf.manages {
@@ -731,6 +746,7 @@ fn step_row(step: &setup::WorkflowStep) -> gtk::Box {
 fn app_sheet(
     w: &Rc<WordBook>,
     taf: &Rc<SetupTaf>,
+    source: &SetupSource,
     node: &setup::Node,
     parent: &gtk::Widget,
     load: &Later,
@@ -775,11 +791,35 @@ fn app_sheet(
         first.append(&b);
     }
     // A connection no version uses and nothing waits on: tafs cloud's line, for whoever manages
-    // the taf.
+    // the taf, and its Disconnect, which tafs cloud checks again before the signed Disconnect.
     if let (Some(unused), true) = (&app.browser.unused, taf.manages) {
         let line = text(&unused.words, 14, 400, &["tafs-amber-text"]);
         line.set_widget_name(&format!("connection-unused-{}", app.id));
         first.append(&line);
+        let b = gtk::Button::with_label(&unused.remove);
+        b.add_css_class("tafs-link");
+        b.add_css_class("tafs-no");
+        b.set_halign(gtk::Align::Start);
+        b.set_widget_name(&format!("connection-unused-remove-{}", app.id));
+        let said = text("", 13, 400, &["tafs-no"]);
+        said.set_widget_name(&format!("connection-unused-said-{}", app.id));
+        said.set_visible(false);
+        let ask = unused_question(
+            w,
+            UnusedAsk {
+                taf: taf.id.clone(),
+                grant: app.id.clone(),
+                unused: unused.clone(),
+                source: source.clone(),
+                said: said.clone(),
+                slot: slot.clone(),
+                then: closes(&s.dialog),
+                load: load.clone(),
+            },
+        );
+        b.connect_clicked(move |b| ask(b));
+        first.append(&b);
+        first.append(&said);
     }
     browsing_section(taf, app, &section, &refuse);
     let may = section(Some(&l("taf.app.what_it_may_do")));
@@ -1058,6 +1098,151 @@ fn disconnect_question(
         });
         ask.present(Some(parent));
     }
+}
+
+/// What the unused connection's Disconnect needs: the taf and connection, tafs cloud's words for
+/// it, where the check goes, where its refusal is said, the approval's slot, what closes the sheet
+/// once the Disconnect went, and the Setup's read.
+struct UnusedAsk {
+    taf: String,
+    grant: String,
+    unused: tafs_core::browser_ways::Unused,
+    source: SetupSource,
+    said: gtk::Label,
+    slot: gtk::Box,
+    then: Rc<dyn Fn()>,
+    load: Later,
+}
+
+/// The unused connection's Disconnect: tafs cloud's question (its title, its body when sent, its
+/// Disconnect in red, Cancel); its yes asks tafs cloud to check again
+/// (`tafs_core::disconnect_check`), as the session with planque's grants proof. Still unused, it
+/// goes on to the Disconnect every connection has, approved with the security key; in use now,
+/// tafs cloud's words are said and Setup is read again; anything else says the app's line. Once
+/// pressed it waits for its answer, and an answer for a session that's no longer this computer's
+/// is dropped.
+fn unused_question(w: &Rc<WordBook>, ask: UnusedAsk) -> impl Fn(&gtk::Button) {
+    let (w, ask) = (w.clone(), Rc::new(ask));
+    let busy = Rc::new(std::cell::Cell::new(false));
+    move |button| {
+        if busy.get() {
+            return;
+        }
+        let l = |k: &str| w.line(k).unwrap_or_default();
+        let dialog = adw::AlertDialog::new(
+            Some(&ask.unused.confirm_title),
+            ask.unused.confirm_body.as_deref(),
+        );
+        dialog.add_response("cancel", &l("common.cancel"));
+        dialog.add_response("remove", &ask.unused.remove);
+        dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let (w, ask, busy, b) = (w.clone(), ask.clone(), busy.clone(), button.clone());
+        dialog.connect_response(None, move |_, r| {
+            if r != "remove" || busy.get() {
+                return;
+            }
+            check_unused(&w, &ask, &busy, &b);
+        });
+        dialog.present(Some(button));
+    }
+}
+
+/// The check itself, then what its answer means (see `unused_question`).
+fn check_unused(
+    w: &Rc<WordBook>,
+    ask: &Rc<UnusedAsk>,
+    busy: &Rc<std::cell::Cell<bool>>,
+    button: &gtk::Button,
+) {
+    use tafs_core::disconnect_check::{self, Checked};
+    // A screenshot's sheet, or a path tafs core wouldn't build: nothing is sent.
+    let (
+        SetupSource::Cloud {
+            token,
+            languages,
+            kept,
+        },
+        Some(path),
+    ) = (&ask.source, disconnect_check::path(&ask.taf, &ask.grant))
+    else {
+        return;
+    };
+    busy.set(true);
+    button.set_sensitive(false);
+    ask.said.set_visible(false);
+    let (words, token, languages, kept) = (
+        (**w).clone(),
+        token.clone(),
+        languages.clone(),
+        kept.clone(),
+    );
+    let (w, ask, busy, button) = (w.clone(), ask.clone(), busy.clone(), button.clone());
+    let grant = ask.grant.clone();
+    glib::spawn_future_local(async move {
+        let answer = gio::spawn_blocking(move || -> Option<Result<Checked, String>> {
+            // Only as the session this computer keeps now: one signed out or replaced since
+            // the sheet was drawn sends nothing.
+            if !current(&kept.token) {
+                return None;
+            }
+            let proof = grants_proof(&kept, &languages);
+            let checked = match crate::kiff::set_aside(&token, &languages, &path, proof.as_deref())
+            {
+                Ok(a) => Ok(Checked::read(Some((a.status, &a.body)), &grant)),
+                Err(tafs_core::signin::KiffError::Offline) => Ok(Checked::read(None, &grant)),
+                Err(e) => Err(e.words(&words).unwrap_or_default()),
+            };
+            // An answer for a session that's gone since is dropped.
+            current(&kept.token).then_some(checked)
+        })
+        .await
+        .unwrap_or_else(|_| Some(Err(String::new())));
+        busy.set(false);
+        button.set_sensitive(true);
+        // Nothing goes on from a sheet that's closed.
+        let Some(checked) = answer.filter(|_| button.root().is_some()) else {
+            return;
+        };
+        let say = |why: String| {
+            ask.said.set_label(&why);
+            ask.said.set_visible(!why.is_empty());
+        };
+        match checked {
+            Err(why) => say(why),
+            Ok(c) if c.goes_on() => crate::approval::refuse_then(
+                &w,
+                tafs_core::sidebar::Mode::Kiff,
+                &tafs_core::signed::Act::Disconnect {
+                    grant: ask.grant.clone(),
+                },
+                Some(ask.unused.confirm_title.clone()),
+                vec![],
+                &ask.slot,
+                Some(ask.then.clone()),
+            ),
+            Ok(c) => {
+                say(c
+                    .words(&w)
+                    .map(|r| r.unwrap_or_default())
+                    .unwrap_or_default());
+                if c.reads_again() {
+                    // In use now: no Disconnect offered, and Setup is read again.
+                    button.set_visible(false);
+                    let f = ask.load.borrow().clone();
+                    if let Some(f) = f {
+                        f();
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Whether `token` is still the session this computer keeps.
+fn current(token: &str) -> bool {
+    crate::store::load(chrono::Utc::now().timestamp()).is_some_and(|k| k.token == token)
 }
 
 /// `MemoryPanel(loadAll: true)` behind See all: every note, newest first, each with Forget, which

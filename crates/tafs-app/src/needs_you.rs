@@ -497,15 +497,15 @@ fn sign_in_card(
     p.append(&why);
     let (w, path, card) = (w.clone(), need.put_off_path(), p.clone());
     other.connect_clicked(move |b| {
-        // A screenshot's card: nothing is sent.
-        let Some(source) = aside.clone() else {
+        // A screenshot's card, or a path tafs core wouldn't build: nothing is sent.
+        let (Some(source), Some(path)) = (aside.clone(), path.clone()) else {
             return;
         };
         b.set_sensitive(false);
         card.set_visible(false);
         why.set_visible(false);
         let (b, card, why) = (b.clone(), card.clone(), why.clone());
-        put_off(&w, &source, path.clone(), move |r| {
+        put_off(&w, &source, path, move |r| {
             b.set_sensitive(true);
             if let Err(words) = r {
                 card.set_visible(true);

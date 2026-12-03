@@ -1446,12 +1446,12 @@ mod lists_tests {
         assert_eq!(soon.words.other, "Later");
         assert_eq!(soon.words.why_title.as_deref(), Some("Why?"));
         assert_eq!(
-            stopped.put_off_path(),
-            "/v1/tafs/taf-aaaa0000000000000000/held-sign-in/skip"
+            stopped.put_off_path().as_deref(),
+            Some("/v1/tafs/taf-aaaa0000000000000000/held-sign-in/skip")
         );
         assert_eq!(
-            soon.put_off_path(),
-            "/v1/needs-you/sign-in/grt_cloud/portal.example/later"
+            soon.put_off_path().as_deref(),
+            Some("/v1/needs-you/sign-in/grt_cloud/portal.example/later")
         );
         assert_eq!(home.needs_you.as_ref().map(|n| n.count), Some(2));
     }
