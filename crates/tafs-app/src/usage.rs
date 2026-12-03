@@ -2017,10 +2017,6 @@ mod tests {
         let mut ran = 0;
         for c in cards["cases"].as_array().unwrap() {
             let name = c["name"].as_str().unwrap();
-            // The Mac's own cases (`app: "mac"`) are the Mac's.
-            if c.get("app").is_some_and(|a| !a.is_null()) {
-                continue;
-            }
             let from = buy["cases"]
                 .as_array()
                 .unwrap()
