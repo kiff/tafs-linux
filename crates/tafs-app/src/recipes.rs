@@ -60,8 +60,8 @@ const GALLERY: Measure = Measure {
 };
 
 /// Home with no taf: the recipes take the pane beside the sidebar.
-pub fn page(pane: Rc<RecipesPane>) -> gtk::Widget {
-    list_page(pane, HOME, &[])
+pub fn page(pane: Rc<RecipesPane>, top: &gtk::Widget) -> gtk::Widget {
+    list_page(pane, HOME, std::slice::from_ref(top))
 }
 
 /// The list in a scroller, `head` over it: what the gallery leads with.

@@ -19,12 +19,15 @@ pub fn page(
     o: &OverviewLines,
     open: Rc<dyn Fn(Selection)>,
     w: Rc<tafs_core::words::WordBook>,
+    top: &gtk::Widget,
 ) -> gtk::Widget {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 20);
     column.set_margin_start(24);
     column.set_margin_end(24);
     column.set_margin_top(24);
     column.set_margin_bottom(24);
+    // Get tafs ready, at the very top while it shows.
+    column.append(top);
 
     let head = gtk::Box::new(gtk::Orientation::Vertical, 4);
     let title = text(&o.title, 30, 700, &["tafs-ink"]);

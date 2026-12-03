@@ -51,6 +51,7 @@ What the mascot opens, and what opens first (`OverviewView` in `ShareViews.swift
 `showsCalendar` off: Calendar is a sidebar item). The logic is `tafs-core/src/overview.rs`; the
 page is `crates/tafs-app/src/overview.rs`.
 
+- **Get tafs ready**, signed in with KIFF, over everything else while it shows ([below](#get-tafs-ready)).
 - **The title** at 30 bold and "Today, across your tafs" at 14, dim.
 - **Board 10**, the overview (a ring, a gentle line and cards in a row, in shapes), at most 340
   wide, in the middle; with no taf, board 2 (an empty card's outline, a plus in it) in its place
@@ -84,6 +85,40 @@ page is `crates/tafs-app/src/overview.rs`.
   - With no tafs, "No tafs yet." across the four columns.
 - **"Each line opens the taf."** under it, 12, dim.
 - The column is at most 980 wide, centred, with 24 around it; the cream reaches both edges.
+
+## Get tafs ready
+
+A checklist at the top of Home, signed in with KIFF from a kept session (`tafs-core/src/ready.rs`,
+`crates/tafs-app/src/ready.rs`): `GET /v1/ready` at tafs cloud as the session, as Home is read,
+and read again each time Home is drawn, so a step taken from its button and come back from is
+ticked. Each step is ticked from tafs cloud's state, never a local flag, so it agrees on every
+device. With Home on the recipes (no taf yet), it sits over them.
+
+- **"Get tafs ready"** (17 bold), Hide at the right, then "{done} of {total} done" over a bar,
+  both over the five counted steps: Choose a plan, Turn on alerts, Connect your first app, Tell
+  Coach the first job, Sign the first Card. A step whose state couldn't be read (`unknown`)
+  counts as not done and is drawn as still to do.
+- **Each step:** a tick when done, else an empty ring; its title, its why while it's left, and its
+  button while it's left:
+  - Choose a plan: Choose, opening Plan & usage on [Choose a plan](usage.md#choose-a-plan).
+  - Turn on alerts: no button. This computer has no push, so its line says to turn alerts on in
+    the tafs app on the phone.
+  - Connect your first app: Connect, opening Connect apps.
+  - Tell Coach the first job: Start, opening Coach.
+  - Sign the first Card: Review, opening Coach, where a Card is reviewed and signed with Coach.
+- **"Optional: add Chrome, your computer or your watch"** with Show, which shows the optional
+  steps under it, apart from the count: Chrome (Open, to Account › Chrome), your computer (Open,
+  to Account › Devices) and your watch (no button: it's added from the tafs app on the phone).
+- **"The checklist leaves Home once every step is done, or when you hide it."** at the foot.
+- **Not drawn** when every counted step is done, when the read fails in any way (a refusal, an
+  answer that isn't JSON, no `steps` list), or once the person pressed Hide on this computer (kept
+  as `ready-hidden` in the config folder). A step id the app doesn't know is skipped; a step
+  listed twice counts once.
+
+The words are the app's own (tafs cloud sends none), read with `WordBook::ahead` until the word
+book at the pin carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)).
+The tests read tafs cloud's checklist contracts, copied into
+`crates/tafs-core/tests/contracts-ahead/` until the pin carries them.
 
 ## Home from tafs cloud
 

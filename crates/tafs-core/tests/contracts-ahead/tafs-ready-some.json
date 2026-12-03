@@ -1,0 +1,43 @@
+{
+  "about": "GET /v1/ready (tafs cloud; by hand, as data): an account with a plan, alerts on this person's phone, an active Card and Chrome paired, whose app connections couldn't be read just now (app is unknown) and which has no finished taf yet. The fields are as in tafs-ready.json.",
+  "answer": {
+    "steps": [
+      {
+        "id": "plan",
+        "state": "done"
+      },
+      {
+        "id": "alerts",
+        "state": "done"
+      },
+      {
+        "id": "app",
+        "state": "unknown"
+      },
+      {
+        "id": "job",
+        "state": "todo"
+      },
+      {
+        "id": "card",
+        "state": "done"
+      },
+      {
+        "id": "chrome",
+        "state": "done",
+        "optional": true
+      },
+      {
+        "id": "computer",
+        "state": "todo",
+        "optional": true
+      },
+      {
+        "id": "watch",
+        "state": "todo",
+        "optional": true
+      }
+    ],
+    "left": 2
+  }
+}

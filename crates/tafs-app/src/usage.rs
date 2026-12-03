@@ -90,6 +90,8 @@ thread_local! {
     pub static OPEN: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
     /// A taf's runs to open once Plan & usage is drawn: its Usage row on its Card tab.
     static RUNS_OF: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Plan & usage opens on Choose a plan: Get tafs ready's Choose.
+    static PLANS_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The session's count: a sign-out or another account moves it on, and an answer to a press
     /// made before then opens nothing.
     static SESSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -102,6 +104,11 @@ thread_local! {
 pub fn forget() {
     SESSION.with(|g| g.set(g.get().wrapping_add(1)));
     CHECKOUT.with(|c| c.set(None));
+}
+
+/// Get tafs ready's Choose: Plan & usage opens on Choose a plan.
+pub fn open_plans() {
+    PLANS_FIRST.with(|p| p.set(true));
 }
 
 /// A taf's Usage row (`TafCreditsView` from its page): Plan & usage opens on its runs, this period.
@@ -526,6 +533,11 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
                 });
             }
         });
+    }
+    // Get tafs ready's Choose: on Choose a plan at once.
+    if PLANS_FIRST.with(|p| p.replace(false)) {
+        let open = ctx.open_plans.clone();
+        gtk::glib::idle_add_local_once(move || open());
     }
     *draw.borrow_mut() = Some(Rc::new({
         let plans_column = plans_column.clone();

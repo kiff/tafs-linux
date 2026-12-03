@@ -217,6 +217,15 @@ pub fn set_coach_width(w: &tafs_core::coach_mode::Width) {
     let _ = std::fs::write(dir.join("coach-width"), w.kept());
 }
 
+/// Get tafs ready hidden on this computer (`ready-hidden`): Home leaves it out from then on.
+pub fn ready_hidden() -> bool {
+    flag("ready-hidden", false)
+}
+
+pub fn set_ready_hidden(hidden: bool) {
+    set_flag("ready-hidden", hidden);
+}
+
 fn flag(name: &str, default: bool) -> bool {
     let kept = std::fs::read_to_string(gtk::glib::user_config_dir().join("tafs").join(name)).ok();
     tafs_core::prefs::switch(kept.as_deref(), default)

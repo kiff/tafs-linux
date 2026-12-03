@@ -113,6 +113,9 @@ App 1.2's desktop screens, built against kiff/tafs contracts approved but not ye
 
 - **Choose a plan, wide view** (Plan & usage): from KIFF's `GET /v1/offering?channel=web`, with
   Buy on kiff.dev in place of a store purchase ([usage](usage.md#choose-a-plan)).
+- **Get tafs ready** (Home): from tafs cloud's `GET /v1/ready` ([home](home.md#get-tafs-ready)).
+  The alerts explainer before the system prompt is the phones': this computer has no push, so
+  its step says to turn alerts on in the tafs app on the phone.
 
 ## Not started
 

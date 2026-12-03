@@ -10,6 +10,8 @@ tests read it from this folder:
 | `kiff-offering-web-billed-elsewhere.json` | `7036ab5` | `tafs-core/src/offering.rs` |
 | `kiff-offering-web-no-plan.json` | `7036ab5` | `tafs-core/src/offering.rs` |
 | `kiff-offering-none.json` | `7036ab5` | `tafs-core/src/offering.rs` |
+| `tafs-ready.json` | `ed33488` | `tafs-core/src/ready.rs` |
+| `tafs-ready-some.json` | `ed33488` | `tafs-core/src/ready.rs` |
 
 Once kiff/tafs main carries them and the pin moves past that, the tests read them from
 `shared/contracts/` and this folder goes.

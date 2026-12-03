@@ -663,6 +663,11 @@ pub fn offering(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
     )
 }
 
+/// `GET /v1/ready` on tafs cloud as the session, as Home is read: Get tafs ready's steps.
+pub fn ready(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
+    cloud(token, languages, tafs_core::ready::PATH)
+}
+
 /// `GET /v1/me` at KIFF as the session (`me`): the account, and how this session approves.
 pub fn me(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
     get(&format!("{KIFF_API}/v1/me"), token, languages)

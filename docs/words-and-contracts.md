@@ -34,8 +34,8 @@ into kiff/tafs's `app/strings` with its release's other lines, and leaves `AHEAD
 carries it in every language. A test fills every listed line in every language, and checks that a
 key the pin carries asks for the same values as its English.
 
-Today `AHEAD` holds Choose a plan's fixed labels (`plans.*`) and the lines of Home's checklist
-(`ready.*`), for app 1.2.
+Today `AHEAD` holds Choose a plan's fixed labels (`plans.*`) and Get tafs ready's lines
+(`ready.*`, on Home), for app 1.2.
 
 ## Contracts ahead of the pin
 

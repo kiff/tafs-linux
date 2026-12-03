@@ -40,6 +40,7 @@ mod pairing;
 mod payment_report_sheet;
 mod people;
 mod pin_sheet;
+mod ready;
 mod receipt_sheet;
 mod receipts;
 mod recipes;
@@ -2775,6 +2776,14 @@ impl App {
         });
         let screens = shell::Screens {
             set_aside,
+            // Get tafs ready, read at tafs cloud as the session, as Home is.
+            ready: match (mode, self.kept.borrow().as_ref()) {
+                (Mode::Kiff, Some(kept)) => Some(ready::ReadySource {
+                    token: kept.token.clone(),
+                    languages: self.languages.clone(),
+                }),
+                _ => None,
+            },
             share,
             share_agents,
             account_email: account.as_ref().and_then(|a| a.email.clone()),
