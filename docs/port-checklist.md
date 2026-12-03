@@ -106,10 +106,10 @@ doesn't yet, by the tafs PR that brought it. Each line is a batch of its own, or
 | WorkLog.swift | Each step in tafs cloud's words, never a tool's name (tafs#2337); links (tafs#2384); right to left (tafs#2399). |
 | YourStepCard.swift | Right to left (tafs#2399). |
 
-## Ahead of the pin
+## App 1.2
 
-App 1.2's desktop screens, built against kiff/tafs contracts approved but not yet at the pin
-(`crates/tafs-core/tests/contracts-ahead/`), their labels read with `WordBook::ahead`:
+App 1.2's desktop screens, built against kiff/tafs's contracts and lines at the pin
+(`shared/contracts/`, `plans.*` and `ready.*`):
 
 - **Choose a plan, wide view** (Plan & usage): from KIFF's `GET /v1/offering?channel=web`, with
   Buy ("Get {plan} on kiff.dev") in place of a store purchase: it opens kiff.dev's upgrade page, signed in

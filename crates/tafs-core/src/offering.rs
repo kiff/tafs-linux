@@ -241,7 +241,7 @@ fn per_thousand(w: &WordBook, p: Option<&Price>) -> Result<Option<String>, Words
     let thousand = crate::locale::number(1000, 0, w.language());
     p.and_then(|p| p.per_thousand.as_deref())
         .map(|t| {
-            w.ahead(
+            w.get(
                 "plans.per_thousand",
                 &[("price", t), ("thousand", &thousand)],
             )
@@ -282,17 +282,17 @@ pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
             credits: p.line.clone(),
             bar_pct: p.bar_pct,
             per_thousand: per_thousand(w, p.price.as_ref())?,
-            what_you_get: w.ahead("plans.what_you_get", &[])?,
+            what_you_get: w.get("plans.what_you_get", &[])?,
             included: p.included.clone(),
             featured: featured == Some(n),
             current: if p.current {
-                Some(w.ahead("plans.current", &[])?)
+                Some(w.get("plans.current", &[])?)
             } else {
                 None
             },
             buy: buy(w, p)?,
             choose: match &p.price {
-                Some(pr) if p.buy => Some(w.ahead(
+                Some(pr) if p.buy => Some(w.get(
                     "plans.choose_price",
                     &[("plan", &p.name), ("price", &pr.text)],
                 )?),
@@ -322,7 +322,7 @@ pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
     let has_packs = !packs.is_empty();
     Ok(PlansView {
         title: w.line("usage.choose_plan")?,
-        compare: w.ahead("plans.compare", &[])?,
+        compare: w.get("plans.compare", &[])?,
         note,
         renews: if plans.is_empty() {
             None
@@ -345,11 +345,10 @@ pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
 mod tests {
     use super::*;
 
-    /// The offering contracts, copied byte for byte into the test tree until the pin carries
-    /// them (`tests/contracts-ahead/README.md`).
+    /// An offering contract at the pin (`shared/contracts`).
     fn contract(name: &str) -> Value {
         let path = format!(
-            "{}/tests/contracts-ahead/{name}",
+            "{}/../../shared/contracts/{name}",
             env!("CARGO_MANIFEST_DIR")
         );
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()

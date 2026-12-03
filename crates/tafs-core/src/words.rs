@@ -157,19 +157,6 @@ impl WordBook {
         self.get(key, &[])
     }
 
-    /// A line the word book at the pin doesn't have yet (`AHEAD`): the word book's own once the
-    /// pin carries the key, else its English, filled the same way. Only the keys `AHEAD` lists
-    /// read this way; any other is `get`'s.
-    pub fn ahead(&self, key: &str, values: &[(&str, &str)]) -> Result<String, WordsError> {
-        if self.lines.contains_key(key) {
-            return self.get(key, values);
-        }
-        match AHEAD.iter().find(|(k, _)| *k == key) {
-            Some((_, english)) => fill(key, english, values, &self.language),
-            None => Err(WordsError::MissingKey(key.to_string())),
-        }
-    }
-
     /// A count: the form the language gives `n`, with `{count}` and its values filled.
     pub fn count(&self, key: &str, n: i64, values: &[(&str, &str)]) -> Result<String, WordsError> {
         let forms = match self.lines.get(key) {
@@ -191,57 +178,6 @@ impl WordBook {
         fill(key, line, &all, &self.language)
     }
 }
-
-/// The lines the desktop's Choose a plan and Get tafs ready read that the word book at the pin
-/// doesn't carry yet, under the keys kiff/tafs's `app/strings` gives them for app 1.2, with their
-/// English as it's written there (`tests/words-ahead/`). Once the pin carries a key, the word
-/// book's line is read in every language and its English here is no longer used
-/// (`WordBook::ahead`). A line these screens need that the pin already carries is read with
-/// `get`, under its own key.
-pub const AHEAD: &[(&str, &str)] = &[
-    ("plans.per_thousand", "{price} per {thousand} credits"),
-    ("plans.what_you_get", "What you get"),
-    ("plans.current", "Current plan"),
-    ("plans.choose_price", "Choose {plan} · {price} a month"),
-    ("plans.compare", "Compare plans"),
-    ("ready.title", "Get tafs ready"),
-    ("ready.progress", "{done} of {total} done"),
-    ("ready.plan_why", "Credits for your tafs' AI each month."),
-    (
-        "ready.alerts_why",
-        "So you know at once when a taf needs your yes.",
-    ),
-    (
-        "ready.alerts_desktop",
-        "Turn alerts on in the tafs app on your phone.",
-    ),
-    ("ready.app", "Connect your first app"),
-    (
-        "ready.app_why",
-        "Your helpdesk, shop, mail or CRM: where the work is.",
-    ),
-    ("ready.job", "Tell Coach the first job"),
-    (
-        "ready.job_why",
-        "In your own words, or pick a ready-made one.",
-    ),
-    ("ready.card", "Sign the first Card"),
-    (
-        "ready.card_why",
-        "What the taf does alone, asks first, and never does.",
-    ),
-    ("ready.review", "Review"),
-    (
-        "ready.optional",
-        "Optional: add Chrome, your computer or your watch",
-    ),
-    ("ready.computer", "Add your computer"),
-    ("ready.watch", "Ask something from your watch"),
-    (
-        "ready.leaves",
-        "The checklist leaves Home once every step is done, or when you hide it.",
-    ),
-];
 
 /// The CLDR plural form of a whole number in a shipped language: the forms the files have.
 pub fn plural_form(language: &str, n: i64) -> &'static str {
@@ -555,73 +491,60 @@ mod tests {
         h
     }
 
+    /// Every app 1.2 line the desktop's Choose a plan and Get tafs ready read. The batch's
+    /// `plans.buy_web` isn't one: Buy reads `billing.tier_on_web`, as on the Mac and Windows.
+    const READ_1_2: &[&str] = &[
+        "plans.per_thousand",
+        "plans.what_you_get",
+        "plans.current",
+        "plans.choose_price",
+        "plans.compare",
+        "ready.title",
+        "ready.progress",
+        "ready.plan_why",
+        "ready.alerts_why",
+        "ready.alerts_desktop",
+        "ready.app",
+        "ready.app_why",
+        "ready.job",
+        "ready.job_why",
+        "ready.card",
+        "ready.card_why",
+        "ready.review",
+        "ready.optional",
+        "ready.leaves",
+        "ready.computer",
+        "ready.watch",
+    ];
+
     #[test]
-    fn the_lines_ahead_of_the_pin_read_in_every_language_and_keep_their_holes() {
-        let mut keys: Vec<&str> = AHEAD.iter().map(|(k, _)| *k).collect();
-        keys.sort();
-        keys.dedup();
-        assert_eq!(keys.len(), AHEAD.len(), "a key twice");
+    fn the_1_2_lines_are_the_pin_s_in_every_language_with_english_s_holes() {
+        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
         for lang in SHIPPED {
             let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
-            for (key, english) in AHEAD {
-                // Once the pin carries a key, its line asks for the same values.
-                if let Some(Value::String(at_pin)) = w.raw(key) {
-                    assert_eq!(holes(at_pin), holes(english), "{lang} {key}");
-                }
-                let values: Vec<(String, String)> = holes(english)
-                    .into_iter()
-                    .map(|h| (h, "1".to_string()))
-                    .collect();
-                let values: Vec<(&str, &str)> = values
-                    .iter()
-                    .map(|(a, b)| (a.as_str(), b.as_str()))
-                    .collect();
-                let line = w.ahead(key, &values).unwrap();
-                assert!(!line.contains('{'), "{lang} {key}");
+            for key in READ_1_2 {
+                let Some(Value::String(english)) = en.raw(key) else {
+                    panic!("en {key}")
+                };
+                let Some(Value::String(line)) = w.raw(key) else {
+                    panic!("{lang} {key}")
+                };
+                assert_eq!(holes(line), holes(english), "{lang} {key}");
             }
         }
-        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         assert_eq!(
-            w.ahead("ready.progress", &[("done", "3"), ("total", "5")])
+            en.get("ready.progress", &[("done", "3"), ("total", "5")])
                 .unwrap(),
             "3 of 5 done"
         );
-        // Only the keys listed read this way.
-        assert!(w.ahead("plans.nowhere", &[]).is_err());
-    }
-
-    /// kiff/tafs's English for the 1.2 lines, copied byte for byte into the test tree
-    /// (`tests/words-ahead/README.md`).
-    fn english_ahead() -> BTreeMap<String, String> {
-        let mut all = BTreeMap::new();
-        for file in ["plans.json", "ready.json"] {
-            let path = format!("{}/tests/words-ahead/en/{file}", env!("CARGO_MANIFEST_DIR"));
-            let lines: BTreeMap<String, String> =
-                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            all.extend(lines);
-        }
-        all
-    }
-
-    #[test]
-    fn the_lines_ahead_are_kiff_tafs_s_keys_with_its_english() {
-        let theirs = english_ahead();
-        for (key, english) in AHEAD {
-            assert_eq!(
-                theirs.get(*key).map(String::as_str),
-                Some(*english),
-                "{key}"
-            );
-        }
-        // Every 1.2 line is read, and none twice, but `plans.buy_web`: Buy reads the pin's
-        // `billing.tier_on_web` instead, as on the Mac and Windows.
-        let unread = ["plans.buy_web"];
-        for key in theirs.keys() {
-            assert!(
-                unread.contains(&key.as_str()) || AHEAD.iter().any(|(k, _)| k == key),
-                "{key}"
-            );
-        }
-        assert_eq!(AHEAD.len() + unread.len(), theirs.len());
+        assert_eq!(
+            en.get(
+                "plans.choose_price",
+                &[("plan", "Solo Plus"), ("price", "€49")]
+            )
+            .unwrap(),
+            "Choose Solo Plus · €49 a month"
+        );
+        assert!(en.raw("billing.tier_on_web").is_some());
     }
 }

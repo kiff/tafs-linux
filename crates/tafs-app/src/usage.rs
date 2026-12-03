@@ -299,7 +299,7 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
         600,
         &["tafs-ink"],
     )));
-    let compare = gtk::Button::with_label(&w.ahead("plans.compare", &[]).unwrap_or_default());
+    let compare = gtk::Button::with_label(&w.get("plans.compare", &[]).unwrap_or_default());
     compare.add_css_class("flat");
     compare.set_widget_name("plans.compare");
     plans_head.set_end_widget(Some(&compare));

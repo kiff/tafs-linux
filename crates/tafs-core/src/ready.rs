@@ -152,34 +152,34 @@ pub struct ReadyLines {
 
 fn step_line(w: &WordBook, s: &Said) -> Result<StepLine, WordsError> {
     // Each step's title, why and button, and what the button opens. A line the word book at the
-    // pin carries already is read under its own key; the others are 1.2's (`words::AHEAD`).
+    // pin carried before 1.2 is read under its own key, the rest are 1.2's.
     let (title, why, button) = match s.step {
         Step::Plan => (
             w.line("usage.choose_plan")?,
-            Some(w.ahead("ready.plan_why", &[])?),
+            Some(w.get("ready.plan_why", &[])?),
             Some((w.line("common.choose")?, Opens::Plans)),
         ),
         // No alerts on this computer: they're turned on in the tafs app on the phone.
         Step::Alerts => (
             w.line("needs_you.turn_alerts")?,
-            Some(w.ahead("ready.alerts_why", &[])?),
+            Some(w.get("ready.alerts_why", &[])?),
             None,
         ),
         Step::App => (
-            w.ahead("ready.app", &[])?,
-            Some(w.ahead("ready.app_why", &[])?),
+            w.get("ready.app", &[])?,
+            Some(w.get("ready.app_why", &[])?),
             Some((w.line("connect.apps.connect")?, Opens::ConnectApps)),
         ),
         Step::Job => (
-            w.ahead("ready.job", &[])?,
-            Some(w.ahead("ready.job_why", &[])?),
+            w.get("ready.job", &[])?,
+            Some(w.get("ready.job_why", &[])?),
             Some((w.line("coach.start")?, Opens::Coach)),
         ),
         // A Card is reviewed and signed with Coach on this computer.
         Step::Card => (
-            w.ahead("ready.card", &[])?,
-            Some(w.ahead("ready.card_why", &[])?),
-            Some((w.ahead("ready.review", &[])?, Opens::Coach)),
+            w.get("ready.card", &[])?,
+            Some(w.get("ready.card_why", &[])?),
+            Some((w.get("ready.review", &[])?, Opens::Coach)),
         ),
         Step::Chrome => (
             w.line("chrome.pair")?,
@@ -187,15 +187,15 @@ fn step_line(w: &WordBook, s: &Said) -> Result<StepLine, WordsError> {
             Some((w.line("setup.open")?, Opens::Chrome)),
         ),
         Step::Computer => (
-            w.ahead("ready.computer", &[])?,
+            w.get("ready.computer", &[])?,
             None,
             Some((w.line("setup.open")?, Opens::Devices)),
         ),
         // A watch is added from the phone: nothing to press here.
-        Step::Watch => (w.ahead("ready.watch", &[])?, None, None),
+        Step::Watch => (w.get("ready.watch", &[])?, None, None),
     };
     let instead = match s.step {
-        Step::Alerts => Some(w.ahead("ready.alerts_desktop", &[])?),
+        Step::Alerts => Some(w.get("ready.alerts_desktop", &[])?),
         _ => None,
     };
     Ok(StepLine {
@@ -223,8 +223,8 @@ pub fn lines(w: &WordBook, r: &Ready) -> Result<ReadyLines, WordsError> {
         }
     }
     Ok(ReadyLines {
-        title: w.ahead("ready.title", &[])?,
-        progress: w.ahead(
+        title: w.get("ready.title", &[])?,
+        progress: w.get(
             "ready.progress",
             &[("done", &done.to_string()), ("total", &total.to_string())],
         )?,
@@ -237,11 +237,11 @@ pub fn lines(w: &WordBook, r: &Ready) -> Result<ReadyLines, WordsError> {
         optional_label: if optional.is_empty() {
             None
         } else {
-            Some(w.ahead("ready.optional", &[])?)
+            Some(w.get("ready.optional", &[])?)
         },
         show: w.line("record.show")?,
         optional,
-        leaves: w.ahead("ready.leaves", &[])?,
+        leaves: w.get("ready.leaves", &[])?,
         hide: w.line("record.hide")?,
     })
 }
@@ -250,11 +250,10 @@ pub fn lines(w: &WordBook, r: &Ready) -> Result<ReadyLines, WordsError> {
 mod tests {
     use super::*;
 
-    /// The checklist contracts, copied byte for byte into the test tree until the pin carries
-    /// them (`tests/contracts-ahead/README.md`).
+    /// A checklist contract at the pin (`shared/contracts`).
     fn contract(name: &str) -> Value {
         let path = format!(
-            "{}/tests/contracts-ahead/{name}",
+            "{}/../../shared/contracts/{name}",
             env!("CARGO_MANIFEST_DIR")
         );
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()

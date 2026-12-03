@@ -24,32 +24,19 @@ unreserved path, and no user, port, query or fragment).
 values English has. It also fills every line at the pin, in every language, and fails if a `{`
 is left, so a form this app doesn't read yet fails CI before the pin moves. A new key goes into kiff/tafs first, then the pin moves, in its own PR.
 
-## Lines ahead of the pin
+## New lines and contracts
 
-A line a screen needs before kiff/tafs's word book carries it is listed in `words::AHEAD` with its
-English, and read with `WordBook::ahead(key, values)`: the word book's own line, in the person's
-language, once the pin carries the key; until then, the English, filled the same way. Only the
-keys `AHEAD` lists read this way; any other key is `get`'s, with no fallback. Each listed key goes
-into kiff/tafs's `app/strings` with its release's other lines, and leaves `AHEAD` once the pin
-carries it in every language. A test fills every listed line in every language, and checks that a
-key the pin carries asks for the same values as its English.
+A line a screen needs goes into kiff/tafs's `app/strings` first, in every language, and the pin
+moves; the app reads it with `get`, with no English of its own to fall back on. A contract goes
+into kiff/tafs's `contracts/` first, and the tests read it from `shared/contracts/` at the pin.
 
-Each key is the one kiff/tafs's `app/strings` gives the line, and its English is that file's, byte
-for byte: `crates/tafs-core/tests/words-ahead/` holds kiff/tafs's English files, copied from the
-commit named in its README, and a test checks every key and its English against them. A line the
-pin already carries is read under its own key with `get`, not listed again.
-
-Today `AHEAD` holds Choose a plan's fixed labels (`plans.*`) and Get tafs ready's lines
-(`ready.*`, on Home), for app 1.2. One line of those files isn't read: `plans.buy_web` ("Buy on kiff.dev"), since
-Buy reads the pin's `billing.tier_on_web` ("Get {plan} on kiff.dev") with the item's name, as on
-the Mac and Windows; the test names it as the one file line `AHEAD` leaves out.
-
-## Contracts ahead of the pin
-
-A contract kiff/tafs has approved but not yet merged is copied byte for byte into
-`crates/tafs-core/tests/contracts-ahead/`, with its commit in that folder's README, and the tests
-read it there. Once the pin carries it, the tests read it from `shared/contracts/` and the copy
-goes.
+App 1.2's lines came that way (kiff/tafs#2649): Choose a plan's labels (`plans.*`) and Get tafs
+ready's (`ready.*`, on Home). A test checks that every one of them the screens read is at the pin
+in every shipped language with English's values. One line of the batch isn't read:
+`plans.buy_web` ("Buy on kiff.dev"), since Buy reads the pin's `billing.tier_on_web` ("Get {plan}
+on kiff.dev") with the item's name, as on the Mac and Windows. KIFF's offering contracts
+(`kiff-offering-*.json`) and tafs cloud's checklist contracts (`tafs-ready*.json`) are read at the
+pin too.
 
 ## Languages
 

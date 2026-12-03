@@ -204,8 +204,7 @@ KIFF's offering and the plan again, and Home reads Get tafs ready again, so a pl
 kiff.dev shows as the current one once the person is back.
 
 The view's own labels are app 1.2's `plans.*` lines (`plans.current`, `plans.per_thousand`,
-`plans.what_you_get`, `plans.choose_price`, `plans.compare`), read with `WordBook::ahead` until the word
-book at the pin carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)). The tests
-read KIFF's offering contracts, copied into `crates/tafs-core/tests/contracts-ahead/` until the
-pin carries them. `--usage <file>` draws the view from the file's `offering`, an answer as KIFF
+`plans.what_you_get`, `plans.choose_price`, `plans.compare`), at the pin in every language
+([words and contracts](words-and-contracts.md#new-lines-and-contracts)). The tests read KIFF's
+offering contracts at the pin (`shared/contracts/kiff-offering-*.json`). `--usage <file>` draws the view from the file's `offering`, an answer as KIFF
 sends it.
