@@ -192,6 +192,8 @@ pub struct NeedsYouLines {
     pub set_all_aside: Option<crate::waits::CoachWaitingClear>,
     /// Coach's way in, for someone who may use Coach (`mayUseCoach`): else the line alone.
     pub opens_coach: bool,
+    /// Saved sign-ins a taf needs the person for, after Coach's waits (`signInNeeds`).
+    pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
     /// "Did this happen?": money calls KIFF can't prove, after Coach's waits (`unproven`).
     pub happened: Vec<crate::unproven::HappenedLines>,
     /// Card unit requests, after "Did this happen?" (`cardUnitExceptions`).
@@ -323,6 +325,7 @@ pub fn lines(
         coach: Vec::new(),
         set_all_aside: None,
         opens_coach: false,
+        sign_ins: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -339,7 +342,7 @@ pub fn lines(
     })
 }
 
-/// Home's steps, Coach's waits and Card unit requests beside the held calls: Coach's only when
+/// Home's steps, Coach's waits, saved sign-ins and Card unit requests beside the held calls: Coach's only when
 /// usable, "Set all aside" only with two or more; a request's Coach button only for someone who
 /// may use Coach and manages its taf (`manages`, by tafs cloud taf id); "Nothing is waiting." only
 /// when none of them waits either.
@@ -368,7 +371,12 @@ pub fn with_waits(
         .flatten()
         .map(|ask| card_unit_lines(ask, may_use_coach && manages(&ask.taf)))
         .collect();
-    if !lines.steps.is_empty() || !lines.coach.is_empty() || !lines.card_units.is_empty() {
+    lines.sign_ins = home.sign_ins.clone();
+    if !lines.steps.is_empty()
+        || !lines.coach.is_empty()
+        || !lines.sign_ins.is_empty()
+        || !lines.card_units.is_empty()
+    {
         lines.empty = None;
     }
     lines

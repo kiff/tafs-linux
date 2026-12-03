@@ -64,6 +64,9 @@ pub struct ConnectedApp {
     pub stats: Stats,
     #[serde(default)]
     pub workflow_words: Option<String>,
+    /// A browser connection's way, sites, unused offer and Sign in again, each read on its own.
+    #[serde(skip)]
+    pub browser: crate::browser_ways::Connection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -143,11 +146,24 @@ pub struct SetupView {
     pub card_unit_exceptions: Option<Vec<crate::waits::CardUnitException>>,
     #[serde(default)]
     pub connect_again: Option<ConnectAgain>,
+    /// How it uses websites (`browsing`), read on its own: one that can't be read is left out,
+    /// never the page.
+    #[serde(skip)]
+    pub browsing: Option<crate::browser_ways::Browsing>,
 }
 
 /// The Setup read; None when it can't be read as the iPad reads it.
 pub fn read(body: &[u8]) -> Option<SetupView> {
-    serde_json::from_slice(body).ok()
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let mut view: SetupView = serde_json::from_value(v.clone()).ok()?;
+    view.browsing = crate::browser_ways::read(&v);
+    // The connections read whole above, so each row's place is the same in the answer.
+    if let Some(rows) = v.get("connections").and_then(Value::as_array) {
+        for (app, row) in view.connections.iter_mut().zip(rows) {
+            app.browser = crate::browser_ways::Connection::read(row);
+        }
+    }
+    Some(view)
 }
 
 /// `setupView`'s path.
@@ -298,6 +314,34 @@ mod tests {
         assert!(!a.usable());
     }
 
+    /// Each row's browser parts are its own: a second, browser connection carries its sites and
+    /// Sign in again, and the first, an app, carries none.
+    #[test]
+    fn each_connection_reads_its_own_browser_parts() {
+        let mut v: serde_json::Value = serde_json::from_str::<serde_json::Value>(include_str!(
+            "../../../shared/contracts/taf-setup-connected.json"
+        ))
+        .unwrap()["answer"]
+            .clone();
+        let mut browser = v["connections"][0].clone();
+        browser["id"] = "grt_cloud".into();
+        browser["way"] = "cloud".into();
+        browser["way_words"] = serde_json::json!({"title": "Cloud browser", "line": "Works while your computer is off."});
+        browser["sites"] = serde_json::json!([{"site": "portal.example"}]);
+        browser["site_sign_in"] = serde_json::json!({"title": "Sign in again"});
+        v["connections"].as_array_mut().unwrap().push(browser);
+        let view = read(&serde_json::to_vec(&v).unwrap()).unwrap();
+        assert_eq!(view.connections.len(), 2);
+        assert_eq!(
+            view.connections[0].browser,
+            crate::browser_ways::Connection::default()
+        );
+        let b = &view.connections[1].browser;
+        assert_eq!(b.way_words.as_ref().unwrap().title, "Cloud browser");
+        assert_eq!(b.sites[0].site, "portal.example");
+        assert_eq!(b.site_sign_in.as_ref().unwrap().title, "Sign in again");
+    }
+
     #[test]
     fn one_node_per_app() {
         let base: ConnectedApp = serde_json::from_value(
@@ -351,5 +395,87 @@ mod tests {
             remove_body("Its Cards are revoked.", Some("Qonto goes with it.")),
             "Its Cards are revoked.\n\nQonto goes with it."
         );
+    }
+
+    /// The Setup read whole at the pin: each browser connection keeps its own sites, health and
+    /// Sign in again on its own row, the taf's browsing reads beside them, and only the
+    /// connection nothing uses offers Disconnect.
+    #[test]
+    fn setups_with_sign_in_health_and_an_unused_connection_read_whole() {
+        let answer = |name: &str| -> serde_json::Value {
+            serde_json::from_slice::<serde_json::Value>(
+                &std::fs::read(format!(
+                    "{}/../../shared/contracts/{name}.json",
+                    env!("CARGO_MANIFEST_DIR")
+                ))
+                .unwrap(),
+            )
+            .unwrap()["answer"]
+                .clone()
+        };
+        let health = answer("taf-setup-sign-in-health");
+        let view = read(&serde_json::to_vec(&health).unwrap()).expect("it reads");
+        assert_eq!(
+            view.connections
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            ["grt_cloud", "grt_chrome"]
+        );
+        for (app, raw) in view
+            .connections
+            .iter()
+            .zip(health["connections"].as_array().unwrap())
+        {
+            assert_eq!(app.browser, crate::browser_ways::Connection::read(raw));
+            assert_eq!(
+                app.browser.sites.len(),
+                raw["sites"].as_array().unwrap().len()
+            );
+            assert_eq!(
+                app.browser.site_sign_in.is_some(),
+                raw["site_sign_in"].is_object(),
+                "{}: Sign in again as tafs cloud sends it",
+                app.id
+            );
+        }
+        let cloud = &view.connections[0].browser;
+        assert_eq!(
+            cloud
+                .sites
+                .iter()
+                .map(|s| s.health.as_ref().unwrap().line.as_str())
+                .collect::<Vec<_>>(),
+            ["Needs you by Mon 30 Nov", "Stopped working at 06:55"]
+        );
+        assert!(view.connections[1]
+            .browser
+            .sites
+            .iter()
+            .all(|s| s.health.is_none()));
+        let browsing = view.browsing.expect("the taf's browsing");
+        assert_eq!(browsing.title, "Cloud browser");
+        assert!(browsing.switch.is_some());
+
+        let unused = answer("taf-setup-unused");
+        let view = read(&serde_json::to_vec(&unused).unwrap()).expect("it reads");
+        assert_eq!(view.connections.len(), 6);
+        let offering: Vec<_> = view
+            .connections
+            .iter()
+            .filter(|c| c.browser.unused.is_some())
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(offering, ["g_old"]);
+        let offer = view.connections[2].browser.unused.as_ref().unwrap();
+        assert_eq!(
+            (offer.remove.as_str(), offer.confirm_title.as_str()),
+            ("Disconnect", "Disconnect Qonto?")
+        );
+        assert_eq!(
+            offer.confirm_body.as_deref(),
+            Some("No version of Rae uses it. You can connect it again later.")
+        );
+        assert_eq!(view.browsing, None);
     }
 }

@@ -648,6 +648,28 @@ pub fn page(w: Rc<WordBook>, source: ConnectSource, open_coach: Rc<dyn Fn()>) ->
                 let used = ctx.used_here(app, &removed);
                 row(&ctx, app, &used, s.narrow, &connect, &open_app)
             };
+            // The two ways a taf can use websites, first, as on the iPad: only what tafs cloud sends.
+            if !apps.ways.is_empty() {
+                let ways = group();
+                for (i, way) in apps.ways.iter().enumerate() {
+                    if i > 0 {
+                        ways.append(&separator());
+                    }
+                    ways.append(&way_row(way));
+                }
+                list.append(&ways);
+            }
+            // The sites signed in to on a cloud browser connection, under the ways.
+            if !apps.saved_sign_ins.is_empty() {
+                let saved = group();
+                for (i, sign) in apps.saved_sign_ins.iter().enumerate() {
+                    if i > 0 {
+                        saved.append(&separator());
+                    }
+                    saved.append(&saved_sign_in_row(&ctx.w, sign));
+                }
+                list.append(&saved);
+            }
             let (yours, discover) = split(&apps.apps);
             if !yours.is_empty() {
                 list.append(&section_header(&l("connect.apps.yours")));
@@ -829,6 +851,132 @@ pub(crate) fn section_header(words: &str) -> gtk::Label {
     h.set_margin_start(12);
     h.set_margin_top(10);
     h
+}
+
+/// One of the two ways (the iPad's `BrowserWayRow`): its title, its state on this account as a
+/// pill when tafs cloud has one, its line, and its facts.
+fn way_row(way: &tafs_core::browser_ways::Way) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    row.set_margin_top(12);
+    row.set_margin_bottom(12);
+    row.set_margin_start(16);
+    row.set_margin_end(16);
+    row.set_widget_name(&format!("connect.way.{}", way.way));
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    head.append(&text(&way.title, 15, 600, &["tafs-ink"]));
+    if let Some(status) = &way.status {
+        let pill = gtk::Label::new(Some(status));
+        pill.add_css_class("tafs-way-pill");
+        pill.set_valign(gtk::Align::Center);
+        head.append(&pill);
+    }
+    row.append(&head);
+    row.append(&text(&way.line, 13, 400, &["tafs-soft"]));
+    for fact in &way.facts {
+        row.append(&text(&format!("· {fact}"), 12, 400, &["tafs-dim"]));
+    }
+    row
+}
+
+/// A saved sign-in (the iPad's `SavedSignInRow`): the site's initials and name, its health line and
+/// who uses it in the health's tone, Why? when tafs cloud says why, and Sign in again when tafs cloud
+/// offers it. Sign in again opens planque's live view on the phone and the Mac; this computer has
+/// no web view to hold it, and the view lets the person sign in for a connection, so it says this
+/// computer can't, with "Approve on your phone instead", as Pair a Chrome does.
+fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSignIn) -> gtk::Box {
+    use tafs_core::browser_ways::Tone;
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    row.set_margin_top(12);
+    row.set_margin_bottom(12);
+    row.set_margin_start(16);
+    row.set_margin_end(16);
+    row.set_widget_name("connect.saved-sign-in");
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let initials = text(&sign.initials(), 11, 700, &["tafs-soft"]);
+    initials.add_css_class("tafs-initials");
+    initials.set_size_request(28, 28);
+    initials.set_valign(gtk::Align::Center);
+    initials.set_xalign(0.5);
+    initials.set_accessible_role(gtk::AccessibleRole::Presentation);
+    top.append(&initials);
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    words.set_hexpand(true);
+    words.set_valign(gtk::Align::Center);
+    words.append(&text(&sign.site, 14, 500, &["tafs-ink"]));
+    let why_text = sign.health.as_ref().and_then(|h| h.why.clone());
+    let why_label = why_text.as_ref().map(|why| {
+        let l = text(why, 12, 400, &["tafs-dim"]);
+        l.set_margin_start(38);
+        l.set_visible(false);
+        l
+    });
+    if let Some(line) = sign.status_line() {
+        let tone = match sign.health.as_ref().map(|h| h.tone()) {
+            Some(Tone::Soon) => "tafs-amber-text",
+            Some(Tone::Stopped) => "tafs-no",
+            _ => "tafs-soft",
+        };
+        let status = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let health = text(&line, 12, 400, &[tone]);
+        health.set_widget_name("connect.site.health");
+        status.append(&health);
+        if let (Some(why), Some(label)) = (&why_text, &why_label) {
+            let info = gtk::Button::from_icon_name("dialog-information-symbolic");
+            info.add_css_class("flat");
+            info.set_valign(gtk::Align::Center);
+            info.set_tooltip_text(Some(why));
+            info.update_property(&[gtk::accessible::Property::Label(why)]);
+            info.set_widget_name("connect.site.why");
+            let label = label.clone();
+            info.connect_clicked(move |_| label.set_visible(!label.is_visible()));
+            status.append(&info);
+        }
+        words.append(&status);
+    }
+    top.append(&words);
+    let refused = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    refused.set_margin_start(38);
+    refused.set_visible(false);
+    if let Some(title) = &sign.sign_in {
+        let again = if sign.health.as_ref().is_some_and(|h| h.asks_to_sign_in()) {
+            let b = gtk::Button::with_label(title);
+            b.add_css_class("tafs-amber-button");
+            b
+        } else {
+            outline(title)
+        };
+        again.set_hexpand(false);
+        again.set_valign(gtk::Align::Center);
+        again.set_widget_name("connect.site.sign-in");
+        let (w, refused) = (w.clone(), refused.clone());
+        again.connect_clicked(move |_| {
+            while let Some(c) = refused.first_child() {
+                refused.remove(&c);
+            }
+            if let Ok(n) =
+                tafs_core::approval::not_ready(&w, tafs_core::approval::THIS_COMPUTER, None)
+            {
+                refused.append(&crate::approval::not_ready(&n));
+            }
+            if let Ok(label) = tafs_core::security_key::words::on_phone(&w) {
+                let b = outline(&label);
+                b.set_hexpand(false);
+                b.set_halign(gtk::Align::Start);
+                b.set_widget_name("approval.on-phone");
+                let r = refused.clone();
+                b.connect_clicked(move |_| r.set_visible(false));
+                refused.append(&b);
+            }
+            refused.set_visible(true);
+        });
+        top.append(&again);
+    }
+    row.append(&top);
+    if let Some(label) = why_label {
+        row.append(&label);
+    }
+    row.append(&refused);
+    row
 }
 
 /// The inset list's group: a white panel with corners of 18.

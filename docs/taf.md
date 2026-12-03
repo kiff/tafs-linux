@@ -360,12 +360,26 @@ the iPad's order:
   actions, else one to sign in again, else the first; its name and actions, green while it runs),
   dashed lines to it and a green arc while it runs, and + for whoever manages it, opening Connect
   apps. Under it the workflow, folded: its title and summary, each step (green while it runs) and
-  Change the workflow with Coach. A node opens its sheet (`ConnectedAppSheet`): where it stands
+  Change the workflow with Coach. Between the ring and the workflow, **how it uses websites**
+  (`browsing`, the iPad's `BrowsingPanel`; `tafs-core/src/browser_ways.rs`), every word tafs
+  cloud's, direction characters taken out: the way's title and line, Coach's reason; then a route a
+  site refused (its line and sites, no button), or else the other way's button, for whoever manages
+  it and may use Coach, which writes tafs cloud's `ask` in Coach's box. A refusal in any shape means
+  no switch; a way other than `cloud` or `chrome`, or one without its words, shows nothing. A node opens its sheet (`ConnectedAppSheet`): where it stands
   (Sign in again: signed, refused here), what it may do, its workflow, its calls (opening the
   Activity narrowed to them: tafs cloud's `activity_query` after the filter, as it wrote it, left
   out unless it's a plain query; "All apps" over the list shows every app's again), other
   connections, Add actions with Coach, and Remove access, whose question's yes is
-  signed at planque and refused here.
+  signed at planque and refused here. A browser connection's sheet also has, before what it may
+  do, its way's title and line, each site with its initials and its sign-in's health in its tone
+  (amber soon, red stopped) with Why? behind an ⓘ (`SiteHealthRow`), and, for whoever manages the
+  taf, tafs cloud's Sign in again words and button, which opens planque's live view on the phone and
+  the Mac and is refused here as signing in again is (`setup_pane.rs` › `browsing_section`). A
+  connection no version uses shows tafs cloud's line in amber, for whoever manages the taf. For
+  now it keeps the plain Disconnect (Remove access, as any connection has it): the Disconnect
+  that tafs cloud checks first, with its own question's title and words, is read but not yet
+  used, and follows once Setup's signed read is here. The panel is drawn only when it has
+  something for this person: a way, a site, or Sign in again for whoever manages the taf.
 - **What it remembers** (`MemorySummaryPanel`): tafs cloud's line for its notes (15 semibold), its
   latest (14, soft, two lines), and See all.
   - **See all** opens every note (`MemoryPanel`, `GET /v1/tafs/{id}/memory?all=true`), newest

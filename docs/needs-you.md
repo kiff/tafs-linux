@@ -172,6 +172,20 @@ send nothing more. The iPad's swipe on the line isn't drawn: the button does the
 reads Home: a step without its `handoff` fails Home; a Coach wait never does.
 `--home crates/tafs-app/fixtures/home-waits.json` (synthetic) draws them, CI's `needs-you-waits`.
 
+## A saved sign-in a taf needs
+
+Home's `sign_ins` (`sign_in_soon`, `sign_in_stopped`), after Coach's waits, as the iPad's `SignInNeedCard`
+(`tafs_core::sign_in_needs`, `needs_you.rs` › `sign_in_card`). Each is read on its own: one of a kind this app
+doesn't draw, without its connection, site or taf, or without every word it needs is left out, never Home.
+- **The card:** every word tafs cloud's, its edge red when the sign-in stopped and amber when it's soon, and its
+  eyebrow so too; then the title, the line, Sign in again, and Later (soon) or Skip this run (stopped). Why? is a
+  button when tafs cloud titles its answer; with no title, the answer shows as it is.
+- **Later and Skip this run** are tafs cloud's "not now", `{}` as the session, nothing signed:
+  `POST /v1/needs-you/sign-in/{grant}/{site}/later` and `POST /v1/tafs/{taf}/held-sign-in/skip`. The card goes at
+  once, and Home is read again once tafs cloud takes it; a refusal brings it back with tafs cloud's words.
+- **Sign in again** opens planque's live view on the phone and the Mac. This computer has no web view to hold it,
+  so it says this computer can't, with "Approve on your phone instead".
+
 ## Did this happen?
 
 A money call whose outcome KIFF can't prove (`DidThisHappenCard`): its answer was lost, the tool
