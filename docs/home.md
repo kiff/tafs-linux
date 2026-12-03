@@ -101,22 +101,27 @@ device. With Home on the recipes (no taf yet), it sits over them.
 - **Each step:** a tick when done, else an empty ring; its title, its why while it's left, and its
   button while it's left:
   - Choose a plan: Choose, opening Plan & usage on [Choose a plan](usage.md#choose-a-plan).
-  - Turn on alerts: no button. This computer has no push, so its line says to turn alerts on in
-    the tafs app on the phone.
+  - Turn on alerts: no button. This computer has no push, so in the button's place a line says
+    to turn alerts on in the tafs app on the phone.
   - Connect your first app: Connect, opening Connect apps.
   - Tell Coach the first job: Start, opening Coach.
   - Sign the first Card: Review, opening Coach, where a Card is reviewed and signed with Coach.
 - **"Optional: add Chrome, your computer or your watch"** with Show, which shows the optional
-  steps under it, apart from the count: Chrome (Open, to Account › Chrome), your computer (Open,
-  to Account › Devices) and your watch (no button: it's added from the tafs app on the phone).
+  steps under it, apart from the count: Pair a Chrome (Open, to Account › Chrome), Add your
+  computer (Open, to Account › Devices) and Ask something from your watch (no button: a watch is
+  added from the tafs app on the phone).
 - **"The checklist leaves Home once every step is done, or when you hide it."** at the foot.
 - **Not drawn** when every counted step is done, when the read fails in any way (a refusal, an
   answer that isn't JSON, no `steps` list), or once the person pressed Hide on this computer (kept
   as `ready-hidden` in the config folder). A step id the app doesn't know is skipped; a step
   listed twice counts once.
 
-The words are the app's own (tafs cloud sends none), read with `WordBook::ahead` until the word
-book at the pin carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)).
+The words are the app's own (tafs cloud sends none). The ones the word book at the pin carries
+already are read under their own keys: Choose a plan (`usage.choose_plan`), Turn on alerts
+(`needs_you.turn_alerts`), Pair a Chrome (`chrome.pair`), the buttons (`common.choose`,
+`connect.apps.connect`, `coach.start`, `setup.open`) and Show and Hide (`record.show`,
+`record.hide`). The rest are app 1.2's `ready.*` lines, read with `WordBook::ahead` until the
+pin carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)).
 The tests read tafs cloud's checklist contracts, copied into
 `crates/tafs-core/tests/contracts-ahead/` until the pin carries them.
 

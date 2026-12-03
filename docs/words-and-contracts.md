@@ -34,8 +34,13 @@ into kiff/tafs's `app/strings` with its release's other lines, and leaves `AHEAD
 carries it in every language. A test fills every listed line in every language, and checks that a
 key the pin carries asks for the same values as its English.
 
+Each key is the one kiff/tafs's `app/strings` gives the line, and its English is that file's, byte
+for byte: `crates/tafs-core/tests/words-ahead/` holds kiff/tafs's English files, copied from the
+commit named in its README, and a test checks every key and its English against them. A line the
+pin already carries is read under its own key with `get`, not listed again.
+
 Today `AHEAD` holds Choose a plan's fixed labels (`plans.*`) and Get tafs ready's lines
-(`ready.*`, on Home), for app 1.2.
+(`ready.*`, on Home), for app 1.2. `plans.current` alone isn't in kiff/tafs's 1.2 lines yet.
 
 ## Contracts ahead of the pin
 

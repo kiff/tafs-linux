@@ -193,63 +193,52 @@ impl WordBook {
 }
 
 /// The lines the desktop's Choose a plan and Get tafs ready read that the word book at the pin
-/// doesn't carry yet, with their English. Each goes into kiff/tafs's `app/strings` with the
-/// release's other lines; once the pin carries a key, the word book's line is read in every
-/// language and its English here is no longer used (`WordBook::ahead`).
+/// doesn't carry yet, under the keys kiff/tafs's `app/strings` gives them for app 1.2, with their
+/// English as it's written there (`tests/words-ahead/`). Once the pin carries a key, the word
+/// book's line is read in every language and its English here is no longer used
+/// (`WordBook::ahead`). A line these screens need that the pin already carries is read with
+/// `get`, under its own key. `plans.current` alone isn't in kiff/tafs's 1.2 lines yet.
 pub const AHEAD: &[(&str, &str)] = &[
-    ("plans.vat_included", "a month, VAT included"),
-    ("plans.per_thousand", "{price} per 1,000"),
+    ("plans.a_month_vat", "a month, VAT included"),
+    ("plans.per_thousand", "{price} per {thousand} credits"),
     ("plans.what_you_get", "What you get"),
     ("plans.current", "Current plan"),
-    ("plans.buy_on_web", "Buy on kiff.dev"),
+    ("plans.choose_price", "Choose {plan} · {price} a month"),
+    ("plans.buy_web", "Buy on kiff.dev"),
     ("plans.compare", "Compare plans"),
     ("ready.title", "Get tafs ready"),
     ("ready.progress", "{done} of {total} done"),
-    ("ready.plan.title", "Choose a plan"),
-    ("ready.plan.why", "Credits for your tafs' AI each month."),
-    ("ready.plan.button", "Choose"),
-    ("ready.alerts.title", "Turn on alerts"),
+    ("ready.plan_why", "Credits for your tafs' AI each month."),
     (
-        "ready.alerts.why",
-        "So a yes never waits, on your phone or watch.",
+        "ready.alerts_why",
+        "So you know at once when a taf needs your yes.",
     ),
-    ("ready.alerts.button", "Turn on"),
     (
-        "ready.alerts.on_phone",
+        "ready.alerts_desktop",
         "Turn alerts on in the tafs app on your phone.",
     ),
-    ("ready.app.title", "Connect your first app"),
+    ("ready.app", "Connect your first app"),
     (
-        "ready.app.why",
+        "ready.app_why",
         "Your helpdesk, shop, mail or CRM: where the work is.",
     ),
-    ("ready.app.button", "Connect"),
-    ("ready.job.title", "Tell Coach the first job"),
+    ("ready.job", "Tell Coach the first job"),
     (
-        "ready.job.why",
+        "ready.job_why",
         "In your own words, or pick a ready-made one.",
     ),
-    ("ready.job.button", "Start"),
-    ("ready.card.title", "Sign the first Card"),
+    ("ready.card", "Sign the first Card"),
     (
-        "ready.card.why",
+        "ready.card_why",
         "What the taf does alone, asks first, and never does.",
     ),
-    ("ready.card.button", "Review"),
+    ("ready.review", "Review"),
     (
         "ready.optional",
         "Optional: add Chrome, your computer or your watch",
     ),
-    ("ready.show", "Show"),
-    ("ready.hide", "Hide"),
-    ("ready.chrome.title", "Add Chrome"),
-    ("ready.computer.title", "Add your computer"),
-    ("ready.watch.title", "Add your watch"),
-    (
-        "ready.watch.on_phone",
-        "Add it from the tafs app on your phone.",
-    ),
-    ("ready.open", "Open"),
+    ("ready.computer", "Add your computer"),
+    ("ready.watch", "Ask something from your watch"),
     (
         "ready.leaves",
         "The checklist leaves Home once every step is done, or when you hide it.",
@@ -601,5 +590,40 @@ mod tests {
         );
         // Only the keys listed read this way.
         assert!(w.ahead("plans.nowhere", &[]).is_err());
+    }
+
+    /// kiff/tafs's English for the 1.2 lines, copied byte for byte into the test tree
+    /// (`tests/words-ahead/README.md`).
+    fn english_ahead() -> BTreeMap<String, String> {
+        let mut all = BTreeMap::new();
+        for file in ["plans.json", "ready.json"] {
+            let path = format!("{}/tests/words-ahead/en/{file}", env!("CARGO_MANIFEST_DIR"));
+            let lines: BTreeMap<String, String> =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            all.extend(lines);
+        }
+        all
+    }
+
+    #[test]
+    fn the_lines_ahead_are_kiff_tafs_s_keys_with_its_english() {
+        let theirs = english_ahead();
+        for (key, english) in AHEAD {
+            if *key == "plans.current" {
+                // Not in kiff/tafs's 1.2 lines yet: the app's own until it is.
+                assert!(!theirs.contains_key(*key));
+                continue;
+            }
+            assert_eq!(
+                theirs.get(*key).map(String::as_str),
+                Some(*english),
+                "{key}"
+            );
+        }
+        // Every 1.2 line is read, and none twice.
+        for key in theirs.keys() {
+            assert!(AHEAD.iter().any(|(k, _)| k == key), "{key}");
+        }
+        assert_eq!(AHEAD.len(), theirs.len() + 1);
     }
 }

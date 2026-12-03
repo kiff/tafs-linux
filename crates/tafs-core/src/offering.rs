@@ -67,9 +67,13 @@ impl Item {
     }
 }
 
-/// `words`: the lines that depend on the account or the channel, each absent unless sent.
+/// `words`: the lines that depend on the account, the channel or the country, each absent unless
+/// sent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Words {
+    /// What follows each plan's price: "a month, VAT included" or "a month", as KIFF decides
+    /// for the channel and the country, so the app holds no tax rule.
+    pub per_month: Option<String>,
     pub renews: Option<String>,
     pub packs_title: Option<String>,
     pub packs_sub: Option<String>,
@@ -159,6 +163,7 @@ impl Offering {
         Some(Offering {
             items: items.iter().filter_map(read_item).collect(),
             words: Words {
+                per_month: said(&words, "per_month"),
                 renews: said(&words, "renews"),
                 packs_title: said(&words, "packs_title"),
                 packs_sub: said(&words, "packs_sub"),
@@ -185,12 +190,12 @@ pub struct PlanCard {
     pub name: String,
     pub badge: Option<String>,
     pub who: Option<String>,
-    /// "€49", then "a month, VAT included" (or "€49 a month" where VAT isn't included).
+    /// "€49", then KIFF's `per_month` under it.
     pub price: Option<String>,
     pub price_note: Option<String>,
     pub credits: Option<String>,
     pub bar_pct: Option<u8>,
-    /// "€16.33 per 1,000".
+    /// "€16.33 per 1,000 credits".
     pub per_thousand: Option<String>,
     pub what_you_get: String,
     pub included: Vec<String>,
@@ -200,6 +205,8 @@ pub struct PlanCard {
     pub current: Option<String>,
     /// "Buy on kiff.dev" and what it posts, only where KIFF says `buy`.
     pub buy: Option<(String, Checkout)>,
+    /// "Choose Solo Plus · €49 a month": what the Buy is, said to a screen reader with it.
+    pub choose: Option<String>,
 }
 
 /// One pack's row.
@@ -228,29 +235,41 @@ pub struct PlansView {
     pub none: Option<String>,
 }
 
+/// "€16.33 per 1,000 credits": KIFF's figure, and 1,000 in the language's digits.
 fn per_thousand(w: &WordBook, p: Option<&Price>) -> Result<Option<String>, WordsError> {
+    let thousand = crate::locale::number(1000, 0, w.language());
     p.and_then(|p| p.per_thousand.as_deref())
-        .map(|t| w.ahead("plans.per_thousand", &[("price", t)]))
+        .map(|t| {
+            w.ahead(
+                "plans.per_thousand",
+                &[("price", t), ("thousand", &thousand)],
+            )
+        })
         .transpose()
 }
 
 fn buy(w: &WordBook, item: &Item) -> Result<Option<(String, Checkout)>, WordsError> {
     match item.checkout() {
-        Some(c) => Ok(Some((w.ahead("plans.buy_on_web", &[])?, c))),
+        Some(c) => Ok(Some((w.ahead("plans.buy_web", &[])?, c))),
         None => Ok(None),
     }
 }
 
 /// The view drawn from KIFF's offering, its words for what it sent and the app's own for the
-/// fixed labels.
+/// fixed labels. The line after a plan's price is KIFF's `per_month`; only an offering without
+/// it falls back to the app's "a month, VAT included", and then only where `vat` is `included`
+/// ("€49 a month" on one line otherwise).
 pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
     let mut plans = Vec::new();
     let featured = o.plans().position(|p| p.featured);
     for (n, p) in o.plans().enumerate() {
         let (price, price_note) = match &p.price {
+            Some(pr) if o.words.per_month.is_some() => {
+                (Some(pr.text.clone()), o.words.per_month.clone())
+            }
             Some(pr) if pr.vat_included => (
                 Some(pr.text.clone()),
-                Some(w.ahead("plans.vat_included", &[])?),
+                Some(w.ahead("plans.a_month_vat", &[])?),
             ),
             Some(pr) => (
                 Some(w.get(
@@ -280,6 +299,13 @@ pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
                 None
             },
             buy: buy(w, p)?,
+            choose: match &p.price {
+                Some(pr) if p.buy => Some(w.ahead(
+                    "plans.choose_price",
+                    &[("plan", &p.name), ("price", &pr.text)],
+                )?),
+                _ => None,
+            },
         });
     }
     // A plan without Buy (the account's own aside) says why once, not on each card.
@@ -506,21 +532,21 @@ mod tests {
                 (
                     "€12.49",
                     "a month, VAT included",
-                    "€24.98 per 1,000",
+                    "€24.98 per 1,000 credits",
                     4,
                     "500 credits a month"
                 ),
                 (
                     "€49",
                     "a month, VAT included",
-                    "€16.33 per 1,000",
+                    "€16.33 per 1,000 credits",
                     25,
                     "3,000 credits a month"
                 ),
                 (
                     "€149",
                     "a month, VAT included",
-                    "€12.42 per 1,000",
+                    "€12.42 per 1,000 credits",
                     100,
                     "12,000 credits a month"
                 ),
@@ -536,7 +562,10 @@ mod tests {
         assert_eq!(v.plans[1].what_you_get, "What you get");
         assert_eq!(v.plans[1].included.len(), 4);
         assert_eq!(v.packs[2].price.as_deref(), Some("€84.99"));
-        assert_eq!(v.packs[2].per_thousand.as_deref(), Some("€17.00 per 1,000"));
+        assert_eq!(
+            v.packs[2].per_thousand.as_deref(),
+            Some("€17.00 per 1,000 credits")
+        );
         // A bar KIFF didn't send, or past 100, isn't drawn: never computed from the credits.
         let mut answer = contract("kiff-offering-web.json")["answer"].clone();
         answer["items"][0]
@@ -547,12 +576,115 @@ mod tests {
         let o = Offering::read(&answer).unwrap();
         assert_eq!(o.items[0].bar_pct, None);
         assert_eq!(o.items[1].bar_pct, None);
-        // Without VAT included, the price reads "a month" on its own line.
+    }
+
+    #[test]
+    fn the_line_after_the_price_is_kiffs_per_month() {
+        // KIFF decides it for the channel and the country: "a month" where VAT isn't included.
         let mut o = offering("kiff-offering-web.json");
+        assert_eq!(o.words.per_month.as_deref(), Some("a month, VAT included"));
+        o.words.per_month = Some("a month".into());
+        let v = view(&en(), &o).unwrap();
+        assert!(v
+            .plans
+            .iter()
+            .all(|p| p.price_note.as_deref() == Some("a month")));
+        assert_eq!(v.plans[0].price.as_deref(), Some("€12.49"));
+        // `vat` doesn't overrule it.
         o.items[0].price.as_mut().unwrap().vat_included = false;
+        o.words.per_month = Some("a month, VAT included".into());
+        let v = view(&en(), &o).unwrap();
+        assert_eq!(
+            v.plans[0].price_note.as_deref(),
+            Some("a month, VAT included")
+        );
+        // Without it, the app's own line, only where `vat` is `included`; else "a month" on the
+        // price's line.
+        o.words.per_month = None;
         let v = view(&en(), &o).unwrap();
         assert_eq!(v.plans[0].price.as_deref(), Some("€12.49 a month"));
         assert_eq!(v.plans[0].price_note, None);
+        assert_eq!(v.plans[1].price.as_deref(), Some("€49"));
+        assert_eq!(
+            v.plans[1].price_note.as_deref(),
+            Some("a month, VAT included")
+        );
+    }
+
+    #[test]
+    fn a_thousand_is_written_in_the_readers_digits() {
+        let o = offering("kiff-offering-web.json");
+        for lang in crate::words::SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            let v = view(&w, &o).unwrap();
+            let line = v.plans[1].per_thousand.clone().unwrap();
+            assert!(line.contains("€16.33"), "{lang} {line}");
+            assert!(
+                line.contains(&crate::locale::number(1000, 0, lang)),
+                "{lang} {line}"
+            );
+            assert!(!line.contains('{'), "{lang} {line}");
+        }
+        let fr = WordBook::load(&WordBook::default_root(), "fr").unwrap();
+        assert!(!view(&fr, &o).unwrap().plans[1]
+            .per_thousand
+            .as_deref()
+            .unwrap()
+            .contains("1,000"));
+    }
+
+    #[test]
+    fn who_and_badge_are_drawn_as_sent_their_keys_and_the_country_aside() {
+        let c = contract("kiff-offering-web.json");
+        let items = c["answer"]["items"].as_array().unwrap();
+        let keys: Vec<_> = items
+            .iter()
+            .flat_map(|i| [&i["who_key"], &i["badge_key"]])
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "plans.who_solo",
+                "plans.who_solo_plus",
+                "plans.badge_new",
+                "plans.who_solo_max",
+                "plans.badge_best_value"
+            ]
+        );
+        assert_eq!(c["answer"]["country"], "FR");
+        let v = drawn("kiff-offering-web.json");
+        for (card, item) in v.plans.iter().zip(items) {
+            assert_eq!(card.who.as_deref(), item["who"].as_str());
+            assert_eq!(card.badge.as_deref(), item["badge"].as_str());
+        }
+        // Another country, or none, draws the same view.
+        let mut answer = c["answer"].clone();
+        answer["country"] = "US".into();
+        let with_us = view(&en(), &Offering::read(&answer).unwrap()).unwrap();
+        answer.as_object_mut().unwrap().remove("country");
+        let without = view(&en(), &Offering::read(&answer).unwrap()).unwrap();
+        assert_eq!(with_us, v);
+        assert_eq!(without, v);
+    }
+
+    #[test]
+    fn a_plans_buy_says_what_it_chooses() {
+        let v = drawn("kiff-offering-web-no-plan.json");
+        let chooses: Vec<_> = v.plans.iter().map(|p| p.choose.as_deref()).collect();
+        assert_eq!(
+            chooses,
+            [
+                Some("Choose Solo · €12.49 a month"),
+                Some("Choose Solo Plus · €49 a month"),
+                Some("Choose Solo Max · €149 a month"),
+            ]
+        );
+        // No Buy, nothing to choose.
+        assert!(drawn("kiff-offering-web.json")
+            .plans
+            .iter()
+            .all(|p| p.choose.is_none()));
     }
 
     #[test]

@@ -1405,15 +1405,12 @@ fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, checking_out: bool
             outline(label)
         };
         b.set_widget_name(&format!("plans.buy.{}", card.id));
-        let price = card
-            .price
-            .as_deref()
-            .map(|p| format!(", {p}"))
-            .unwrap_or_default();
-        b.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{label}, {}{price}",
-            card.name
-        ))]);
+        // Said with what it chooses: "Buy on kiff.dev, Choose Solo Plus · €49 a month".
+        let said = match &card.choose {
+            Some(choose) => format!("{label}, {choose}"),
+            None => format!("{label}, {}", card.name),
+        };
+        b.update_property(&[gtk::accessible::Property::Label(&said)]);
         b.set_sensitive(!checking_out);
         let (ctx, checkout) = (ctx.clone(), checkout.clone());
         b.connect_clicked(move |b| web_checkout(&ctx, &checkout, b.upcast_ref()));

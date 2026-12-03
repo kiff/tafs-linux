@@ -143,6 +143,13 @@ fn step_row(s: &StepLine, open: &Rc<dyn Fn(Selection)>) -> gtk::Box {
         words.append(&text(why, 13, 400, &["tafs-dim"]));
     }
     row.append(&words);
+    // Where the step is taken on the phone, the line that says so stands in the button's place.
+    if let Some(instead) = &s.instead {
+        let line = text(instead, 13, 400, &["tafs-soft"]);
+        line.set_valign(gtk::Align::Center);
+        line.set_max_width_chars(28);
+        row.append(&line);
+    }
     if let Some((label, opens)) = &s.button {
         let b = outline(label);
         b.set_hexpand(false);

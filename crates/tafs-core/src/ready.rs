@@ -39,19 +39,6 @@ impl Step {
             _ => return None,
         })
     }
-
-    fn key(self) -> &'static str {
-        match self {
-            Step::Plan => "plan",
-            Step::Alerts => "alerts",
-            Step::App => "app",
-            Step::Job => "job",
-            Step::Card => "card",
-            Step::Chrome => "chrome",
-            Step::Computer => "computer",
-            Step::Watch => "watch",
-        }
-    }
 }
 
 /// One step as tafs cloud says.
@@ -143,6 +130,9 @@ pub struct StepLine {
     pub done: bool,
     /// Its button and what it opens; none where the step is taken on the phone.
     pub button: Option<(String, Opens)>,
+    /// Drawn in the button's place where the step is taken on the phone: "Turn alerts on in the
+    /// tafs app on your phone."
+    pub instead: Option<String>,
 }
 
 /// The checklist's lines.
@@ -161,34 +151,61 @@ pub struct ReadyLines {
 }
 
 fn step_line(w: &WordBook, s: &Said) -> Result<StepLine, WordsError> {
-    let k = s.step.key();
-    let title = w.ahead(&format!("ready.{k}.title"), &[])?;
-    let (why, button) = match s.step {
+    // Each step's title, why and button, and what the button opens. A line the word book at the
+    // pin carries already is read under its own key; the others are 1.2's (`words::AHEAD`).
+    let (title, why, button) = match s.step {
+        Step::Plan => (
+            w.line("usage.choose_plan")?,
+            Some(w.ahead("ready.plan_why", &[])?),
+            Some((w.line("common.choose")?, Opens::Plans)),
+        ),
         // No alerts on this computer: they're turned on in the tafs app on the phone.
-        Step::Alerts => (Some(w.ahead("ready.alerts.on_phone", &[])?), None),
-        Step::Watch => (Some(w.ahead("ready.watch.on_phone", &[])?), None),
-        Step::Chrome => (None, Some((w.ahead("ready.open", &[])?, Opens::Chrome))),
-        Step::Computer => (None, Some((w.ahead("ready.open", &[])?, Opens::Devices))),
-        step => {
-            let opens = match step {
-                Step::Plan => Opens::Plans,
-                Step::App => Opens::ConnectApps,
-                // A Card is reviewed and signed with Coach on this computer.
-                _ => Opens::Coach,
-            };
-            (
-                Some(w.ahead(&format!("ready.{k}.why"), &[])?),
-                Some((w.ahead(&format!("ready.{k}.button"), &[])?, opens)),
-            )
-        }
+        Step::Alerts => (
+            w.line("needs_you.turn_alerts")?,
+            Some(w.ahead("ready.alerts_why", &[])?),
+            None,
+        ),
+        Step::App => (
+            w.ahead("ready.app", &[])?,
+            Some(w.ahead("ready.app_why", &[])?),
+            Some((w.line("connect.apps.connect")?, Opens::ConnectApps)),
+        ),
+        Step::Job => (
+            w.ahead("ready.job", &[])?,
+            Some(w.ahead("ready.job_why", &[])?),
+            Some((w.line("coach.start")?, Opens::Coach)),
+        ),
+        // A Card is reviewed and signed with Coach on this computer.
+        Step::Card => (
+            w.ahead("ready.card", &[])?,
+            Some(w.ahead("ready.card_why", &[])?),
+            Some((w.ahead("ready.review", &[])?, Opens::Coach)),
+        ),
+        Step::Chrome => (
+            w.line("chrome.pair")?,
+            None,
+            Some((w.line("setup.open")?, Opens::Chrome)),
+        ),
+        Step::Computer => (
+            w.ahead("ready.computer", &[])?,
+            None,
+            Some((w.line("setup.open")?, Opens::Devices)),
+        ),
+        // A watch is added from the phone: nothing to press here.
+        Step::Watch => (w.ahead("ready.watch", &[])?, None, None),
+    };
+    let instead = match s.step {
+        Step::Alerts => Some(w.ahead("ready.alerts_desktop", &[])?),
+        _ => None,
     };
     Ok(StepLine {
         step: s.step,
         title,
         why,
         done: s.done,
-        // A step done has nothing left to press.
+        // A step done has nothing left to press, or to say instead.
         button: button.filter(|_| !s.done),
+        instead: instead.filter(|_| !s.done),
     })
 }
 
@@ -222,10 +239,10 @@ pub fn lines(w: &WordBook, r: &Ready) -> Result<ReadyLines, WordsError> {
         } else {
             Some(w.ahead("ready.optional", &[])?)
         },
-        show: w.ahead("ready.show", &[])?,
+        show: w.line("record.show")?,
         optional,
         leaves: w.ahead("ready.leaves", &[])?,
-        hide: w.ahead("ready.hide", &[])?,
+        hide: w.line("record.hide")?,
     })
 }
 
@@ -299,7 +316,27 @@ mod tests {
         );
         assert_eq!(
             l.steps[1].why.as_deref(),
-            Some("Turn alerts on in the tafs app on your phone.")
+            Some("So you know at once when a taf needs your yes.")
+        );
+        let instead: Vec<_> = l.steps.iter().map(|s| s.instead.as_deref()).collect();
+        assert_eq!(
+            instead,
+            [
+                None,
+                Some("Turn alerts on in the tafs app on your phone."),
+                None,
+                None,
+                None,
+            ]
+        );
+        let whys: Vec<_> = l.steps[2..].iter().map(|s| s.why.as_deref()).collect();
+        assert_eq!(
+            whys,
+            [
+                Some("Your helpdesk, shop, mail or CRM: where the work is."),
+                Some("In your own words, or pick a ready-made one."),
+                Some("What the taf does alone, asks first, and never does."),
+            ]
         );
         // The optional ones apart, behind Show.
         let optional: Vec<_> = l.optional.iter().map(|s| s.step).collect();
@@ -309,9 +346,45 @@ mod tests {
             Some("Optional: add Chrome, your computer or your watch")
         );
         assert_eq!(l.show, "Show");
-        assert_eq!(l.optional[0].button.as_ref().unwrap().1, Opens::Chrome);
-        assert_eq!(l.optional[1].button.as_ref().unwrap().1, Opens::Devices);
+        assert_eq!(l.hide, "Hide");
+        assert_eq!(
+            l.leaves,
+            "The checklist leaves Home once every step is done, or when you hide it."
+        );
+        let titles: Vec<_> = l.optional.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Pair a Chrome",
+                "Add your computer",
+                "Ask something from your watch"
+            ]
+        );
+        assert_eq!(
+            l.optional[0].button,
+            Some(("Open".to_string(), Opens::Chrome))
+        );
+        assert_eq!(
+            l.optional[1].button,
+            Some(("Open".to_string(), Opens::Devices))
+        );
         assert_eq!(l.optional[2].button, None);
+        assert!(l.optional.iter().all(|s| s.why.is_none()));
+    }
+
+    #[test]
+    fn the_checklist_reads_in_every_language() {
+        let r = ready(&contract("tafs-ready.json")["answer"]);
+        for lang in crate::words::SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            let l = lines(&w, &r).unwrap();
+            // The lines the pin carries are its own, in the language.
+            assert_eq!(l.steps[0].title, w.line("usage.choose_plan").unwrap());
+            assert_eq!(l.steps[1].title, w.line("needs_you.turn_alerts").unwrap());
+            assert_eq!(l.optional[0].title, w.line("chrome.pair").unwrap());
+            assert_eq!(l.show, w.line("record.show").unwrap());
+            assert!(!l.progress.contains('{'), "{lang}");
+        }
     }
 
     #[test]
@@ -328,12 +401,12 @@ mod tests {
         assert!(app.button.is_some());
         let done: Vec<_> = l.steps.iter().filter(|s| s.done).map(|s| s.step).collect();
         assert_eq!(done, [Step::Plan, Step::Alerts, Step::Card]);
-        // A step done has no button.
+        // A step done has no button, nor a line in its place.
         assert!(l
             .steps
             .iter()
             .filter(|s| s.done)
-            .all(|s| s.button.is_none()));
+            .all(|s| s.button.is_none() && s.instead.is_none()));
         // Chrome is done, apart from the count.
         assert!(l.optional[0].done);
     }
@@ -348,7 +421,7 @@ mod tests {
         let r = ready(&answer);
         assert_eq!(r.total(), 5);
         assert_eq!(r.left(), 2);
-        assert!(r.steps.iter().all(|s| s.step.key() != "fax"));
+        assert_eq!(r.steps.len(), 8);
         assert_eq!(lines(&en(), &r).unwrap().steps.len(), 5);
     }
 

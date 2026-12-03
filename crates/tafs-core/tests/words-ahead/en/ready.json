@@ -1,0 +1,18 @@
+{
+  "ready.alerts_desktop": "Turn alerts on in the tafs app on your phone.",
+  "ready.alerts_why": "So you know at once when a taf needs your yes.",
+  "ready.app": "Connect your first app",
+  "ready.app_why": "Your helpdesk, shop, mail or CRM: where the work is.",
+  "ready.card": "Sign the first Card",
+  "ready.card_why": "What the taf does alone, asks first, and never does.",
+  "ready.computer": "Add your computer",
+  "ready.job": "Tell Coach the first job",
+  "ready.job_why": "In your own words, or pick a ready-made one.",
+  "ready.leaves": "The checklist leaves Home once every step is done, or when you hide it.",
+  "ready.optional": "Optional: add Chrome, your computer or your watch",
+  "ready.plan_why": "Credits for your tafs' AI each month.",
+  "ready.progress": "{done} of {total} done",
+  "ready.review": "Review",
+  "ready.title": "Get tafs ready",
+  "ready.watch": "Ask something from your watch"
+}

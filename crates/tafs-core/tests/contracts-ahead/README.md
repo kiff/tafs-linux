@@ -6,10 +6,10 @@ tests read it from this folder:
 
 | File | kiff/tafs commit | Read by |
 | --- | --- | --- |
-| `kiff-offering-web.json` | `7036ab5` | `tafs-core/src/offering.rs` |
-| `kiff-offering-web-billed-elsewhere.json` | `7036ab5` | `tafs-core/src/offering.rs` |
-| `kiff-offering-web-no-plan.json` | `7036ab5` | `tafs-core/src/offering.rs` |
-| `kiff-offering-none.json` | `7036ab5` | `tafs-core/src/offering.rs` |
+| `kiff-offering-web.json` | `7b6dcc3` | `tafs-core/src/offering.rs` |
+| `kiff-offering-web-billed-elsewhere.json` | `7b6dcc3` | `tafs-core/src/offering.rs` |
+| `kiff-offering-web-no-plan.json` | `7b6dcc3` | `tafs-core/src/offering.rs` |
+| `kiff-offering-none.json` | `7b6dcc3` | `tafs-core/src/offering.rs` |
 | `tafs-ready.json` | `ed33488` | `tafs-core/src/ready.rs` |
 | `tafs-ready-some.json` | `ed33488` | `tafs-core/src/ready.rs` |
 

@@ -139,14 +139,20 @@ and Choose a plan isn't offered; the app stores' flags never stand in for it. An
 kind isn't `plan` or `pack`, or whose id isn't in KIFF's shape (`^[a-z0-9_-]{1,40}$` for a
 plan, `^[a-z0-9-]{1,40}$` for a pack), is left out. Every figure is KIFF's as sent: the price's
 text, the price per 1,000 credits, and the bar's length (`bar_pct`); the app computes none.
+KIFF's `country` is for display only and isn't read; `who_key` and `badge_key` are ids for its
+tests, and the who line and badge are drawn as KIFF sends them.
 
 - **The plans side by side**, each a card: its name and badge ("New", "Best value"), who it's for,
-  the price with "a month, VAT included" under it where `vat` is `included` (else "{price} a
-  month"), KIFF's credits line with a bar at `bar_pct`, "{price} per 1,000", and What you get:
+  the price with KIFF's `per_month` under it ("a month, VAT included" or "a month", as KIFF
+  decides for the channel and the country, so the app holds no tax rule; an offering without it
+  falls back to the app's "a month, VAT included" where `vat` is `included`, else "{price} a
+  month"), KIFF's credits line with a bar at `bar_pct`, "{price} per 1,000 credits" (1,000 in the
+  language's digits), and What you get:
   KIFF's `included` lines. The plan the account is on says "Current plan". The `featured` plan
   (the first marked, if more than one) is outlined and has the only filled button.
 - **Buy on kiff.dev** on a card only where KIFF says `buy` (exactly `true`), and only for whoever
-  manages billing (`manages_billing`), as Choose a plan itself.
+  manages billing (`manages_billing`), as Choose a plan itself. A screen reader hears it with what
+  it chooses: "Buy on kiff.dev, Choose Solo Plus · €49 a month".
   A plan without it says why once, under the cards, not on each: KIFF's `cancel_first` (kiff.dev
   bills the plan, and its billing portal doesn't switch plans) or `billed_elsewhere` (an app store
   bills it).
@@ -168,9 +174,10 @@ one is on its way asks nothing more, and an answer that comes after a sign-out, 
 or Plan & usage left opens nothing. Plan & usage drawn again in the meantime (the press itself
 draws it again, the buttons greyed) still opens it; an answer dropped greys nothing.
 
-The view's own labels (a month, VAT included; per 1,000; What you get; Current plan; Buy on
-kiff.dev; Compare plans) are the app's, read with `WordBook::ahead` until the word book at the pin
-carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)). The tests
+The view's own labels are app 1.2's `plans.*` lines (`plans.a_month_vat`, `plans.per_thousand`,
+`plans.what_you_get`, `plans.choose_price`, `plans.buy_web`, `plans.compare`), and Current plan
+(`plans.current`, not in kiff/tafs's 1.2 lines yet), read with `WordBook::ahead` until the word
+book at the pin carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)). The tests
 read KIFF's offering contracts, copied into `crates/tafs-core/tests/contracts-ahead/` until the
 pin carries them. `--usage <file>` draws the view from the file's `offering`, an answer as KIFF
 sends it.
