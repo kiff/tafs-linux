@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use crate::access::escaped;
+use crate::access::path_part;
 use crate::browser_ways::shown;
 
 /// A sign-in item's words, every one tafs cloud's: the line above the title (none from a tafs
@@ -43,8 +43,9 @@ impl SignInNeed {
         self.kind == "sign_in_stopped"
     }
 
-    /// The other button's call: Skip this run for a stopped sign-in, Later for one soon.
-    pub fn put_off_path(&self) -> String {
+    /// The other button's call: Skip this run for a stopped sign-in, Later for one soon. None when
+    /// a part of it names no path part ("", "." or ".."): nothing is sent.
+    pub fn put_off_path(&self) -> Option<String> {
         if self.stopped() {
             skip_path(&self.taf_id)
         } else {
@@ -121,22 +122,25 @@ fn item(i: &Value) -> Option<SignInNeed> {
 }
 
 /// Later on a sign-in that needs the owner soon: hidden until planque's next check of that site.
-pub fn later_path(grant: &str, site: &str) -> String {
-    format!(
+/// None when the connection or site is empty, "." or "..".
+pub fn later_path(grant: &str, site: &str) -> Option<String> {
+    Some(format!(
         "/v1/needs-you/sign-in/{}/{}/later",
-        escaped(grant),
-        escaped(site)
-    )
+        path_part(grant)?,
+        path_part(site)?
+    ))
 }
 
-/// Skip this run, on the run a stopped sign-in holds: that run's item goes.
-pub fn skip_path(taf: &str) -> String {
-    format!("/v1/tafs/{}/held-sign-in/skip", escaped(taf))
+/// Skip this run, on the run a stopped sign-in holds: that run's item goes. None when the taf's id
+/// is empty, "." or "..".
+pub fn skip_path(taf: &str) -> Option<String> {
+    Some(format!("/v1/tafs/{}/held-sign-in/skip", path_part(taf)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::escaped;
     use serde_json::json;
 
     fn words(other: &str) -> Value {
@@ -188,10 +192,48 @@ mod tests {
     #[test]
     fn the_paths_escape_their_parts() {
         assert_eq!(
-            later_path("g/1", "shop.example"),
-            "/v1/needs-you/sign-in/g%2F1/shop.example/later"
+            later_path("g/1", "shop.example").as_deref(),
+            Some("/v1/needs-you/sign-in/g%2F1/shop.example/later")
         );
-        assert_eq!(skip_path("taf 1"), "/v1/tafs/taf%201/held-sign-in/skip");
+        assert_eq!(
+            skip_path("taf 1").as_deref(),
+            Some("/v1/tafs/taf%201/held-sign-in/skip")
+        );
+    }
+
+    #[test]
+    fn a_part_that_is_empty_or_only_dots_makes_no_path() {
+        for bad in ["", ".", ".."] {
+            assert_eq!(later_path(bad, "shop.example"), None, "{bad:?}");
+            assert_eq!(later_path("g_1", bad), None, "{bad:?}");
+            assert_eq!(skip_path(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            later_path("..g", "...").as_deref(),
+            Some("/v1/needs-you/sign-in/..g/.../later")
+        );
+        // Read from Home, such a need still lists, but its other button sends nothing.
+        let need = |kind: &str, grant: &str, site: &str, taf: &str| {
+            read_list(&json!([{
+                "kind": kind, "grant": grant, "site": site,
+                "taf": {"id": taf, "name": "Rae"},
+                "words": {"title": "t", "line": "l", "sign_in": "s", "later": "Later",
+                          "skip": "Skip this run"}
+            }]))
+            .remove(0)
+        };
+        assert_eq!(
+            need("sign_in_soon", "..", "s.example", "t").put_off_path(),
+            None
+        );
+        assert_eq!(need("sign_in_soon", "g", ".", "t").put_off_path(), None);
+        assert_eq!(
+            need("sign_in_stopped", "g", "s.example", "..").put_off_path(),
+            None
+        );
+        assert!(need("sign_in_stopped", "g", "..", "t")
+            .put_off_path()
+            .is_some());
     }
 
     fn contract(name: &str) -> Value {
@@ -236,11 +278,11 @@ mod tests {
         assert!(about.starts_with("POST /v1/needs-you/sign-in/{grant}/{site}/later"));
         assert_eq!(
             soon.put_off_path(),
-            route(about, &[&soon.grant, &soon.site])
+            Some(route(about, &[&soon.grant, &soon.site]))
         );
         assert_eq!(
-            soon.put_off_path(),
-            "/v1/needs-you/sign-in/grt_cloud/portal.example/later"
+            soon.put_off_path().as_deref(),
+            Some("/v1/needs-you/sign-in/grt_cloud/portal.example/later")
         );
         let answer = &later["answer"]["later"];
         assert_eq!(answer["grant"].as_str(), Some(soon.grant.as_str()));
@@ -267,10 +309,13 @@ mod tests {
         let skip = contract("held-sign-in-skip");
         let about = skip["about"].as_str().unwrap();
         assert!(about.starts_with("POST /v1/tafs/{id}/held-sign-in/skip"));
-        assert_eq!(stopped.put_off_path(), route(about, &[&stopped.taf_id]));
         assert_eq!(
             stopped.put_off_path(),
-            "/v1/tafs/taf-aaaa0000000000000000/held-sign-in/skip"
+            Some(route(about, &[&stopped.taf_id]))
+        );
+        assert_eq!(
+            stopped.put_off_path().as_deref(),
+            Some("/v1/tafs/taf-aaaa0000000000000000/held-sign-in/skip")
         );
         assert_eq!(skip["answer"]["skipped"], raw["run_at"]);
         assert_eq!(stopped.words.other, "Skip this run");

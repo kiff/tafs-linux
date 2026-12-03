@@ -182,7 +182,9 @@ doesn't draw, without its connection, site or taf, or without every word it need
   button when tafs cloud titles its answer; with no title, the answer shows as it is.
 - **Later and Skip this run** are tafs cloud's "not now", `{}` as the session, nothing signed:
   `POST /v1/needs-you/sign-in/{grant}/{site}/later` and `POST /v1/tafs/{taf}/held-sign-in/skip`. The card goes at
-  once, and Home is read again once tafs cloud takes it; a refusal brings it back with tafs cloud's words.
+  once, and Home is read again once tafs cloud takes it; a refusal brings it back with tafs cloud's words. A
+  connection, site or taf id that is empty, "." or ".." makes no path (`sign_in_needs.rs`), and the button sends
+  nothing.
 - **Sign in again** opens planque's live view on the phone and the Mac. This computer has no web view to hold it,
   so it says this computer can't, with "Approve on your phone instead".
 

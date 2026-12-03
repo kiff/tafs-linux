@@ -98,6 +98,12 @@ pub fn escaped(v: &str) -> String {
         .replace('+', "%20")
 }
 
+/// A path part escaped, or none when it is empty, "." or "..": escaping keeps the dots as they
+/// are, so such a part would name another route, or none. A caller that gets none sends nothing.
+pub fn path_part(v: &str) -> Option<String> {
+    (!matches!(v, "" | "." | "..")).then(|| escaped(v))
+}
+
 pub fn shares_path(agent: &str) -> String {
     format!("/v1/agents/{}/grants", escaped(agent))
 }
@@ -209,6 +215,17 @@ pub fn latest_session(runs: &[Run]) -> Result<String, RunReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_part_that_names_no_part_is_none() {
+        for part in ["", ".", ".."] {
+            assert_eq!(path_part(part), None, "{part:?}");
+        }
+        assert_eq!(path_part("...").as_deref(), Some("..."));
+        assert_eq!(path_part("./").as_deref(), Some(".%2F"));
+        assert_eq!(path_part(" ").as_deref(), Some("%20"));
+        assert_eq!(path_part("g/1").as_deref(), Some("g%2F1"));
+    }
 
     #[test]
     fn access_reads_strictly() {
