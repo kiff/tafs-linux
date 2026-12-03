@@ -3,6 +3,32 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.0
+
+**Choose a plan and buy on kiff.dev, Get tafs ready, and saved sign-ins**
+- Plan & usage: whoever manages billing gets Choose a plan, KIFF's offering for the web
+  (`GET /v1/offering?channel=web`) drawn as cards side by side: each plan's price, credits and
+  What you get, the packs under them, the current plan marked, and Compare plans. A read that
+  fails draws nothing and offers no Buy.
+- Buy, "Get {plan} on kiff.dev", only where kiff/tafs's shared buy vector draws one
+  (`vectors/offering-buy.json`): KIFF says `buy`, the item has its `product`, it isn't the current
+  plan, no other channel bills the account's plan, and it wouldn't change a plan. It opens KIFF's
+  one-time link to kiff.dev's upgrade page (`POST /v1/me/upgrade-link`), signed in to the account,
+  only when the link is exactly that page; without one, the plain page. Nothing is bought in the app.
+- Get tafs ready at the top of Home (`GET /v1/ready`): the five counted steps with a button each,
+  the optional ones behind Show, read again when Home is drawn and when the window comes back to
+  the front, gone once every step is done or when hidden.
+- A taf's Setup shows how it uses websites, with Coach's reason and the button that writes the
+  other way's request in Coach's box; a refused route names its sites instead.
+- Connect apps: the cloud browser and Chrome first, then the saved sign-ins with their health and
+  the tafs that use them. Needs you shows a sign-in a taf needs, with Later and Skip this run.
+- A browser connection's sheet shows each site's sign-in health; signing in again is on the
+  phone. An unused connection's Disconnect is checked by tafs cloud first
+  (`disconnect-check`), then approved with the security key; a path part that is empty, `.` or
+  `..` is never sent.
+- A connection's words from KIFF are asked for in the app's language where KIFF writes it, and
+  drawn as KIFF answered.
+
 ## v1.1.3
 
 **Held calls in full, and the Record says who approved**
