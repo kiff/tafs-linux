@@ -121,10 +121,9 @@ The words are the app's own (tafs cloud sends none). The ones the word book at t
 already are read under their own keys: Choose a plan (`usage.choose_plan`), Turn on alerts
 (`needs_you.turn_alerts`), Pair a Chrome (`chrome.pair`), the buttons (`common.choose`,
 `connect.apps.connect`, `coach.start`, `setup.open`) and Show and Hide (`record.show`,
-`record.hide`). The rest are app 1.2's `ready.*` lines, read with `WordBook::ahead` until the
-pin carries them ([words and contracts](words-and-contracts.md#lines-ahead-of-the-pin)).
-The tests read tafs cloud's checklist contracts, copied into
-`crates/tafs-core/tests/contracts-ahead/` until the pin carries them.
+`record.hide`). The rest are app 1.2's `ready.*` lines, at the pin in every language
+([words and contracts](words-and-contracts.md#new-lines-and-contracts)). The tests read tafs
+cloud's checklist contracts at the pin (`shared/contracts/tafs-ready*.json`).
 
 ## Home from tafs cloud
 

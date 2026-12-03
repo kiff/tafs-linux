@@ -24,7 +24,6 @@ const LINES: &[(&str, &[&str])] = &[
     ("sign_in.welcome.revoked_rest", &[]),
     ("sign_in.with_kiff", &[]),
     ("sample.try_it", &[]),
-    ("sign_in.pair_start", &[]),
     ("sign_in.lead", &["device"]),
     ("sign_in.your_code", &[]),
     ("sign_in.check_code", &[]),
