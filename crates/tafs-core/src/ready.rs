@@ -466,11 +466,39 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         let vector: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        for id in vector["known"].as_array().unwrap() {
-            assert!(
-                Step::of(id.as_str().unwrap()).is_some(),
-                "{id} isn't known here"
-            );
+        // The app's ids are exactly the vector's `known`, in its order: none missing, none extra.
+        // `id` matches every step, so a step added here can't be left out of it.
+        fn id(s: Step) -> &'static str {
+            match s {
+                Step::Plan => "plan",
+                Step::Alerts => "alerts",
+                Step::App => "app",
+                Step::Job => "job",
+                Step::Card => "card",
+                Step::Chrome => "chrome",
+                Step::Computer => "computer",
+                Step::Watch => "watch",
+            }
+        }
+        let every = [
+            Step::Plan,
+            Step::Alerts,
+            Step::App,
+            Step::Job,
+            Step::Card,
+            Step::Chrome,
+            Step::Computer,
+            Step::Watch,
+        ];
+        let known: Vec<&str> = vector["known"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k.as_str().unwrap())
+            .collect();
+        assert_eq!(every.map(id).to_vec(), known);
+        for s in every {
+            assert_eq!(Step::of(id(s)), Some(s));
         }
         // RFC 6901: the parent of a pointer's last token, and that token.
         fn parent<'a>(doc: &'a mut Value, pointer: &str) -> (&'a mut Value, String) {
