@@ -1179,6 +1179,7 @@ fn check_unused(
         kept.clone(),
     );
     let (w, ask, busy, button) = (w.clone(), ask.clone(), busy.clone(), button.clone());
+    let grant = ask.grant.clone();
     glib::spawn_future_local(async move {
         let answer = gio::spawn_blocking(move || -> Option<Result<Checked, String>> {
             // Only as the session this computer keeps now: one signed out or replaced since
@@ -1189,8 +1190,8 @@ fn check_unused(
             let proof = grants_proof(&kept, &languages);
             let checked = match crate::kiff::set_aside(&token, &languages, &path, proof.as_deref())
             {
-                Ok(a) => Ok(Checked::read(Some((a.status, &a.body)))),
-                Err(tafs_core::signin::KiffError::Offline) => Ok(Checked::read(None)),
+                Ok(a) => Ok(Checked::read(Some((a.status, &a.body)), &grant)),
+                Err(tafs_core::signin::KiffError::Offline) => Ok(Checked::read(None, &grant)),
                 Err(e) => Err(e.words(&words).unwrap_or_default()),
             };
             // An answer for a session that's gone since is dropped.

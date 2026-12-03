@@ -33,11 +33,25 @@ pub enum Checked {
 }
 
 impl Checked {
-    /// The answer's status and body, or none when it didn't reach tafs cloud.
-    pub fn read(answer: Option<(u16, &[u8])>) -> Checked {
+    /// The answer's status and body, or none when it didn't reach tafs cloud, for `grant`, the
+    /// connection asked about. A 2xx goes on only when its body says `unused: true` for that same
+    /// grant: any other 2xx reads as refused, so nothing is disconnected on an answer that doesn't
+    /// say so.
+    pub fn read(answer: Option<(u16, &[u8])>, grant: &str) -> Checked {
         match answer {
             None => Checked::Refused(0),
-            Some((200..=299, _)) => Checked::Unused,
+            Some((status @ 200..=299, body)) => {
+                let v = serde_json::from_slice::<Value>(body).ok();
+                let says = v.as_ref().is_some_and(|v| {
+                    v.get("unused") == Some(&Value::Bool(true))
+                        && v.get("grant").and_then(Value::as_str) == Some(grant)
+                });
+                if says {
+                    Checked::Unused
+                } else {
+                    Checked::Refused(status)
+                }
+            }
             Some((409, body)) => Checked::InUse(
                 serde_json::from_slice::<Value>(body)
                     .ok()
@@ -165,19 +179,36 @@ mod tests {
     fn still_unused_goes_on_to_the_disconnect() {
         let unused = contract("disconnect-check");
         assert_eq!(unused["answer"]["unused"], json!(true));
-        let c = Checked::read(Some((200, &body(&unused["answer"]))));
+        let grant = unused["answer"]["grant"].as_str().unwrap();
+        let c = Checked::read(Some((200, &body(&unused["answer"]))), grant);
         assert_eq!(c, Checked::Unused);
         assert!(c.goes_on() && !c.reads_again());
         assert_eq!(c.words(&en()), None);
-        // Any 2xx, whatever its body.
-        assert_eq!(Checked::read(Some((204, b""))), Checked::Unused);
+        // A 2xx that doesn't say unused for this grant goes nowhere.
+        for b in [
+            b"".to_vec(),
+            b"not json".to_vec(),
+            body(&json!({"grant": grant})),
+            body(&json!({"unused": false, "grant": grant})),
+            body(&json!({"unused": "true", "grant": grant})),
+            body(&json!({"unused": true})),
+            body(&json!({"unused": true, "grant": "g_other"})),
+        ] {
+            let c = Checked::read(Some((200, &b)), grant);
+            assert_eq!(c, Checked::Refused(200));
+            assert!(!c.goes_on() && !c.reads_again());
+        }
+        assert_eq!(
+            Checked::read(Some((204, b"")), grant),
+            Checked::Refused(204)
+        );
     }
 
     #[test]
     fn in_use_says_tafs_clouds_words_and_reads_setup_again() {
         let in_use = contract("disconnect-check-in-use");
         assert_eq!(in_use["answer"]["code"], json!("in_use"));
-        let c = Checked::read(Some((409, &body(&in_use["answer"]))));
+        let c = Checked::read(Some((409, &body(&in_use["answer"]))), "g_old");
         let sent = in_use["answer"]["words"].as_str().unwrap();
         assert_eq!(c, Checked::InUse(Some(sent.to_string())));
         assert!(!c.goes_on() && c.reads_again());
@@ -199,15 +230,18 @@ mod tests {
             json!({"code": "in_use", "words": 3}),
             json!("in_use"),
         ] {
-            let c = Checked::read(Some((409, &body(&b))));
+            let c = Checked::read(Some((409, &body(&b))), "g_old");
             assert_eq!(c, Checked::InUse(None), "{b}");
             assert!(!c.goes_on() && c.reads_again());
             assert_eq!(c.words(&w).unwrap().unwrap(), changed);
         }
-        let c = Checked::read(Some((409, b"not json")));
+        let c = Checked::read(Some((409, b"not json")), "g_old");
         assert_eq!(c, Checked::InUse(None));
         // Direction marks are taken out of tafs cloud's words.
-        let c = Checked::read(Some((409, &body(&json!({"words": "In\u{202E} use"})))));
+        let c = Checked::read(
+            Some((409, &body(&json!({"words": "In\u{202E} use"})))),
+            "g_old",
+        );
         assert_eq!(c, Checked::InUse(Some("In use".to_string())));
     }
 
@@ -224,7 +258,7 @@ mod tests {
         ] {
             // tafs cloud's words on any other status are never said.
             let b = body(&json!({"words": "Disconnected.", "unused": true}));
-            let c = Checked::read(answer.map(|s| (s, b.as_slice())));
+            let c = Checked::read(answer.map(|s| (s, b.as_slice())), "g_old");
             assert_eq!(c, Checked::Refused(status));
             assert!(!c.goes_on() && !c.reads_again());
             assert_eq!(c.words(&w).unwrap().unwrap(), words(key));
