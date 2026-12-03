@@ -124,52 +124,56 @@ computer says where to buy (`tafs-core/usage.rs` › `buying`), signed in with K
 - **On a member's pack request**, in Approve's place, while the balance offers packs: the same
   line.
 - **Choose a plan**, signed in with KIFF as someone who manages billing, under the plan's
-  billing line once KIFF's offering is read: it opens the wide view below. Anyone else has no
+  billing line once KIFF's offering is read ("Change plan" when KIFF marks the account's plan): it opens the list below. Anyone else has no
   Choose a plan and no Buy: they ask an admin (`askPanel`), and Get tafs ready's
-  Choose opens Plan & usage there, not the wide view.
+  Choose opens Plan & usage there, not the list.
 - Nothing else is bought or sent from this computer.
 
 ## Choose a plan
 
-The desktop's wide view, from KIFF's offering for the web (`tafs-core/src/offering.rs`,
-`usage.rs` › `plans_page`): `GET /v1/offering?channel=web` at KIFF with the session and
-languages of KIFF's usage read, alongside it. The read is lenient: a read that fails, a refusal,
-an answer that isn't JSON, or one without `items` as a list draws nothing and shows no error,
-and Choose a plan isn't offered; the app stores' flags never stand in for it. An item whose
-kind isn't `plan` or `pack`, or whose id isn't in KIFF's shape (`^[a-z0-9_-]{1,40}$` for a
-plan, `^[a-z0-9-]{1,40}$` for a pack), is left out. Every figure is KIFF's as sent: the price's
-text, the price per 1,000 credits, and the bar's length (`bar_pct`); the app computes none.
-KIFF's `country` is for display only and isn't read; `who_key` and `badge_key` are ids for its
-tests, and the who line and badge are drawn as KIFF sends them.
+The owner's single list, as on every app, from KIFF's offering for the web
+(`tafs-core/src/offering.rs`, `usage.rs` › `plans_page`): `GET /v1/offering?channel=web` at KIFF
+with the session and languages of KIFF's usage read, alongside it. Titled "Change plan" when KIFF
+marks the account's plan, else "Choose a plan"; Plan & usage's one row reads the same. The read is
+lenient: a read that fails, a refusal, an answer that isn't JSON, or one without `items` as a
+list draws nothing and shows no error, and Choose a plan isn't offered; the app stores' flags
+never stand in for it. An item whose kind isn't `plan` or `pack`, or whose id isn't in KIFF's
+shape (`^[a-z0-9_-]{1,40}$` for a plan, `^[a-z0-9-]{1,40}$` for a pack), is left out. Every
+figure is KIFF's as sent; the app computes none. KIFF's `country` is for display only and isn't
+read; `who_key` is an id for its tests, and the who line is drawn as KIFF sends it. What each card
+draws is kiff/tafs's `vectors/plan-cards.json`, walked case by case in the tests.
 
-- **The plans side by side**, each a card: its name and badge ("New", "Best value"), who it's for,
-  the price with KIFF's `per_month` under it ("a month, VAT included" or "a month", as KIFF
-  decides for the channel and the country, so the app holds no tax rule; an offering without it
-  has the price alone, with nothing after it: the app never says "a month" or VAT itself), KIFF's credits line with a bar at `bar_pct`, "{price} per 1,000 credits" (1,000 in the
-  language's digits), and What you get:
-  KIFF's `included` lines. The plan the account is on says "Current plan". The `featured` plan
-  (the first marked, if more than one) is outlined and has the only filled button.
-- **Buy**, "Get {plan} on kiff.dev" (`billing.tier_on_web`, the pin's line in every shipped
-  language, as on the Mac and Windows) filled with the plan's name as KIFF sends it: "Get Solo
-  Plus on kiff.dev". Only for whoever manages billing (`manages_billing`), as Choose a plan
-  itself, and only where the shared rule draws one (`Offering::draw`, the rule kiff/tafs's
-  `vectors/offering-buy.json` walks on every app): KIFF says `buy` (exactly `true`), the item has
-  its `product`, and it isn't the current plan. A plan also has none while another channel bills
-  the account's plan (`billed_by` sent and not `stripe`, kiff.dev's own), whatever `buy` says
-  and whether or not KIFF sends `billed_elsewhere`; and none where it would replace the account's
+- **One column of full-width cards**, in KIFF's order: the plan's name, who it's for, then the
+  price on one line with KIFF's `per_month` under it ("a month, VAT included" or "a month", as
+  KIFF decides for the channel and the country, so the app holds no tax rule). No price is drawn
+  without its period: an offering without `per_month` draws no price at all, and no plan Buy.
+  No badge, bar, price per 1,000, featured outline, Compare or "Cancel anytime".
+- **Buy**, one filled full-width button, the same on every card that has one: "Get {plan} on
+  kiff.dev" (`billing.tier_on_web`, as on the Mac and Windows) filled with the plan's name as
+  KIFF sends it. Only for whoever manages billing (`manages_billing`), as Choose a plan itself,
+  and only where the shared rule draws one (`Offering::draw`, `vectors/offering-buy.json`): KIFF
+  says `buy` (exactly `true`), the item has its `product`, and it isn't the current plan. A plan
+  also has none while another channel bills the account's plan (`billed_by` sent and not
+  `stripe`, kiff.dev's own), whatever `buy` says; and none where it would replace the account's
   plan (it names a `change`, the plan is billed, or a plan is current), since checkout on
-  kiff.dev never changes a plan. So with a plan, only packs are bought here. A screen reader hears it with what
-  it chooses (`plans.choose_price`): "Get Solo Plus on kiff.dev, Choose Solo Plus · €49 a month".
-  A plan without it says why once, under the cards, not on each: KIFF's `cancel_first` (kiff.dev
-  bills the plan, and its billing portal doesn't switch plans) or `billed_elsewhere` (an app store
-  bills it).
-- **The renewal line** (`renews`), then **the packs** under KIFF's `packs_title` and `packs_sub`,
-  each with its price and price per 1,000, and Buy where KIFF says `buy` and the pack has its
-  `product`, filled with the pack's name: "Get 500 credits on kiff.dev".
-- **With nothing on sale** (no item draws a Buy: `items` empty, or only the current plan, which KIFF lists
-  even when it isn't on sale), KIFF's `none` line, drawn instead of any Buy.
-- **Compare plans**, top right, opens a table of the cards' figures and What you get, a column
-  per plan, under the packs, and closes it again.
+  kiff.dev never changes a plan. A screen reader hears it with what it chooses
+  (`plans.choose_price`): "Get Solo Plus on kiff.dev, Choose Solo Plus · €49 a month".
+- **Why not, in the button's place** on every card without a Buy, never a blank card or a
+  disabled button (`Offering::no_buy`): "Current plan" on the account's plan; KIFF's
+  `billed_elsewhere` while another channel bills it; KIFF's `cancel_first` while the account holds
+  a plan kiff.dev's checkout can't change; else the app's own line, "Not available here right
+  now." (`plans.not_available`), also where KIFF sent no period for the price.
+- **What it adds:** "Everything in {plan before}, plus:" (`plans.everything_in`) and only the
+  `included` lines the plan before lacks, when the plan builds on it (it has every line of the
+  plan before but at most that plan's credits line, the one starting with its non-empty `line`);
+  never a heading over no lines. The first plan, or one that doesn't build on the one before,
+  lists all it includes with no heading.
+- **Once under the cards:** KIFF's renewal line (`renews`), then Terms and Privacy.
+- **The packs** under KIFF's `packs_title` and `packs_sub`, each with its price, and Buy where
+  KIFF says `buy` and the pack has its `product`, filled with the pack's name: "Get 500 credits
+  on kiff.dev".
+- **With nothing on sale** (no item draws a Buy: `items` empty, or only the current plan, which
+  KIFF lists even when it isn't on sale), KIFF's `none` line, drawn instead of any Buy.
 
 A press opens kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`), the one place the plans
 and packs are bought on the web; the page starts Stripe's Checkout itself, and nothing is bought

@@ -9,6 +9,7 @@
     "vectors/api-door-endpoint.json",
     "vectors/agent-draft-keys.json",
     "vectors/offering-buy.json",
+    "vectors/plan-cards.json",
     "vectors/ready-read.json"
   ]
 }
