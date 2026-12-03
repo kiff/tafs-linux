@@ -160,7 +160,8 @@ tests, and the who line and badge are drawn as KIFF sends them.
 - **The renewal line** (`renews`), then **the packs** under KIFF's `packs_title` and `packs_sub`,
   each with its price and price per 1,000, and Buy where KIFF says `buy`, filled with the pack's
   name: "Get 500 credits on kiff.dev".
-- **With nothing on sale** (`items` empty), KIFF's `none` line alone.
+- **With nothing on sale** (no item with `buy`: `items` empty, or only the current plan, which KIFF lists
+  even when it isn't on sale), KIFF's `none` line, drawn instead of any Buy.
 - **Compare plans**, top right, opens a table of the cards' figures and What you get, a column
   per plan, under the packs, and closes it again.
 

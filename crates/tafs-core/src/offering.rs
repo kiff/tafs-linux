@@ -331,10 +331,13 @@ pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
         },
         packs_title: o.words.packs_title.clone().filter(|_| has_packs),
         packs_sub: o.words.packs_sub.clone().filter(|_| has_packs),
-        none: if o.items.is_empty() {
-            o.words.none.clone()
-        } else {
+        // KIFF's "nothing can be bought here" line, drawn instead of any Buy: with nothing
+        // listed, or with only the account's current plan (KIFF lists it even when it isn't on
+        // sale), never beside an item that has one.
+        none: if o.items.iter().any(|i| i.buy) {
             None
+        } else {
+            o.words.none.clone()
         },
         plans,
         packs,
@@ -786,5 +789,33 @@ mod tests {
             packs.packs[0].buy.as_ref().unwrap().0,
             "Get 500 credits on kiff.dev"
         );
+    }
+
+    #[test]
+    fn a_current_plan_alone_says_kiff_s_none_line_and_offers_no_choose() {
+        let mut answer = contract("kiff-offering-web.json")["answer"].clone();
+        let items = answer["items"].as_array_mut().unwrap();
+        items.retain(|i| i["id"] == "solo");
+        items[0]["current"] = serde_json::Value::Bool(true);
+        items[0]["buy"] = serde_json::Value::Bool(false);
+        items[0].as_object_mut().unwrap().remove("price");
+        answer["words"]["none"] = serde_json::Value::from(
+            "Nothing can be bought here right now. Your plan and credits keep working.",
+        );
+        let body = serde_json::to_vec(&answer).unwrap();
+        let o = Offering::from_kiff(&Answer { status: 200, body }).unwrap();
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let v = view(&w, &o).unwrap();
+        assert_eq!(v.plans.len(), 1);
+        assert_eq!(v.plans[0].current.as_deref(), Some("Current plan"));
+        assert!(v.plans[0].buy.is_none() && v.plans[0].choose.is_none());
+        assert_eq!(v.plans[0].price, None);
+        assert_eq!(
+            v.none.as_deref(),
+            Some("Nothing can be bought here right now. Your plan and credits keep working.")
+        );
+        // Beside an item on sale, the line isn't drawn.
+        let v = view(&w, &offering("kiff-offering-web.json")).unwrap();
+        assert_eq!(v.none, None);
     }
 }
