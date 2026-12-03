@@ -1030,8 +1030,8 @@ pub fn kiff_language(language: &str) -> Option<&'static str> {
 
 /// The page opened in the browser: only kiff.dev's upgrade page (`https://app.kiff.dev/upgrade`,
 /// that exact host, no port written in the link (not even `:443`), no user in the link, that
-/// exact path, a query allowed), with no fragment or with its one-time token alone as the
-/// fragment (`#t=` and 16 to 512 base64url characters, `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`, and
+/// exact path, no query or one of only `plan`, `pack`, `lang` and `from` (`upgrade_query`)), with
+/// no fragment or with its one-time token alone as the fragment (`#t=` and 16 to 512 base64url characters, `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`, and
 /// nothing else); none for any other link. The link opens exactly as KIFF wrote it, never
 /// rebuilt, so it is taken only when it is already in its plain written form, and the token
 /// in its fragment, which the page swaps itself, goes to no server.
@@ -1040,7 +1040,11 @@ pub fn upgrade_page(link: &str) -> Option<String> {
         Some((rest, fragment)) => (rest, Some(fragment)),
         None => (link, None),
     };
-    if fragment.is_some_and(|f| !upgrade_token(f)) || !rest.starts_with("https://app.kiff.dev/") {
+    let query = rest.split_once('?').map(|(_, q)| q);
+    if fragment.is_some_and(|f| !upgrade_token(f))
+        || query.is_some_and(|q| !upgrade_query(q))
+        || !rest.starts_with("https://app.kiff.dev/")
+    {
         return None;
     }
     let url = url::Url::parse(link).ok()?;
@@ -1053,6 +1057,26 @@ pub fn upgrade_page(link: &str) -> Option<String> {
         && url.fragment() == fragment
         && url.as_str() == link)
         .then(|| link.to_string())
+}
+
+/// The upgrade page's query, as tafs cloud allows it: `key=value` pairs joined by `&`, each key
+/// one of `plan`, `pack`, `lang` and `from` and at most once, each value 1 to 40 of `A`-`Z`,
+/// `a`-`z`, `0`-`9`, `-`, `_` ("pt-BR"), and nothing else: no empty query, no empty pair, no
+/// escapes, no `+`, no other character, seen or not.
+fn upgrade_query(query: &str) -> bool {
+    let mut seen: Vec<&str> = Vec::new();
+    query.split('&').all(|pair| {
+        let Some((key, value)) = pair.split_once('=') else {
+            return false;
+        };
+        let fresh = ["plan", "pack", "lang", "from"].contains(&key) && !seen.contains(&key);
+        seen.push(key);
+        fresh
+            && (1..=40).contains(&value.len())
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
 }
 
 /// The one-time token's fragment, as KIFF writes it: `t=` and 16 to 512 base64url characters,
@@ -1481,15 +1505,57 @@ mod tests {
     fn only_kiff_devs_upgrade_page_is_opened() {
         for good in [
             "https://app.kiff.dev/upgrade",
-            "https://app.kiff.dev/upgrade?t=abc123",
+            "https://app.kiff.dev/upgrade?plan=solo_plus",
+            "https://app.kiff.dev/upgrade?pack=credits-500",
             "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr",
+            "https://app.kiff.dev/upgrade?pack=credits-500&lang=pt-BR",
+            "https://app.kiff.dev/upgrade?lang=zh-Hant&plan=solo_plus",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&lang=fr&from=linux",
+            "https://app.kiff.dev/upgrade?from=windows",
+            "https://app.kiff.dev/upgrade?plan=a&pack=b&lang=c&from=d",
+            "https://app.kiff.dev/upgrade?plan=Solo_Plus-2",
         ] {
-            assert!(upgrade_page(good).is_some(), "{good}");
+            assert_eq!(upgrade_page(good), Some(good.to_string()), "{good}");
         }
-        assert_eq!(
-            upgrade_page("https://app.kiff.dev/upgrade?t=abc"),
-            Some("https://app.kiff.dev/upgrade?t=abc".into())
-        );
+        let forty = format!("https://app.kiff.dev/upgrade?pack={}", "a".repeat(40));
+        assert_eq!(upgrade_page(&forty), Some(forty.clone()));
+        // tafs cloud's query: only plan, pack, lang and from, each once, in plain characters.
+        for odd in [
+            "https://app.kiff.dev/upgrade?",
+            "https://app.kiff.dev/upgrade?t=abc",
+            "https://app.kiff.dev/upgrade?t=abc123",
+            "https://app.kiff.dev/upgrade?u=1",
+            "https://app.kiff.dev/upgrade?next=x",
+            "https://app.kiff.dev/upgrade?return=x",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&next=x",
+            "https://app.kiff.dev/upgrade?Plan=solo_plus",
+            "https://app.kiff.dev/upgrade?plan=a&plan=b",
+            "https://app.kiff.dev/upgrade?lang=fr&plan=a&lang=de",
+            "https://app.kiff.dev/upgrade?plan=",
+            "https://app.kiff.dev/upgrade?plan",
+            "https://app.kiff.dev/upgrade?=x",
+            "https://app.kiff.dev/upgrade?plan=a&",
+            "https://app.kiff.dev/upgrade?&plan=a",
+            "https://app.kiff.dev/upgrade?plan=a&&lang=fr",
+            "https://app.kiff.dev/upgrade?plan=a=b",
+            "https://app.kiff.dev/upgrade?plan=%41",
+            "https://app.kiff.dev/upgrade?pl%61n=a",
+            "https://app.kiff.dev/upgrade?plan=solo+plus",
+            "https://app.kiff.dev/upgrade?plan=solo\u{200b}plus",
+            "https://app.kiff.dev/upgrade?\u{feff}plan=solo_plus",
+            "https://app.kiff.dev/upgrade?plan=solo_plus\u{feff}",
+            "https://app.kiff.dev/upgrade?plan=a/b",
+            "https://app.kiff.dev/upgrade?plan=a:b",
+            "https://app.kiff.dev/upgrade?plan=a.b",
+            "https://app.kiff.dev/upgrade?from=https://evil.example",
+            "https://app.kiff.dev/upgrade?plan=a;lang=fr",
+            "https://app.kiff.dev/upgrade?plan=a?lang=fr",
+            "https://app.kiff.dev/upgrade?plan=a b",
+        ] {
+            assert_eq!(upgrade_page(odd), None, "{odd}");
+        }
+        let long = format!("https://app.kiff.dev/upgrade?pack={}", "a".repeat(41));
+        assert_eq!(upgrade_page(&long), None);
         // KIFF's one-time link: the token alone in the fragment, opened exactly as written.
         let token = "Ab0-_".repeat(4);
         for good in [
@@ -1519,9 +1585,9 @@ mod tests {
             "https://user:pw@app.kiff.dev/upgrade",
             "https://app.kiff.dev:8443/upgrade",
             "https://app.kiff.dev:443/upgrade",
-            "https://app.kiff.dev:443/upgrade?t=1",
+            "https://app.kiff.dev:443/upgrade?plan=a",
             "https://app.kiff.dev:/upgrade",
-            "https://app.kiff.dev/upgrade?t=1#",
+            "https://app.kiff.dev/upgrade?plan=a#",
             "https://app.kiff.dev/upgradeX",
             "https://app.kiff.dev/upgrade/",
             "https://app.kiff.dev/upgrade/x",
@@ -1576,12 +1642,12 @@ mod tests {
             upgrade_answer(
                 reply(
                     200,
-                    r#"{"url":"https://app.kiff.dev/upgrade?t=abc","extra":1}"#
+                    r#"{"url":"https://app.kiff.dev/upgrade?plan=solo_plus","extra":1}"#
                 ),
                 &plus,
                 "fr"
             ),
-            Ok("https://app.kiff.dev/upgrade?t=abc".into())
+            Ok("https://app.kiff.dev/upgrade?plan=solo_plus".into())
         );
         // The real shape: the one-time token in the fragment, kept as KIFF wrote it.
         let real = "https://app.kiff.dev/upgrade#t=Zx9_kQ-3vT0aBcDeFgHiJkLmNoPqRsTu";
@@ -1597,6 +1663,8 @@ mod tests {
             "https://app.kiff.dev/upgrade#t=short",
             "https://app.kiff.dev/upgrade#t=Zx9_kQ-3vT0aBcDe&x=1",
             "https://app.kiff.dev/upgrade#x",
+            "https://app.kiff.dev/upgrade?t=abc",
+            "https://app.kiff.dev/upgrade?plan=solo_plus&next=https://evil.example",
             "https://checkout.stripe.com/c/pay/x",
             "http://app.kiff.dev/upgrade?t=abc",
             "https://app.kiff.dev.evil.example/upgrade",
@@ -1626,6 +1694,31 @@ mod tests {
             .unwrap(),
             not_sent(&w, &w.line("error.ours").unwrap()).unwrap()
         );
+    }
+
+    #[test]
+    fn the_apps_own_page_takes_the_same_check_as_kiffs_link() {
+        let ids = ["solo_plus", "credits-500", "a", "0", "_", "-"];
+        let long = "a".repeat(40);
+        let mut items: Vec<Upgrade> = ids
+            .iter()
+            .flat_map(|id| [Upgrade::plan(id), Upgrade::pack(id)])
+            .flatten()
+            .collect();
+        items.extend(Upgrade::plan(&long));
+        items.extend(Upgrade::pack(&long));
+        assert!(items.len() >= 10);
+        let langs = KIFF_LANGS
+            .iter()
+            .copied()
+            .chain(crate::words::SHIPPED.iter().copied())
+            .chain(["", "xx", "en&from=windows", "fr#x", "e n"]);
+        for item in &items {
+            for lang in langs.clone() {
+                let page = item.plain_page(lang);
+                assert_eq!(upgrade_page(&page), Some(page.clone()), "{page}");
+            }
+        }
     }
 
     #[test]
