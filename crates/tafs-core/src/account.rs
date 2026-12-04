@@ -27,6 +27,10 @@ pub struct Account {
     /// The person's role on the account (`member_role`: owner, admin, member…), when KIFF says.
     #[serde(default)]
     pub member_role: Option<String>,
+    /// Whose the account is (`account_kind`: personal or company), when KIFF says: a company's
+    /// buying profile carries its VAT number (docs/buying.md).
+    #[serde(default)]
+    pub account_kind: Option<String>,
 }
 
 impl Account {
@@ -209,6 +213,8 @@ pub enum Screen {
     Devices,
     ConnectApps,
     Usage,
+    /// Buying (docs/buying.md): the account's buying profile, for whoever manages billing.
+    Buying,
     Alerts,
     TimeZone,
     /// Account › Language (`LanguagePicker`).
@@ -367,11 +373,20 @@ pub fn lines(
         sections.push(Section {
             slot: None,
             header: Some(l("settings.plan")?),
-            rows: vec![Row::Opens {
-                title: l("usage.title")?,
-                value: None,
-                screen: Screen::Usage,
-            }],
+            rows: vec![
+                Row::Opens {
+                    title: l("usage.title")?,
+                    value: None,
+                    screen: Screen::Usage,
+                },
+                // Buying: who a taf's orders are for and where they go; its page says who may
+                // change it.
+                Row::Opens {
+                    title: l("buying.title")?,
+                    value: None,
+                    screen: Screen::Buying,
+                },
+            ],
         });
         // What a new Coach conversation offers, as tafs cloud keeps it: once read, for someone
         // who may use Coach.
@@ -635,6 +650,7 @@ mod tests {
             capabilities: None,
             approval_mode: None,
             member_role: None,
+            account_kind: None,
         }
     }
 

@@ -9,6 +9,7 @@ mod app_sign_in;
 mod approval;
 mod attach;
 mod brief;
+mod buying;
 mod calendar;
 mod chat;
 mod chrome;
@@ -486,6 +487,7 @@ fn selection_of(page: Option<&str>) -> Selection {
         Some("kiff-account") | Some("delete-account") => Selection::KiffAccount,
         Some("time-zone") | Some("time-zone-use") => Selection::TimeZone,
         Some("alerts") => Selection::Alerts,
+        Some("buying") => Selection::Buying,
         Some("language") => Selection::Language,
         Some("coach")
         | Some("coach-tools")
@@ -2946,6 +2948,22 @@ impl App {
                     tafs_core::calendar::Mode::Week
                 },
                 selected: tafs_core::calendar::today(),
+            },
+            buying: match (mode, self.kept.borrow().as_ref()) {
+                (Mode::Kiff, Some(kept)) => {
+                    let account = cloud.as_deref().and_then(|c| c.account.as_ref());
+                    buying::BuyingSource::Cloud {
+                        token: kept.token.clone(),
+                        languages: self.languages.clone(),
+                        manages_billing: account.is_none_or(|a| a.allows("billing.manage")),
+                        company: account.and_then(|a| a.account_kind.as_deref()) == Some("company"),
+                        tafs: tafs
+                            .iter()
+                            .filter_map(|t| Some((t.cloud_id.clone()?, t.name.clone())))
+                            .collect(),
+                    }
+                }
+                _ => buying::BuyingSource::None,
             },
             alerts: alerts::AlertsSource {
                 kiff: (mode == Mode::Kiff).then(|| {

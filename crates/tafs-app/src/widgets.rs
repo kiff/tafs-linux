@@ -355,6 +355,7 @@ mod tests {
                 "account.rs",
                 "alerts.rs",
                 "brief.rs",
+                "buying.rs",
                 "calendar.rs",
                 "chrome.rs",
                 "connect.rs",
