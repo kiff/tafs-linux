@@ -12,7 +12,8 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use tafs_core::buying::{
-    has_hidden, Address, Documents, Invoice, Kept, Profile, Sent, DELIVER_TO_MAX, PATH,
+    has_hidden, Address, Documents, Invoice, Kept, Places, Profile, Sent, DELIVER_TO_MAX, PATH,
+    PLACES_PATH,
 };
 use tafs_core::words::WordBook;
 
@@ -26,10 +27,6 @@ pub enum BuyingSource {
         languages: Vec<&'static str>,
         /// KIFF's `billing.manage`.
         manages_billing: bool,
-        /// KIFF's `account_kind` is `company`.
-        company: bool,
-        /// The account's tafs at tafs cloud, by id and name, for documents handed to another taf.
-        tafs: Vec<(String, String)>,
     },
     None,
 }
@@ -138,15 +135,18 @@ struct Form {
     invoice_address: AddressFields,
     invoice_vat: gtk::Entry,
     documents: gtk::DropDown,
-    connection: gtk::Entry,
+    connection: gtk::DropDown,
     folder: gtk::Entry,
     taf: gtk::DropDown,
+    /// What the profile may name, as tafs cloud listed it with the profile.
+    places: Places,
 }
 
 const KINDS: [&str; 4] = Documents::KINDS;
 
 impl Form {
-    fn drafted(&self, company: bool, tafs: &[(String, String)]) -> Profile {
+    fn drafted(&self) -> Profile {
+        let company = self.places.company;
         let to: Vec<Address> = self
             .deliver_to
             .borrow()
@@ -167,14 +167,16 @@ impl Form {
         });
         let documents_to = match KINDS.get(self.documents.selected() as usize) {
             Some(&"drive") => Documents::Drive {
-                connection: self.connection.text().into(),
+                connection: self.grant(),
                 folder: self.folder.text().into(),
             },
             Some(&"accounting") => Documents::Accounting {
-                connection: self.connection.text().into(),
+                connection: self.grant(),
             },
             Some(&"taf") => Documents::Taf {
-                taf: tafs
+                taf: self
+                    .places
+                    .tafs
                     .get(self.taf.selected() as usize)
                     .map(|t| t.0.clone())
                     .unwrap_or_default(),
@@ -191,6 +193,16 @@ impl Form {
         }
     }
 
+    /// The chosen connection's grant id; none chosen sends none, which the check refuses.
+    fn grant(&self) -> String {
+        self.places
+            .connections
+            .as_ref()
+            .and_then(|c| c.get(self.connection.selected() as usize))
+            .map(|c| c.grant.clone())
+            .unwrap_or_default()
+    }
+
     fn typed(&self) -> Vec<String> {
         let mut all: Vec<String> = [
             &self.buyer_name,
@@ -198,7 +210,6 @@ impl Form {
             &self.buyer_phone,
             &self.invoice_name,
             &self.invoice_vat,
-            &self.connection,
             &self.folder,
         ]
         .iter()
@@ -265,8 +276,6 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
         token,
         languages,
         manages_billing: true,
-        company,
-        tafs,
     } = source
     else {
         return scroller.upcast();
@@ -288,18 +297,18 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
     };
     let load: Rc<RefCell<Option<Reader>>> = Rc::new(RefCell::new(None));
     let busy = Rc::new(std::cell::Cell::new(false));
-    let draw: Rc<dyn Fn(Kept)> = {
-        let (w, body, token, languages, tafs, show, load, busy) = (
+    let draw: Rc<dyn Fn(Kept, Places)> = {
+        let (w, body, token, languages, show, load, busy) = (
             w.clone(),
             body.clone(),
             token.clone(),
             languages.clone(),
-            tafs.clone(),
             show.clone(),
             load.clone(),
             busy.clone(),
         );
-        Rc::new(move |kept: Kept| {
+        Rc::new(move |kept: Kept, places: Places| {
+            let company = places.company;
             while let Some(c) = body.first_child() {
                 body.remove(&c);
             }
@@ -386,18 +395,58 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
             documents
                 .set_selected(KINDS.iter().position(|k| *k == place.kind()).unwrap_or(0) as u32);
             docs.append(&documents);
-            let (connection_box, connection) = field(&w, "buying.documents_connection");
-            let (folder_box, folder) = field(&w, "buying.documents_folder");
-            match &place {
-                Documents::Drive {
-                    connection: c,
-                    folder: f,
-                } => {
-                    connection.set_text(c);
-                    folder.set_text(f);
+            // The connected app: one list under both a drive and an accounting app, by grant id.
+            // None read is said, never shown as an account with none; an empty list says how to
+            // get one.
+            let connection_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            connection_box.append(&text(
+                &l("buying.documents_connection"),
+                13,
+                600,
+                &["tafs-soft"],
+            ));
+            let connections = places.connections.clone().unwrap_or_default();
+            let labels: Vec<String> = connections
+                .iter()
+                .map(|c| {
+                    // Two apps of the same name, each for its taf: the taf's name tells them apart.
+                    let twin = connections.iter().filter(|o| o.name == c.name).count() > 1;
+                    match places.tafs.iter().find(|t| t.0 == c.taf) {
+                        Some((_, taf)) if twin => format!("{} \u{B7} {taf}", c.name),
+                        _ => c.name.clone(),
+                    }
+                })
+                .collect();
+            let connection =
+                gtk::DropDown::from_strings(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+            connection.update_property(&[gtk::accessible::Property::Label(&l(
+                "buying.documents_connection",
+            ))]);
+            let chosen = match &place {
+                Documents::Drive { connection: c, .. }
+                | Documents::Accounting { connection: c } => {
+                    connections.iter().position(|o| &o.grant == c)
                 }
-                Documents::Accounting { connection: c } => connection.set_text(c),
-                _ => {}
+                _ => None,
+            };
+            connection.set_selected(chosen.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
+            connection_box.append(&connection);
+            if connections.is_empty() {
+                connection.set_visible(false);
+                connection_box.append(&text(
+                    &l(if places.connections.is_none() {
+                        "buying.unavailable"
+                    } else {
+                        "buying.documents_no_connection"
+                    }),
+                    13,
+                    400,
+                    &["tafs-dim"],
+                ));
+            }
+            let (folder_box, folder) = field(&w, "buying.documents_folder");
+            if let Documents::Drive { folder: f, .. } = &place {
+                folder.set_text(f);
             }
             docs.append(&connection_box);
             docs.append(&folder_box);
@@ -408,17 +457,21 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
                 600,
                 &["tafs-soft"],
             ));
-            let names: Vec<&str> = tafs.iter().map(|t| t.1.as_str()).collect();
+            let names: Vec<&str> = places.tafs.iter().map(|t| t.1.as_str()).collect();
             let taf = gtk::DropDown::from_strings(&names);
             taf.update_property(&[gtk::accessible::Property::Label(&l(
                 "buying.documents_which_taf",
             ))]);
-            if let Documents::Taf { taf: id } = &place {
-                if let Some(i) = tafs.iter().position(|t| &t.0 == id) {
-                    taf.set_selected(i as u32);
-                }
-            }
+            let chosen = match &place {
+                Documents::Taf { taf: id } => places.tafs.iter().position(|t| &t.0 == id),
+                _ => None,
+            };
+            taf.set_selected(chosen.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
             taf_box.append(&taf);
+            if places.tafs.is_empty() {
+                taf.set_visible(false);
+                taf_box.append(&text(&l("buying.documents_no_taf"), 13, 400, &["tafs-dim"]));
+            }
             docs.append(&taf_box);
             let shown = {
                 let (connection_box, folder_box, taf_box) =
@@ -459,6 +512,7 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
                 connection,
                 folder,
                 taf,
+                places,
             });
 
             // The delivery addresses, each with Remove while there's more than one.
@@ -533,12 +587,11 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
 
             // Save: checked here first, then sent on the version read.
             {
-                let (w, form, token, languages, tafs, show, load, busy) = (
+                let (w, form, token, languages, show, load, busy) = (
                     w.clone(),
                     form.clone(),
                     token.clone(),
                     languages.clone(),
-                    tafs.clone(),
                     show.clone(),
                     load.clone(),
                     busy.clone(),
@@ -552,9 +605,9 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
                         show(Some(l("buying.error.hidden")), true);
                         return;
                     }
-                    let profile = form.drafted(company, &tafs);
-                    let ids: HashSet<String> = tafs.iter().map(|t| t.0.clone()).collect();
-                    if let Some(code) = profile.check(company, Some(&ids)) {
+                    let profile = form.drafted();
+                    let ids: HashSet<String> = form.places.taf_ids();
+                    if let Some(code) = profile.check(form.places.company, Some(&ids)) {
                         show(Some(l(&format!("buying.error.{code}"))), true);
                         return;
                     }
@@ -607,33 +660,40 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
         })
     };
 
-    // Reads the profile as kept; a read that fails says why and draws no form, so nothing is sent
-    // over a profile not seen.
+    // Reads the profile as kept and what it may name, together; a read that fails says why and
+    // draws no form, so nothing is sent over a profile not seen, or naming a place not listed.
     let read: Reader = {
         let (w, body, show, draw) = (w.clone(), body.clone(), show.clone(), draw.clone());
         Rc::new(move |say: Say| {
             let (token, languages) = (token.clone(), languages.clone());
             let (w, body, show, draw) = (w.clone(), body.clone(), show.clone(), draw.clone());
             gtk::glib::spawn_future_local(async move {
-                let got =
-                    gtk::gio::spawn_blocking(move || crate::kiff::cloud(&token, &languages, PATH))
-                        .await
-                        .ok()
-                        .and_then(Result::ok);
-                let kept = got
-                    .as_ref()
-                    .filter(|a| (200..300).contains(&a.status))
-                    .and_then(|a| serde_json::from_slice(&a.body).ok())
-                    .and_then(|v| Kept::of(&v));
-                match kept {
-                    Some(kept) => {
-                        draw(kept);
+                let (got, places) = gtk::gio::spawn_blocking(move || {
+                    (
+                        crate::kiff::cloud(&token, &languages, PATH).ok(),
+                        crate::kiff::cloud(&token, &languages, PLACES_PATH).ok(),
+                    )
+                })
+                .await
+                .unwrap_or((None, None));
+                let ok = |a: &Option<tafs_core::signin::Answer>| {
+                    a.as_ref()
+                        .filter(|a| (200..300).contains(&a.status))
+                        .and_then(|a| serde_json::from_slice::<serde_json::Value>(&a.body).ok())
+                };
+                let kept = ok(&got).and_then(|v| Kept::of(&v));
+                let listed = ok(&places).and_then(|v| Places::of(&v));
+                // The first read that failed says why.
+                let got = if kept.is_some() { places } else { got };
+                match (kept, listed) {
+                    (Some(kept), Some(listed)) => {
+                        draw(kept, listed);
                         match say {
                             Some((line, no)) => show(Some(line), no),
                             None => show(None, false),
                         }
                     }
-                    None => {
+                    _ => {
                         while let Some(c) = body.first_child() {
                             body.remove(&c);
                         }

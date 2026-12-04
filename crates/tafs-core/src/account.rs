@@ -27,10 +27,6 @@ pub struct Account {
     /// The person's role on the account (`member_role`: owner, admin, member…), when KIFF says.
     #[serde(default)]
     pub member_role: Option<String>,
-    /// Whose the account is (`account_kind`: personal or company), when KIFF says: a company's
-    /// buying profile carries its VAT number (docs/buying.md).
-    #[serde(default)]
-    pub account_kind: Option<String>,
 }
 
 impl Account {
@@ -650,7 +646,6 @@ mod tests {
             capabilities: None,
             approval_mode: None,
             member_role: None,
-            account_kind: None,
         }
     }
 

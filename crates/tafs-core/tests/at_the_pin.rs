@@ -900,7 +900,6 @@ fn account_is_the_ipads_in_its_order() {
         capabilities: None,
         approval_mode: Some("view".into()),
         member_role: None,
-        account_kind: None,
     };
     let kiff = lines(
         &w,
@@ -1556,7 +1555,6 @@ fn people_lines_at_the_pin() {
         capabilities: None,
         approval_mode: None,
         member_role: None,
-        account_kind: None,
     };
     let group = |everyone| Group {
         id: "g".into(),
@@ -1601,7 +1599,6 @@ fn kiff_account_lines_at_the_pin() {
         capabilities: None,
         approval_mode: None,
         member_role: None,
-        account_kind: None,
     };
     let w = book("en");
     let lines = kiff_account_lines(&w, &account, "America/New_York").unwrap();

@@ -2950,19 +2950,14 @@ impl App {
                 selected: tafs_core::calendar::today(),
             },
             buying: match (mode, self.kept.borrow().as_ref()) {
-                (Mode::Kiff, Some(kept)) => {
-                    let account = cloud.as_deref().and_then(|c| c.account.as_ref());
-                    buying::BuyingSource::Cloud {
-                        token: kept.token.clone(),
-                        languages: self.languages.clone(),
-                        manages_billing: account.is_none_or(|a| a.allows("billing.manage")),
-                        company: account.and_then(|a| a.account_kind.as_deref()) == Some("company"),
-                        tafs: tafs
-                            .iter()
-                            .filter_map(|t| Some((t.cloud_id.clone()?, t.name.clone())))
-                            .collect(),
-                    }
-                }
+                (Mode::Kiff, Some(kept)) => buying::BuyingSource::Cloud {
+                    token: kept.token.clone(),
+                    languages: self.languages.clone(),
+                    manages_billing: cloud
+                        .as_deref()
+                        .and_then(|c| c.account.as_ref())
+                        .is_none_or(|a| a.allows("billing.manage")),
+                },
                 _ => buying::BuyingSource::None,
             },
             alerts: alerts::AlertsSource {

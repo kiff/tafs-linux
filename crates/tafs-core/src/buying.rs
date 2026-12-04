@@ -251,9 +251,91 @@ pub fn sent(status: u16, body: &[u8]) -> Sent {
     }
 }
 
-/// Whether KIFF's `GET /v1/me` says the account is a company's (`account_kind`).
-pub fn is_company(me: &Value) -> bool {
-    me.get("account_kind").and_then(Value::as_str) == Some("company")
+/// tafs cloud's route for what Settings › Buying offers to choose from.
+pub const PLACES_PATH: &str = "/v1/me/buying/places";
+
+/// An app connection the shop's documents may go to: its grant id, its name as drawn, and the
+/// taf it was made for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Connection {
+    pub grant: String,
+    pub name: String,
+    pub taf: String,
+}
+
+/// `GET /v1/me/buying/places`, for whoever manages billing: whether the account is a company's,
+/// the tafs "another taf" may name (exactly the set the PUT takes), and the app connections a
+/// drive or an accounting app may name, by grant id. `connections` is none when tafs cloud
+/// couldn't read them, never shown as an account with none. Names draw without hidden code
+/// points.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Places {
+    pub company: bool,
+    pub tafs: Vec<(String, String)>,
+    pub connections: Option<Vec<Connection>>,
+}
+
+impl Places {
+    pub fn of(answer: &Value) -> Option<Places> {
+        let p = answer.get("places")?;
+        let company = p.get("company")?.as_bool()?;
+        let s = |v: &Value, k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .filter(|x| !x.is_empty())
+                .map(str::to_owned)
+        };
+        let mut tafs: Vec<(String, String)> = Vec::new();
+        for t in p.get("tafs")?.as_array()? {
+            if let Some(id) = s(t, "id") {
+                if !tafs.iter().any(|(i, _)| *i == id) {
+                    let name = shown(&s(t, "name").unwrap_or_else(|| id.clone()));
+                    tafs.push((id, name));
+                }
+            }
+        }
+        let connections = p.get("connections").and_then(Value::as_array).map(|cs| {
+            let mut out: Vec<Connection> = Vec::new();
+            for c in cs {
+                if let (Some(grant), Some(name), Some(taf)) =
+                    (s(c, "grant"), s(c, "name"), s(c, "taf"))
+                {
+                    if !out.iter().any(|o| o.grant == grant) {
+                        out.push(Connection {
+                            grant,
+                            name: shown(&name),
+                            taf,
+                        });
+                    }
+                }
+            }
+            out
+        });
+        Some(Places {
+            company,
+            tafs,
+            connections,
+        })
+    }
+
+    /// The ids the PUT takes for `documents_to: {kind: "taf"}`, for the form's own check.
+    pub fn taf_ids(&self) -> HashSet<String> {
+        self.tafs.iter().map(|(id, _)| id.clone()).collect()
+    }
+}
+
+/// A name as drawn: each hidden code point ([`HIDDEN`]) dropped, so none draws reversed or blank.
+pub fn shown(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .filter(|c| !has_hidden(c.encode_utf8(&mut [0; 4])))
+        .collect();
+    let kept = kept.trim();
+    if kept.is_empty() && !name.is_empty() {
+        "?".into()
+    } else {
+        kept.into()
+    }
 }
 
 /// The code points no field may hold, inclusive, as tafs cloud's `HIDDEN` and the pinned
@@ -582,6 +664,66 @@ mod tests {
     }
 
     #[test]
+    fn the_places_contract_reads_whole_and_a_name_draws_without_hidden_code_points() {
+        let path = format!(
+            "{}/../../shared/contracts/buying-places.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let places = Places::of(&file["answer"]).unwrap();
+        assert_eq!(PLACES_PATH, "/v1/me/buying/places");
+        assert!(places.company);
+        assert_eq!(
+            places.tafs,
+            vec![
+                ("invoices".to_string(), "Invoices".to_string()),
+                ("orders".to_string(), "Orders".to_string())
+            ]
+        );
+        let c = places.connections.as_ref().unwrap();
+        assert_eq!(
+            c.iter()
+                .map(|c| (c.grant.as_str(), c.name.as_str(), c.taf.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("g_drive1", "Example Drive", "invoices"),
+                ("g_books1", "books.example", "invoices")
+            ]
+        );
+        assert_eq!(
+            places.taf_ids(),
+            ["invoices", "orders"].map(String::from).into()
+        );
+        // Connections absent: not read, never none; [] is none.
+        let absent = Places::of(&json!({"places": {"company": false, "tafs": []}})).unwrap();
+        assert_eq!((absent.company, absent.connections), (false, None));
+        let none =
+            Places::of(&json!({"places": {"company": false, "tafs": [], "connections": []}}))
+                .unwrap();
+        assert_eq!(none.connections, Some(vec![]));
+        assert_eq!(Places::of(&json!({"places": {"tafs": []}})), None);
+        // A bidi override or a zero-width space is dropped from a name.
+        assert_eq!(shown("Dr\u{202E}ive\u{200B}"), "Drive");
+        assert_eq!(shown("\u{200B}"), "?");
+        assert_eq!(shown("caf\u{E9} \u{1F600}"), "caf\u{E9} \u{1F600}");
+        // An entry missing its grant, name or taf, or a second of the same grant, is left out.
+        let odd = Places::of(
+            &json!({"places": {"company": true, "tafs": [{"id": "a", "name": "A"}], "connections": [
+            {"grant": "g", "name": "N", "taf": "a"}, {"grant": "g", "name": "M", "taf": "a"},
+            {"name": "X", "taf": "a"}, {"grant": "h", "taf": "a"}]}}),
+        )
+        .unwrap();
+        assert_eq!(
+            odd.connections.unwrap(),
+            vec![Connection {
+                grant: "g".into(),
+                name: "N".into(),
+                taf: "a".into()
+            }]
+        );
+    }
+
+    #[test]
     fn the_hidden_code_points_are_the_pinned_set() {
         let v = vectors();
         let pinned: Vec<(u32, u32)> = v["hidden"]
@@ -616,7 +758,6 @@ mod tests {
         assert_eq!(kept.version, 3);
         assert_eq!(kept.profile.unwrap().buyer_name, "Ana Lind");
         assert_eq!(Kept::of(&json!({"buying": {"version": -1}})), None);
-        assert!(is_company(&json!({"account_kind": "company"})));
         let kept_body = serde_json::to_vec(&json!({"buying": {"version": 4}})).unwrap();
         assert!(matches!(sent(200, &kept_body), Sent::Kept(k) if k.version == 4));
         assert_eq!(
@@ -636,6 +777,5 @@ mod tests {
             Sent::Failed(Some("why".into()))
         );
         assert_eq!(sent(502, b"<html>"), Sent::Failed(None));
-        assert!(!is_company(&json!({"account_kind": "personal"})));
     }
 }
