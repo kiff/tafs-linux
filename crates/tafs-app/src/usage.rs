@@ -70,8 +70,6 @@ struct State {
     /// What kiff.dev sells the account now, as KIFF says (`GET /v1/offering?channel=web`);
     /// none until read, or when its read failed in any way.
     offering: Option<tafs_core::offering::Offering>,
-    /// Choose a plan's compare table is open.
-    comparing: bool,
     /// `planMessage`: why asking or withdrawing didn't go.
     plan_message: Option<String>,
     /// Where a tap would have signed, this computer's words: under the balance's Raise (the iPad's
@@ -280,7 +278,7 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
     )));
     outer.append(&scroller);
     screens.add_named(&outer, Some("usage"));
-    // Choose a plan over it, with a way back (the wide view: the plans side by side).
+    // Choose a plan over it, with a way back (the single list: one column of plan cards).
     let plans_column = gtk::Box::new(gtk::Orientation::Vertical, 16);
     plans_column.set_margin_start(16);
     plans_column.set_margin_end(16);
@@ -293,16 +291,6 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
     back.add_css_class("flat");
     back.set_tooltip_text(w.line("common.back").ok().as_deref());
     plans_head.set_start_widget(Some(&back));
-    plans_head.set_center_widget(Some(&one_line(
-        &w.line("usage.choose_plan").unwrap_or_default(),
-        17,
-        600,
-        &["tafs-ink"],
-    )));
-    let compare = gtk::Button::with_label(&w.get("plans.compare", &[]).unwrap_or_default());
-    compare.add_css_class("flat");
-    compare.set_widget_name("plans.compare");
-    plans_head.set_end_widget(Some(&compare));
     let plans_outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
     plans_outer.set_margin_top(12);
     plans_outer.append(&plans_head);
@@ -538,25 +526,6 @@ pub fn page(w: Rc<WordBook>, source: UsageSource, names: Names) -> gtk::Widget {
         },
         page: screens.downgrade(),
     };
-    {
-        // Compare plans: the cards' lines in one table under them, or closed again.
-        let (state, redraw, scroller) = (state.clone(), redraw.clone(), plans_scroller.clone());
-        compare.connect_clicked(move |_| {
-            let open = {
-                let mut s = state.borrow_mut();
-                s.comparing = !s.comparing;
-                s.comparing
-            };
-            redraw();
-            if open {
-                let scroller = scroller.clone();
-                gtk::glib::idle_add_local_once(move || {
-                    let a = scroller.vadjustment();
-                    a.set_value(a.upper());
-                });
-            }
-        });
-    }
     // Get tafs ready's Choose: on Choose a plan at once, for whoever manages billing; anyone else
     // stays on Plan & usage, with Ask an admin.
     if PLANS_FIRST.with(|p| p.replace(false)) && ctx.buys() {
@@ -1247,12 +1216,23 @@ fn billing_panel(w: &WordBook, column: &gtk::Box, u: &KiffUsage) {
 }
 
 /// Choose a plan, from Plan & usage, signed in with KIFF as someone who manages billing, once
-/// KIFF's offering is read: it opens the wide view. Nothing when the offering couldn't be read.
+/// KIFF's offering is read (Change plan when KIFF marks the account's plan): it opens the list.
+/// Nothing when the offering couldn't be read.
 fn plans_entry(ctx: &Ctx, column: &gtk::Box, s: &State) {
     if s.offering.is_none() {
         return;
     }
-    let Ok(label) = ctx.w.line("usage.choose_plan") else {
+    // Change plan when KIFF marks the account's plan, else Choose a plan: one row either way.
+    let current = s
+        .offering
+        .as_ref()
+        .is_some_and(|o| o.plans().any(|p| p.current));
+    let key = if current {
+        "usage.change_plan"
+    } else {
+        "usage.choose_plan"
+    };
+    let Ok(label) = ctx.w.line(key) else {
         return;
     };
     let b = outline(&label);
@@ -1265,10 +1245,12 @@ fn plans_entry(ctx: &Ctx, column: &gtk::Box, s: &State) {
     column.append(&p);
 }
 
-/// Choose a plan's wide view, from KIFF's offering (`tafs-core/src/offering.rs` › `view`): the
-/// plans side by side, the featured one outlined with the only filled button; Get {plan} on kiff.dev
-/// only where the offering draws one (`Offering::draw`), for whoever manages billing; why a plan has none, once; the
-/// renewal line; then the packs. The figures are all KIFF's. With nothing on sale, KIFF's line alone; with no offering, nothing.
+/// Choose a plan (Change plan when KIFF marks the account's plan), the owner's single list, from
+/// KIFF's offering (`tafs-core/src/offering.rs` › `view`): one column of full-width cards, each
+/// with one filled Get {plan} on kiff.dev where the offering draws one (`Offering::draw`), for
+/// whoever manages billing, or in its place why not; once under the cards, KIFF's renewal line,
+/// then Terms and Privacy; then the packs. The figures are all KIFF's. With nothing on sale,
+/// KIFF's line alone; with no offering, nothing.
 fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
     while let Some(c) = column.first_child() {
         column.remove(&c);
@@ -1287,6 +1269,10 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
     else {
         return;
     };
+    let title = text(&view.title, 24, 700, &["tafs-ink"]);
+    title.set_widget_name("plans.title");
+    title.set_accessible_role(gtk::AccessibleRole::Heading);
+    column.append(&title);
     if let Some(message) = &s.plan_message {
         column.append(&text(message, 14, 400, &["tafs-soft"]));
     }
@@ -1296,24 +1282,19 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
         column.append(&p);
         return;
     }
+    for card in &view.plans {
+        column.append(&plan_card(ctx, card, s.buying));
+    }
     if !view.plans.is_empty() {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        row.set_homogeneous(true);
-        for card in &view.plans {
-            row.append(&plan_card(ctx, card, s.buying));
+        if let Some(renews) = &view.renews {
+            column.append(&text(renews, 13, 400, &["tafs-dim"]));
         }
-        column.append(&row);
-    }
-    if let Some(note) = &view.note {
-        column.append(&text(note, 13, 400, &["tafs-soft"]));
-    }
-    if let Some(renews) = &view.renews {
-        column.append(&text(renews, 12, 400, &["tafs-dim"]));
+        column.append(&legal_links(&ctx.w));
     }
     if !view.packs.is_empty() {
         let head = gtk::Box::new(gtk::Orientation::Vertical, 4);
         if let Some(title) = &view.packs_title {
-            head.append(&text(title, 15, 600, &["tafs-ink"]));
+            head.append(&text(title, 17, 700, &["tafs-ink"]));
         }
         if let Some(sub) = &view.packs_sub {
             head.append(&text(sub, 13, 400, &["tafs-dim"]));
@@ -1326,13 +1307,8 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
             let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
             words.set_hexpand(true);
             words.append(&text(&pack.name, 14, 600, &["tafs-ink"]));
-            let price = [pack.price.as_deref(), pack.per_thousand.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ");
-            if !price.is_empty() {
-                words.append(&text(&price, 13, 400, &["tafs-dim"]));
+            if let Some(price) = &pack.price {
+                words.append(&text(price, 13, 400, &["tafs-dim"]));
             }
             line.append(&words);
             if let Some((label, upgrade)) = offered(pack.buy.as_ref(), &ctx.source) {
@@ -1350,71 +1326,58 @@ fn plans_page(ctx: &Ctx, column: &gtk::Box, s: &State) {
         }
         column.append(&p);
     }
-    if s.comparing && !view.plans.is_empty() {
-        column.append(&compare_table(&view));
-    }
 }
 
-/// One plan's card: its name and badge, who it's for, the price, the credits and their bar, the
-/// price per 1,000, What you get, and Get {plan} on kiff.dev where the offering draws one.
+/// Terms and Privacy, once under the cards, in the reader's language.
+fn legal_links(w: &WordBook) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    row.set_widget_name("plans.legal");
+    for (key, url, id) in [
+        (
+            "settings.terms",
+            tafs_core::account::terms_url(w.language()),
+            "plans.terms",
+        ),
+        (
+            "settings.privacy_policy",
+            tafs_core::account::privacy_url(w.language()),
+            "plans.privacy",
+        ),
+    ] {
+        let link = gtk::LinkButton::with_label(&url, &w.line(key).unwrap_or_default());
+        link.set_widget_name(id);
+        link.set_halign(gtk::Align::Start);
+        row.append(&link);
+    }
+    row
+}
+
+/// One plan's card, full width: its name and who it's for; the price on one line and KIFF's line
+/// after it; one filled Get {plan} on kiff.dev, the same on every card that has one, or in its
+/// place why not ("Current plan", KIFF's line, or the app's); then what it adds to the plan
+/// before ("Everything in Solo, plus:"), or all it includes.
 fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, buying: bool) -> gtk::Box {
+    use tafs_core::offering::NoBuy;
     let p = panel(false);
     p.set_widget_name(&format!("plans.card.{}", card.id));
-    if card.featured {
-        p.add_css_class("featured");
-    }
-    let name = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    name.append(&text(&card.name, 17, 700, &["tafs-ink"]));
-    if let Some(badge) = &card.badge {
-        let b = eyebrow(badge, card.featured);
-        b.set_valign(gtk::Align::Center);
-        name.append(&b);
-    }
-    p.append(&name);
+    p.set_hexpand(true);
+    p.append(&text(&card.name, 20, 700, &["tafs-ink"]));
     if let Some(who) = &card.who {
-        p.append(&text(who, 13, 400, &["tafs-dim"]));
+        p.append(&text(who, 14, 400, &["tafs-dim"]));
     }
     if let Some(price) = &card.price {
         let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        line.append(&text(price, 26, 700, &["tafs-ink"]));
+        // The price on one line, never broken.
+        line.append(&one_line(price, 28, 700, &["tafs-ink"]));
         if let Some(note) = &card.price_note {
-            line.append(&text(note, 12, 400, &["tafs-dim"]));
+            line.append(&text(note, 13, 400, &["tafs-dim"]));
         }
         p.append(&line);
     }
-    if let Some(credits) = &card.credits {
-        p.append(&text(credits, 14, 600, &["tafs-ink"]));
-    }
-    if let Some(pct) = card.bar_pct {
-        p.append(&meter(pct as f64 / 100.0, Tone::Calm));
-    }
-    if let Some(per) = &card.per_thousand {
-        p.append(&text(per, 13, 400, &["tafs-dim"]));
-    }
-    if !card.included.is_empty() {
-        p.append(&eyebrow(&card.what_you_get, false));
-        for line in &card.included {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            let tick = symbol(crate::widgets::icon_for("checkmark"), 12);
-            tick.set_valign(gtk::Align::Start);
-            row.append(&tick);
-            row.append(&text(line, 13, 400, &["tafs-soft"]));
-            p.append(&row);
-        }
-    }
-    // The buttons sit at the card's foot, level across the row.
-    let foot = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    foot.set_vexpand(true);
-    foot.set_valign(gtk::Align::End);
-    if let Some(current) = &card.current {
-        foot.append(&eyebrow(current, false));
-    }
     if let Some((label, upgrade)) = offered(card.buy.as_ref(), &ctx.source) {
-        let b = if card.featured {
-            primary(label)
-        } else {
-            outline(label)
-        };
+        let b = primary(label);
+        b.set_hexpand(true);
+        b.set_halign(gtk::Align::Fill);
         b.set_widget_name(&format!("plans.buy.{}", card.id));
         // Said with what it chooses and its price: "Get Solo Plus on kiff.dev, Choose Solo Plus ·
         // €49 a month"; without a price, the label alone, which names the plan.
@@ -1426,35 +1389,29 @@ fn plan_card(ctx: &Ctx, card: &tafs_core::offering::PlanCard, buying: bool) -> g
         b.set_sensitive(!buying);
         let (ctx, upgrade) = (ctx.clone(), upgrade.clone());
         b.connect_clicked(move |b| web_upgrade(&ctx, &upgrade, b.upcast_ref()));
-        foot.append(&b);
+        p.append(&b);
+    } else if let Some(why) = &card.why {
+        // Why there's no Buy, in its place: never a disabled button, never a blank card.
+        let current = card.why_not == Some(NoBuy::Current);
+        let line = if current {
+            text(why, 15, 600, &["tafs-ink"])
+        } else {
+            text(why, 14, 400, &["tafs-soft"])
+        };
+        line.set_widget_name(&format!("plans.no-buy.{}", card.id));
+        p.append(&line);
     }
-    p.append(&foot);
-    p
-}
-
-/// Compare plans: the cards' figures and What you get, line by line, a column per plan.
-fn compare_table(view: &tafs_core::offering::PlansView) -> gtk::Box {
-    let p = panel(false);
-    p.set_widget_name("plans.compare-table");
-    let grid = gtk::Grid::new();
-    grid.set_column_spacing(16);
-    grid.set_row_spacing(10);
-    grid.set_column_homogeneous(true);
-    for (c, card) in view.plans.iter().enumerate() {
-        grid.attach(&text(&card.name, 14, 600, &["tafs-ink"]), c as i32, 0, 1, 1);
-        let figures = [&card.price, &card.credits, &card.per_thousand];
-        let lines = figures.into_iter().flatten().chain(card.included.iter());
-        for (r, line) in lines.enumerate() {
-            grid.attach(
-                &text(line, 13, 400, &["tafs-soft"]),
-                c as i32,
-                r as i32 + 1,
-                1,
-                1,
-            );
-        }
+    if let Some(heading) = &card.everything_in {
+        p.append(&text(heading, 14, 600, &["tafs-ink"]));
     }
-    p.append(&grid);
+    for line in &card.lines {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let tick = symbol(crate::widgets::icon_for("checkmark"), 12);
+        tick.set_valign(gtk::Align::Start);
+        row.append(&tick);
+        row.append(&text(line, 14, 400, &["tafs-ink"]));
+        p.append(&row);
+    }
     p
 }
 
@@ -1953,6 +1910,7 @@ mod tests {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let o = serde_json::json!({
             "channel": "web",
+            "words": {"per_month": "a month"},
             "items": [
                 {"id": "solo_plus", "kind": "plan", "name": "Solo Plus", "product": "kiff_solo_plus_monthly", "buy": serde_json::from_str::<serde_json::Value>(buy).unwrap()},
                 {"id": "credits-500", "kind": "pack", "name": "500 credits", "product": "kiff_credits_500", "buy": serde_json::from_str::<serde_json::Value>(buy).unwrap()}
@@ -1989,6 +1947,173 @@ mod tests {
         }
     }
 
+    // RFC 6901: the parent of a pointer's last token, and that token.
+    fn parent<'a>(
+        doc: &'a mut serde_json::Value,
+        pointer: &str,
+    ) -> (&'a mut serde_json::Value, String) {
+        let tokens: Vec<String> = pointer
+            .split('/')
+            .skip(1)
+            .map(|t| t.replace("~1", "/").replace("~0", "~"))
+            .collect();
+        let (last, path) = tokens.split_last().unwrap();
+        let mut at = doc;
+        for t in path {
+            at = match at {
+                serde_json::Value::Array(a) => &mut a[t.parse::<usize>().unwrap()],
+                serde_json::Value::Object(o) => o.get_mut(t).unwrap(),
+                _ => panic!("no {pointer}"),
+            };
+        }
+        (at, last.clone())
+    }
+
+    /// A vector case's pointers on an answer: set first, then remove in the order given.
+    fn patch(answer: &mut serde_json::Value, c: &serde_json::Value, name: &str) {
+        use serde_json::Value;
+        if let Some(set) = c["set"].as_object() {
+            for (pointer, value) in set {
+                let (p, key) = parent(answer, pointer);
+                match p {
+                    Value::Array(a) => a[key.parse::<usize>().unwrap()] = value.clone(),
+                    Value::Object(o) => {
+                        o.insert(key, value.clone());
+                    }
+                    _ => panic!("{name}: no {pointer}"),
+                }
+            }
+        }
+        for pointer in c["remove"].as_array().into_iter().flatten() {
+            let pointer = pointer.as_str().unwrap();
+            let (p, key) = parent(answer, pointer);
+            match p {
+                Value::Array(a) => {
+                    a.remove(key.parse::<usize>().unwrap());
+                }
+                Value::Object(o) => {
+                    assert!(o.remove(&key).is_some(), "{name}: no {pointer}");
+                }
+                _ => panic!("{name}: no {pointer}"),
+            }
+        }
+    }
+
+    /// The shared plan cards (`shared/vectors/plan-cards.json`): every case from a web answer of
+    /// `offering-buy.json`, patched by both, drawn as this app draws it: each card's slot (what's
+    /// in the button's place, never empty), KIFF's price, the plan it builds on and its lines.
+    #[test]
+    fn the_shared_plan_cards_vector_draws_each_card_as_on_the_web() {
+        use serde_json::Value;
+        use tafs_core::offering::NoBuy;
+        let shared = format!("{}/../../shared", env!("CARGO_MANIFEST_DIR"));
+        let read = |path: &str| -> Value {
+            serde_json::from_slice(&std::fs::read(format!("{shared}/{path}")).unwrap()).unwrap()
+        };
+        let buy = read("vectors/offering-buy.json");
+        let cards = read("vectors/plan-cards.json");
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let manager = cloud(true);
+        // The vector's own count of web cases, so a case skipped by anything but its store fails.
+        let web = cards["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| {
+                buy["cases"].as_array().unwrap().iter().any(|b| {
+                    b["name"] == c["from"]
+                        && read(b["contract"].as_str().unwrap())["answer"]["store"] == "web"
+                })
+            })
+            .count();
+        let mut ran = 0;
+        for c in cards["cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let from = buy["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["name"] == c["from"])
+                .unwrap_or_else(|| panic!("{name}: no offering-buy case"));
+            let mut answer = read(from["contract"].as_str().unwrap())["answer"].clone();
+            if answer["store"] != "web" {
+                continue;
+            }
+            ran += 1;
+            patch(&mut answer, from, name);
+            patch(&mut answer, c, name);
+            let original = answer.clone();
+            let body = serde_json::to_vec(&answer).unwrap();
+            let o = tafs_core::offering::Offering::from_kiff(&tafs_core::signin::Answer {
+                status: 200,
+                body,
+            })
+            .unwrap();
+            let v = tafs_core::offering::view(&w, &o).unwrap();
+            let want = c["expect"]["cards"].as_array().unwrap();
+            assert_eq!(v.plans.len(), want.len(), "{name}: cards");
+            for (card, want) in v.plans.iter().zip(want) {
+                let id = card.id.as_str();
+                assert_eq!(id, want["id"].as_str().unwrap(), "{name}: order");
+                let slot = match (offered(card.buy.as_ref(), &manager), card.why_not) {
+                    (Some(_), None) => "choose",
+                    (None, Some(NoBuy::Current)) => "current",
+                    (None, Some(NoBuy::BilledElsewhere)) => "billed_elsewhere",
+                    (None, Some(NoBuy::CancelFirst)) => "cancel_first",
+                    (None, Some(NoBuy::NotAvailable)) => "not_available",
+                    (None, Some(NoBuy::NotPriced)) => "not_priced",
+                    other => panic!("{name}: {id} draws {other:?}"),
+                };
+                assert_eq!(slot, want["slot"].as_str().unwrap(), "{name}: {id}'s slot");
+                // KIFF's line, where it's what's in the button's place.
+                match slot {
+                    "billed_elsewhere" | "cancel_first" => assert_eq!(
+                        card.why.as_deref(),
+                        original["words"][slot].as_str(),
+                        "{name}: {id}'s line"
+                    ),
+                    "current" => assert_eq!(card.why.as_deref(), Some("Current plan")),
+                    "not_available" | "not_priced" => {
+                        assert_eq!(card.why.as_deref(), Some("Not available here right now."))
+                    }
+                    _ => {}
+                }
+                assert_eq!(
+                    card.price.as_deref(),
+                    want["price"].as_str(),
+                    "{name}: {id}'s price"
+                );
+                assert_eq!(
+                    card.builds_on.as_deref(),
+                    want["everything_in"].as_str(),
+                    "{name}: {id} builds on"
+                );
+                let lines: Vec<&str> = want["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l.as_str().unwrap())
+                    .collect();
+                assert_eq!(card.lines, lines, "{name}: {id}'s lines");
+                // Never a heading over no lines.
+                assert_eq!(
+                    card.everything_in.is_some(),
+                    card.builds_on.is_some() && !card.lines.is_empty(),
+                    "{name}: {id}'s heading"
+                );
+            }
+            if want.is_empty() {
+                assert_eq!(
+                    v.none.is_some(),
+                    c["expect"]["none"].as_bool().unwrap_or(false),
+                    "{name}: none"
+                );
+            }
+        }
+        eprintln!("plan-cards: {ran} web cases ran");
+        assert!(web > 0 && ran == web, "{ran} of {web} web cases ran");
+    }
+
     /// The shared rule's walk (`shared/vectors/offering-buy.json`): every case whose contract's
     /// answer is for the web, patched as it says, drawn as this app draws it for whoever manages
     /// billing. The other stores' cases are the phones'.
@@ -2000,24 +2125,6 @@ mod tests {
             serde_json::from_slice(&std::fs::read(format!("{shared}/{path}")).unwrap()).unwrap()
         };
         let vector = read("vectors/offering-buy.json");
-        // RFC 6901: the parent of a pointer's last token, and that token.
-        fn parent<'a>(doc: &'a mut Value, pointer: &str) -> (&'a mut Value, String) {
-            let tokens: Vec<String> = pointer
-                .split('/')
-                .skip(1)
-                .map(|t| t.replace("~1", "/").replace("~0", "~"))
-                .collect();
-            let (last, path) = tokens.split_last().unwrap();
-            let mut at = doc;
-            for t in path {
-                at = match at {
-                    Value::Array(a) => &mut a[t.parse::<usize>().unwrap()],
-                    Value::Object(o) => o.get_mut(t).unwrap(),
-                    _ => panic!("no {pointer}"),
-                };
-            }
-            (at, last.clone())
-        }
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let manager = cloud(true);
         let mut ran = 0;
@@ -2029,31 +2136,7 @@ mod tests {
                 continue;
             }
             ran += 1;
-            if let Some(set) = c["set"].as_object() {
-                for (pointer, value) in set {
-                    let (p, key) = parent(&mut answer, pointer);
-                    match p {
-                        Value::Array(a) => a[key.parse::<usize>().unwrap()] = value.clone(),
-                        Value::Object(o) => {
-                            o.insert(key, value.clone());
-                        }
-                        _ => panic!("{name}: no {pointer}"),
-                    }
-                }
-            }
-            for pointer in c["remove"].as_array().into_iter().flatten() {
-                let pointer = pointer.as_str().unwrap();
-                let (p, key) = parent(&mut answer, pointer);
-                match p {
-                    Value::Array(a) => {
-                        a.remove(key.parse::<usize>().unwrap());
-                    }
-                    Value::Object(o) => {
-                        assert!(o.remove(&key).is_some(), "{name}: no {pointer}");
-                    }
-                    _ => panic!("{name}: no {pointer}"),
-                }
-            }
+            patch(&mut answer, c, name);
             let body = serde_json::to_vec(&answer).unwrap();
             let o = tafs_core::offering::Offering::from_kiff(&tafs_core::signin::Answer {
                 status: 200,
@@ -2067,7 +2150,8 @@ mod tests {
                 .iter()
                 .map(|p| {
                     let buy = offered(p.buy.as_ref(), &manager).is_some();
-                    (p.id.as_str(), buy, p.current.is_some())
+                    let current = p.why_not == Some(tafs_core::offering::NoBuy::Current);
+                    (p.id.as_str(), buy, current)
                 })
                 .collect();
             drawn.extend(v.packs.iter().map(|p| {
