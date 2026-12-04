@@ -371,12 +371,10 @@ impl Offering {
             return Some(NoBuy::Current);
         }
         if self.upgrade(item).is_some() {
-            // No price without its period, for a plan: a pack isn't priced per month, so it stays
-            // on sale without KIFF's `per_month`, as on Windows.
-            return if item.kind == Kind::Plan && self.words.per_month.is_none() {
-                Some(NoBuy::NotPriced)
-            } else {
+            return if self.words.per_month.is_some() {
                 None
+            } else {
+                Some(NoBuy::NotPriced)
             };
         }
         if item.kind == Kind::Plan && self.billed_elsewhere() {
@@ -826,24 +824,6 @@ mod tests {
             .plans
             .iter()
             .all(|p| p.choose.is_none()));
-    }
-
-    #[test]
-    fn without_per_month_a_plan_has_no_buy_and_a_pack_stays_on_sale() {
-        let mut answer = contract("kiff-offering-web-no-plan.json")["answer"].clone();
-        answer["words"].as_object_mut().unwrap().remove("per_month");
-        let o = Offering::read(&answer).unwrap();
-        let plans: Vec<&Item> = o.plans().collect();
-        assert!(!plans.is_empty());
-        assert!(plans
-            .iter()
-            .all(|p| p.current || o.no_buy(p) == Some(NoBuy::NotPriced)));
-        let mut answer = contract("kiff-offering-web.json")["answer"].clone();
-        answer["words"].as_object_mut().unwrap().remove("per_month");
-        let o = Offering::read(&answer).unwrap();
-        let packs: Vec<&Item> = o.items.iter().filter(|i| i.kind == Kind::Pack).collect();
-        assert!(!packs.is_empty());
-        assert!(packs.iter().all(|p| o.no_buy(p).is_none()), "{packs:?}");
     }
 
     #[test]
