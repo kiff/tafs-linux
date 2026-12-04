@@ -72,7 +72,9 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
     let waiting: Rc<std::cell::Cell<usize>> = Rc::default();
     // A look at the window: at the first frame painted from then on, so what's read is what the
     // owner sees, not a layout the window hasn't made yet (a busy computer draws later).
-    let look: Rc<dyn Fn(u64, Box<dyn FnOnce()>)> = {
+    /// What a look does once its frame is painted; and a look, `ms` from now.
+    type Then = Box<dyn FnOnce()>;
+    let look: Rc<dyn Fn(u64, Then)> = {
         let (scroller, waiting) = (jump.scroller.clone(), waiting.clone());
         Rc::new(move |ms: u64, f: Box<dyn FnOnce()>| {
             let scroller = scroller.clone();
