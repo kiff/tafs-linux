@@ -39,10 +39,12 @@ pub struct PinSteps {
     pub root: gtk::Widget,
 }
 
-/// `ChatPinUITests`, in the window as drawn: the sent message reaches the top within a second of
-/// Send, before any answer; stays there while the taf works (its work block under it) and
-/// writes; and when tafs cloud's copy takes its place at the end of the run, nothing moves (the
-/// 845 and 859 tests). Prints what it saw and quits: 0 when every check held.
+/// `ChatPinUITests`, in the window as drawn: the sent message is at the top in the first frame
+/// painted a second after Send, before any answer; stays there while the taf works (its work
+/// block under it) and writes; and when tafs cloud's copy takes its place at the end of the run,
+/// nothing moves (the 845 and 859 tests). Each check reads the first frame painted after its
+/// moment. Prints what it saw and quits once every check has run: 0 when every one held, 1 when
+/// one didn't or one never ran.
 pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>, steps: PinSteps) {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -66,6 +68,41 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
     let at = |ms: u64, f: Box<dyn FnOnce()>| {
         glib::timeout_add_local_once(std::time::Duration::from_millis(ms), f);
     };
+    // The looks scheduled and not yet made: the verdict waits for every one.
+    let waiting: Rc<std::cell::Cell<usize>> = Rc::default();
+    // A look at the window: at the first frame painted from then on, so what's read is what the
+    // owner sees, not a layout the window hasn't made yet (a busy computer draws later).
+    /// What a look does once its frame is painted; and a look, `ms` from now.
+    type Then = Box<dyn FnOnce()>;
+    let look: Rc<dyn Fn(u64, Then)> = {
+        let (scroller, waiting) = (jump.scroller.clone(), waiting.clone());
+        Rc::new(move |ms: u64, f: Box<dyn FnOnce()>| {
+            let scroller = scroller.clone();
+            waiting.set(waiting.get() + 1);
+            let waiting = waiting.clone();
+            let f: Box<dyn FnOnce()> = Box::new(move || {
+                f();
+                waiting.set(waiting.get() - 1);
+            });
+            glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                let Some(clock) = scroller.frame_clock() else {
+                    return f();
+                };
+                let f = RefCell::new(Some(f));
+                let id: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+                let (id2, clock2) = (id.clone(), clock.clone());
+                *id.borrow_mut() = Some(clock.connect_after_paint(move |_| {
+                    if let Some(h) = id2.borrow_mut().take() {
+                        clock2.disconnect(h);
+                    }
+                    if let Some(f) = f.borrow_mut().take() {
+                        f();
+                    }
+                }));
+                scroller.queue_draw();
+            });
+        })
+    };
     // Send, once the chat has drawn and landed.
     let mut t = 2000;
     {
@@ -75,11 +112,11 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
     t += 1000;
     {
         let (j, c) = (jump.clone(), check.clone());
-        at(
+        look(
             t,
             Box::new(move || {
                 c(
-                    "at the top within a second of Send",
+                    "at the top in the first frame a second after Send",
                     j.pinned_offset().is_some_and(|o| o < AT_TOP),
                 )
             }),
@@ -98,7 +135,7 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
             } else {
                 "at the top while the answer streams"
             };
-            at(
+            look(
                 t + 250,
                 Box::new(move || {
                     let top = j.pinned_offset().is_some_and(|o| o < AT_TOP);
@@ -120,37 +157,60 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
     let before: Rc<RefCell<Seen>> = Rc::default();
     t += 600;
     {
-        let (j, b, s) = (jump.clone(), before.clone(), steps.clone());
-        at(
+        let (j, b, s, c, l) = (
+            jump.clone(),
+            before.clone(),
+            steps.clone(),
+            check.clone(),
+            look.clone(),
+        );
+        look(
             t,
             Box::new(move || {
                 *b.borrow_mut() = Some((j.pinned(), j.pinned_offset()));
                 (s.finish)();
+                // 1.5 s after the run's end as drawn, not as scheduled: a late frame can't put
+                // this look ahead of the one it compares with.
+                l(
+                    1500,
+                    Box::new(move || {
+                        let (id, offset) = b.borrow().clone().unwrap_or_default();
+                        let moved = j.pinned().is_some() && j.pinned() != id;
+                        let still = offset
+                            .zip(j.pinned_offset())
+                            .is_some_and(|(a, b)| (a - b).abs() < 2.0);
+                        c(
+                            "the stored copy took the pin and nothing moved (859)",
+                            moved && still,
+                        )
+                    }),
+                );
             }),
         );
     }
     t += 1500;
-    {
-        let (j, b, c) = (jump.clone(), before.clone(), check.clone());
-        at(
-            t,
-            Box::new(move || {
-                let (id, offset) = b.borrow().clone().unwrap_or_default();
-                let moved = j.pinned().is_some() && j.pinned() != id;
-                let still = offset
-                    .zip(j.pinned_offset())
-                    .is_some_and(|(a, b)| (a - b).abs() < 2.0);
-                c(
-                    "the stored copy took the pin and nothing moved (859)",
-                    moved && still,
-                )
-            }),
-        );
-    }
     t += 300;
+    // The verdict, once every look has been made; a look not made 10 s after its time is a
+    // failure of its own, never a pass.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(t + 10_000);
     at(
         t,
         Box::new(move || {
+            glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                if waiting.get() > 0 && std::time::Instant::now() < deadline {
+                    return glib::ControlFlow::Continue;
+                }
+                if waiting.get() > 0 {
+                    let seen = format!("a check never ran ({} waiting)", waiting.get());
+                    println!("pin-check FAILED {seen}");
+                    failures.borrow_mut().push(seen);
+                }
+                verdict(&failures)
+            });
+        }),
+    );
+    fn verdict(failures: &RefCell<Vec<String>>) -> glib::ControlFlow {
+        {
             let failed = failures.borrow().len();
             println!(
                 "pin-check: {}",
@@ -161,8 +221,8 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
                 }
             );
             std::process::exit(if failed == 0 { 0 } else { 1 });
-        }),
-    );
+        }
+    }
 }
 
 /// A stream's events from a file of `event:` and `data:` lines.
@@ -790,6 +850,9 @@ pub struct Jump {
     last_ids: std::cell::RefCell<Vec<String>>,
     /// The room under the pinned message's turn, at the thread's foot.
     room: std::cell::RefCell<Option<gtk::Box>>,
+    /// Where the pin puts the view when its room wasn't laid out yet (the view can't scroll that
+    /// far until it is): set once the thread is long enough, unless the owner scrolls first.
+    wanted: std::cell::Cell<Option<f64>>,
 }
 
 impl Jump {
@@ -864,6 +927,7 @@ impl Jump {
             rows: Default::default(),
             last_ids: Default::default(),
             room: Default::default(),
+            wanted: Default::default(),
         });
         // The owner scrolling, by wheel, touchpad or the scrollbar: the view is theirs, and a
         // pinned message stays where they leave it.
@@ -927,8 +991,9 @@ impl Jump {
         }
         {
             let jw = std::rc::Rc::downgrade(&j);
-            scroller.vadjustment().connect_changed(move |_| {
+            scroller.vadjustment().connect_changed(move |adj| {
                 if let Some(j) = jw.upgrade() {
+                    j.place_wanted(adj);
                     j.refresh();
                 }
             });
@@ -1050,6 +1115,7 @@ impl Jump {
 
     /// The owner scrolled.
     fn touched(&self) {
+        self.wanted.set(None);
         self.pin.borrow_mut().touch();
         if self.pin.borrow().pinned().is_none() {
             return;
@@ -1168,9 +1234,12 @@ impl Jump {
                 if let Some(top) = j.size_room(&widget) {
                     let adj = j.scroller.vadjustment();
                     // A margin above it, as the thread's own top.
-                    let value = (top - 12.0).clamp(0.0, (adj.upper() - adj.page_size()).max(0.0));
+                    let want = (top - 12.0).max(0.0);
+                    let end = (adj.upper() - adj.page_size()).max(0.0);
+                    // Past the end while the room isn't laid out yet: there once it is.
+                    j.wanted.set((want > end + 0.5).then_some(want));
                     j.held.set(true);
-                    adj.set_value(value);
+                    adj.set_value(want.min(end));
                     j.held.set(false);
                     j.refresh();
                 }
@@ -1181,6 +1250,34 @@ impl Jump {
         for ms in [100, 350, 700] {
             let again = place.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(ms), again);
+        }
+    }
+
+    /// The pin's place, once the thread is long enough for it (`wanted`).
+    fn place_wanted(&self, adj: &gtk::Adjustment) {
+        let Some(want) = self.wanted.get() else {
+            return;
+        };
+        let pin = self.pin.borrow();
+        if pin.touched || pin.pinned().is_none() {
+            self.wanted.set(None);
+            return;
+        }
+        drop(pin);
+        let end = (adj.upper() - adj.page_size()).max(0.0);
+        if want <= end + 0.5 {
+            self.wanted.set(None);
+            self.held.set(true);
+            adj.set_value(want.min(end));
+            self.held.set(false);
+            // Set while the view is being laid out (its length just changed), which doesn't lay
+            // it out again by itself: once that's done, it's laid out at the new place.
+            if let Some(view) = self.scroller.child() {
+                glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                    view.queue_allocate();
+                    glib::ControlFlow::Break
+                });
+            }
         }
     }
 
