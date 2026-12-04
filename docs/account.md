@@ -69,7 +69,7 @@ its own:
     read is the whole choice.
   - A name is drawn without the code points that don't show (`HIDDEN`).
 
-**Who.** Only whoever manages billing (`billing.manage`) gets the form. Anyone else, and a 403
+**Who.** Only whoever manages billing (`billing.manage`, once KIFF's account is read) gets the form. Anyone else, and a 403
 from tafs cloud, reads why (`buying.error.forbidden`).
 
 **Saving.** Save checks the whole profile first, as tafs cloud does: every case of kiff/tafs
