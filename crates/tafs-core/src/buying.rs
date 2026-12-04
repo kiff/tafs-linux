@@ -318,14 +318,26 @@ impl Places {
         })
     }
 
-    /// The grant a drive or an accounting place sends: the one chosen from the list; with the
-    /// list unread (tafs cloud couldn't read the connections), the kept one, so a change elsewhere
-    /// in the form still saves rather than sending none. A list that was read is the whole
-    /// choice: a kept grant no longer on it isn't sent.
-    pub fn grant_to_send(&self, chosen: Option<&str>, kept: Option<&str>) -> String {
-        match chosen {
-            Some(c) if !c.is_empty() => c.to_string(),
-            _ if self.connections.is_none() => kept.unwrap_or_default().to_string(),
+    /// The grant a `kind` place (drive or accounting) sends: the one chosen from the list; with
+    /// the list unread (tafs cloud couldn't read the connections), the kept place's, but only for
+    /// the kind it was kept as, so a change elsewhere in the form still saves rather than sending
+    /// none, and an accounting app's grant never goes as a drive's. A list that was read is the
+    /// whole choice: a kept grant no longer on it isn't sent.
+    pub fn grant_to_send(
+        &self,
+        kind: &str,
+        chosen: Option<&str>,
+        kept: Option<&Documents>,
+    ) -> String {
+        match (chosen, kept) {
+            (Some(c), _) if !c.is_empty() => c.to_string(),
+            (
+                _,
+                Some(
+                    k
+                    @ (Documents::Drive { connection, .. } | Documents::Accounting { connection }),
+                ),
+            ) if self.connections.is_none() && k.kind() == kind => connection.clone(),
             _ => String::new(),
         }
     }
@@ -768,12 +780,38 @@ mod tests {
             taf: "a".into(),
         }]));
         let none = places(Some(vec![]));
-        assert_eq!(unread.grant_to_send(None, Some("g_kept")), "g_kept");
-        assert_eq!(unread.grant_to_send(Some(""), Some("g_kept")), "g_kept");
-        assert_eq!(unread.grant_to_send(None, None), "");
-        assert_eq!(read.grant_to_send(Some("g_new"), Some("g_kept")), "g_new");
-        assert_eq!(read.grant_to_send(None, Some("g_kept")), "");
-        assert_eq!(none.grant_to_send(None, Some("g_kept")), "");
+        let drive = Documents::Drive {
+            connection: "g_kept".into(),
+            folder: "Invoices".into(),
+        };
+        let books = Documents::Accounting {
+            connection: "g_books".into(),
+        };
+        // The same kind, the list unread: the kept grant.
+        assert_eq!(unread.grant_to_send("drive", None, Some(&drive)), "g_kept");
+        assert_eq!(
+            unread.grant_to_send("drive", Some(""), Some(&drive)),
+            "g_kept"
+        );
+        assert_eq!(
+            unread.grant_to_send("accounting", None, Some(&books)),
+            "g_books"
+        );
+        // Another kind: none, never the accounting app's grant as a drive's.
+        assert_eq!(unread.grant_to_send("drive", None, Some(&books)), "");
+        assert_eq!(unread.grant_to_send("accounting", None, Some(&drive)), "");
+        assert_eq!(
+            unread.grant_to_send("drive", None, Some(&Documents::Files)),
+            ""
+        );
+        assert_eq!(unread.grant_to_send("drive", None, None), "");
+        // The list read: only what's chosen from it.
+        assert_eq!(
+            read.grant_to_send("drive", Some("g_new"), Some(&drive)),
+            "g_new"
+        );
+        assert_eq!(read.grant_to_send("drive", None, Some(&drive)), "");
+        assert_eq!(none.grant_to_send("drive", None, Some(&drive)), "");
     }
 
     #[test]
