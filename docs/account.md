@@ -17,7 +17,7 @@ order:
 - **Plan** (KIFF, `PlanRow`): once tafs cloud's balance is read with its `plan_line`, that line
   (16 semibold, in `plan_tone`'s colour: amber for a warning, red while waiting) with Plan & usage
   under it (13, amber); else Plan & usage alone. Either opens Plan & usage. It's the balance read
-  with Home, for the sidebar's plan line.
+  with Home, for the sidebar's plan line. Under it, **Buying** opens Account › Buying (below).
 - **Coach** (KIFF, for someone who may use Coach, once read): Show suggestions, a switch, with
   tafs cloud's words for what it does now under it (13, soft), read when Account opens
   (`GET /v1/me/suggestions`). It works for someone who manages Cards (`cards.manage`, none listed
@@ -44,6 +44,37 @@ order:
 
 Until the list's end is in sight, a chevron at its foot, over a fade to the background, says
 there's more below, as the iPad's does. It takes no taps.
+
+## Buying
+
+Account › Buying (`crates/tafs-app/src/buying.rs`, its rules `tafs-core/src/buying.rs`) is the
+account's buying profile, as tafs cloud keeps it (`GET` and `PUT /v1/me/buying`, kiff/tafs
+`docs/buying.md`). It's what a buying taf's Card is drafted from, and it gives no taf anything on
+its own:
+
+- **Who orders are for:** the buyer's name, the email shops write to, and a phone.
+- **Deliver to:** 1 to 5 addresses, each removable, with Add an address.
+- **Invoices:** the name, the address (or the same as the first delivery address) and a VAT
+  number, with the help line for a company or for a person.
+- **Where the shop's documents go:** Files, a drive (a connected app and a folder), an accounting
+  app, or another taf.
+  - The taf and the connected app are chosen from tafs cloud's list (`GET /v1/me/buying/places`,
+    kiff/tafs `contracts/buying-places.json`), by id and by grant, never typed.
+  - Whether the account is a company comes from that list too.
+  - An empty list says so under its choice (`buying.documents_no_taf`,
+    `buying.documents_no_connection`). A list tafs cloud couldn't read says
+    `buying.unavailable`, never "none".
+  - A name is drawn without the code points that don't show (`HIDDEN`).
+
+**Who.** Only whoever manages billing (`billing.manage`) gets the form. Anyone else, and a 403
+from tafs cloud, reads why (`buying.error.forbidden`).
+
+**Saving.** Save checks the whole profile first, as tafs cloud does: every case of kiff/tafs
+`vectors/buying-profile.json`, its hidden code points included, is walked by the tests. A
+refusal shows in the app's words, at its section (`buying.error.<code>`). The `PUT` carries the
+version the form was read at. A change drafted on an older version is refused (409 `stale`): the
+form is read again as it now stands, and says so (`buying.error.stale`). It never sends the
+older draft over the newer one.
 
 ## KIFF's account
 

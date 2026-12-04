@@ -118,6 +118,8 @@ pub struct Screens {
     pub devices: crate::devices::DevicesSource,
     /// Account › Alerts: signed in with KIFF, whether this person may answer held calls.
     pub alerts: crate::alerts::AlertsSource,
+    /// Where Account › Buying reads and sends, signed in with KIFF.
+    pub buying: crate::buying::BuyingSource,
     /// Where Files reads, signed in with KIFF.
     pub files: crate::files::FilesSource,
     /// Where Account › Chrome reads, signed in with KIFF from a kept session.
@@ -177,6 +179,7 @@ pub fn build(
         connect,
         devices,
         alerts,
+        buying,
         calendar,
         calendar_first,
         people,
@@ -424,6 +427,14 @@ pub fn build(
                         Rc::new(move || open(Selection::Account)),
                     )
                 }
+                Selection::Buying => {
+                    let open = open.clone();
+                    crate::buying::page(
+                        w.clone(),
+                        buying.clone(),
+                        Rc::new(move || open(Selection::Account)),
+                    )
+                }
                 Selection::Alerts => {
                     let open = open.clone();
                     crate::alerts::page(
@@ -602,6 +613,7 @@ pub fn build(
                                         Selection::ConnectApps
                                     }
                                     tafs_core::account::Screen::Usage => Selection::Usage,
+                                    tafs_core::account::Screen::Buying => Selection::Buying,
                                     tafs_core::account::Screen::Files => Selection::Files(None),
                                     tafs_core::account::Screen::Chrome => Selection::Chrome,
                                     tafs_core::account::Screen::Alerts => Selection::Alerts,
@@ -829,6 +841,7 @@ fn mark_chosen(
             | Selection::KiffAccount
             | Selection::TimeZone
             | Selection::Alerts
+            | Selection::Buying
             | Selection::Language
     );
     account_icon.set_icon_name(Some(icon_for(if account_open {
@@ -1406,6 +1419,7 @@ fn title_of(
         Selection::TimeZone => l("settings.time_zone_title"),
         Selection::Language => l("settings.language_title"),
         Selection::Alerts => l("settings.alerts"),
+        Selection::Buying => l("buying.title"),
         Selection::Titled(title) => title.clone(),
         Selection::Halt(_) => l("taf.halt.title"),
         Selection::Taf(key) | Selection::Held { taf: key, .. } => tafs

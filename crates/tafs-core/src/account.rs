@@ -209,6 +209,8 @@ pub enum Screen {
     Devices,
     ConnectApps,
     Usage,
+    /// Buying (docs/buying.md): the account's buying profile, for whoever manages billing.
+    Buying,
     Alerts,
     TimeZone,
     /// Account › Language (`LanguagePicker`).
@@ -367,11 +369,20 @@ pub fn lines(
         sections.push(Section {
             slot: None,
             header: Some(l("settings.plan")?),
-            rows: vec![Row::Opens {
-                title: l("usage.title")?,
-                value: None,
-                screen: Screen::Usage,
-            }],
+            rows: vec![
+                Row::Opens {
+                    title: l("usage.title")?,
+                    value: None,
+                    screen: Screen::Usage,
+                },
+                // Buying: who a taf's orders are for and where they go; its page says who may
+                // change it.
+                Row::Opens {
+                    title: l("buying.title")?,
+                    value: None,
+                    screen: Screen::Buying,
+                },
+            ],
         });
         // What a new Coach conversation offers, as tafs cloud keeps it: once read, for someone
         // who may use Coach.

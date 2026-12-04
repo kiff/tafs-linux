@@ -15,6 +15,7 @@ pub mod approval;
 pub mod attach;
 pub mod brief;
 pub mod browser_ways;
+pub mod buying;
 pub mod calendar;
 pub mod card;
 pub mod cards;

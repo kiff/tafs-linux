@@ -27,6 +27,8 @@ pub enum Selection {
     TimeZone,
     /// Account › Alerts.
     Alerts,
+    /// Account › Buying.
+    Buying,
     /// Account › Language.
     Language,
     /// Files: the account's (Account › Files), or one taf's by tafs cloud's id (its page's entry).
