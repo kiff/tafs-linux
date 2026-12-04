@@ -64,9 +64,12 @@ its own:
   - An empty list says so under its choice (`buying.documents_no_taf`,
     `buying.documents_no_connection`). A list tafs cloud couldn't read says
     `buying.unavailable`, never "none".
+  - With the connections unread, a kept drive or accounting place keeps its grant, for its own kind
+    (`Places::grant_to_send`), so a change elsewhere in the form still saves. A list that was
+    read is the whole choice.
   - A name is drawn without the code points that don't show (`HIDDEN`).
 
-**Who.** Only whoever manages billing (`billing.manage`) gets the form. Anyone else, and a 403
+**Who.** Only whoever manages billing (`billing.manage`, once KIFF's account is read) gets the form. Anyone else, and a 403
 from tafs cloud, reads why (`buying.error.forbidden`).
 
 **Saving.** Save checks the whole profile first, as tafs cloud does: every case of kiff/tafs

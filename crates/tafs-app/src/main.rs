@@ -2953,10 +2953,12 @@ impl App {
                 (Mode::Kiff, Some(kept)) => buying::BuyingSource::Cloud {
                     token: kept.token.clone(),
                     languages: self.languages.clone(),
+                    // Only once KIFF's account is read and says so, as on Windows: with none read, no
+                    // form (tafs cloud's 403 stays the real gate).
                     manages_billing: cloud
                         .as_deref()
                         .and_then(|c| c.account.as_ref())
-                        .is_none_or(|a| a.allows("billing.manage")),
+                        .is_some_and(|a| a.allows("billing.manage")),
                 },
                 _ => buying::BuyingSource::None,
             },

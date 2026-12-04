@@ -140,6 +140,8 @@ struct Form {
     taf: gtk::DropDown,
     /// What the profile may name, as tafs cloud listed it with the profile.
     places: Places,
+    /// The kept place: its grant is sent, for its own kind, while the connections are unread.
+    kept_documents: Option<Documents>,
 }
 
 const KINDS: [&str; 4] = Documents::KINDS;
@@ -167,11 +169,11 @@ impl Form {
         });
         let documents_to = match KINDS.get(self.documents.selected() as usize) {
             Some(&"drive") => Documents::Drive {
-                connection: self.grant(),
+                connection: self.grant("drive"),
                 folder: self.folder.text().into(),
             },
             Some(&"accounting") => Documents::Accounting {
-                connection: self.grant(),
+                connection: self.grant("accounting"),
             },
             Some(&"taf") => Documents::Taf {
                 taf: self
@@ -193,14 +195,17 @@ impl Form {
         }
     }
 
-    /// The chosen connection's grant id; none chosen sends none, which the check refuses.
-    fn grant(&self) -> String {
-        self.places
+    /// The chosen connection's grant id; with the list unread, the kept one; else none chosen
+    /// sends none, which the check refuses.
+    fn grant(&self, kind: &str) -> String {
+        let chosen = self
+            .places
             .connections
             .as_ref()
             .and_then(|c| c.get(self.connection.selected() as usize))
-            .map(|c| c.grant.clone())
-            .unwrap_or_default()
+            .map(|c| c.grant.as_str());
+        self.places
+            .grant_to_send(kind, chosen, self.kept_documents.as_ref())
     }
 
     fn typed(&self) -> Vec<String> {
@@ -513,6 +518,7 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
                 folder,
                 taf,
                 places,
+                kept_documents: p.map(|p| p.documents_to.clone()),
             });
 
             // The delivery addresses, each with Remove while there's more than one.
