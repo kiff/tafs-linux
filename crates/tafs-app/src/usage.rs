@@ -2014,6 +2014,18 @@ mod tests {
         let cards = read("vectors/plan-cards.json");
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let manager = cloud(true);
+        // The vector's own count of web cases, so a case skipped by anything but its store fails.
+        let web = cards["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| {
+                buy["cases"].as_array().unwrap().iter().any(|b| {
+                    b["name"] == c["from"]
+                        && read(b["contract"].as_str().unwrap())["answer"]["store"] == "web"
+                })
+            })
+            .count();
         let mut ran = 0;
         for c in cards["cases"].as_array().unwrap() {
             let name = c["name"].as_str().unwrap();
@@ -2099,7 +2111,7 @@ mod tests {
             }
         }
         eprintln!("plan-cards: {ran} web cases ran");
-        assert!(ran >= 12, "only {ran} web cases");
+        assert!(web > 0 && ran == web, "{ran} of {web} web cases ran");
     }
 
     /// The shared rule's walk (`shared/vectors/offering-buy.json`): every case whose contract's
