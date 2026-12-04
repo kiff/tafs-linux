@@ -66,6 +66,31 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
     let at = |ms: u64, f: Box<dyn FnOnce()>| {
         glib::timeout_add_local_once(std::time::Duration::from_millis(ms), f);
     };
+    // A look at the window: at the first frame painted from then on, so what's read is what the
+    // owner sees, not a layout the window hasn't made yet (a busy computer draws later).
+    let look = {
+        let scroller = jump.scroller.clone();
+        move |ms: u64, f: Box<dyn FnOnce()>| {
+            let scroller = scroller.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                let Some(clock) = scroller.frame_clock() else {
+                    return f();
+                };
+                let f = RefCell::new(Some(f));
+                let id: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+                let (id2, clock2) = (id.clone(), clock.clone());
+                *id.borrow_mut() = Some(clock.connect_after_paint(move |_| {
+                    if let Some(h) = id2.borrow_mut().take() {
+                        clock2.disconnect(h);
+                    }
+                    if let Some(f) = f.borrow_mut().take() {
+                        f();
+                    }
+                }));
+                scroller.queue_draw();
+            });
+        }
+    };
     // Send, once the chat has drawn and landed.
     let mut t = 2000;
     {
@@ -75,7 +100,7 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
     t += 1000;
     {
         let (j, c) = (jump.clone(), check.clone());
-        at(
+        look(
             t,
             Box::new(move || {
                 c(
@@ -98,7 +123,7 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
             } else {
                 "at the top while the answer streams"
             };
-            at(
+            look(
                 t + 250,
                 Box::new(move || {
                     let top = j.pinned_offset().is_some_and(|o| o < AT_TOP);
@@ -121,7 +146,7 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
     t += 600;
     {
         let (j, b, s) = (jump.clone(), before.clone(), steps.clone());
-        at(
+        look(
             t,
             Box::new(move || {
                 *b.borrow_mut() = Some((j.pinned(), j.pinned_offset()));
@@ -132,7 +157,7 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
     t += 1500;
     {
         let (j, b, c) = (jump.clone(), before.clone(), check.clone());
-        at(
+        look(
             t,
             Box::new(move || {
                 let (id, offset) = b.borrow().clone().unwrap_or_default();
@@ -790,6 +815,9 @@ pub struct Jump {
     last_ids: std::cell::RefCell<Vec<String>>,
     /// The room under the pinned message's turn, at the thread's foot.
     room: std::cell::RefCell<Option<gtk::Box>>,
+    /// Where the pin puts the view when its room wasn't laid out yet (the view can't scroll that
+    /// far until it is): set once the thread is long enough, unless the owner scrolls first.
+    wanted: std::cell::Cell<Option<f64>>,
 }
 
 impl Jump {
@@ -864,6 +892,7 @@ impl Jump {
             rows: Default::default(),
             last_ids: Default::default(),
             room: Default::default(),
+            wanted: Default::default(),
         });
         // The owner scrolling, by wheel, touchpad or the scrollbar: the view is theirs, and a
         // pinned message stays where they leave it.
@@ -927,8 +956,9 @@ impl Jump {
         }
         {
             let jw = std::rc::Rc::downgrade(&j);
-            scroller.vadjustment().connect_changed(move |_| {
+            scroller.vadjustment().connect_changed(move |adj| {
                 if let Some(j) = jw.upgrade() {
+                    j.place_wanted(adj);
                     j.refresh();
                 }
             });
@@ -1050,6 +1080,7 @@ impl Jump {
 
     /// The owner scrolled.
     fn touched(&self) {
+        self.wanted.set(None);
         self.pin.borrow_mut().touch();
         if self.pin.borrow().pinned().is_none() {
             return;
@@ -1168,9 +1199,12 @@ impl Jump {
                 if let Some(top) = j.size_room(&widget) {
                     let adj = j.scroller.vadjustment();
                     // A margin above it, as the thread's own top.
-                    let value = (top - 12.0).clamp(0.0, (adj.upper() - adj.page_size()).max(0.0));
+                    let want = (top - 12.0).max(0.0);
+                    let end = (adj.upper() - adj.page_size()).max(0.0);
+                    // Past the end while the room isn't laid out yet: there once it is.
+                    j.wanted.set((want > end + 0.5).then_some(want));
                     j.held.set(true);
-                    adj.set_value(value);
+                    adj.set_value(want.min(end));
                     j.held.set(false);
                     j.refresh();
                 }
@@ -1181,6 +1215,34 @@ impl Jump {
         for ms in [100, 350, 700] {
             let again = place.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(ms), again);
+        }
+    }
+
+    /// The pin's place, once the thread is long enough for it (`wanted`).
+    fn place_wanted(&self, adj: &gtk::Adjustment) {
+        let Some(want) = self.wanted.get() else {
+            return;
+        };
+        let pin = self.pin.borrow();
+        if pin.touched || pin.pinned().is_none() {
+            self.wanted.set(None);
+            return;
+        }
+        drop(pin);
+        let end = (adj.upper() - adj.page_size()).max(0.0);
+        if want <= end + 0.5 {
+            self.wanted.set(None);
+            self.held.set(true);
+            adj.set_value(want.min(end));
+            self.held.set(false);
+            // Set while the view is being laid out (its length just changed), which doesn't lay
+            // it out again by itself: once that's done, it's laid out at the new place.
+            if let Some(view) = self.scroller.child() {
+                glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                    view.queue_allocate();
+                    glib::ControlFlow::Break
+                });
+            }
         }
     }
 

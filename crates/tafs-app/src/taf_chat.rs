@@ -1758,7 +1758,11 @@ impl Page {
         }
         let jump = self.jump.clone();
         let column = self.column.clone();
-        glib::idle_add_local_once(move || jump.drawn(&column, &candidates, keep, ready, near_end));
+        // Ahead of the window's next frame: a busy computer's frames don't hold the pin back.
+        glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+            jump.drawn(&column, &candidates, keep, ready, near_end);
+            glib::ControlFlow::Break
+        });
     }
 
     fn draw_lines(self: &Rc<Self>, lines: &ChatLines) {
