@@ -140,6 +140,8 @@ struct Form {
     taf: gtk::DropDown,
     /// What the profile may name, as tafs cloud listed it with the profile.
     places: Places,
+    /// The kept drive or accounting place's grant, sent while the connections are unread.
+    kept_grant: Option<String>,
 }
 
 const KINDS: [&str; 4] = Documents::KINDS;
@@ -193,14 +195,17 @@ impl Form {
         }
     }
 
-    /// The chosen connection's grant id; none chosen sends none, which the check refuses.
+    /// The chosen connection's grant id; with the list unread, the kept one; else none chosen
+    /// sends none, which the check refuses.
     fn grant(&self) -> String {
-        self.places
+        let chosen = self
+            .places
             .connections
             .as_ref()
             .and_then(|c| c.get(self.connection.selected() as usize))
-            .map(|c| c.grant.clone())
-            .unwrap_or_default()
+            .map(|c| c.grant.as_str());
+        self.places
+            .grant_to_send(chosen, self.kept_grant.as_deref())
     }
 
     fn typed(&self) -> Vec<String> {
@@ -513,6 +518,12 @@ pub fn page(w: Rc<WordBook>, source: BuyingSource, back: Rc<dyn Fn()>) -> gtk::W
                 folder,
                 taf,
                 places,
+                kept_grant: p.and_then(|p| match &p.documents_to {
+                    Documents::Drive { connection, .. } | Documents::Accounting { connection } => {
+                        Some(connection.clone())
+                    }
+                    _ => None,
+                }),
             });
 
             // The delivery addresses, each with Remove while there's more than one.

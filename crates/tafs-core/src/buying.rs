@@ -318,6 +318,18 @@ impl Places {
         })
     }
 
+    /// The grant a drive or an accounting place sends: the one chosen from the list; with the
+    /// list unread (tafs cloud couldn't read the connections), the kept one, so a change elsewhere
+    /// in the form still saves rather than sending none. A list that was read is the whole
+    /// choice: a kept grant no longer on it isn't sent.
+    pub fn grant_to_send(&self, chosen: Option<&str>, kept: Option<&str>) -> String {
+        match chosen {
+            Some(c) if !c.is_empty() => c.to_string(),
+            _ if self.connections.is_none() => kept.unwrap_or_default().to_string(),
+            _ => String::new(),
+        }
+    }
+
     /// The ids the PUT takes for `documents_to: {kind: "taf"}`, for the form's own check.
     pub fn taf_ids(&self) -> HashSet<String> {
         self.tafs.iter().map(|(id, _)| id.clone()).collect()
@@ -740,6 +752,28 @@ mod tests {
         }
         assert!(is_vat_number(&json!("CHE123456789MWST")));
         assert!(is_vat_number(&json!("DE123456789")));
+    }
+
+    #[test]
+    fn a_kept_grant_is_sent_while_the_connections_are_unread() {
+        let places = |connections| Places {
+            company: true,
+            tafs: vec![("a".into(), "A".into())],
+            connections,
+        };
+        let unread = places(None);
+        let read = places(Some(vec![Connection {
+            grant: "g_new".into(),
+            name: "Drive".into(),
+            taf: "a".into(),
+        }]));
+        let none = places(Some(vec![]));
+        assert_eq!(unread.grant_to_send(None, Some("g_kept")), "g_kept");
+        assert_eq!(unread.grant_to_send(Some(""), Some("g_kept")), "g_kept");
+        assert_eq!(unread.grant_to_send(None, None), "");
+        assert_eq!(read.grant_to_send(Some("g_new"), Some("g_kept")), "g_new");
+        assert_eq!(read.grant_to_send(None, Some("g_kept")), "");
+        assert_eq!(none.grant_to_send(None, Some("g_kept")), "");
     }
 
     #[test]
