@@ -490,6 +490,10 @@ pub struct ResultLines {
     pub body: CardBody,
     /// What a screen reader says for the card as a whole.
     pub label: String,
+    /// What ▶ reads, in order ([`spoken`]), with ▶'s words: none without a result.
+    pub read_aloud: Option<(Vec<String>, String)>,
+    /// What "Want more?" reads, with its words: when the taf wrote more.
+    pub more: Option<(String, String)>,
 }
 
 /// The card's lines, in the person's language. None for a done run with neither a result nor an
@@ -580,6 +584,16 @@ pub fn lines(w: &WordBook, r: &RunResult) -> Result<Option<ResultLines>, WordsEr
             None => return Ok(None),
         },
     };
+    let (read_aloud, more) = match &r.result {
+        Some(res) => (
+            Some((spoken(w, res)?, w.line("result.read_aloud")?)),
+            match self::more(res) {
+                Some(m) => Some((m.to_string(), w.line("result.want_more")?)),
+                None => None,
+            },
+        ),
+        None => (None, None),
+    };
     let label = [Some(from.clone()), head.clone(), title.clone()]
         .into_iter()
         .flatten()
@@ -592,7 +606,30 @@ pub fn lines(w: &WordBook, r: &RunResult) -> Result<Option<ResultLines>, WordsEr
         title,
         body,
         label,
+        read_aloud,
+        more,
     }))
+}
+
+// MARK: What ▶ reads.
+
+/// What ▶ reads for a result, in order, as the voice does (work#337): `spoken.short`; then a
+/// list's items one by one; never a table cell by cell; for a file, that it's in the chat as a
+/// file, never the file. Then `spoken.more`, only if the person asks for more ([`more`]). The
+/// words are read as plain text and acted on by nothing.
+pub fn spoken(w: &WordBook, r: &TafResult) -> Result<Vec<String>, WordsError> {
+    let mut out = vec![r.spoken.short.clone()];
+    match &r.body {
+        Body::List(items) => out.extend(items.iter().cloned()),
+        Body::File { .. } => out.push(w.line("result.in_chat_as_file")?),
+        _ => {}
+    }
+    Ok(out)
+}
+
+/// What "Want more?" reads: `spoken.more`, when the taf wrote one.
+pub fn more(r: &TafResult) -> Option<&str> {
+    r.spoken.more.as_deref()
 }
 
 #[cfg(test)]
@@ -751,6 +788,35 @@ mod tests {
         assert!(c.result_to_come());
         c.thread.results[0].state = State::Done;
         assert!(!c.result_to_come());
+    }
+
+    #[test]
+    fn read_aloud_says_the_short_line_then_a_lists_items_and_never_a_file_or_a_cell() {
+        let w = WordBook::load(&WordBook::default_root(), "en").expect("words");
+        let read = |v: Value| TafResult::read(&v).expect("reads");
+        let list = read(
+            json!({"kind": "list", "title": "t", "spoken": {"short": "Three emails.", "more": "All answered."},
+            "body": {"items": ["Acme", "Lopez", "News"]}}),
+        );
+        assert_eq!(
+            spoken(&w, &list).expect("words"),
+            ["Three emails.", "Acme", "Lopez", "News"]
+        );
+        assert_eq!(more(&list), Some("All answered."));
+        let table = read(
+            json!({"kind": "table", "title": "t", "spoken": {"short": "2 refunds."},
+            "body": {"columns": ["a"], "rows": [["1"], ["2"]]}}),
+        );
+        assert_eq!(spoken(&w, &table).expect("words"), ["2 refunds."]);
+        assert_eq!(more(&table), None);
+        let file = read(
+            json!({"kind": "file", "of": "table", "title": "t", "spoken": {"short": "21 refunds."},
+            "file": {"id": "fil_1", "name": "x.csv", "type": "text/csv", "size": 9}}),
+        );
+        assert_eq!(
+            spoken(&w, &file).expect("words"),
+            ["21 refunds.", "It's in the taf's chat as a file."]
+        );
     }
 
     #[test]

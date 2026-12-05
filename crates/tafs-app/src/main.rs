@@ -56,6 +56,7 @@ mod share;
 mod sheet;
 mod shell;
 mod sign_in;
+mod speech;
 mod starts_when;
 mod store;
 mod style;
