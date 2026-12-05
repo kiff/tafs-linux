@@ -426,6 +426,8 @@ pub enum Kind {
     Result,
     Knob,
     Drive,
+    /// An app event a live version still waits on (approvals in Coach), drawn from the taf's dial.
+    AppEvent,
 }
 
 impl Kind {
@@ -440,6 +442,7 @@ impl Kind {
             "result" => Kind::Result,
             "knob" => Kind::Knob,
             "drive" => Kind::Drive,
+            "app_event" => Kind::AppEvent,
             _ => return None,
         })
     }
@@ -455,6 +458,7 @@ impl Kind {
             Kind::Result => "result",
             Kind::Knob => "knob",
             Kind::Drive => "drive",
+            Kind::AppEvent => "app_event",
         }
     }
 }
@@ -581,6 +585,9 @@ pub struct Component {
     /// A notice's rules (`rules`), counted: none when it carries no list, read leniently (a card
     /// of another kind may say otherwise).
     pub rules: Option<usize>,
+    /// An app-event card's stop on the live dial (`trg_event_N`, as the dial names it): the card
+    /// is drawn from that stop, read from the taf's dial, and carries no words of Coach's.
+    pub trigger: Option<String>,
 }
 
 /// A blank line of words is none (`Signs`, `Wider`).
@@ -696,6 +703,7 @@ impl Component {
             wider,
             agrees: text_if(c, "agrees")?,
             rules: field(c, "rules").and_then(Value::as_array).map(Vec::len),
+            trigger: text_if(c, "trigger")?,
         })
     }
 
@@ -1272,6 +1280,13 @@ impl SetupThread {
                     "declined".into()
                 }
             }
+            // As tafs cloud keeps the event's words: approved, declined (Not now), or else as
+            // they are, never read as either.
+            Kind::AppEvent => match words.trim().to_lowercase().as_str() {
+                "approved" => "approved".into(),
+                "declined" | "not now" => "declined".into(),
+                _ => words.clone(),
+            },
             _ => words.clone(),
         };
         Some(Answer {

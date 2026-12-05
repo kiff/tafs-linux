@@ -358,6 +358,20 @@ version live, which the device checks before it goes, so the gate's line stands 
 with "One confirmation sets all three rings." "This dial is live." once it is, and "A newer dial
 replaced this one." once another is newer.
 
+## An app-event card
+
+Approvals in Coach, as Android's `AppEventCard`: once a version is live, Coach shows
+`{type: "app_event", taf_id, version, trigger}` for each app event it still waits on. The card is
+drawn from the live dial's stop named by `trigger` (`coach_lines::app_event_stop`), read with the
+taf's dial as a dial card is, and only while the dial's live version is the card's: the stop's
+label in amber, the taf by its own name, the stop's words. Approving an event is the dial's own
+approval, signed, so the gate's line stands in Approve event's place, as on the dial's own
+Approve event; **Not now** answers it `declined`. It asks only while the stop's approval is
+`needed`, as Android does; otherwise it shows tafs cloud's own word for the stop (its `state`),
+or nothing, never a word of the app's. With no version, another live version, no such stop, or a taf not on this computer's
+list, it says a newer dial replaced it; until Home's list is read, it's still reading. Answered,
+one line: Approved or Declined; other words as tafs cloud kept them.
+
 ## Not yet
 
 - No mic: a Linux desktop has no on-device speech recognition, as in a taf's chat.

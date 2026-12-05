@@ -1310,6 +1310,106 @@ fn coachs_held_install_is_never_approved_once_here() {
     }
 }
 
+/// Once a version is live from this computer, Coach's held install of that same version is
+/// answered (Windows' `AnswerHeldInstallAsync`, Android's tafs#2867): matched on KIFF's record
+/// only, this taf's id and this version exactly, and signed as Approve once only through
+/// `ApproveInstalled`, which no other call is ever signed through.
+#[test]
+fn a_live_version_answers_coachs_held_install_of_it() {
+    use tafs_core::held::{held, held_install_for, read_held};
+    use tafs_core::signed::Act;
+    let w = en();
+    let held_as = |id: &str, action: &str, arguments: &str, browser: &str, once: bool| {
+        let body = format!(
+            r#"{{"exceptions":[{{"id":"{id}","subject":"setup-acme","action":"{action}","entity_id":"call_1","status":"held",
+            "breaches":[{{"mandate_id":"coach-version-install","outcome":"limit_reached","quantity":"count","limit":0}}],
+            "parameters":null,"reason":null,"parameter_units":null,"units_unavailable":null,"next_steps":null,
+            "created_at":"2026-12-05T12:00:00Z","expires_at":"2099-01-01T00:00:00Z","accounting_version":3,
+            "can_approve_once":{once},"arguments":{arguments},"browser":{browser}}}]}}"#
+        );
+        let e = read_held(body.as_bytes()).expect("read");
+        held(&w, &e[0], "").unwrap()
+    };
+    let call = |id: &str, action: &str, arguments: &str, browser: &str| {
+        held_as(id, action, arguments, browser, true)
+    };
+    let calls = [
+        call(
+            "exc_fold_other",
+            "version_install",
+            r#"{"taf":"taf-bbbb","n":2}"#,
+            "null",
+        ),
+        call(
+            "exc_fold_older",
+            "version_install",
+            r#"{"taf":"taf-aaaa","n":1}"#,
+            "null",
+        ),
+        call(
+            "exc_fold_plain",
+            "version_list",
+            r#"{"taf":"taf-aaaa","n":2}"#,
+            "null",
+        ),
+        call("exc_fold_unread", "version_install", r#"{"n":2}"#, "null"),
+        call(
+            "exc_fold_it",
+            "version_install",
+            r#"{"taf":"taf-aaaa","n":2}"#,
+            "null",
+        ),
+    ];
+    // This taf's version 2: only the install whose arguments name exactly that.
+    let found = held_install_for(&calls, "taf-aaaa", 2).expect("its hold");
+    assert_eq!(found.kiff_id.as_deref(), Some("exc_fold_it"));
+    // Another version, another taf, a name for an id, or none held: nothing is answered.
+    assert!(held_install_for(&calls, "taf-aaaa", 3).is_none());
+    assert!(held_install_for(&calls, "taf-cccc", 2).is_none());
+    assert!(held_install_for(&calls, "Acme", 2).is_none());
+    assert!(held_install_for(&calls[..4], "taf-aaaa", 2).is_none());
+    // Answered as Approve once, the hold's own answer, with its accounting version.
+    let act = Act::ApproveInstalled {
+        call: found.kiff_id.clone().unwrap(),
+        accounting_version: found.accounting_version,
+    };
+    assert_eq!(act.answer(), Some(("exc_fold_it", "approve-once", 3)));
+    // Never through Approve once itself, and never for a call that isn't an install.
+    let once = Act::ApproveOnce {
+        call: "exc_fold_it".into(),
+        accounting_version: Some(3),
+    };
+    assert_eq!(once.answer(), None);
+    let plain = Act::ApproveInstalled {
+        call: "exc_fold_plain".into(),
+        accounting_version: Some(3),
+    };
+    assert_eq!(plain.answer(), None);
+    // One that needs the phone's release is never matched, nor signed here.
+    let fill = [call(
+        "exc_fold_fill",
+        "version_install",
+        r#"{"taf":"taf-aaaa","n":2}"#,
+        r#"{"fill":{"field":"password"}}"#,
+    )];
+    assert!(held_install_for(&fill, "taf-aaaa", 2).is_none());
+    let fill_act = Act::ApproveInstalled {
+        call: "exc_fold_fill".into(),
+        accounting_version: Some(3),
+    };
+    assert_eq!(fill_act.answer(), None);
+    // One KIFF won't let be approved once is left in Needs you: the key never signs an answer
+    // KIFF would refuse.
+    let not_once = [held_as(
+        "exc_fold_not_once",
+        "version_install",
+        r#"{"taf":"taf-aaaa","n":2}"#,
+        "null",
+        false,
+    )];
+    assert!(held_install_for(&not_once, "taf-aaaa", 2).is_none());
+}
+
 #[test]
 fn a_taf_with_a_door_open_has_its_rim() {
     let w = en();
