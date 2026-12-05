@@ -17,6 +17,11 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
   signed: it shows `approval.card_words_missing`, Coach's offer to approve isn't made, and Approve,
   Install, a trial and "Allow this from now on" all refuse it (`Act::confirm_draft`,
   `Act::allow_from_now_on`).
+- KIFF's held calls are read one by one (`held::read_held_each`): a call of a shape this app
+  doesn't read is left out and counted, and every other call shows in Needs you, in KIFF's order.
+  The count goes to standard error, as a number only; a call left out still waits in KIFF, and is
+  never drawn, so nothing offers to approve it. Before, one such call emptied Needs you's held
+  calls.
 
 ## v1.2.0
 
