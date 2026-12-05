@@ -284,11 +284,14 @@ pub enum Card {
         tone: Tone,
     },
     Outcome(Outcome),
-    /// A confirm's question and its choices, each its label and the value sent.
+    /// A confirm's question and its choices, each its label and the value sent. One that agrees
+    /// to rules not drawn above it offers no Agree: `unseen` is the line that says the rules
+    /// didn't come through, drawn with Try again, and its other choices stay.
     Confirm {
         id: String,
         text: String,
         options: Vec<(String, String)>,
+        unseen: Option<String>,
     },
     /// A questions card as it waits (`QuestionsCard`): what the owner picks is the app's to
     /// keep, so the card carries its questions as Coach sent them.
@@ -1534,16 +1537,26 @@ fn card(
                     hint: None,
                 })
             }
-            None => Card::Confirm {
-                id: c.id.clone(),
-                text: c.text.clone().unwrap_or_default(),
-                options: c
-                    .options
-                    .iter()
-                    .flatten()
-                    .map(|o| (o.label.clone(), o.value.clone()))
-                    .collect(),
-            },
+            None => {
+                // Nothing is agreed to unseen: Agree only under the rules it names, drawn above it.
+                let unseen = c.offers_agree() && !thread.agreed_notice_shown(shown);
+                Card::Confirm {
+                    id: c.id.clone(),
+                    text: c.text.clone().unwrap_or_default(),
+                    options: c
+                        .options
+                        .iter()
+                        .flatten()
+                        .filter(|o| !unseen || o.value != Component::AGREE)
+                        .map(|o| (o.label.clone(), o.value.clone()))
+                        .collect(),
+                    unseen: if unseen {
+                        Some(w.line("coach.rules_not_shown")?)
+                    } else {
+                        None
+                    },
+                }
+            }
         },
         Kind::Questions => {
             let questions = c.questions.clone().unwrap_or_default();
@@ -3118,5 +3131,54 @@ mod tests {
             knob_of(&c).body,
             KnobBody::Replaced("A newer dial replaced this one.".into())
         );
+    }
+
+    fn confirm_of(cards: Value) -> (Vec<(String, String)>, Option<String>) {
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(read(&json!({"messages": [], "components": cards})), now());
+        let l = conversation_lines(&book(), &c, &[], Mode::Kiff, now()).unwrap();
+        l.lines
+            .into_iter()
+            .find_map(|l| match l {
+                Line::Card {
+                    card:
+                        Card::Confirm {
+                            options, unseen, ..
+                        },
+                    ..
+                } => Some((options, unseen)),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// Nothing agreed to unseen: a confirm whose rules aren't drawn above it has no Agree, says
+    /// why, and keeps Change them; under its rules, Agree is there.
+    #[test]
+    fn a_confirm_offers_agree_only_under_its_rules() {
+        let confirm = json!({"at": "2026-10-16T12:00:30.000Z", "session": "sess1", "run": "run2",
+            "component": {"type": "confirm", "id": "rules", "text": "Use these rules?", "agrees": "rules_list",
+                          "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]}});
+        let notice = |text: &str| {
+            json!({"at": "2026-10-16T12:00:20.000Z", "session": "sess1", "run": "run2",
+            "component": {"type": "notice", "id": "rules_list", "text": text, "rules": [{"tool": "a"}, {"tool": "b"}]}})
+        };
+
+        let (options, unseen) = confirm_of(json!([
+            notice("Read your Outlook mail, and only read it:"),
+            confirm.clone()
+        ]));
+        assert_eq!(options, [("Change them".to_string(), "change".to_string())]);
+        assert_eq!(
+            unseen.as_deref(),
+            Some(book().line("coach.rules_not_shown").unwrap().as_str())
+        );
+
+        let (options, unseen) = confirm_of(json!([notice("Read messages\nRead folders"), confirm]));
+        assert_eq!(
+            options.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(),
+            ["agree", "change"]
+        );
+        assert_eq!(unseen, None);
     }
 }

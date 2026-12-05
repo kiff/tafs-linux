@@ -95,7 +95,7 @@ doesn't yet, by the tafs PR that brought it. Each line is a batch of its own, or
 | OnboardingCards.swift | The first-run v2 cards (tafs#2255). |
 | PlanViews.swift | Solo, Solo Plus and Solo Max as KIFF lists them (`kiff-usage-plans.json`), with no buy control; purchase confirming and 12/24-hour times (tafs#2280). Subscribing at the App Store's price (tafs#2578) is the App Store's: not for Linux. |
 | RecordView.swift | A purchase's receipt in its Record line, checked against KIFF's pinned key (tafs#2339; `PurchaseReceiptPanel`). |
-| SetupChatView.swift | A no-app card approved only under tafs cloud's checked words and KIFF's own draft (tafs#2539, tafs#2551); why Approve didn't go, above the button (tafs#2490); a confirm offering Agree only under the rules it shows, and saying so when they didn't come (tafs#2432, tafs#2442); right-to-left Card windows and tool names (tafs#2399); links in an answer (tafs#2384, `PageLinks`). |
+| SetupChatView.swift | A no-app card approved only under tafs cloud's checked words and KIFF's own draft (tafs#2539, tafs#2551); why Approve didn't go, above the button (tafs#2490); right-to-left Card windows and tool names (tafs#2399); links in an answer (tafs#2384, `PageLinks`). |
 | ShareViews.swift | The first-run v2's share line (tafs#2255). |
 | SignInView.swift | Account's Brand row (tafs#2542) and browser ways row (tafs#2349). |
 | TafChatView.swift | A link in a taf's answer opening on one click, and a bare address not a link (tafs#2384, `PageLinks`). |
