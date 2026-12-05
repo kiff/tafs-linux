@@ -167,6 +167,8 @@ pub struct TafThread {
     pub ask_coach: Vec<AskCoachCard>,
     /// The loop cards a run waits on in this chat ("Still reading"), as the thread has them.
     pub loop_cards: Vec<LoopCard>,
+    /// Each run's result card no person's chat started (`results`), oldest first, one per run.
+    pub results: Vec<crate::taf_result::RunResult>,
 }
 
 impl TafThread {
@@ -198,6 +200,14 @@ impl TafThread {
         let components = array_if(r, "components", |c| Ok(c.clone()))?.unwrap_or_default();
         let ask_coach = components.iter().filter_map(AskCoachCard::read).collect();
         let loop_cards = components.iter().filter_map(LoopCard::read).collect();
+        // Each leniently: one the app can't read is none, never the thread with it.
+        let results = array_if(r, "results", |x| Ok(x.clone()))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(crate::taf_result::RunResult::read)
+            .collect();
         Ok(TafThread {
             messages,
             working_run: working.as_ref().and_then(|w| w.1.clone()),
@@ -207,6 +217,7 @@ impl TafThread {
             capped: cap("stopped").or_else(|| cap("capped")),
             ask_coach,
             loop_cards,
+            results,
         })
     }
 }
@@ -577,7 +588,8 @@ impl TafChat {
                 }
                 Then::Draw
             }
-            Event::Taken | Event::Said => Then::Load(Loaded::Keep),
+            // A run's result: the thread has its card, replaced in place.
+            Event::Taken | Event::Said | Event::Result => Then::Load(Loaded::Keep),
             Event::Text(t) => {
                 live.text.push_str(t);
                 // Writing again: the tool call it waited on is over.
@@ -1101,6 +1113,9 @@ pub enum Item<'a> {
     AskCoach(&'a AskCoachCard),
     /// A run asking whether to read on (the loop card), at its time.
     Loop(&'a LoopCard),
+    /// What a run no person's chat started found (its result card), at the run's start, in place
+    /// by its id as the run goes on.
+    Result(&'a crate::taf_result::RunResult),
     /// What became of a held call, or a call the owner approved, from the Record (`outcome`): the
     /// same row as its card, by its key.
     Outcome(&'a crate::record::Entry),
@@ -1123,6 +1138,7 @@ impl Item<'_> {
             Item::Held { key, .. } => format!("k|{key}"),
             Item::AskCoach(c) => format!("a|{}", c.id),
             Item::Loop(c) => format!("l|{}", c.id),
+            Item::Result(r) => format!("r|{}", r.id),
             Item::Outcome(e) => format!("k|{}", e.id),
             Item::Knock(k) => format!("d|{}", k.id),
             Item::Streaming { id, .. } => id.clone(),
@@ -1135,6 +1151,7 @@ impl Item<'_> {
             Item::Held { at, .. } => *at,
             Item::AskCoach(c) => c.at,
             Item::Loop(c) => c.at,
+            Item::Result(r) => r.at,
             // When the owner answered it: after the taf's "waiting for your approval" and before
             // what it did next. Without the answer's time, where its card was: when it was made.
             Item::Outcome(e) => e
@@ -1208,6 +1225,7 @@ pub fn items_with<'a>(
     all.extend(held.iter().map(|(key, at)| Item::Held { key, at: *at }));
     all.extend(thread.ask_coach.iter().map(Item::AskCoach));
     all.extend(thread.loop_cards.iter().map(Item::Loop));
+    all.extend(thread.results.iter().map(Item::Result));
     // A stable sort: by time, then the order they came in.
     all.sort_by_key(|i| i.at());
     if let Some(live) = live {
@@ -1246,6 +1264,7 @@ pub fn items_of<'a>(
     all.extend(c.knocks.iter().map(Item::Knock));
     all.extend(c.thread.ask_coach.iter().map(Item::AskCoach));
     all.extend(c.thread.loop_cards.iter().map(Item::Loop));
+    all.extend(c.thread.results.iter().map(Item::Result));
     // What became of its calls, done or not (kiff/tafs#115); those of the answer streaming now
     // are placed in it.
     let first = c.thread.messages.first().map(|m| m.at);
@@ -1458,6 +1477,8 @@ pub enum Line {
     Knock(crate::doors::Knock),
     /// A setting the taf hands to Coach, with Ask Coach where it's offered.
     AskCoach { text: String, ask: Option<String> },
+    /// A run's result card (`ResultCard`): drawn as plain text, replaced in place by its id.
+    Result(crate::taf_result::ResultLines),
     /// The loop card ("Still reading"), in tafs cloud's words: its answers while it waits, else
     /// how it was answered. `taken`: answered here, so its answers are off until the thread says.
     Loop {
@@ -1768,6 +1789,11 @@ pub fn lines(
             Item::Held { key, .. } => Line::Held(key.to_string()),
             Item::Outcome(e) => Line::Outcome(outcome_line(w, e)?),
             Item::Knock(k) => Line::Knock((*k).clone()),
+            // A done run with neither a result nor an answer has nothing to show.
+            Item::Result(r) => match crate::taf_result::lines(w, r)? {
+                Some(l) => Line::Result(l),
+                None => continue,
+            },
             Item::Loop(card) => Line::Loop {
                 id: card.id.clone(),
                 title: card.title.clone(),

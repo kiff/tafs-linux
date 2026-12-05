@@ -145,6 +145,8 @@ pub enum Event {
     Part,
     /// The agent showed a component: the conversation has it.
     Component,
+    /// A run kept its result (`result`): the conversation has its card.
+    Result,
     /// The run stopped: its status, why, what went through before it stopped, and tafs cloud's
     /// own code and words for a failure it names.
     End {
@@ -206,6 +208,7 @@ pub fn event(name: &str, data: &str) -> Option<Event> {
         "said" => Event::Said,
         "part" => Event::Part,
         "component" => Event::Component,
+        "result" => Event::Result,
         "end" => Event::End {
             status: text("status").unwrap_or_default(),
             stop: text("stop").unwrap_or_default(),

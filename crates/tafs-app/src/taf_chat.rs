@@ -1395,6 +1395,126 @@ impl Page {
 
     /// The loop card (`LoopCardView`): "Still reading" and its line, in tafs cloud's words; its
     /// answers (the first one primary) while the run waits on it, else how it was answered.
+    /// A run's result (`ResultCard`, work#337): where it came from and when, its kind and title,
+    /// then its body by kind. Every word may be a stranger's, so each is plain text: nothing made
+    /// clickable, no markup drawn, nothing it names loaded. The only file it opens is the one
+    /// tafs cloud made from its body, saved where the person picks.
+    fn result_card(self: &Rc<Self>, r: &tafs_core::taf_result::ResultLines) -> gtk::Widget {
+        use tafs_core::taf_result::CardBody;
+        let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        v.set_widget_name(&format!("taf-chat.{}", r.id));
+        v.append(&text(&r.from, 12, 400, &["tafs-dim"]));
+        let p = panel(false);
+        p.set_accessible_role(gtk::AccessibleRole::Group);
+        p.update_property(&[gtk::accessible::Property::Label(&r.label)]);
+        if let Some(head) = &r.head {
+            p.append(&crate::widgets::one_line(head, 12, 600, &["tafs-dim"]));
+        }
+        if let Some(title) = &r.title {
+            p.append(&text(title, 15, 600, &["tafs-ink"]));
+        }
+        let words = |s: &str| {
+            let l = text(s, 14, 400, &["tafs-ink"]);
+            l.set_selectable(true);
+            l
+        };
+        match &r.body {
+            CardBody::Note(n) | CardBody::Short(n) => {
+                p.append(&text(n, 14, 400, &["tafs-soft"]));
+            }
+            CardBody::Answer { text: a, cut } => {
+                p.append(&words(&if *cut { format!("{a}…") } else { a.clone() }));
+            }
+            CardBody::Summary { text: t, fields } => {
+                if let Some(t) = t {
+                    p.append(&words(t));
+                }
+                if !fields.is_empty() {
+                    if t.is_some() {
+                        p.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                    }
+                    let g = gtk::Grid::new();
+                    g.set_column_spacing(16);
+                    g.set_row_spacing(6);
+                    for (i, (label, value)) in fields.iter().enumerate() {
+                        let l = text(label, 13, 400, &["tafs-dim"]);
+                        l.set_valign(gtk::Align::Start);
+                        g.attach(&l, 0, i as i32, 1, 1);
+                        let x = words(value);
+                        x.set_hexpand(true);
+                        g.attach(&x, 1, i as i32, 1, 1);
+                    }
+                    p.append(&g);
+                }
+            }
+            CardBody::List(items) => {
+                let g = gtk::Grid::new();
+                g.set_column_spacing(12);
+                g.set_row_spacing(6);
+                for (i, item) in items.iter().enumerate() {
+                    let n = text(&(i + 1).to_string(), 13, 600, &["tafs-dim"]);
+                    n.set_valign(gtk::Align::Start);
+                    g.attach(&n, 0, i as i32, 1, 1);
+                    let x = words(item);
+                    x.set_hexpand(true);
+                    g.attach(&x, 1, i as i32, 1, 1);
+                }
+                p.append(&g);
+            }
+            // Its columns in full; a wide one scrolls sideways.
+            CardBody::Table { columns, rows } => {
+                let g = gtk::Grid::new();
+                g.set_column_spacing(16);
+                g.set_row_spacing(6);
+                for (c, column) in columns.iter().enumerate() {
+                    let l = text(column, 13, 600, &["tafs-dim"]);
+                    l.set_wrap(false);
+                    g.attach(&l, c as i32, 0, 1, 1);
+                }
+                for (i, row) in rows.iter().enumerate() {
+                    for (c, cell) in row.iter().enumerate() {
+                        let x = words(cell);
+                        x.set_max_width_chars(40);
+                        g.attach(&x, c as i32, i as i32 + 1, 1, 1);
+                    }
+                }
+                let s = gtk::ScrolledWindow::new();
+                s.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+                s.set_propagate_natural_height(true);
+                s.set_child(Some(&g));
+                p.append(&s);
+            }
+            CardBody::File { short, file, line } => {
+                p.append(&text(short, 14, 400, &["tafs-soft"]));
+                p.append(&text(line, 13, 600, &["tafs-ink"]));
+                if let ChatSource::Cloud {
+                    token, languages, ..
+                } = &self.source
+                {
+                    let source = crate::files::FilesSource::Cloud {
+                        token: token.clone(),
+                        languages: languages.clone(),
+                    };
+                    let download = outline(&self.w.line("files.download").unwrap_or_default());
+                    download.set_widget_name(&format!("taf-chat.{}.download", r.id));
+                    let note = text("", 13, 400, &["tafs-ok"]);
+                    note.set_visible(false);
+                    let failed = text("", 13, 400, &["tafs-no"]);
+                    failed.set_visible(false);
+                    let name = tafs_core::files::name(&file.name, &file.id);
+                    crate::files::save_as(
+                        &download, &self.w, &source, &file.id, &name, &note, &failed,
+                    );
+                    p.append(&download);
+                    p.append(&note);
+                    p.append(&failed);
+                }
+            }
+        }
+        v.append(&p);
+        v.upcast()
+    }
+
     fn loop_card(
         self: &Rc<Self>,
         id: &str,
@@ -1880,6 +2000,7 @@ impl Page {
                     }
                     None => continue,
                 },
+                Line::Result(r) => self.result_card(r),
                 Line::Loop {
                     id,
                     title,

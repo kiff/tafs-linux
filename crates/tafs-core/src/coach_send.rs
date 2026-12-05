@@ -1207,7 +1207,8 @@ impl Conversation {
                 }
                 Then::Draw
             }
-            Event::Broken | Event::Taken => Then::Draw,
+            // Coach's chat is a person's: no run there keeps a result card.
+            Event::Broken | Event::Taken | Event::Result => Then::Draw,
         })
     }
 
