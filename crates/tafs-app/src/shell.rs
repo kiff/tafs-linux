@@ -452,11 +452,19 @@ pub fn build(
                     )
                 }
                 Selection::ConnectApps => {
-                    let open = open.clone();
+                    let to_coach = open.clone();
+                    let to_chrome = open.clone();
                     crate::connect::page(
                         w.clone(),
                         connect.clone(),
-                        Rc::new(move || open(Selection::Coach)),
+                        Rc::new(move || to_coach(Selection::Coach)),
+                        // No Chrome paired: Account › Chrome, where planque offers it.
+                        (!sample).then(|| {
+                            (
+                                chrome.clone(),
+                                Rc::new(move || to_chrome(Selection::Chrome)) as Rc<dyn Fn()>,
+                            )
+                        }),
                     )
                 }
                 Selection::Usage => {

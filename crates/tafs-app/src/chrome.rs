@@ -130,6 +130,20 @@ pub fn offered(w: &WordBook, source: &ChromeSource) -> bool {
     matches!(read(w, source), Ok(Listed::Chromes(_)))
 }
 
+/// Connect apps' "Pair a Chrome", as Account's Chrome row: hidden until planque lists Chromes for
+/// this person.
+pub fn show_when_offered(w: Rc<WordBook>, source: ChromeSource, widget: &gtk::Widget) {
+    widget.set_visible(false);
+    let widget = widget.downgrade();
+    glib::spawn_future_local(async move {
+        let words = (*w).clone();
+        let read = gio::spawn_blocking(move || read(&words, &source)).await;
+        if let (Ok(Ok(Listed::Chromes(_))), Some(widget)) = (read, widget.upgrade()) {
+            widget.set_visible(true);
+        }
+    });
+}
+
 /// Account's Chrome row: hidden until planque lists Chromes for this person.
 pub fn show_row_when_offered(w: Rc<WordBook>, source: ChromeSource, row: &gtk::ListBoxRow) {
     row.set_visible(false);

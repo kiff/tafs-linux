@@ -382,13 +382,17 @@ impl Grant {
 }
 
 /// `AppModel.connections(of:)`: the account's live connections to an app: by the entry planque
-/// names for each, or the grant tafs cloud named for it, never one disconnected or failed.
+/// names for each, or the grant tafs cloud named for it, never one disconnected or failed. Every
+/// route of the app's one row counts (its `routes`), so a connection made through the route not
+/// chosen is listed, and can be ended.
 pub fn connections_of<'a>(app: &App, grants: &'a [Grant]) -> Vec<&'a Grant> {
+    let entries = app.entries();
+    let ids = app.grants();
     grants
         .iter()
         .filter(|g| {
-            (g.entry.as_deref() == Some(app.entry.as_str())
-                || app.grant.as_deref() == Some(g.id.as_str()))
+            (g.entry.as_deref().is_some_and(|e| entries.contains(&e))
+                || ids.contains(&g.id.as_str()))
                 && !["disconnected", "failed"].contains(&g.status.as_str())
         })
         .collect()

@@ -15,6 +15,29 @@ pub struct Way {
     pub line: String,
     pub facts: Vec<String>,
     pub status: Option<String>,
+    /// `cloud`'s `available`: whether the cloud browser is offered on this account; none when
+    /// tafs cloud didn't say, or said it in another shape.
+    pub available: Option<bool>,
+    /// `chrome`'s `paired`: whether a Chrome is paired. None when tafs cloud couldn't read the
+    /// pairing (no grants proof) or is a tafs cloud before it: then no pairing is offered on a guess.
+    pub paired: Option<bool>,
+    /// Why a way isn't offered on this account, in the person's language (`words.reason`).
+    pub reason: Option<String>,
+}
+
+impl Way {
+    /// The cloud browser isn't offered on this account: tafs cloud's reason, drawn where Connect
+    /// would be.
+    pub fn not_offered(&self) -> Option<&str> {
+        (self.way == "cloud" && self.available == Some(false))
+            .then_some(self.reason.as_deref())
+            .flatten()
+    }
+
+    /// No Chrome is paired yet: the card leads to Account › Chrome.
+    pub fn unpaired_chrome(&self) -> bool {
+        self.way == "chrome" && self.paired == Some(false)
+    }
 }
 
 /// The other way's button on a taf's setup: its words, and what it writes in Coach's box.
@@ -328,6 +351,9 @@ pub fn ways(answer: &Value) -> Vec<Way> {
                 line: text(words, "line")?,
                 facts: texts(words, "facts"),
                 status: text(words, "status"),
+                available: w.get("available").and_then(Value::as_bool),
+                paired: w.get("paired").and_then(Value::as_bool),
+                reason: text(words, "reason"),
             })
         })
         .collect()
