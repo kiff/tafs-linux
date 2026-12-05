@@ -895,6 +895,15 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
                     &["tafs-soft"],
                 ));
             }
+            // Coach's install of a version: approving it is installing it, from its card.
+            if c.install {
+                p.append(&text(
+                    &w.line("needs_you.install_from_card").unwrap_or_default(),
+                    13,
+                    400,
+                    &["tafs-soft"],
+                ));
+            }
             p.append(&text(line, 13, 400, &["tafs-soft"]));
             // Beside Approve once here, answering in KIFF is the other way, not the first.
             let b = if key_answers {
