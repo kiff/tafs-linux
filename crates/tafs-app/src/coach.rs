@@ -3032,9 +3032,32 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             id,
             text: words,
             options,
+            unseen,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 8);
             v.append(&text(words, 15, 400, &["tafs-ink"]));
+            // Rules not drawn above it: no Agree, why, and Try again, which reads the thread
+            // again so Agree shows once the notice is there.
+            if let Some(why) = unseen {
+                v.append(&text(why, 14, 400, &["tafs-amber-text"]));
+                let again =
+                    gtk::Button::with_label(&page.w.line("common.try_again").unwrap_or_default());
+                again.add_css_class("flat");
+                again.set_halign(gtk::Align::Start);
+                let p = Rc::downgrade(page);
+                again.connect_clicked(move |b| {
+                    if let Some(p) = p.upgrade() {
+                        b.set_sensitive(false);
+                        let b = b.clone();
+                        glib::spawn_future_local(async move {
+                            p.read_thread_now().await;
+                            p.draw();
+                            b.set_sensitive(true);
+                        });
+                    }
+                });
+                v.append(&again);
+            }
             let row = wrap_row(8);
             // Coach at work doesn't stop a tap: the answer waits for it. Answered here, it's quiet.
             let answered = page.conv.borrow().is_answered(id);

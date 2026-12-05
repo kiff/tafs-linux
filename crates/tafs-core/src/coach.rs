@@ -576,6 +576,11 @@ pub struct Component {
     pub connection: Option<Connection>,
     pub signs: Option<Signs>,
     pub wider: Option<Wider>,
+    /// A confirm's notice (`agrees`): the id of the rules notice its Agree agrees to.
+    pub agrees: Option<String>,
+    /// A notice's rules (`rules`), counted: none when it carries no list, read leniently (a card
+    /// of another kind may say otherwise).
+    pub rules: Option<usize>,
 }
 
 /// A blank line of words is none (`Signs`, `Wider`).
@@ -689,7 +694,34 @@ impl Component {
             connection,
             signs,
             wider,
+            agrees: text_if(c, "agrees")?,
+            rules: field(c, "rules").and_then(Value::as_array).map(Vec::len),
         })
+    }
+
+    /// The option by which the owner agrees to a rules notice, as tafs cloud sends it.
+    pub const AGREE: &'static str = "agree";
+
+    /// Whether a confirm offers Agree.
+    pub fn offers_agree(&self) -> bool {
+        self.kind == Kind::Confirm
+            && self
+                .options
+                .iter()
+                .flatten()
+                .any(|o| o.value == Self::AGREE)
+    }
+
+    /// Whether a notice shows its rules to agree to, as tafs cloud checks at Agree: it carries a
+    /// rules list, and its text has a row for each rule and one row at least (rows split at line
+    /// breaks, blank ones left out). A title alone isn't rules, and a lead-in with fewer rows than
+    /// rules is a notice whose rules didn't come through. An empty list is a taf with no tools,
+    /// its words the row agreed to.
+    pub fn shows_rules(&self) -> bool {
+        let rows = self.text.as_deref().map_or(0, |t| {
+            t.split('\n').filter(|r| !r.trim().is_empty()).count()
+        });
+        self.kind == Kind::Notice && self.rules.is_some_and(|n| rows >= n.max(1))
     }
 
     /// The wider line's words (`widerWords`), when tafs cloud sent some.
@@ -1250,6 +1282,28 @@ impl SetupThread {
         })
     }
 
+    /// Whether a confirm may offer Agree, as tafs cloud checks at Agree and every app does: only
+    /// when the notice it names is drawn in the same chat at or before it, with a row for each of
+    /// its rules (`Component::shows_rules`), so nothing is agreed to unseen. The notice is the
+    /// newest card with that id there, the later one in the thread on a tie. A confirm that offers
+    /// Agree and names no notice ties it to no rules, so Agree isn't offered; one that offers no
+    /// Agree is offered as it comes.
+    pub fn agreed_notice_shown(&self, confirm: &ShownComponent) -> bool {
+        let Some(id) = confirm.component.agrees.as_deref() else {
+            return !confirm.component.offers_agree();
+        };
+        self.components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.session == confirm.session
+                    && c.component.id == id
+                    && c.first_at <= confirm.first_at
+            })
+            .max_by(|(i, a), (j, b)| a.first_at.cmp(&b.first_at).then(i.cmp(j)))
+            .is_some_and(|(_, notice)| notice.component.shows_rules())
+    }
+
     /// The owner's latest answer to a component (`answer(to:)`): the one recorded on the card,
     /// else one sent the old way, as a message, since the card appeared.
     pub fn answer_to(&self, id: &str) -> Option<Answer> {
@@ -1731,5 +1785,150 @@ mod tests {
         assert_eq!(vendor_words("mcp.stripe.com"), "Stripe");
         assert_eq!(vendor_words("google-sheets-mcp"), "Google sheets");
         assert_eq!(vendor_words(""), "");
+    }
+
+    const RULE: &str = r#"{"tool": "refund", "over": "ask"}"#;
+
+    fn card(component: &str, at: &str, session: &str) -> String {
+        format!(
+            r#"{{"at": "2026-12-05T14:{at}Z", "session": "{session}", "run": "r1", "component": {component}}}"#
+        )
+    }
+
+    fn notice(id: &str, text: &str, rules: usize) -> String {
+        let rules = vec![RULE; rules].join(", ");
+        format!(
+            r#"{{"type": "notice", "id": "{id}", "title": "Your rules", "text": {}, "rules": [{rules}]}}"#,
+            serde_json::to_string(text).unwrap()
+        )
+    }
+
+    const CONFIRM: &str = r#"{"type": "confirm", "id": "rules", "title": "Use these rules?", "agrees": "rules_list",
+        "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]}"#;
+    const TWO_RULES: &str =
+        "Refunds up to €5 each go without asking.\nAnything over waits for you.";
+
+    fn agrees(cards: &[String]) -> bool {
+        let t = thread(
+            &serde_json::from_str(&format!(
+                r#"{{"messages": [], "components": [{}]}}"#,
+                cards.join(", ")
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let confirm = t
+            .components
+            .iter()
+            .find(|c| c.component.kind == Kind::Confirm)
+            .unwrap();
+        t.agreed_notice_shown(confirm)
+    }
+
+    /// The shared check at Agree (tafs cloud's, and every app's): a rules list, a row for each
+    /// rule, and a row at least.
+    #[test]
+    fn a_notice_shows_its_rules_only_with_a_row_for_each_rule() {
+        for (text, rules, shows) in [
+            // A lead-in, its two rules' lines dropped (the 5 Dec case).
+            ("Read your Outlook mail, and only read it:", 2, false),
+            (
+                "Read your Outlook mail:\nRead messages\nRead folders",
+                2,
+                true,
+            ),
+            ("A line\r\n\r\nAnother", 2, true),
+            ("A line\n   \n", 2, false),
+            ("Lines\nmore\nthan rules", 1, true),
+            // rules: [] is a taf with no tools: its words are what's agreed.
+            ("It only answers from its door.", 0, true),
+            ("  ", 0, false),
+        ] {
+            let t = thread(
+                &serde_json::from_str(&format!(
+                    r#"{{"messages": [], "components": [{}]}}"#,
+                    card(&notice("n", text, rules), "03:24", "s1")
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(t.components[0].component.rules, Some(rules));
+            assert_eq!(
+                t.components[0].component.shows_rules(),
+                shows,
+                "{text:?} with {rules} rules"
+            );
+        }
+        // No rules list, or one of another shape: no rules shown, the card still read.
+        for rules in ["", r#", "rules": "two""#] {
+            let c = format!(
+                r#"{{"type": "notice", "id": "n", "text": "Refund up to €5 each."{rules}}}"#
+            );
+            let t = thread(
+                &serde_json::from_str(&format!(
+                    r#"{{"messages": [], "components": [{}]}}"#,
+                    card(&c, "03:24", "s1")
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(t.components[0].component.rules, None);
+            assert!(!t.components[0].component.shows_rules());
+        }
+    }
+
+    #[test]
+    fn agree_is_offered_only_under_its_notice_with_its_rules() {
+        let confirm = card(CONFIRM, "03:25", "s1");
+        let shown = card(&notice("rules_list", TWO_RULES, 2), "03:22", "s1");
+        let bare = card(&notice("rules_list", "", 1), "03:22", "s1");
+        assert!(agrees(&[shown.clone(), confirm.clone()]));
+        assert!(!agrees(&[bare.clone(), confirm.clone()]));
+        assert!(!agrees(&[
+            card(&notice("rules_list", TWO_RULES, 2), "03:22", "s0"),
+            confirm.clone()
+        ]));
+        assert!(!agrees(&[
+            card(&notice("rules-0", TWO_RULES, 2), "03:22", "s1"),
+            confirm.clone()
+        ]));
+        assert!(!agrees(&[
+            confirm.clone(),
+            card(&notice("rules_list", TWO_RULES, 2), "03:26", "s1")
+        ]));
+        assert!(!agrees(std::slice::from_ref(&confirm)));
+        // The newest notice with that id is the one agreed to.
+        assert!(!agrees(&[
+            card(&notice("rules_list", TWO_RULES, 2), "02:40", "s1"),
+            card(&notice("rules_list", "", 1), "03:22", "s1"),
+            confirm.clone()
+        ]));
+        assert!(agrees(&[
+            card(&notice("rules_list", "", 1), "02:40", "s1"),
+            card(&notice("rules_list", TWO_RULES, 2), "03:22", "s1"),
+            confirm
+        ]));
+    }
+
+    #[test]
+    fn a_confirm_naming_no_notice_offers_no_agree_and_one_without_agree_is_as_it_comes() {
+        let unnamed = r#"{"type": "confirm", "id": "rules", "options": [{"label": "Agree", "value": "agree"}]}"#;
+        assert!(!agrees(&[
+            card(&notice("rules_list", TWO_RULES, 2), "03:22", "s1"),
+            card(unnamed, "03:25", "s1")
+        ]));
+        let plain = r#"{"type": "confirm", "id": "mode", "options": [{"label": "Test", "value": "test"}, {"label": "Live", "value": "live"}]}"#;
+        assert!(agrees(&[card(plain, "03:25", "s1")]));
+        // An `agrees` of another shape fails the card.
+        let odd = r#"{"type": "confirm", "id": "rules", "agrees": 3, "options": [{"label": "Agree", "value": "agree"}]}"#;
+        let t = thread(
+            &serde_json::from_str(&format!(
+                r#"{{"messages": [], "components": [{}]}}"#,
+                card(odd, "03:25", "s1")
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(t.components.is_empty());
     }
 }
