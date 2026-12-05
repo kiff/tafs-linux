@@ -131,6 +131,30 @@ pub struct AgentDraft {
     pub from_hold: Option<String>,
 }
 
+impl AgentDraft {
+    /// `AgentDraft.wordsMissing`, as the Mac's and the iPad's: a Card (or the Card in force it revises) whose terms only
+    /// KIFF's lines can word, sent with none. A grant that opens a category (`opens`: money, delete…) or is limited to
+    /// listed values (`resources`) can't be worded by this app's own lines, so drawn from them the Card would read as less
+    /// than it allows. Such a draft is never drawn or signed, on any path (`approval.card_words_missing`).
+    pub fn words_missing(&self) -> bool {
+        fn needs_kiff(grants: Option<&Vec<Grant>>) -> bool {
+            grants.is_some_and(|gs| {
+                gs.iter().any(|g| g.opens.as_ref().is_some_and(|o| !o.is_empty()) || g.resources.is_some())
+            })
+        }
+        fn unworded(lines: Option<&Vec<String>>) -> bool {
+            lines.map_or(true, |l| l.is_empty())
+        }
+        self.cards.as_deref().unwrap_or_default().iter().any(|card| {
+            (needs_kiff(card.grants.as_ref()) && unworded(card.kiff_lines.as_ref()))
+                || card
+                    .current
+                    .as_deref()
+                    .is_some_and(|cur| needs_kiff(cur.grants.as_ref()) && unworded(cur.kiff_lines.as_ref()))
+        })
+    }
+}
+
 fn money(minor: i64, unit: Option<&str>, scale: Option<i64>) -> Money {
     // `KIFFMapping.money`: a unit's scale as declared, or none. A scale no amount can have
     // reads as the bare number rather than a wrong figure.
@@ -433,6 +457,30 @@ mod tests {
             ]
         }]
     }"#;
+
+    /// `words_missing`, as the Mac's and the iPad's: a Card whose grant opens a category or is limited to listed values,
+    /// sent without KIFF's own lines, can't be worded here, so it's never drawn or signed. KIFF's lines, or a grant with
+    /// neither, read as before. The Card in force a draft revises counts too.
+    #[test]
+    fn a_card_only_kiff_can_word_needs_kiffs_lines() {
+        let read = |cards: &str| {
+            AgentDraft::read(format!(r#"{{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":{cards}}}"#).as_bytes())
+                .unwrap()
+        };
+        let opens = r#"[{"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
+        assert!(read(opens).words_missing(), "an opening with no KIFF lines");
+        let listed = r#"[{"grants":[{"action":"write","resources":{"parameter":"sheet","values":["A"]}}]}]"#;
+        assert!(read(listed).words_missing(), "listed values with no KIFF lines");
+        let empty_lines = r#"[{"lines":[],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
+        assert!(read(empty_lines).words_missing(), "empty KIFF lines are none");
+        let worded = r#"[{"lines":["Sends a payment: asks you first"],"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
+        assert!(!read(worded).words_missing(), "KIFF's lines word it");
+        let plain = r#"[{"grants":[{"action":"list"},{"action":"send","opens":[]}]}]"#;
+        assert!(!read(plain).words_missing(), "nothing only KIFF can word");
+        let revises = r#"[{"lines":["New"],"grants":[{"action":"list"}],"current":{"id":"c1","grants":[{"action":"send","opens":[{"class":"money"}]}]}}]"#;
+        assert!(read(revises).words_missing(), "the Card in force it revises, unworded");
+        assert!(!read("[]").words_missing());
+    }
 
     #[test]
     fn a_draft_reads_with_its_lines_and_title() {

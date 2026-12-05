@@ -1512,6 +1512,8 @@ impl Page {
                 .draft
                 .as_ref()
                 .and_then(|d| c.drafts.get(d))
+                // Never signed when KIFF's words for it are missing (`AgentDraft::words_missing`).
+                .filter(|d| !d.words_missing())
                 .map(|d| d.version.clone());
             (taf, c.generation, shown, version)
         };
