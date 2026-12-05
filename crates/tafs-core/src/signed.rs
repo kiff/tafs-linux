@@ -571,10 +571,11 @@ impl Act {
     /// `checkPasskeyAnswer`): the hold, the answer and the accounting version it names. Approve
     /// once and Extra room (`change-card`) only, and only when the hold's accounting version was
     /// read. Never for a call read as a fill in the person's Chrome (`held::release_needed`): only
-    /// the phone answers that one, with its release.
+    /// the phone answers that one, with its release. Never for Coach's install of a version
+    /// (`held::install_held`): approving it is installing it, from its card (kiff/tafs#206).
     pub fn answer(&self) -> Option<(&str, &'static str, i64)> {
         if let Act::ApproveOnce { call, .. } | Act::ExtraRoom { call, .. } = self {
-            if crate::held::release_needed(call) {
+            if crate::held::release_needed(call) || crate::held::install_held(call) {
                 return None;
             }
         }

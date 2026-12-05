@@ -26,7 +26,7 @@ pub const LIFTABLE: [&str; 3] = [
 pub fn allowable(call: &HeldCall) -> bool {
     !call.needs_release
         && call.kiff_id.is_some()
-        && call.action != "version_install"
+        && !call.is_install()
         && !call.breach_outcomes.is_empty()
         && call
             .breach_outcomes
