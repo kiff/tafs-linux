@@ -55,6 +55,8 @@ pub struct Grant {
     pub next_steps: Option<Vec<String>>,
     /// What it opens (KIFF's openings), read so "Allow this from now on" compares each as a term.
     pub opens: Option<Vec<Opening>>,
+    /// It carries a purchase rule (`purchase`), which only KIFF's lines can word.
+    pub purchase: bool,
 }
 
 /// `DraftCard.Grant.Opening`: what a grant opens, a class (`money`, `delete`…), or a category
@@ -129,29 +131,39 @@ pub struct AgentDraft {
     pub retires: Option<Vec<String>>,
     /// The held call it was made from (`allow-draft`), when KIFF says.
     pub from_hold: Option<String>,
+    /// A Card it retires whose terms only KIFF's lines can word was sent without them (`words_missing`).
+    pub retires_unworded: bool,
+}
+
+impl DraftCard {
+    /// Its terms include one only KIFF's lines can word: a grant that opens a category (`opens`: money, delete…), is
+    /// limited to listed values (`resources`), or carries a purchase rule (`purchase`).
+    pub fn needs_kiff_words(&self) -> bool {
+        self.grants.as_deref().unwrap_or_default().iter().any(|g| {
+            g.opens.as_ref().is_some_and(|o| !o.is_empty()) || g.resources.is_some() || g.purchase
+        })
+    }
+
+    /// KIFF sent its own lines for it, at least one with words: lines that are all blank are none.
+    pub fn kiff_worded(&self) -> bool {
+        self.kiff_lines.as_ref().is_some_and(|l| l.iter().any(|line| !line.trim().is_empty()))
+    }
+
+    fn unworded(&self) -> bool {
+        self.needs_kiff_words() && !self.kiff_worded()
+    }
 }
 
 impl AgentDraft {
-    /// `AgentDraft.wordsMissing`, as the Mac's and the iPad's: a Card (or the Card in force it revises) whose terms only
-    /// KIFF's lines can word, sent with none. A grant that opens a category (`opens`: money, delete…) or is limited to
-    /// listed values (`resources`) can't be worded by this app's own lines, so drawn from them the Card would read as less
-    /// than it allows. Such a draft is never drawn or signed, on any path (`approval.card_words_missing`).
+    /// `AgentDraft.wordsMissing`, as the Mac's and the iPad's: a Card, the Card in force it revises, or a Card it
+    /// retires, whose terms only KIFF's lines can word (`DraftCard::needs_kiff_words`), sent without them. This app's
+    /// own lines can't word those terms, so drawn from them the Card would read as less than it allows. Such a draft
+    /// is never drawn (`DraftCard::lines` says so instead) or signed (`Act::confirm_draft`, `Act::allow_from_now_on`).
     pub fn words_missing(&self) -> bool {
-        fn needs_kiff(grants: Option<&Vec<Grant>>) -> bool {
-            grants.is_some_and(|gs| {
-                gs.iter().any(|g| g.opens.as_ref().is_some_and(|o| !o.is_empty()) || g.resources.is_some())
-            })
-        }
-        fn unworded(lines: Option<&Vec<String>>) -> bool {
-            lines.map_or(true, |l| l.is_empty())
-        }
-        self.cards.as_deref().unwrap_or_default().iter().any(|card| {
-            (needs_kiff(card.grants.as_ref()) && unworded(card.kiff_lines.as_ref()))
-                || card
-                    .current
-                    .as_deref()
-                    .is_some_and(|cur| needs_kiff(cur.grants.as_ref()) && unworded(cur.kiff_lines.as_ref()))
-        })
+        let cards = self.cards.as_deref().unwrap_or_default();
+        self.retires_unworded
+            || cards.iter().any(|c| c.unworded())
+            || cards.iter().any(|c| c.current.as_deref().is_some_and(DraftCard::unworded))
     }
 }
 
@@ -204,6 +216,7 @@ fn grant(v: &Value) -> Read<Grant> {
         entity_states: array_if(o, "entity_states", strings)?,
         next_steps: array_if(o, "next_steps", strings)?,
         opens: array_if(o, "opens", opening)?,
+        purchase: field(o, "purchase").is_some_and(|v| !v.is_null()),
     })
 }
 
@@ -282,15 +295,21 @@ impl AgentDraft {
         text_if(o, "claim_secret")?;
         array_if(o, "card_ids", strings)?;
         let from_hold = text_if(o, "from_hold")?;
+        // `array_if` takes an `Fn`, so the flag is a `Cell` set from inside it.
+        let retires_unworded = std::cell::Cell::new(false);
         let retires = array_if(o, "retires", |r| {
             let r = object(r)?;
             if let Some(c) = field(r, "current") {
-                terms(object(c)?)?;
+                let t = terms(object(c)?)?;
+                if t.needs_kiff_words() && !t.kiff_worded() {
+                    retires_unworded.set(true);
+                }
             }
             text(r, "id")
         })?;
         Ok(AgentDraft {
             retires,
+            retires_unworded: retires_unworded.get(),
             from_hold,
             id: text(o, "id")?,
             agent_id: text(o, "agent_id")?,
@@ -366,8 +385,13 @@ impl DraftCard {
     /// `lines(alike:)`: KIFF's own lines when sent; else each action by its title with its caps,
     /// then each total in its own window.
     pub fn lines(&self, w: &WordBook, alike: &HashSet<String>) -> Result<Vec<String>, WordsError> {
-        if let Some(k) = self.kiff_lines.as_ref().filter(|k| !k.is_empty()) {
-            return Ok(k.clone());
+        if self.kiff_worded() {
+            return Ok(self.kiff_lines.clone().unwrap_or_default());
+        }
+        // Terms only KIFF can word, sent without its lines: said, never drawn from this app's own lines, which would
+        // read as less than the Card allows (`AgentDraft::words_missing`). Every screen draws through here.
+        if self.needs_kiff_words() {
+            return Ok(vec![w.line("approval.card_words_missing")?]);
         }
         let mut out = Vec::new();
         for g in self.grants.as_deref().unwrap_or_default() {
@@ -458,21 +482,24 @@ mod tests {
         }]
     }"#;
 
-    /// `words_missing`, as the Mac's and the iPad's: a Card whose grant opens a category or is limited to listed values,
-    /// sent without KIFF's own lines, can't be worded here, so it's never drawn or signed. KIFF's lines, or a grant with
-    /// neither, read as before. The Card in force a draft revises counts too.
+    /// `words_missing`, as the Mac's and the iPad's: a Card whose grant opens a category, is limited to listed values or
+    /// carries a purchase rule, sent without KIFF's own lines (or with blank ones), can't be worded here: it's never
+    /// drawn from this app's lines or signed. KIFF's lines, or a grant with none of those, read as before. The Card in
+    /// force it revises, and a Card it retires, count too.
     #[test]
     fn a_card_only_kiff_can_word_needs_kiffs_lines() {
-        let read = |cards: &str| {
-            AgentDraft::read(format!(r#"{{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":{cards}}}"#).as_bytes())
-                .unwrap()
-        };
+        const HEAD: &str = r#"{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":"#;
+        let read = |cards: &str| AgentDraft::read(format!("{HEAD}{cards}}}").as_bytes()).unwrap();
         let opens = r#"[{"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
         assert!(read(opens).words_missing(), "an opening with no KIFF lines");
         let listed = r#"[{"grants":[{"action":"write","resources":{"parameter":"sheet","values":["A"]}}]}]"#;
         assert!(read(listed).words_missing(), "listed values with no KIFF lines");
-        let empty_lines = r#"[{"lines":[],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
-        assert!(read(empty_lines).words_missing(), "empty KIFF lines are none");
+        let buys = r#"[{"grants":[{"action":"buy","purchase":{"max":1}}]}]"#;
+        assert!(read(buys).words_missing(), "a purchase rule with no KIFF lines");
+        let empty = r#"[{"lines":[],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
+        assert!(read(empty).words_missing(), "empty KIFF lines are none");
+        let blank = r#"[{"lines":[" "],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
+        assert!(read(blank).words_missing(), "blank KIFF lines are none");
         let worded = r#"[{"lines":["Sends a payment: asks you first"],"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
         assert!(!read(worded).words_missing(), "KIFF's lines word it");
         let plain = r#"[{"grants":[{"action":"list"},{"action":"send","opens":[]}]}]"#;
@@ -480,6 +507,12 @@ mod tests {
         let revises = r#"[{"lines":["New"],"grants":[{"action":"list"}],"current":{"id":"c1","grants":[{"action":"send","opens":[{"class":"money"}]}]}}]"#;
         assert!(read(revises).words_missing(), "the Card in force it revises, unworded");
         assert!(!read("[]").words_missing());
+        let retired = r#"{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":[],"retires":[{"id":"m9","current":{"grants":[{"action":"send","opens":[{"class":"money"}]}]}}]}"#;
+        assert!(AgentDraft::read(retired.as_bytes()).unwrap().words_missing(), "a Card it retires");
+        // Drawn, it says KIFF's words are missing, never this app's own lines.
+        let w = words("en");
+        let said = w.line("approval.card_words_missing").unwrap();
+        assert_eq!(read(opens).lines(&w).unwrap(), vec![said]);
     }
 
     #[test]

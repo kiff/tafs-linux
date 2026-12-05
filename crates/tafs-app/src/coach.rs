@@ -1507,23 +1507,24 @@ impl Page {
             else {
                 return;
             };
-            let version = shown
+            // The draft as read, signed only through `Act::confirm_draft` (never when KIFF's words for it are missing).
+            let read = shown
                 .component
                 .draft
                 .as_ref()
                 .and_then(|d| c.drafts.get(d))
-                // Never signed when KIFF's words for it are missing (`AgentDraft::words_missing`).
                 .filter(|d| !d.words_missing())
-                .map(|d| d.version.clone());
-            (taf, c.generation, shown, version)
+                .cloned();
+            (taf, c.generation, shown, read)
         };
-        let (Some(grant), Some(draft), Some(version)) = (
+        let (Some(grant), Some(draft), Some(read)) = (
             shown.component.grant.clone(),
             shown.component.draft.clone(),
             version,
         ) else {
             return;
         };
+        let version = read.version.clone();
         let tenant = kept.tenant.clone().unwrap_or_default();
         // The PIN sheet opens over this window: Approve itself is gone once the card is drawn
         // approving, and a sheet on a widget that's no longer shown opens as a window of its own.
@@ -1576,10 +1577,8 @@ impl Page {
                 setup_approval::Decision::Sign { ask, session }
                     if setup_approval::signs_here(&ask, &draft, &version, &tenant) =>
                 {
-                    let act = tafs_core::signed::Act::ConfirmDraft {
-                        draft: draft.clone(),
-                        version: version.clone(),
-                        trial: false,
+                    let Some(act) = tafs_core::signed::Act::confirm_draft(&read, false) else {
+                        return p.approved_card(&id, p.w.line("approval.card_words_missing").ok());
                     };
                     let session = session.unwrap_or(shown.session.clone());
                     let (p2, id2, kept2, languages2) =

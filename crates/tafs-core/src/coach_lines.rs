@@ -1161,7 +1161,9 @@ fn approval_lines(
             c.signs.as_ref().is_some_and(|s| s.card_next()),
             c.draft.as_deref(),
             // A draft whose words only KIFF can give, sent with none, is never offered for signing.
-            draft.filter(|d| !d.words_missing()).map(|d| d.version.as_str()),
+            draft
+                .filter(|d| !d.words_missing())
+                .map(|d| d.version.as_str()),
         ) {
         Some(CardApprove {
             id: c.id.clone(),

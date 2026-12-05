@@ -979,10 +979,11 @@ impl Opener {
                     error.set_visible(true);
                     return back(&b);
                 }
-                let act = Act::ConfirmDraft {
-                    draft: was.id.clone(),
-                    version: was.version.clone(),
-                    trial: true,
+                // Signed only through `Act::confirm_draft`: never a Card whose words only KIFF can give, sent without them.
+                let Some(act) = Act::confirm_draft(&now, true) else {
+                    error.set_label(&me.l("approval.card_words_missing"));
+                    error.set_visible(true);
+                    return back(&b);
                 };
                 let what =
                     me.w.get(
@@ -1189,21 +1190,26 @@ impl Opener {
                 };
                 match me.draft(draft).await {
                     Ok(d) if d.confirmed() => installed(),
-                    Ok(d) => {
-                        crate::approval::refuse_then(
-                            &me.w,
-                            Mode::Kiff,
-                            &Act::ConfirmDraft {
-                                draft: d.id.clone(),
-                                version: d.version.clone(),
-                                trial: false,
-                            },
-                            what,
-                            vec![],
-                            &slot,
-                            Some(installed),
-                        );
-                    }
+                    // Signed only through `Act::confirm_draft`: never a Card whose words only KIFF can give, sent
+                    // without them.
+                    Ok(d) => match Act::confirm_draft(&d, false) {
+                        Some(act) => {
+                            crate::approval::refuse_then(
+                                &me.w,
+                                Mode::Kiff,
+                                &act,
+                                what,
+                                vec![],
+                                &slot,
+                                Some(installed),
+                            );
+                        }
+                        None => {
+                            let said = me.l("approval.card_words_missing");
+                            slot.append(&text(&said, 13, 400, &["tafs-no"]));
+                            slot.set_visible(true);
+                        }
+                    },
                     Err(why) => {
                         slot.append(&text(&unfinished(why), 13, 400, &["tafs-no"]));
                         slot.set_visible(true);
