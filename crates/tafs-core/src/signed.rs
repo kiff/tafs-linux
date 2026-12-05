@@ -702,6 +702,33 @@ impl Unsigned {
     }
 }
 
+impl Act {
+    /// KIFF's draft confirm (a trial Card, an install's Card, Coach's Card step) for the draft this computer read, at
+    /// the version it read: none when the draft's Card needs KIFF's words and came without them
+    /// (`AgentDraft::words_missing`), so nothing drawn from this app's own lines is ever signed. Every confirm that
+    /// signs is made here.
+    pub fn confirm_draft(d: &crate::drafts::AgentDraft, trial: bool) -> Option<Act> {
+        (!d.words_missing()).then(|| Act::ConfirmDraft {
+            draft: d.id.clone(),
+            version: d.version.clone(),
+            trial,
+        })
+    }
+
+    /// "Allow this from now on" for the Card change this computer read, at the version it read, with the held call
+    /// when "Send this one too" is on: none when the draft needs KIFF's words and came without them, as `confirm_draft`.
+    pub fn allow_from_now_on(
+        d: &crate::drafts::AgentDraft,
+        hold: Option<(String, i64)>,
+    ) -> Option<Act> {
+        (!d.words_missing()).then(|| Act::AllowFromNowOn {
+            draft: d.id.clone(),
+            version: d.version.clone(),
+            hold,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -368,19 +368,14 @@ fn confirm(
         button.set_sensitive(false);
         return button.upcast();
     };
-    let act = |send: bool| Act::AllowFromNowOn {
-        draft: draft.id.clone(),
-        version: draft.version.clone(),
-        hold: if send {
-            target
-                .accounting_version
-                .map(|v| (target.exception.clone(), v))
-        } else {
-            None
-        },
+    // Signed only through `Act::allow_from_now_on`: a Card change whose words only KIFF can give, sent without them,
+    // offers no Approve (its lines say the words are missing).
+    let Some(probe) = Act::allow_from_now_on(draft, None) else {
+        button.set_sensitive(false);
+        return button.upcast();
     };
     let kept = crate::store::load(chrono::Utc::now().timestamp());
-    if !crate::key_approval::can_approve(kept.as_ref(), &act(false)) {
+    if !crate::key_approval::can_approve(kept.as_ref(), &probe) {
         button.set_sensitive(false);
         return crate::approval::gate(w, tafs_core::sidebar::Mode::Kiff, &button);
     }
@@ -392,7 +387,7 @@ fn confirm(
         refused.clone(),
         target.clone(),
     );
-    let (draft_id, version) = (draft.id.clone(), draft.version.clone());
+    let read = draft.clone();
     button.connect_clicked(move |_| {
         let send = state.borrow().send_held;
         // The call goes only as the person saw it: without its version, nothing is signed.
@@ -404,15 +399,10 @@ fn confirm(
             }
             return;
         }
-        let act = Act::AllowFromNowOn {
-            draft: draft_id.clone(),
-            version: version.clone(),
-            hold: send.then(|| {
-                (
-                    target.exception.clone(),
-                    target.accounting_version.unwrap_or_default(),
-                )
-            }),
+        let exception = target.exception.clone();
+        let hold = send.then(|| (exception, target.accounting_version.unwrap_or_default()));
+        let Some(act) = Act::allow_from_now_on(&read, hold) else {
+            return;
         };
         let (dialog, done) = (dialog.clone(), done.clone());
         crate::approval::refuse_then(

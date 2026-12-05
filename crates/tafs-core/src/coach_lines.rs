@@ -1160,7 +1160,10 @@ fn approval_lines(
             c.connection.as_ref().and_then(|x| x.done) == Some(true),
             c.signs.as_ref().is_some_and(|s| s.card_next()),
             c.draft.as_deref(),
-            draft.map(|d| d.version.as_str()),
+            // A draft whose words only KIFF can give, sent with none, is never offered for signing.
+            draft
+                .filter(|d| !d.words_missing())
+                .map(|d| d.version.as_str()),
         ) {
         Some(CardApprove {
             id: c.id.clone(),
@@ -1175,6 +1178,13 @@ fn approval_lines(
     let next = c.signs.as_ref().is_some_and(|s| s.card_next());
     let next_words = c.signs.as_ref().and_then(|s| s.words.clone());
     let draft_shown = match (draft, &c.draft) {
+        // KIFF's words for a Card that only they can word are missing: said, with Try again (KIFF may send them on a
+        // later read), never drawn from this app's own lines and never approved (`AgentDraft::words_missing`).
+        (Some(d), Some(id)) if d.words_missing() => Some(DraftShown::NotRead {
+            id: id.clone(),
+            why: w.line("approval.card_words_missing")?,
+            try_again: w.line("common.try_again")?,
+        }),
         (Some(d), _) if d.cards.is_some() && !(next && next_words.is_none()) => {
             Some(DraftShown::Card {
                 title: if next { None } else { Some(d.card_title(w)?) },
