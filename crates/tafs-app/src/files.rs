@@ -707,56 +707,7 @@ fn detail_column(
     let failed = text(&l("error.offline"), 13, 400, &["tafs-no"]);
     failed.set_visible(false);
     let download = outline(&l("files.download"));
-    {
-        let (w, source, id, file_name, note, title, failed) = (
-            w.clone(),
-            source.clone(),
-            f.id.clone(),
-            f.name.clone(),
-            note.clone(),
-            l("files.download"),
-            failed.clone(),
-        );
-        let saved = l("files.saved");
-        download.connect_clicked(move |b| {
-            let window = b.root().and_downcast::<gtk::Window>();
-            let dialog = gtk::FileDialog::new();
-            dialog.set_title(&title);
-            dialog.set_initial_name(Some(&file_name));
-            let (w, source, id, note, saved, failed) = (
-                w.clone(),
-                source.clone(),
-                id.clone(),
-                note.clone(),
-                saved.clone(),
-                failed.clone(),
-            );
-            glib::spawn_future_local(async move {
-                let Ok(file) = dialog.save_future(window.as_ref()).await else {
-                    return;
-                };
-                let Some(path) = file.path() else {
-                    return;
-                };
-                let words = (*w).clone();
-                let offline = w.line("error.offline").unwrap_or_default();
-                let written = gio::spawn_blocking(move || read_bytes(&words, &source, &id))
-                    .await
-                    .unwrap_or(Err(offline))
-                    // Saved on this computer, or "Download didn't go through." in the reader's language: the
-                    // system's own reason is in English whatever the app's.
-                    .and_then(|b| {
-                        crate::widgets::write_private(&path, &b).map_err(|_| not_saved(&w))
-                    });
-                note.set_label(&saved);
-                note.set_visible(written.is_ok());
-                if let Err(why) = &written {
-                    failed.set_label(why);
-                }
-                failed.set_visible(written.is_err());
-            });
-        });
-    }
+    save_as(&download, &w, &source, &f.id, &f.name, &note, &failed);
     column.append(&download);
     column.append(&note);
     column.append(&failed);
@@ -853,6 +804,66 @@ fn detail_column(
     }
     column.append(&delete_now);
     column
+}
+
+/// Download (`FileDetailView`'s, and a result card's file): on a click, where the person picks, the bytes read only
+/// then, written readable by them alone. `note` says it was saved; `failed` why it wasn't.
+pub fn save_as(
+    download: &gtk::Button,
+    w: &Rc<WordBook>,
+    source: &FilesSource,
+    id: &str,
+    file_name: &str,
+    note: &gtk::Label,
+    failed: &gtk::Label,
+) {
+    let l = |k: &str| w.line(k).unwrap_or_default();
+    let (w, source, id, file_name, note, title, failed) = (
+        w.clone(),
+        source.clone(),
+        id.to_string(),
+        file_name.to_string(),
+        note.clone(),
+        l("files.download"),
+        failed.clone(),
+    );
+    let saved = l("files.saved");
+    download.connect_clicked(move |b| {
+        let window = b.root().and_downcast::<gtk::Window>();
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title(&title);
+        dialog.set_initial_name(Some(&file_name));
+        let (w, source, id, note, saved, failed) = (
+            w.clone(),
+            source.clone(),
+            id.clone(),
+            note.clone(),
+            saved.clone(),
+            failed.clone(),
+        );
+        glib::spawn_future_local(async move {
+            let Ok(file) = dialog.save_future(window.as_ref()).await else {
+                return;
+            };
+            let Some(path) = file.path() else {
+                return;
+            };
+            let words = (*w).clone();
+            let offline = w.line("error.offline").unwrap_or_default();
+            let written = gio::spawn_blocking(move || read_bytes(&words, &source, &id))
+                .await
+                .unwrap_or(Err(offline))
+                // Saved on this computer, or "Download didn't go through." in the reader's language: the
+                // system's own reason is in English whatever the app's.
+                .and_then(|b| crate::widgets::write_private(&path, &b).map_err(|_| not_saved(&w)));
+            note.set_label(&saved);
+            note.set_visible(written.is_ok());
+            if let Err(why) = &written {
+                failed.set_label(why);
+            }
+            failed.set_visible(written.is_err());
+        });
+    });
 }
 
 fn f_name_of(w: &WordBook) -> String {
