@@ -1,0 +1,135 @@
+{
+  "about": "Synthetic: GET /v1/tafs/{id}/conversation with results (tafs cloud's docs/api.md, \"A run's result\"; the cases are vectors/taf-result.json at the pin): an app event's summary with its fields, the timetable's list, Run now's table, a long result kept as a file, and a new email still being read. Every word is drawn as plain text.",
+  "answer": {
+    "messages": [],
+    "components": [],
+    "results": [
+      {
+        "id": "result.run_a1",
+        "at": "2026-11-16T16:02:00.000Z",
+        "session": "sesn_a1",
+        "run": "run_a1",
+        "from": "By Outlook · new email",
+        "state": "done",
+        "result": {
+          "kind": "summary",
+          "title": "Refund request from Acme",
+          "spoken": {
+            "short": "One email, from Acme. Ana asks for a refund of order 1042, 89 euros.",
+            "more": "She attached two photos, and wants an answer by Monday."
+          },
+          "body": {
+            "text": "Ana at Acme asks for a refund of order 1042 (89 €), damaged on arrival. She attached two photos and wants an answer by Monday. Details at https://example.com/verify",
+            "fields": [
+              {
+                "label": "From",
+                "value": "Ana Lind · Acme"
+              },
+              {
+                "label": "Received",
+                "value": "17:01"
+              },
+              {
+                "label": "Asks for",
+                "value": "Refund of order 1042 · 89 €"
+              },
+              {
+                "label": "Attached",
+                "value": "2 photos"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "result.run_a2",
+        "at": "2026-11-16T17:00:00.000Z",
+        "session": "sesn_a2",
+        "run": "run_a2",
+        "from": "Its schedule",
+        "state": "done",
+        "result": {
+          "kind": "list",
+          "title": "This afternoon's mail",
+          "spoken": {
+            "short": "Three emails."
+          },
+          "body": {
+            "items": [
+              "Acme · refund request (answered above)",
+              "Lopez & Co · invoice 2231 paid",
+              "Newsletter · nothing to do"
+            ]
+          }
+        }
+      },
+      {
+        "id": "result.run_a3",
+        "at": "2026-11-16T17:20:00.000Z",
+        "session": "sesn_a3",
+        "run": "run_a3",
+        "from": "Run now",
+        "state": "done",
+        "result": {
+          "kind": "table",
+          "title": "Refunds this week",
+          "spoken": {
+            "short": "2 refunds this week, 120 € in all."
+          },
+          "body": {
+            "columns": [
+              "Order",
+              "Customer",
+              "Amount",
+              "Reason"
+            ],
+            "rows": [
+              [
+                "1042",
+                "Acme",
+                "89 €",
+                "Damaged on arrival"
+              ],
+              [
+                "1043",
+                "Lopez & Co",
+                "31 €",
+                "Wrong size, the customer asked for a larger one and wants it sent before the end of the month"
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "id": "result.run_a4",
+        "at": "2026-11-16T17:40:00.000Z",
+        "session": "sesn_a4",
+        "run": "run_a4",
+        "from": "Its schedule",
+        "state": "done",
+        "result": {
+          "kind": "file",
+          "of": "table",
+          "title": "Refunds, week 46",
+          "spoken": {
+            "short": "21 refunds this week, 1,240 € in all."
+          },
+          "file": {
+            "id": "fil_00000000000000000000000000000001",
+            "name": "Refunds, week 46.csv",
+            "type": "text/csv",
+            "size": 1204
+          }
+        }
+      },
+      {
+        "id": "result.run_a5",
+        "at": "2026-11-16T17:58:00.000Z",
+        "session": "sesn_a5",
+        "run": "run_a5",
+        "from": "By Outlook · new email",
+        "state": "working"
+      }
+    ]
+  }
+}

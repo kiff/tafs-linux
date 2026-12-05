@@ -1473,13 +1473,20 @@ impl Page {
                 }
                 for (i, row) in rows.iter().enumerate() {
                     for (c, cell) in row.iter().enumerate() {
+                        // One line each, so the rows' height holds however wide the table
+                        // scrolls; a long cell is cut, whole in its tooltip (plain text too).
                         let x = words(cell);
+                        x.set_wrap(false);
+                        x.set_ellipsize(gtk::pango::EllipsizeMode::End);
                         x.set_max_width_chars(40);
+                        x.set_tooltip_text(Some(cell));
                         g.attach(&x, c as i32, i as i32 + 1, 1, 1);
                     }
                 }
                 let s = gtk::ScrolledWindow::new();
                 s.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+                // Its natural width, up to the card's, so its rows' height is measured at the width drawn.
+                s.set_propagate_natural_width(true);
                 s.set_propagate_natural_height(true);
                 s.set_child(Some(&g));
                 p.append(&s);
