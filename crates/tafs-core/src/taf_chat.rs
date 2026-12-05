@@ -1089,6 +1089,24 @@ impl TafChat {
             .any(|r| matches!(r.state, State::Working | State::Waiting { .. }))
     }
 
+    /// What tells one read of the results from the next: each one's id, state, and whether it
+    /// has come. A different one is a change, and the reads speed up again (`result_wait`).
+    pub fn results_signature(&self) -> String {
+        self.thread
+            .results
+            .iter()
+            .map(|r| {
+                format!(
+                    "{}|{:?}|{}",
+                    r.id,
+                    r.state,
+                    r.result.is_some() || r.answer.is_some()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
     /// The owner's last message, by id: each one is followed for `follow::CHAT_WINDOW`.
     pub fn last_owner(&self) -> Option<String> {
         self.thread

@@ -22,8 +22,24 @@ pub const CARD_ITEMS: usize = 50;
 pub const CARD_ROWS: usize = 20;
 pub const CARD_TEXT: usize = 20_000;
 
-/// How often a chat reads its thread again while a run's result is still to come.
-pub const RESULT_READ: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a chat waits before reading its thread again for a result still to come, by how long
+/// its results have been `quiet` (unchanged), as Windows' `ChatFollow` (tafs's `docs/scale.md`,
+/// finding 4): every 2 s for the first minute after a change, then every 15 s, then every minute
+/// after 10 minutes; none after 30 minutes, until the person comes back to the chat. Each wait is
+/// jittered (`follow::jitter`) so computers don't read in step.
+pub fn result_wait(quiet: std::time::Duration) -> Option<std::time::Duration> {
+    use std::time::Duration;
+    const MINUTE: u64 = 60;
+    if quiet >= Duration::from_secs(30 * MINUTE) {
+        None
+    } else if quiet < Duration::from_secs(MINUTE) {
+        Some(Duration::from_secs(2))
+    } else if quiet < Duration::from_secs(10 * MINUTE) {
+        Some(Duration::from_secs(15))
+    } else {
+        Some(Duration::from_secs(MINUTE))
+    }
+}
 
 /// The most one result carries, as kiff/agents' result tool and tafs cloud check it
 /// (`RESULT_MAX`).
@@ -490,6 +506,10 @@ pub struct ResultLines {
     pub body: CardBody,
     /// What a screen reader says for the card as a whole.
     pub label: String,
+    /// What ▶ reads, in order ([`spoken`]), with ▶'s words: none without a result.
+    pub read_aloud: Option<(Vec<String>, String)>,
+    /// What "Want more?" reads, with its words: when the taf wrote more.
+    pub more: Option<(String, String)>,
 }
 
 /// The card's lines, in the person's language. None for a done run with neither a result nor an
@@ -580,6 +600,16 @@ pub fn lines(w: &WordBook, r: &RunResult) -> Result<Option<ResultLines>, WordsEr
             None => return Ok(None),
         },
     };
+    let (read_aloud, more) = match &r.result {
+        Some(res) => (
+            Some((spoken(w, res)?, w.line("result.read_aloud")?)),
+            match self::more(res) {
+                Some(m) => Some((m.to_string(), w.line("result.want_more")?)),
+                None => None,
+            },
+        ),
+        None => (None, None),
+    };
     let label = [Some(from.clone()), head.clone(), title.clone()]
         .into_iter()
         .flatten()
@@ -592,12 +622,50 @@ pub fn lines(w: &WordBook, r: &RunResult) -> Result<Option<ResultLines>, WordsEr
         title,
         body,
         label,
+        read_aloud,
+        more,
     }))
+}
+
+// MARK: What ▶ reads.
+
+/// What ▶ reads for a result, in order, as the voice does (work#337): `spoken.short`; then a
+/// list's items one by one; never a table cell by cell; for a file, that it's in the chat as a
+/// file, never the file. Then `spoken.more`, only if the person asks for more ([`more`]). The
+/// words are read as plain text and acted on by nothing.
+pub fn spoken(w: &WordBook, r: &TafResult) -> Result<Vec<String>, WordsError> {
+    let mut out = vec![r.spoken.short.clone()];
+    match &r.body {
+        Body::List(items) => out.extend(items.iter().cloned()),
+        Body::File { .. } => out.push(w.line("result.in_chat_as_file")?),
+        _ => {}
+    }
+    Ok(out)
+}
+
+/// What "Want more?" reads: `spoken.more`, when the taf wrote one.
+pub fn more(r: &TafResult) -> Option<&str> {
+    r.spoken.more.as_deref()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_to_come_is_read_less_often_the_longer_nothing_changes_then_not_at_all() {
+        use std::time::Duration;
+        let min = |m: u64| Duration::from_secs(60 * m);
+        assert_eq!(result_wait(Duration::ZERO), Some(Duration::from_secs(2)));
+        assert_eq!(
+            result_wait(Duration::from_secs(59)),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(result_wait(min(1)), Some(Duration::from_secs(15)));
+        assert_eq!(result_wait(min(10)), Some(min(1)));
+        assert_eq!(result_wait(min(29)), Some(min(1)));
+        assert_eq!(result_wait(min(30)), None);
+    }
 
     fn cases() -> Vec<Value> {
         let path = concat!(
@@ -751,6 +819,35 @@ mod tests {
         assert!(c.result_to_come());
         c.thread.results[0].state = State::Done;
         assert!(!c.result_to_come());
+    }
+
+    #[test]
+    fn read_aloud_says_the_short_line_then_a_lists_items_and_never_a_file_or_a_cell() {
+        let w = WordBook::load(&WordBook::default_root(), "en").expect("words");
+        let read = |v: Value| TafResult::read(&v).expect("reads");
+        let list = read(
+            json!({"kind": "list", "title": "t", "spoken": {"short": "Three emails.", "more": "All answered."},
+            "body": {"items": ["Acme", "Lopez", "News"]}}),
+        );
+        assert_eq!(
+            spoken(&w, &list).expect("words"),
+            ["Three emails.", "Acme", "Lopez", "News"]
+        );
+        assert_eq!(more(&list), Some("All answered."));
+        let table = read(
+            json!({"kind": "table", "title": "t", "spoken": {"short": "2 refunds."},
+            "body": {"columns": ["a"], "rows": [["1"], ["2"]]}}),
+        );
+        assert_eq!(spoken(&w, &table).expect("words"), ["2 refunds."]);
+        assert_eq!(more(&table), None);
+        let file = read(
+            json!({"kind": "file", "of": "table", "title": "t", "spoken": {"short": "21 refunds."},
+            "file": {"id": "fil_1", "name": "x.csv", "type": "text/csv", "size": 9}}),
+        );
+        assert_eq!(
+            spoken(&w, &file).expect("words"),
+            ["21 refunds.", "It's in the taf's chat as a file."]
+        );
     }
 
     #[test]

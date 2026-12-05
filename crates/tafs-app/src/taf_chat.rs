@@ -10,6 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::glib;
@@ -225,7 +226,8 @@ struct Page {
     /// The thread goes to its latest at the next draw.
     follow: Cell<bool>,
     /// When the thread was last read for a run's result still to come.
-    results_read: Cell<Option<std::time::Instant>>,
+    /// The last read for a result still to come: none reads at once.
+    results_read: Cell<Option<ResultsRead>>,
     root: gtk::Box,
     column: gtk::Box,
     scroller: gtk::ScrolledWindow,
@@ -241,6 +243,22 @@ struct Page {
 }
 
 /// The Chat tab's pane: the thread, the line above the box, and the box.
+/// A chat's reads for a result still to come: when its results last changed, what they were
+/// (hashed), and when the next read is due (none: stopped until the person comes back).
+#[derive(Clone, Copy)]
+struct ResultsRead {
+    changed: Instant,
+    signature: u64,
+    next: Option<Instant>,
+}
+
+fn hash(s: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
 pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.set_vexpand(true);
@@ -369,6 +387,8 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         let model = model.clone();
         page.root
             .connect_destroy(move |_| model.unlisten(listening));
+        // A result being read aloud stops once its chat is off screen.
+        page.root.connect_unmap(|_| crate::speech::stop());
     }
     {
         let p = Rc::downgrade(&page);
@@ -700,6 +720,8 @@ impl Page {
             }
             if std::mem::take(&mut hidden) {
                 self.polls.borrow_mut().seen_again();
+                // Coming back to the chat reads its results again at once, and starts over.
+                self.results_read.set(None);
             }
             // A stream shows what the taf does, and reads the thread itself.
             if self.reading.get() || self.chat.borrow().live.is_some() {
@@ -711,15 +733,33 @@ impl Page {
             }
             let owner = self.chat.borrow().to_follow();
             let Some(owner) = owner else {
-                // A run no chat started works or waits: its card is read again until it's done.
+                // A run no chat started works or waits: its card is read again until it's done,
+                // less often the longer nothing changes (`result_wait`), and not at all after 30
+                // quiet minutes until the person comes back to the chat.
                 let to_come = self.chat.borrow().result_to_come();
-                let due = self
-                    .results_read
-                    .get()
-                    .is_none_or(|at| at.elapsed() >= tafs_core::taf_result::RESULT_READ);
+                let due = match self.results_read.get() {
+                    None => true,
+                    Some(ResultsRead { next, .. }) => next.is_some_and(|t| Instant::now() >= t),
+                };
                 if to_come && due {
-                    self.results_read.set(Some(std::time::Instant::now()));
                     self.load().await;
+                    let now = Instant::now();
+                    let signature = self.chat.borrow().results_signature();
+                    let changed = match self.results_read.get() {
+                        Some(ResultsRead {
+                            changed,
+                            signature: was,
+                            ..
+                        }) if was == hash(&signature) => changed,
+                        _ => now,
+                    };
+                    let next = tafs_core::taf_result::result_wait(now - changed)
+                        .map(|w| now + tafs_core::follow::jitter(w, glib::random_double()));
+                    self.results_read.set(Some(ResultsRead {
+                        changed,
+                        signature: hash(&signature),
+                        next,
+                    }));
                 }
                 continue;
             };
@@ -1528,6 +1568,39 @@ impl Page {
                     p.append(&note);
                     p.append(&failed);
                 }
+            }
+        }
+        // ▶ reads it aloud where this computer can speak (speech-dispatcher): its short line, then a
+        // list's items; then "Want more?" reads the rest the taf wrote. Read as plain text, acted on by
+        // nothing.
+        if let Some((lines, read)) = &r.read_aloud {
+            if crate::speech::available() {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                let play = gtk::Button::from_icon_name("media-playback-start-symbolic");
+                play.add_css_class("flat");
+                play.set_tooltip_text(Some(read));
+                play.update_property(&[gtk::accessible::Property::Label(read)]);
+                play.set_widget_name(&format!("taf-chat.{}.read", r.id));
+                row.append(&play);
+                let more = r.more.as_ref().map(|(words, ask)| {
+                    let b = outline(ask);
+                    b.set_widget_name(&format!("taf-chat.{}.more", r.id));
+                    b.set_visible(false);
+                    let (words, lang) = (words.clone(), self.w.language().to_string());
+                    b.connect_clicked(move |_| {
+                        crate::speech::say(std::slice::from_ref(&words), &lang)
+                    });
+                    row.append(&b);
+                    b
+                });
+                let (lines, lang) = (lines.clone(), self.w.language().to_string());
+                play.connect_clicked(move |_| {
+                    crate::speech::say(&lines, &lang);
+                    if let Some(m) = &more {
+                        m.set_visible(true);
+                    }
+                });
+                p.append(&row);
             }
         }
         v.append(&p);
