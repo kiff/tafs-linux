@@ -796,12 +796,7 @@ pub fn taf_activity_words_titled(
     }
 }
 
-/// `WorkSummary` in a taf's chat: every step in the taf's words.
-pub fn taf_work_lines(w: &WordBook, work: &Work) -> Result<WorkLines, WordsError> {
-    taf_work_lines_titled(w, work, &std::collections::HashMap::new())
-}
-
-/// `WorkSummary` in a taf's chat, a connected tool by its connection's title.
+/// `WorkSummary` in a taf's chat: every step in the taf's words, a connected tool by its connection's title.
 pub fn taf_work_lines_titled(
     w: &WordBook,
     work: &Work,
