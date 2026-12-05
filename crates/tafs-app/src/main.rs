@@ -2324,7 +2324,7 @@ impl App {
             }
             (_, None) => (kiff_model(), vec![], None),
         };
-        // A sample taf paused or told to carry on in its chat says so (`togglePause`).
+        // A sample taf paused or set back to work from its Setup says so (`togglePause`).
         if mode == Mode::Sample {
             for (row, _) in model.tafs.iter_mut() {
                 let key = match taf_chat::sample_paused(&row.key) {

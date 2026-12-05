@@ -132,7 +132,7 @@ pub fn on_sample_pause_seen(seen: impl Fn() -> bool + 'static) {
     SAMPLE_PAUSE_SEEN.with(|s| s.borrow_mut().push(Box::new(seen)));
 }
 
-/// A sample taf paused or set back to work (its chat, its Setup): its page's state draws it again
+/// A sample taf paused or set back to work (its Setup): its page's state draws it again
 /// at once; one that answers false is gone and is dropped.
 fn sample_pause_seen() {
     let seen = SAMPLE_PAUSE_SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
@@ -146,7 +146,7 @@ fn sample_pause_seen() {
 }
 
 /// `togglePause` on a sample taf from its Setup: paused, or back to work. The sidebar's row says
-/// so at once, as a pause from its chat does (`shell::reread_home`).
+/// so at once (`shell::reread_home`).
 pub fn toggle_sample_pause(key: &str) -> bool {
     let paused = !sample_paused_now(key);
     SAMPLE_PAUSED.with(|s| s.borrow_mut().insert(key.to_string(), paused));
@@ -156,7 +156,7 @@ pub fn toggle_sample_pause(key: &str) -> bool {
 }
 
 thread_local! {
-    /// Each sample taf the owner paused (true) or told to carry on (false) in its chat, by its
+    /// Each sample taf the owner paused (true) or set back to work (false) from its Setup, by its
     /// key: kept while the app runs, as the sample keeps no chats either.
     static SAMPLE_PAUSED: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
     /// What else shows a sample taf's pause (its page's state chip), each kept while it's there:
@@ -187,7 +187,7 @@ pub fn run_ended_after_approval(taf: &str, words: &str) {
     }
 }
 
-/// A sample taf as its chat left it: paused (true), told to carry on (false), or as it was.
+/// A sample taf as its Setup left it: paused (true), set back to work (false), or as it was.
 pub fn sample_paused(key: &str) -> Option<bool> {
     SAMPLE_PAUSED.with(|s| s.borrow().get(key).copied())
 }
@@ -568,7 +568,7 @@ impl Page {
     }
 
     /// The sample's answer (`deliverChatOnce`'s sample branch, kiff/tafs#285): worked out as
-    /// it's sent, so a pause takes effect at once; then written as a run would stream it, what
+    /// it's sent; then written as a run would stream it, what
     /// it's thinking, its notes read, its words; then kept, with what it worked on. Left mid-way
     /// (the chat closed), it's given up and the message stays.
     async fn sample_reply(self: &Rc<Self>, d: Delivery) {
@@ -581,24 +581,12 @@ impl Page {
         else {
             return;
         };
-        let Ok((answer, effect)) = tafs_core::sample_chat::reply(&self.w, &d.text, &done, waiting)
-        else {
+        // Every message gets its record (`sampleReply`): no word in it pauses or resumes the taf,
+        // which is its Setup's Pause button.
+        let Ok(answer) = tafs_core::sample_chat::reply(&self.w, &done, waiting) else {
             self.chat.borrow_mut().sample_gone();
             return;
         };
-        let paused = match effect {
-            tafs_core::sample_chat::Effect::Pause => Some(true),
-            tafs_core::sample_chat::Effect::Resume => {
-                sample_paused(&self.taf.id).filter(|p| *p).map(|_| false)
-            }
-            tafs_core::sample_chat::Effect::None => None,
-        };
-        if let Some(p) = paused {
-            SAMPLE_PAUSED.with(|s| s.borrow_mut().insert(self.taf.id.clone(), p));
-            // The sidebar's row and the taf's page say so at once.
-            crate::shell::reread_home();
-            sample_pause_seen();
-        }
         let started = std::time::Instant::now();
         self.chat.borrow_mut().sample_live(chrono::Utc::now());
         self.draw();

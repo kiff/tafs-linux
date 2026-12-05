@@ -310,20 +310,16 @@ branch), each sample taf's page has its Chat, and nothing is read or sent
   also has the owner's "How did this morning go?" and its answer. Its held call is there as its
   card, where it was held, and the chat is kept while the app runs (the iPad keeps none across
   launches either).
-- **Each message is answered** by the first of `sampleReply`'s rules that matches:
-  - "stop", "pause" or "hold off" anywhere: "Paused. Nothing more goes out until you tell me to
-    carry on.", and the taf is paused;
-  - "go", "carry on", "resume" or "continue", the whole message or its first words: "Back to
-    work.", and a paused taf carries on;
-  - "more", "raise", "limit", "bigger" or "increase" anywhere: "I can't give myself more room: only
-    you can, by changing my Card. …";
-  - anything else: "Lately:" with its last three Record lines, then how many things wait on the
-    owner in Needs you, then "(Sample reply. Signed in with KIFF, your taf answers for real.)".
+- **Each message is answered** from the taf's record, whatever it says: "Lately:" with its last
+  three Record lines (or "Nothing done yet today."), then how many things wait on the owner in
+  Needs you, then "(Sample reply. Signed in with KIFF, your taf answers for real.)". No word in a
+  message is read for what it means: nothing typed pauses, resumes or asks for room. Pausing and
+  resuming are its Setup's Pause and Resume.
 - **The answer streams** as a run's does, at the iPad's pace (a beat is 0.35 s): what it's
   thinking, its notes read (`memory`), then its words, a twelfth of a beat each; then it's kept
   with what it worked on ("Worked for 2 s"). A second message while it writes stays in the box.
   There are no files, no Stop and no steering in the sample, as on the iPad.
-- **Paused or carrying on**, from the chat or from its Setup's Pause and Resume, shows at once on
+- **Paused or carrying on**, from its Setup's Pause and Resume, shows at once on
   the sidebar's row ("Paused by you", "Back to work") and on the taf's page, whose state chip
   hears it (`taf_chat::on_sample_pause_seen`). The Overview already open shows it once drawn again.
 - `--page taf-sample-chat` opens Support replies on its chat, CI's `taf-sample-chat`; a
