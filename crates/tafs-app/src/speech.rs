@@ -105,3 +105,16 @@ pub fn say(lines: &[String], language: &str) {
         }
     });
 }
+
+/// Stops what's being read: leaving the taf's chat, or opening another taf, ends it. Opens nothing
+/// when nothing was ever read.
+pub fn stop() {
+    SPEECH.with(|s| {
+        if let Some(Some(speech)) = s.borrow().as_ref() {
+            // SAFETY: `conn` is open.
+            unsafe {
+                (speech.cancel)(speech.conn);
+            }
+        }
+    });
+}

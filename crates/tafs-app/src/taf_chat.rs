@@ -369,6 +369,8 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         let model = model.clone();
         page.root
             .connect_destroy(move |_| model.unlisten(listening));
+        // A result being read aloud stops once its chat is off screen.
+        page.root.connect_unmap(|_| crate::speech::stop());
     }
     {
         let p = Rc::downgrade(&page);
