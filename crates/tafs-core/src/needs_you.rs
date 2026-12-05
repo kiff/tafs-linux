@@ -78,6 +78,9 @@ pub struct CardLines {
     /// A fill in the person's Chrome: only the phone answers it, with its release, so this
     /// computer's key offers neither Approve once nor Extra room, and says so.
     pub needs_release: bool,
+    /// Coach's install of a version (`HeldCall.install`): approving it is installing it, so this
+    /// computer offers neither Approve once nor Extra room, and says to install it from its card.
+    pub install: bool,
     /// KIFF's decision id (`kiffID`): a streamed answer names the call it held by it.
     pub kiff_id: Option<String>,
     /// Its taf's key (`HeldCall.taf`): where the run that paused on it goes on once it's
@@ -273,10 +276,16 @@ pub fn lines(
         cards.push(CardLines {
             // A fill in the person's Chrome needs the phone's release beside its answer: never
             // answered with this computer's key, once or with extra room.
-            approvable_once: call.approvable_once && !call.needs_release,
+            // Nor Coach's install of a version: approving it is installing it (kiff/tafs#206).
+            approvable_once: call.approvable_once && !call.needs_release && call.install.is_none(),
             accounting_version: call.accounting_version,
-            extra_room: may_answer && manages_cards && !call.approvable_once && !call.needs_release,
+            extra_room: may_answer
+                && manages_cards
+                && !call.approvable_once
+                && !call.needs_release
+                && call.install.is_none(),
             needs_release: call.needs_release,
+            install: call.install.is_some(),
             kiff_id: call.kiff_id.clone(),
             allow: allow_live
                 && manages_cards

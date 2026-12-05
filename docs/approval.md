@@ -263,6 +263,15 @@ from a screen recording or a clipboard manager's history.
   once nor Extra room on it, and the card says "Approve on your phone instead"
   (`held::needs_release`, `CardLines::needs_release`), and the key's answer refuses one too
   (`signed::Act::answer`, `held::release_needed`). KIFF's own page stays where it was.
+- **Coach's held install of a version is installed, never approved once** (kiff/tafs#206:
+  approving it is installing it). A held `version_install` with a `taf` that's text and a version
+  `n` that's a whole number above 0 is read as Coach's install (`held::install_of`, as the iPad's
+  `KIFFMapping.install`). It's read from any agent, as `allow::allowable` already reads the action:
+  stricter than Coach's own agent only, never looser. Needs you's card and the dial offer neither
+  Approve once nor Extra room on it, and the card says "Install it from its card: the version goes
+  live, then Coach hears." (`CardLines::install`). The key's answer refuses one too
+  (`signed::Act::answer`, `held::install_held`). Answering it once the version is live from
+  wherever it's installed (the iPad's fold-in) is still to come here.
 - **Disconnect and Clear** (as macOS 12's with Touch ID):
   ending a connection only takes access away, so on a computer with a security key the key's
   touch and PIN check the person, and then this computer's device key signs each connection's

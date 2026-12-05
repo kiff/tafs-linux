@@ -1204,6 +1204,108 @@ fn a_fill_in_chrome_is_never_answered_with_this_computers_key() {
     }
 }
 
+/// Approving Coach's held `version_install` is installing it (kiff/tafs#206): never approved once
+/// or given extra room with this computer's key, whatever draws the button. Its card says to install
+/// it from its card. Anything that isn't a whole install stays an ordinary held call.
+#[test]
+fn coachs_held_install_is_never_approved_once_here() {
+    use tafs_core::held::{held, install_held, read_held, VersionInstall};
+    use tafs_core::needs_you::{lines, Holder};
+    use tafs_core::signed::Act;
+    let w = en();
+    let call = |id: &str, action: &str, arguments: &str| {
+        format!(
+            r#"{{"exceptions":[{{"id":"{id}","subject":"setup-acme","action":"{action}","entity_id":"call_1","status":"held",
+            "breaches":[{{"mandate_id":"coach-version-install","outcome":"limit_reached","quantity":"count","limit":0}}],
+            "parameters":null,"reason":null,"parameter_units":null,"units_unavailable":null,"next_steps":null,
+            "created_at":"2026-12-05T12:00:00Z","expires_at":"2099-01-01T00:00:00Z","accounting_version":1,
+            "can_approve_once":true,"arguments":{arguments}}}]}}"#
+        )
+    };
+    let tafs = [Holder {
+        key: "taf-rae",
+        name: "Rae",
+        initial: "R",
+        color: 0,
+    }];
+    let now = chrono::Local::now();
+    for (id, action, arguments, install) in [
+        (
+            "exc_inst_1",
+            "version_install",
+            r#"{"taf":"taf-aaaa","n":2,"tafs_op":"op_1"}"#,
+            Some(VersionInstall {
+                taf: "taf-aaaa".into(),
+                n: 2,
+            }),
+        ),
+        // Not a whole install: no taf, an empty one, a version that isn't a whole number above 0.
+        ("exc_inst_2", "version_install", r#"{"n":2}"#, None),
+        ("exc_inst_3", "version_install", r#"{"taf":"","n":2}"#, None),
+        (
+            "exc_inst_4",
+            "version_install",
+            r#"{"taf":"taf-aaaa","n":0}"#,
+            None,
+        ),
+        (
+            "exc_inst_5",
+            "version_install",
+            r#"{"taf":"taf-aaaa","n":2.5}"#,
+            None,
+        ),
+        (
+            "exc_inst_6",
+            "version_install",
+            r#"{"taf":"taf-aaaa","n":"2"}"#,
+            None,
+        ),
+        // Another action of the same shape is an ordinary call.
+        (
+            "exc_inst_7",
+            "version_list",
+            r#"{"taf":"taf-aaaa","n":2}"#,
+            None,
+        ),
+    ] {
+        let calls = read_held(call(id, action, arguments).as_bytes()).expect("read");
+        let h = held(&w, &calls[0], "taf-rae").unwrap();
+        assert_eq!(h.install, install, "{id}");
+        assert_eq!(install_held(id), install.is_some(), "{id}");
+        // At signing, whatever draws the button: no Approve once or Extra room for an install.
+        let once = Act::ApproveOnce {
+            call: id.into(),
+            accounting_version: Some(1),
+        };
+        let room = Act::ExtraRoom {
+            call: id.into(),
+            accounting_version: Some(1),
+        };
+        assert_eq!(once.answer().is_none(), install.is_some(), "{id}");
+        assert_eq!(room.answer().is_none(), install.is_some(), "{id}");
+        // On its card: neither button, and the line that says where it's installed.
+        let card = &lines(&w, std::slice::from_ref(&h), &tafs, true, true, false, now)
+            .unwrap()
+            .cards[0];
+        assert_eq!(card.approvable_once, install.is_none(), "{id}");
+        assert_eq!(card.install, install.is_some(), "{id}");
+        let mut over = h.clone();
+        over.approvable_once = false;
+        let card = &lines(
+            &w,
+            std::slice::from_ref(&over),
+            &tafs,
+            true,
+            true,
+            false,
+            now,
+        )
+        .unwrap()
+        .cards[0];
+        assert_eq!(card.extra_room, install.is_none(), "{id}");
+    }
+}
+
 #[test]
 fn a_taf_with_a_door_open_has_its_rim() {
     let w = en();

@@ -196,6 +196,43 @@ pub struct HeldCall {
     pub agent: String,
     pub action: String,
     pub breach_outcomes: Vec<String>,
+    /// Coach's hold of a version to install (`KIFFMapping.install`): approving it is installing
+    /// it (kiff/tafs#206), so it's never approved once or given extra room here, only installed
+    /// from its card, then answered.
+    pub install: Option<VersionInstall>,
+}
+
+/// The taf (tafs cloud's id) and the version a held `version_install` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionInstall {
+    pub taf: String,
+    pub n: i64,
+}
+
+/// `KIFFMapping.install`: a held `version_install` with a `taf` that's text and a version `n`
+/// that's a whole number above 0. Any agent's, as `allow::allowable` already reads the action:
+/// stricter than Coach's own agent only, and never looser. Anything else is an ordinary call.
+pub fn install_of(e: &CardException) -> Option<VersionInstall> {
+    if e.action != "version_install" {
+        return None;
+    }
+    let args = e.arguments.as_ref()?;
+    let Some(Arg::Text(taf)) = args.get("taf") else {
+        return None;
+    };
+    let Some(Arg::Number(n)) = args.get("n") else {
+        return None;
+    };
+    let n = n
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| n.parse::<i64>().ok())
+        .flatten()
+        .filter(|n| *n > 0)?;
+    (!taf.is_empty()).then(|| VersionInstall {
+        taf: taf.clone(),
+        n,
+    })
 }
 
 /// The arguments KIFF's gateway adds to every call, never listed under Details.
@@ -250,6 +287,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         agent: e.subject.clone(),
         action: e.action.clone(),
         breach_outcomes: e.breaches.iter().map(|b| b.outcome.clone()).collect(),
+        install: noted_install(&e.id, install_of(e)),
     })
 }
 
@@ -275,6 +313,29 @@ fn noted_release(id: &str, needs: bool) -> bool {
 /// yes: never signed here on a guess.
 pub fn release_needed(id: &str) -> bool {
     RELEASE_NEEDED.lock().map_or(true, |set| set.contains(id))
+}
+
+/// The held calls read as Coach's installs, by KIFF's id: `signed::Act::answer` refuses to sign
+/// Approve once or Extra room for one of them, whatever draws the button.
+static INSTALLS: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Notes whether the held call `id` is Coach's install, and gives the install back.
+fn noted_install(id: &str, install: Option<VersionInstall>) -> Option<VersionInstall> {
+    if let Ok(mut set) = INSTALLS.lock() {
+        if install.is_some() {
+            set.insert(id.to_string());
+        } else {
+            set.remove(id);
+        }
+    }
+    install
+}
+
+/// Whether the held call `id` was read as Coach's install of a version. A poisoned record says
+/// yes: never signed here on a guess.
+pub fn install_held(id: &str) -> bool {
+    INSTALLS.lock().map_or(true, |set| set.contains(id))
 }
 
 /// A held call's `browser` block asks for a fill in the person's Chrome: a sealed fill (a saved
