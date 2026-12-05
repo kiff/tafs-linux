@@ -294,6 +294,14 @@ pub enum Act {
         /// The hold's `accounting_version`, which the signed answer names (`kiff.answer.v1`).
         accounting_version: Option<i64>,
     },
+    /// `useVersion(approving:)` (Windows' `AnswerHeldInstallAsync`): Coach's held install of a
+    /// version, approved once only after that version went live from this computer, with its own
+    /// approval, signed as Approve once (`approve-once`). Only for a hold read as an install
+    /// (`held::install_held`); any other call is never signed through it.
+    ApproveInstalled {
+        call: String,
+        accounting_version: Option<i64>,
+    },
     /// `changeCard`: Extra room on a call over a total the Card keeps across calls, for this call
     /// until that total resets, signed as an answer (`change-card`).
     ExtraRoom {
@@ -507,7 +515,7 @@ impl Act {
                 "POST",
                 format!("/v1/me/card-exceptions/{}/change-card", escaped(call)),
             ),
-            Act::ApproveOnce { call, .. } => (
+            Act::ApproveOnce { call, .. } | Act::ApproveInstalled { call, .. } => (
                 "POST",
                 format!("/v1/me/card-exceptions/{}/approve-once", escaped(call)),
             ),
@@ -572,15 +580,26 @@ impl Act {
     /// once and Extra room (`change-card`) only, and only when the hold's accounting version was
     /// read. Never for a call read as a fill in the person's Chrome (`held::release_needed`): only
     /// the phone answers that one, with its release. Never for Coach's install of a version
-    /// (`held::install_held`): approving it is installing it, from its card (kiff/tafs#206).
+    /// (`held::install_held`): approving it is installing it, from its card (kiff/tafs#206). That
+    /// install, once its version went live here, is answered only as `ApproveInstalled`, which is
+    /// never signed for a call that isn't one.
     pub fn answer(&self) -> Option<(&str, &'static str, i64)> {
         if let Act::ApproveOnce { call, .. } | Act::ExtraRoom { call, .. } = self {
             if crate::held::release_needed(call) || crate::held::install_held(call) {
                 return None;
             }
         }
+        if let Act::ApproveInstalled { call, .. } = self {
+            if crate::held::release_needed(call) || !crate::held::install_held(call) {
+                return None;
+            }
+        }
         match self {
             Act::ApproveOnce {
+                call,
+                accounting_version: Some(v),
+            }
+            | Act::ApproveInstalled {
                 call,
                 accounting_version: Some(v),
             } => Some((call.as_str(), "approve-once", *v)),
@@ -847,6 +866,10 @@ mod tests {
             },
             Act::ApproveOnce {
                 call: "ce1".into(),
+                accounting_version: Some(3),
+            },
+            Act::ApproveInstalled {
+                call: "ce4".into(),
                 accounting_version: Some(3),
             },
             Act::ExtraRoom {
@@ -1430,5 +1453,24 @@ mod tests {
                 assert_eq!(act.answer(), None, "{act:?}");
             }
         }
+    }
+
+    #[test]
+    fn approve_installed_is_signed_only_for_a_hold_read_as_an_install() {
+        // Not read as an install (no held call read under this id): never signed through it.
+        let plain = Act::ApproveInstalled {
+            call: "ce_not_an_install".into(),
+            accounting_version: Some(4),
+        };
+        assert_eq!(plain.answer(), None);
+        // Its route is Approve once's, the same answer KIFF takes.
+        assert_eq!(
+            plain.route(),
+            (
+                "POST",
+                "/v1/me/card-exceptions/ce_not_an_install/approve-once".into()
+            )
+        );
+        assert_eq!(plain.request(), None);
     }
 }

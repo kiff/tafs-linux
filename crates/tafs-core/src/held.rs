@@ -355,6 +355,22 @@ pub fn install_held(id: &str) -> bool {
     INSTALLS.lock().map_or(true, |set| set.contains(id))
 }
 
+/// `heldCoachInstall` (Windows' `CoachInstalls.HeldFor`, Android's tafs#2867): Coach's held install
+/// of version `n` of the taf `taf` (tafs cloud's id), if KIFF holds one, so that once that version
+/// is live from here it's answered and never waits in Needs you for a version that's live. Matched
+/// on KIFF's own record only: an install by its action, whose arguments read as this taf's id and
+/// this version, both exactly, never a name; with KIFF's id and the accounting version its answer
+/// names; never one that needs the phone's release.
+pub fn held_install_for<'a>(held: &'a [HeldCall], taf: &str, n: i64) -> Option<&'a HeldCall> {
+    held.iter().find(|h| {
+        h.is_install()
+            && h.kiff_id.is_some()
+            && h.accounting_version.is_some()
+            && !h.needs_release
+            && h.install.as_ref().is_some_and(|i| i.taf == taf && i.n == n)
+    })
+}
+
 /// A held call's `browser` block asks for a fill in the person's Chrome: a sealed fill (a saved
 /// password or username) or a plain one. Either needs the phone's release beside the answer. A
 /// block that isn't one this app can read counts too: never allowed here on a guess.

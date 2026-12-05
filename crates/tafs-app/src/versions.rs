@@ -502,7 +502,12 @@ impl Opener {
                             let (me, slot, body) = (me.clone(), slot.clone(), body.clone());
                             glib::spawn_future_local(async move {
                                 match outcome {
-                                    Some(Ok(())) => {}
+                                    // Live: Coach's held install of it, if KIFF holds one, answered.
+                                    Some(Ok(())) => me.answer_held_install(
+                                        n,
+                                        body.upcast_ref(),
+                                        Some(body.clone()),
+                                    ),
                                     // Sent and refused: the switch stays, with Finish and Cancel.
                                     Some(Err(why)) => {
                                         slot.append(&text(
@@ -545,6 +550,75 @@ impl Opener {
                     );
                 }
             }
+        });
+    }
+
+    /// `heldCoachInstall`, once version `n` is live from here (Windows' `AnswerHeldInstallAsync`,
+    /// Android's tafs#2867): Coach's held install of that same version, if KIFF holds one, is
+    /// approved once with the key's own approval (`Act::ApproveInstalled`, Approve once's answer),
+    /// so it never waits in Needs you for a version that's live. Matched on KIFF's record only:
+    /// this taf's id and this version, exactly (`held::held_install_for`). Nothing held, a read
+    /// that fails, or a key that can't approve asks nothing, and the hold stays in Needs you to be
+    /// answered in KIFF. A refusal is said in `say`, when there's one.
+    fn answer_held_install(self: &Rc<Self>, n: i64, parent: &gtk::Widget, say: Option<gtk::Box>) {
+        let Some((token, languages)) = self.session() else {
+            return;
+        };
+        let (me, parent) = (self.clone(), parent.clone());
+        glib::spawn_future_local(async move {
+            let asked = languages.clone();
+            let read = gio::spawn_blocking(move || crate::kiff::held(&token, &asked).ok())
+                .await
+                .ok()
+                .flatten();
+            let Some(exceptions) = read
+                .filter(|a| a.status == 200)
+                .and_then(|a| tafs_core::held::read_held(&a.body))
+            else {
+                return;
+            };
+            // Read as Needs you reads them, so each install is noted as one (`held::install_held`):
+            // what `ApproveInstalled` is signed for, and nothing else.
+            let calls: Vec<_> = exceptions
+                .iter()
+                .filter_map(|e| tafs_core::held::held(&me.w, e, "").ok())
+                .collect();
+            let Some(call) = tafs_core::held::held_install_for(&calls, &me.taf.id, n) else {
+                return;
+            };
+            let Some(id) = call.kiff_id.clone() else {
+                return;
+            };
+            let act = Act::ApproveInstalled {
+                call: id,
+                accounting_version: call.accounting_version,
+            };
+            let Some(kept) = crate::store::load(chrono::Utc::now().timestamp()) else {
+                return;
+            };
+            if !crate::key_approval::can_approve(Some(&kept), &act) {
+                return;
+            }
+            // The key's sheet names the call it answers, as Needs you's does.
+            let what =
+                me.w.get("needs_you.prompt.answer", &[("summary", &call.summary)])
+                    .ok();
+            let done: crate::key_approval::Approved = Rc::new(move |outcome| {
+                if let (Some(Err(why)), Some(say)) = (outcome, say.as_ref()) {
+                    say.append(&text(&why, 13, 400, &["tafs-no"]));
+                    say.set_visible(true);
+                }
+            });
+            crate::key_approval::approve(
+                me.w.clone(),
+                &parent,
+                kept,
+                languages,
+                &act,
+                what.as_deref(),
+                vec![],
+                done,
+            );
         });
     }
 
@@ -1107,6 +1181,7 @@ impl Opener {
         b: &gtk::Button,
         slot: &gtk::Box,
         dialog: &adw::Dialog,
+        over: &gtk::Button,
     ) {
         let ask = adw::AlertDialog::new(Some(&l.install_title), Some(&l.install_body));
         ask.add_response("cancel", &self.l("common.cancel"));
@@ -1114,12 +1189,24 @@ impl Opener {
         ask.set_response_appearance("install", adw::ResponseAppearance::Suggested);
         ask.set_default_response(Some("cancel"));
         ask.set_close_response("cancel");
-        let (me, t, slot, dialog) = (self.clone(), t.clone(), slot.clone(), dialog.clone());
+        let (me, t, slot, dialog, over) = (
+            self.clone(),
+            t.clone(),
+            slot.clone(),
+            dialog.clone(),
+            over.clone(),
+        );
         ask.connect_response(None, move |_, response| {
             if response != "install" {
                 return;
             }
-            let (me, t, slot, dialog) = (me.clone(), t.clone(), slot.clone(), dialog.clone());
+            let (me, t, slot, dialog, over) = (
+                me.clone(),
+                t.clone(),
+                slot.clone(),
+                dialog.clone(),
+                over.clone(),
+            );
             glib::spawn_future_local(async move {
                 let unfinished = |why: String| {
                     me.w.get(
@@ -1129,18 +1216,30 @@ impl Opener {
                     .unwrap_or_default()
                 };
                 let installed: Rc<dyn Fn()> = {
-                    let (me, t, slot, dialog) =
-                        (me.clone(), t.clone(), slot.clone(), dialog.clone());
+                    let (me, t, slot, dialog, over) = (
+                        me.clone(),
+                        t.clone(),
+                        slot.clone(),
+                        dialog.clone(),
+                        over.clone(),
+                    );
                     Rc::new(move || {
-                        let (me, t, slot, dialog) =
-                            (me.clone(), t.clone(), slot.clone(), dialog.clone());
+                        let (me, t, slot, dialog, over) = (
+                            me.clone(),
+                            t.clone(),
+                            slot.clone(),
+                            dialog.clone(),
+                            over.clone(),
+                        );
                         glib::spawn_future_local(async move {
                             match me
                                 .send("POST", versions::install_path(&me.taf.id), None)
                                 .await
                             {
+                                // Live: the trial ends, and Coach's held install of it is answered.
                                 Ok(_) => {
                                     dialog.close();
+                                    me.answer_held_install(t.n, over.upcast_ref(), None);
                                 }
                                 Err(why) => {
                                     slot.append(&text(
@@ -1170,9 +1269,10 @@ impl Opener {
                 // the key approves, and tafs cloud has KIFF check it.
                 let Some(draft) = t.card() else {
                     let done: Rc<dyn Fn()> = {
-                        let dialog = dialog.clone();
+                        let (me, n, dialog, over) = (me.clone(), t.n, dialog.clone(), over.clone());
                         Rc::new(move || {
                             dialog.close();
+                            me.answer_held_install(n, over.upcast_ref(), None);
                         })
                     };
                     crate::approval::refuse_then(
@@ -1316,14 +1416,15 @@ impl Opener {
         let install = outline(&l.install);
         install.set_sensitive(keyed);
         {
-            let (me, t, l, slot, dialog) = (
+            let (me, t, l, slot, dialog, over) = (
                 self.clone(),
                 t.clone(),
                 l.clone(),
                 slot.clone(),
                 sheet.dialog.clone(),
+                over.clone(),
             );
-            install.connect_clicked(move |b| me.install(&t, &l, b, &slot, &dialog));
+            install.connect_clicked(move |b| me.install(&t, &l, b, &slot, &dialog, &over));
         }
         buttons.append(&install);
         bar.append(&buttons);
