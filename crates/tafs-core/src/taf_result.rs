@@ -22,8 +22,24 @@ pub const CARD_ITEMS: usize = 50;
 pub const CARD_ROWS: usize = 20;
 pub const CARD_TEXT: usize = 20_000;
 
-/// How often a chat reads its thread again while a run's result is still to come.
-pub const RESULT_READ: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a chat waits before reading its thread again for a result still to come, by how long
+/// its results have been `quiet` (unchanged), as Windows' `ChatFollow` (tafs's `docs/scale.md`,
+/// finding 4): every 2 s for the first minute after a change, then every 15 s, then every minute
+/// after 10 minutes; none after 30 minutes, until the person comes back to the chat. Each wait is
+/// jittered (`follow::jitter`) so computers don't read in step.
+pub fn result_wait(quiet: std::time::Duration) -> Option<std::time::Duration> {
+    use std::time::Duration;
+    const MINUTE: u64 = 60;
+    if quiet >= Duration::from_secs(30 * MINUTE) {
+        None
+    } else if quiet < Duration::from_secs(MINUTE) {
+        Some(Duration::from_secs(2))
+    } else if quiet < Duration::from_secs(10 * MINUTE) {
+        Some(Duration::from_secs(15))
+    } else {
+        Some(Duration::from_secs(MINUTE))
+    }
+}
 
 /// The most one result carries, as kiff/agents' result tool and tafs cloud check it
 /// (`RESULT_MAX`).
@@ -635,6 +651,21 @@ pub fn more(r: &TafResult) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_to_come_is_read_less_often_the_longer_nothing_changes_then_not_at_all() {
+        use std::time::Duration;
+        let min = |m: u64| Duration::from_secs(60 * m);
+        assert_eq!(result_wait(Duration::ZERO), Some(Duration::from_secs(2)));
+        assert_eq!(
+            result_wait(Duration::from_secs(59)),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(result_wait(min(1)), Some(Duration::from_secs(15)));
+        assert_eq!(result_wait(min(10)), Some(min(1)));
+        assert_eq!(result_wait(min(29)), Some(min(1)));
+        assert_eq!(result_wait(min(30)), None);
+    }
 
     fn cases() -> Vec<Value> {
         let path = concat!(
