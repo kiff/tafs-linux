@@ -366,8 +366,9 @@ drawn from the live dial's stop named by `trigger` (`coach_lines::app_event_stop
 taf's dial as a dial card is, and only while the dial's live version is the card's: the stop's
 label in amber, the taf by its own name, the stop's words. Approving an event is the dial's own
 approval, signed, so the gate's line stands in Approve event's place, as on the dial's own
-Approve event; **Not now** answers it `declined`. Approved already, it says Listening, as Setup
-does. With no version, another live version, no such stop, or a taf not on this computer's
+Approve event; **Not now** answers it `declined`. It asks only while the stop's approval is
+`needed`, as Android does; otherwise it shows tafs cloud's own word for the stop (its `state`),
+or nothing, never a word of the app's. With no version, another live version, no such stop, or a taf not on this computer's
 list, it says a newer dial replaced it; until Home's list is read, it's still reading. Answered,
 one line: Approved or Declined; other words as tafs cloud kept them.
 

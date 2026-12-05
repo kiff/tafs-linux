@@ -722,7 +722,7 @@ pub fn owner_words(w: &WordBook, thread: &SetupThread, text: &str) -> Result<Str
         Some(Kind::Drive) if a.text == "declined" => w.line("common.not_now")?,
         Some(Kind::Drive) => w.line("approval.approve")?,
         Some(Kind::AppEvent) if a.text == APP_EVENT_DECLINED => w.line("common.not_now")?,
-        Some(Kind::AppEvent) => w.line("knob.approve_event")?,
+        Some(Kind::AppEvent) if a.text == APP_EVENT_APPROVED => w.line("knob.approve_event")?,
         Some(Kind::Questions) => {
             let questions = component(&a.id)
                 .and_then(|c| c.questions.clone())
@@ -1822,8 +1822,9 @@ pub enum AppEventBody {
     /// No version or stop named, another version live, no such stop, or a taf not on this
     /// computer's list: a newer dial replaced it, and nothing is answered from it.
     Replaced(String),
-    /// Approved already, as Setup says it.
-    Listening(String),
+    /// Not waiting on the owner: tafs cloud's own word for where the stop is (its `state`), when
+    /// it sends one, as Android shows it; nothing else is said for it.
+    Stated(Option<String>),
     /// It waits on the owner: why this computer can't approve, in Approve's place, and Not now.
     Asks {
         gate: Option<NotReady>,
@@ -1848,11 +1849,10 @@ pub fn app_event_stop<'a>(
         .find(|i| i.kind.as_deref() == Some("app_event") && i.id == trigger)
 }
 
-/// Whether a stop still waits on the owner's approval (`KnobEvent.asks`).
+/// Whether a stop still waits on the owner's approval: its approval `needed`, as Android asks on
+/// it alone, whatever else the stop says.
 fn event_asks(i: &crate::knob::Item) -> bool {
-    i.kind.as_deref() == Some("app_event")
-        && i.ok.as_deref() == Some("approve")
-        && i.approval.as_ref().is_some_and(|a| a.state == "needed")
+    i.approval.as_ref().is_some_and(|a| a.state == "needed")
 }
 
 fn app_event_card(
@@ -1909,7 +1909,7 @@ fn app_event_card(
                 },
             }
         } else {
-            AppEventBody::Listening(w.line("setup.listening")?)
+            AppEventBody::Stated(nonblank(stop.state.as_deref()))
         },
     })
 }
@@ -3376,14 +3376,38 @@ mod tests {
         );
         // Not read yet: reading, not replaced.
         assert_eq!(lines_of(&c, &[]).unwrap().body, AppEventBody::Reading);
-        // Approved since, on another device: listening, as Setup says it.
+        // Approved since, on another device: tafs cloud's own word for it, or nothing.
         let mut approved = dial.clone();
         approved["wakes"][1]["approval"]["state"] = json!("active");
+        approved["wakes"][1]["state"] = json!("Listening since 10:02");
         took(&mut c, &approved);
         assert_eq!(
             lines_of(&c, &listed).unwrap().body,
-            AppEventBody::Listening("Listening".into())
+            AppEventBody::Stated(Some("Listening since 10:02".into()))
         );
+        approved["wakes"][1]["state"] = json!(" ");
+        took(&mut c, &approved);
+        assert_eq!(
+            lines_of(&c, &listed).unwrap().body,
+            AppEventBody::Stated(None)
+        );
+        // No approval at all: not asking, and only tafs cloud's own word for it ("On" here),
+        // never called listening.
+        let mut none = dial.clone();
+        none["wakes"][1].as_object_mut().unwrap().remove("approval");
+        took(&mut c, &none);
+        assert_eq!(
+            lines_of(&c, &listed).unwrap().body,
+            AppEventBody::Stated(Some("On".into()))
+        );
+        // `needed` alone asks, whatever `ok` says.
+        let mut needed = dial.clone();
+        needed["wakes"][1]["ok"] = json!(null);
+        took(&mut c, &needed);
+        assert!(matches!(
+            lines_of(&c, &listed).unwrap().body,
+            AppEventBody::Asks { .. }
+        ));
         // Another version live, or no such stop: replaced, and nothing to answer.
         dial["version"] = json!(8);
         took(&mut c, &dial);

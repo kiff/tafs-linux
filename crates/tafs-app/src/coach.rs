@@ -3113,7 +3113,7 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
 
 /// `AppEventCard`: the dial's stop the card names, its label in amber, the taf by its own name and
 /// the stop's words; then Not now, and the gate's line where Approve event would be, since an
-/// event's approval is signed; or that it's listening already, replaced, or still being read.
+/// event's approval is signed; or tafs cloud's own word for it, replaced, or still being read.
 fn app_event_card(page: &Rc<Page>, e: &tafs_core::coach_lines::AppEventLines) -> gtk::Widget {
     use tafs_core::coach_lines::AppEventBody;
     let p = card_panel(Tone::Amber);
@@ -3134,7 +3134,8 @@ fn app_event_card(page: &Rc<Page>, e: &tafs_core::coach_lines::AppEventLines) ->
             p.append(&s);
         }
         AppEventBody::Replaced(l) => p.append(&text(l, 14, 400, &["tafs-dim"])),
-        AppEventBody::Listening(l) => p.append(&text(l, 13, 400, &["tafs-ok"])),
+        AppEventBody::Stated(Some(l)) => p.append(&text(l, 13, 600, &["tafs-soft"])),
+        AppEventBody::Stated(None) => {}
         AppEventBody::Asks { gate, not_now } => {
             p.append(&refuse_button(page, not_now));
             if let Some(g) = gate {
