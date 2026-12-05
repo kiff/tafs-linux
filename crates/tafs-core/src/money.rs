@@ -131,16 +131,29 @@ fn number(minor: i64, decimals: u32, language: &str) -> String {
     crate::locale::number(minor, decimals, language)
 }
 
+/// The ISO 4217 digits table every app reads (tafs's `vectors/currency-digits.json`, list one),
+/// never a platform's list.
+const CURRENCY_DIGITS: &str = include_str!("../../../shared/vectors/currency-digits.json");
+
 /// A currency's minor-unit digits (ISO 4217): what its smallest unit is worth, for an amount sent
-/// in it (`raise.from_cents`). Two unless ISO says otherwise.
-pub fn minor_digits(code: &str) -> u32 {
-    match code {
-        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
-        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
-        "CLF" | "UYW" => 4,
-        _ => 2,
-    }
+/// in it (`raise.from_cents`). None for a code ISO gives no digits (metals, the SDR, testing and
+/// no-currency codes) and for any code not on the list as written: no amount is drawn then, never
+/// one at a guessed 2.
+pub fn minor_digits(code: &str) -> Option<u32> {
+    static DIGITS: std::sync::OnceLock<std::collections::HashMap<String, u32>> =
+        std::sync::OnceLock::new();
+    DIGITS
+        .get_or_init(|| {
+            #[derive(serde::Deserialize)]
+            struct Table {
+                digits: std::collections::HashMap<String, u32>,
+            }
+            serde_json::from_str::<Table>(CURRENCY_DIGITS)
+                .map(|t| t.digits)
+                .unwrap_or_default()
+        })
+        .get(code)
+        .copied()
 }
 
 /// The currencies tafs's amounts come in so far, by their ISO code; any other three-letter code
@@ -179,6 +192,31 @@ fn symbol(code: &str, language: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every case of tafs's ISO 4217 table: a code's digits, or none for a code with no digits or
+    /// not on the list as written (withdrawn HRK, SLL, CUC and ANG; metals; lower case).
+    #[test]
+    fn a_currency_s_digits_are_iso_s_table_and_none_off_it() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            code: String,
+            digits: Option<u32>,
+            why: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Vector {
+            digits: std::collections::HashMap<String, u32>,
+            cases: Vec<Case>,
+        }
+        let v: Vector = serde_json::from_str(CURRENCY_DIGITS).unwrap();
+        assert!(v.digits.len() > 150);
+        for c in &v.cases {
+            assert_eq!(minor_digits(&c.code), c.digits, "{}: {}", c.code, c.why);
+        }
+        for (code, d) in &v.digits {
+            assert_eq!(minor_digits(code), Some(*d), "{code}");
+        }
+    }
 
     #[test]
     fn each_language_writes_its_own() {

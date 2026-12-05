@@ -789,13 +789,13 @@ pub fn withdraw_request(id: &str) -> Option<crate::signed::Unsigned> {
 /// What the security key's sheet says before Raise the limit's touch: tafs cloud's offer (the new
 /// limit, "Raise the limit to €300") and the limit it's raised from ("The spend limit is €200
 /// now."), the signed `from_cents` formatted here in the currency tafs cloud names, never a guessed
-/// one. None without both: nothing is raised then.
+/// one. None without both, or in a code with no ISO digits: nothing is raised then.
 pub fn raise_lines(w: &WordBook, offer: &Offer) -> Result<Option<Vec<String>>, WordsError> {
     let Some(from) = offer
         .from_cents
         .zip(offer.currency.as_deref())
         .and_then(|(c, unit)| {
-            crate::money::Money::new(c, Some(unit), crate::money::minor_digits(unit))
+            crate::money::Money::new(c, Some(unit), crate::money::minor_digits(unit)?)
         })
     else {
         return Ok(None);
@@ -1404,6 +1404,15 @@ mod tests {
             line(20_500, "KWD"),
             "The spend limit is KWD\u{a0}20.500 now."
         );
+        // A code with no ISO digits, a withdrawn one or one not on the list draws no limit.
+        for unit in ["XAU", "XDR", "HRK", "SLL", "CUC", "XYZ", "eur"] {
+            let o = Offer {
+                from_cents: Some(20_000),
+                currency: Some(unit.into()),
+                ..offer.clone()
+            };
+            assert_eq!(raise_lines(&w, &o).unwrap(), None, "{unit}");
+        }
         // As tafs cloud sends it, and refused when it isn't a currency code.
         let b = Balance::read(
             br#"{"balance":{"words":"Company","raise":{"words":"Raise the limit to 300 EUR","from_cents":20000,"currency":"EUR"}}}"#,
