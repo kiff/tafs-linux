@@ -123,6 +123,19 @@ pub fn setup_id(body: &[u8]) -> Result<Option<String>, Unreadable> {
     setup_id_of(body).map_err(|_| Unreadable)
 }
 
+/// Coach's agent in KIFF (`kiff_agent`), from the same `GET /v1/setup` read whole: what KIFF's
+/// held calls name as their `subject` when they're Coach's. None before Coach is started, or when
+/// tafs cloud names none; an answer of another shape is an error, as for [`setup_id`].
+pub fn setup_agent(body: &[u8]) -> Result<Option<String>, Unreadable> {
+    setup_id_of(body).map_err(|_| Unreadable)?;
+    let v: Value = serde_json::from_slice(body).map_err(|_| Unreadable)?;
+    Ok(v.get("setup")
+        .and_then(|s| s.get("kiff_agent"))
+        .and_then(Value::as_str)
+        .filter(|a| !a.trim().is_empty())
+        .map(str::to_string))
+}
+
 fn setup_id_of(body: &[u8]) -> Read<Option<String>> {
     let v: Value = serde_json::from_slice(body).map_err(|_| ())?;
     let top = object(&v)?;
@@ -1587,6 +1600,22 @@ mod tests {
         );
         assert_eq!(setup_id(br#"{"setup": null}"#), Ok(None));
         assert!(setup_id(br#"{"setup": {"id": "x"}}"#).is_err());
+    }
+
+    #[test]
+    fn coachs_agent_in_kiff_is_the_setup_reads_kiff_agent() {
+        // What KIFF's held calls name as `subject` when they're Coach's (the Mac's
+        // `Coach.kiffAgent`): read from the same answer, read whole.
+        let body = serde_json::to_vec(&contract("setup-coach.json")).unwrap();
+        assert_eq!(setup_agent(&body).unwrap().as_deref(), Some("setup-acme"));
+        assert_eq!(setup_agent(br#"{"setup": null}"#), Ok(None));
+        assert!(setup_agent(br#"{"setup": {"id": "x"}}"#).is_err());
+        // Named as none, or blank: no Coach agent, so nothing is answered as Coach's.
+        let mut v = contract("setup-coach.json");
+        v["setup"]["kiff_agent"] = "  ".into();
+        assert_eq!(setup_agent(&serde_json::to_vec(&v).unwrap()), Ok(None));
+        v["setup"].as_object_mut().unwrap().remove("kiff_agent");
+        assert_eq!(setup_agent(&serde_json::to_vec(&v).unwrap()), Ok(None));
     }
 
     #[test]

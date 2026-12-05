@@ -277,7 +277,10 @@ from a screen recording or a clipboard manager's history.
   Install this version or Finish goes live (`POST …/live`), or a trial's Install does (`POST
   …/trial/install`), KIFF's held calls are read again and the one install whose arguments name
   this taf's id and this version exactly is found (`held::held_install_for`: by KIFF's record,
-  never a name; only one KIFF lets be approved once; never one that needs the phone's release). The key then approves it once, with
+  never a name; only Coach's, held for Coach's agent in KIFF, `/v1/setup`'s `kiff_agent`, as
+  the Mac and iPhone answer it, so another agent's stays in Needs you and with no Coach agent
+  read none is answered; only one KIFF lets be approved once; never one that needs the phone's
+  release). The key then approves it once, with
   its own touch, under "Answer {summary}" (`signed::Act::ApproveInstalled`, signed as Approve
   once's `approve-once`). `ApproveInstalled` is signed only for a hold surely read as an install
   (`held::read_as_install`: a poisoned record says no), and Approve once still never is, so

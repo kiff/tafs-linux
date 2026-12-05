@@ -553,7 +553,8 @@ impl Opener {
     /// Android's tafs#2867): Coach's held install of that same version, if KIFF holds one, is
     /// approved once with the key's own approval (`Act::ApproveInstalled`, Approve once's answer),
     /// so it never waits in Needs you for a version that's live. Matched on KIFF's record only:
-    /// this taf's id and this version, exactly (`held::held_install_for`). Nothing held, a read
+    /// held for Coach's agent (`/v1/setup`'s `kiff_agent`, as the Mac and iPhone), this taf's id
+    /// and this version, exactly (`held::held_install_for`). No Coach agent, nothing held, a read
     /// that fails, a key that can't approve, or a screen no longer shown asks nothing, and the
     /// hold stays in Needs you to be answered in KIFF. A refusal is said in a dialog of its own
     /// over the window, never in a panel that's filled again.
@@ -564,13 +565,23 @@ impl Opener {
         let (me, parent) = (self.clone(), parent.clone());
         glib::spawn_future_local(async move {
             let asked = languages.clone();
-            let read = gio::spawn_blocking(move || crate::kiff::held(&token, &asked).ok())
-                .await
-                .ok()
-                .flatten();
-            let Some(exceptions) = read
-                .filter(|a| a.status == 200)
-                .and_then(|a| tafs_core::held::read_held(&a.body))
+            // Coach's agent in KIFF first (`GET /v1/setup`): only its held install is answered,
+            // and with none read, nothing is.
+            let read = gio::spawn_blocking(move || {
+                let coach = crate::kiff::cloud(&token, &asked, tafs_core::coach::SETUP_PATH)
+                    .ok()
+                    .filter(|a| a.status == 200)
+                    .and_then(|a| tafs_core::coach::setup_agent(&a.body).ok().flatten())?;
+                let held = crate::kiff::held(&token, &asked)
+                    .ok()
+                    .filter(|a| a.status == 200)?;
+                Some((coach, held))
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some((coach, exceptions)) =
+                read.and_then(|(coach, a)| tafs_core::held::read_held(&a.body).map(|e| (coach, e)))
             else {
                 return;
             };
@@ -580,7 +591,8 @@ impl Opener {
                 .iter()
                 .filter_map(|e| tafs_core::held::held(&me.w, e, "").ok())
                 .collect();
-            let Some(call) = tafs_core::held::held_install_for(&calls, &me.taf.id, n) else {
+            let Some(call) = tafs_core::held::held_install_for(&calls, &coach, &me.taf.id, n)
+            else {
                 return;
             };
             let Some(id) = call.kiff_id.clone() else {

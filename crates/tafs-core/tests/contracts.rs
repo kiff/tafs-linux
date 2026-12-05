@@ -1361,13 +1361,13 @@ fn a_live_version_answers_coachs_held_install_of_it() {
         ),
     ];
     // This taf's version 2: only the install whose arguments name exactly that.
-    let found = held_install_for(&calls, "taf-aaaa", 2).expect("its hold");
+    let found = held_install_for(&calls, "setup-acme", "taf-aaaa", 2).expect("its hold");
     assert_eq!(found.kiff_id.as_deref(), Some("exc_fold_it"));
     // Another version, another taf, a name for an id, or none held: nothing is answered.
-    assert!(held_install_for(&calls, "taf-aaaa", 3).is_none());
-    assert!(held_install_for(&calls, "taf-cccc", 2).is_none());
-    assert!(held_install_for(&calls, "Acme", 2).is_none());
-    assert!(held_install_for(&calls[..4], "taf-aaaa", 2).is_none());
+    assert!(held_install_for(&calls, "setup-acme", "taf-aaaa", 3).is_none());
+    assert!(held_install_for(&calls, "setup-acme", "taf-cccc", 2).is_none());
+    assert!(held_install_for(&calls, "setup-acme", "Acme", 2).is_none());
+    assert!(held_install_for(&calls[..4], "setup-acme", "taf-aaaa", 2).is_none());
     // Answered as Approve once, the hold's own answer, with its accounting version.
     let act = Act::ApproveInstalled {
         call: found.kiff_id.clone().unwrap(),
@@ -1392,7 +1392,7 @@ fn a_live_version_answers_coachs_held_install_of_it() {
         r#"{"taf":"taf-aaaa","n":2}"#,
         r#"{"fill":{"field":"password"}}"#,
     )];
-    assert!(held_install_for(&fill, "taf-aaaa", 2).is_none());
+    assert!(held_install_for(&fill, "setup-acme", "taf-aaaa", 2).is_none());
     let fill_act = Act::ApproveInstalled {
         call: "exc_fold_fill".into(),
         accounting_version: Some(3),
@@ -1407,7 +1407,12 @@ fn a_live_version_answers_coachs_held_install_of_it() {
         "null",
         false,
     )];
-    assert!(held_install_for(&not_once, "taf-aaaa", 2).is_none());
+    assert!(held_install_for(&not_once, "setup-acme", "taf-aaaa", 2).is_none());
+    // Only Coach's: held for Coach's agent in KIFF (`setup.kiff_agent`). Another agent's held
+    // install of the same version, or no Coach agent read, is left in Needs you.
+    assert!(held_install_for(&calls, "ag_other", "taf-aaaa", 2).is_none());
+    assert!(held_install_for(&calls, "", "taf-aaaa", 2).is_none());
+    assert!(held_install_for(&calls, " ", "taf-aaaa", 2).is_none());
 }
 
 #[test]

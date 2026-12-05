@@ -361,10 +361,21 @@ pub fn install_held(id: &str) -> bool {
 /// on KIFF's own record only: an install by its action, whose arguments read as this taf's id and
 /// this version, both exactly, never a name; with KIFF's id and the accounting version its answer
 /// names; only one KIFF lets be approved once (`can_approve_once`), so the key never signs an
-/// answer KIFF would refuse; never one that needs the phone's release.
-pub fn held_install_for<'a>(held: &'a [HeldCall], taf: &str, n: i64) -> Option<&'a HeldCall> {
+/// answer KIFF would refuse; never one that needs the phone's release. Only Coach's: held for
+/// `coach`, Coach's agent in KIFF (`coach::setup_agent`), as the Mac and iPhone answer it; with no
+/// Coach agent read, none. Another agent's held install of it stays in Needs you.
+pub fn held_install_for<'a>(
+    held: &'a [HeldCall],
+    coach: &str,
+    taf: &str,
+    n: i64,
+) -> Option<&'a HeldCall> {
+    if coach.trim().is_empty() {
+        return None;
+    }
     held.iter().find(|h| {
-        h.is_install()
+        h.agent == coach
+            && h.is_install()
             && h.kiff_id.is_some()
             && h.accounting_version.is_some()
             && h.approvable_once
