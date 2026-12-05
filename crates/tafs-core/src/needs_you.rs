@@ -277,15 +277,15 @@ pub fn lines(
             // A fill in the person's Chrome needs the phone's release beside its answer: never
             // answered with this computer's key, once or with extra room.
             // Nor Coach's install of a version: approving it is installing it (kiff/tafs#206).
-            approvable_once: call.approvable_once && !call.needs_release && call.install.is_none(),
+            approvable_once: call.approvable_once && !call.needs_release && !call.is_install(),
             accounting_version: call.accounting_version,
             extra_room: may_answer
                 && manages_cards
                 && !call.approvable_once
                 && !call.needs_release
-                && call.install.is_none(),
+                && !call.is_install(),
             needs_release: call.needs_release,
-            install: call.install.is_some(),
+            install: call.is_install(),
             kiff_id: call.kiff_id.clone(),
             allow: allow_live
                 && manages_cards

@@ -1205,8 +1205,9 @@ fn a_fill_in_chrome_is_never_answered_with_this_computers_key() {
 }
 
 /// Approving Coach's held `version_install` is installing it (kiff/tafs#206): never approved once
-/// or given extra room with this computer's key, whatever draws the button. Its card says to install
-/// it from its card. Anything that isn't a whole install stays an ordinary held call.
+/// or given extra room with this computer's key, whatever draws the button, and whatever its
+/// arguments say. Its card says to install it from its card. Only arguments that read whole name
+/// the taf and version an install elsewhere is matched on; another action is an ordinary call.
 #[test]
 fn coachs_held_install_is_never_approved_once_here() {
     use tafs_core::held::{held, install_held, read_held, VersionInstall};
@@ -1239,7 +1240,7 @@ fn coachs_held_install_is_never_approved_once_here() {
                 n: 2,
             }),
         ),
-        // Not a whole install: no taf, an empty one, a version that isn't a whole number above 0.
+        // Arguments that don't read whole: still an install, with nothing to match on.
         ("exc_inst_2", "version_install", r#"{"n":2}"#, None),
         ("exc_inst_3", "version_install", r#"{"taf":"","n":2}"#, None),
         (
@@ -1271,7 +1272,10 @@ fn coachs_held_install_is_never_approved_once_here() {
         let calls = read_held(call(id, action, arguments).as_bytes()).expect("read");
         let h = held(&w, &calls[0], "taf-rae").unwrap();
         assert_eq!(h.install, install, "{id}");
-        assert_eq!(install_held(id), install.is_some(), "{id}");
+        // Keyed on the action, never on the arguments parsing.
+        let refused = action == "version_install";
+        assert_eq!(h.is_install(), refused, "{id}");
+        assert_eq!(install_held(id), refused, "{id}");
         // At signing, whatever draws the button: no Approve once or Extra room for an install.
         let once = Act::ApproveOnce {
             call: id.into(),
@@ -1281,14 +1285,14 @@ fn coachs_held_install_is_never_approved_once_here() {
             call: id.into(),
             accounting_version: Some(1),
         };
-        assert_eq!(once.answer().is_none(), install.is_some(), "{id}");
-        assert_eq!(room.answer().is_none(), install.is_some(), "{id}");
+        assert_eq!(once.answer().is_none(), refused, "{id}");
+        assert_eq!(room.answer().is_none(), refused, "{id}");
         // On its card: neither button, and the line that says where it's installed.
         let card = &lines(&w, std::slice::from_ref(&h), &tafs, true, true, false, now)
             .unwrap()
             .cards[0];
-        assert_eq!(card.approvable_once, install.is_none(), "{id}");
-        assert_eq!(card.install, install.is_some(), "{id}");
+        assert_eq!(card.approvable_once, !refused, "{id}");
+        assert_eq!(card.install, refused, "{id}");
         let mut over = h.clone();
         over.approvable_once = false;
         let card = &lines(
@@ -1302,7 +1306,7 @@ fn coachs_held_install_is_never_approved_once_here() {
         )
         .unwrap()
         .cards[0];
-        assert_eq!(card.extra_room, install.is_none(), "{id}");
+        assert_eq!(card.extra_room, !refused, "{id}");
     }
 }
 
