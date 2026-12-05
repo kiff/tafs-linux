@@ -22,6 +22,9 @@ pub const CARD_ITEMS: usize = 50;
 pub const CARD_ROWS: usize = 20;
 pub const CARD_TEXT: usize = 20_000;
 
+/// How often a chat reads its thread again while a run's result is still to come.
+pub const RESULT_READ: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The most one result carries, as kiff/agents' result tool and tafs cloud check it
 /// (`RESULT_MAX`).
 const TITLE: usize = 80;
@@ -424,6 +427,9 @@ impl RunResult {
         let answer = text_if(r, "answer")?
             .map(|a| plain(&a))
             .filter(|a| !a.is_empty());
+        // At most a card's characters, as tafs cloud cuts it, never inside one.
+        let over = answer.as_ref().is_some_and(|a| chars(a) > CARD_TEXT);
+        let answer = answer.map(|a| a.chars().take(CARD_TEXT).collect::<String>());
         Ok(RunResult {
             id,
             at: date(r, "at")?,
@@ -432,7 +438,8 @@ impl RunResult {
             from: line(&text_if(r, "from")?.unwrap_or_default()),
             state,
             result: r.get("result").and_then(TafResult::read),
-            answer_cut: answer.is_some() && r.get("answer_cut") == Some(&Value::Bool(true)),
+            answer_cut: answer.is_some()
+                && (over || r.get("answer_cut") == Some(&Value::Bool(true))),
             answer,
         })
     }
@@ -476,7 +483,7 @@ pub struct ResultLines {
     pub id: String,
     /// Where it came from and when: "By Outlook · new email · 17:02".
     pub from: String,
-    /// The card's kind ("Summary", "List · 3", "Table · 2 rows"); none without a result, or for a
+    /// The card's kind ("Summary", "List · 3 items", "Table · 2 rows"); none without a result, or for a
     /// kind this app doesn't know.
     pub head: Option<String>,
     pub title: Option<String>,
@@ -505,7 +512,11 @@ pub fn lines(w: &WordBook, r: &RunResult) -> Result<Option<ResultLines>, WordsEr
                     },
                 ),
                 Body::List(items) => (
-                    Some(format!("{} · {}", w.line("result.kind.list")?, items.len())),
+                    Some(format!(
+                        "{} · {}",
+                        w.line("result.kind.list")?,
+                        w.count("result.items", items.len() as i64, &[])?
+                    )),
                     CardBody::List(items.clone()),
                 ),
                 Body::Table { columns, rows } => (
@@ -673,6 +684,10 @@ mod tests {
             State::Waiting { on_app: true }
         );
         assert_eq!(RunResult::read(&item("someday", json!({}))), None);
+        let long = RunResult::read(&item("done", json!({"answer": "a".repeat(CARD_TEXT + 5)})))
+            .expect("reads");
+        assert_eq!(long.answer.map(|a| a.chars().count()), Some(CARD_TEXT));
+        assert!(long.answer_cut);
         assert_eq!(
             RunResult::read(&json!({"id": "x", "at": "2026-12-05T16:02:00Z", "state": "done"})),
             None
@@ -689,7 +704,7 @@ mod tests {
         ))
         .expect("reads");
         let l = lines(&w, &list).expect("words").expect("a card");
-        assert_eq!(l.head.as_deref(), Some("List · 3"));
+        assert_eq!(l.head.as_deref(), Some("List · 3 items"));
         assert_eq!(l.title.as_deref(), Some("This afternoon's mail"));
         assert!(l.from.starts_with("By Outlook · new email · "));
         assert_eq!(
@@ -724,6 +739,18 @@ mod tests {
         assert_eq!(l.body, CardBody::Short("Up 4%.".into()));
         let nothing = RunResult::read(&item("done", json!({}))).expect("reads");
         assert_eq!(lines(&w, &nothing).expect("words"), None);
+    }
+
+    #[test]
+    fn a_chat_reads_again_while_a_runs_result_is_to_come() {
+        let mut c = crate::taf_chat::TafChat::new("taf_1");
+        assert!(!c.result_to_come());
+        c.thread
+            .results
+            .push(RunResult::read(&item("waiting", json!({}))).expect("reads"));
+        assert!(c.result_to_come());
+        c.thread.results[0].state = State::Done;
+        assert!(!c.result_to_come());
     }
 
     #[test]

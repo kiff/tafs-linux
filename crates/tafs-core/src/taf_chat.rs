@@ -1079,6 +1079,16 @@ impl TafChat {
         }
     }
 
+    /// A run no person's chat started is working or waiting, so its result card is still to
+    /// come: the thread is read again for it, with no message of the owner's to follow.
+    pub fn result_to_come(&self) -> bool {
+        use crate::taf_result::State;
+        self.thread
+            .results
+            .iter()
+            .any(|r| matches!(r.state, State::Working | State::Waiting { .. }))
+    }
+
     /// The owner's last message, by id: each one is followed for `follow::CHAT_WINDOW`.
     pub fn last_owner(&self) -> Option<String> {
         self.thread

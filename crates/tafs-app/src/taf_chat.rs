@@ -224,6 +224,8 @@ struct Page {
     polls: RefCell<Polls>,
     /// The thread goes to its latest at the next draw.
     follow: Cell<bool>,
+    /// When the thread was last read for a run's result still to come.
+    results_read: Cell<Option<std::time::Instant>>,
     root: gtk::Box,
     column: gtk::Box,
     scroller: gtk::ScrolledWindow,
@@ -329,6 +331,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         titled: Cell::new(false),
         polls: RefCell::new(taf_chat::polls()),
         follow: Cell::new(true),
+        results_read: Cell::new(None),
         on_drawn: RefCell::new(None),
         root: root.clone(),
         column,
@@ -706,7 +709,18 @@ impl Page {
             if self.chat.borrow().live.is_some() {
                 continue;
             }
-            let Some(owner) = self.chat.borrow().to_follow() else {
+            let owner = self.chat.borrow().to_follow();
+            let Some(owner) = owner else {
+                // A run no chat started works or waits: its card is read again until it's done.
+                let to_come = self.chat.borrow().result_to_come();
+                let due = self
+                    .results_read
+                    .get()
+                    .is_none_or(|at| at.elapsed() >= tafs_core::taf_result::RESULT_READ);
+                if to_come && due {
+                    self.results_read.set(Some(std::time::Instant::now()));
+                    self.load().await;
+                }
                 continue;
             };
             let due = self.polls.borrow_mut().tick(
@@ -1393,8 +1407,6 @@ impl Page {
         taken
     }
 
-    /// The loop card (`LoopCardView`): "Still reading" and its line, in tafs cloud's words; its
-    /// answers (the first one primary) while the run waits on it, else how it was answered.
     /// A run's result (`ResultCard`, work#337): where it came from and when, its kind and title,
     /// then its body by kind. Every word may be a stranger's, so each is plain text: nothing made
     /// clickable, no markup drawn, nothing it names loaded. The only file it opens is the one
@@ -1522,6 +1534,8 @@ impl Page {
         v.upcast()
     }
 
+    /// The loop card (`LoopCardView`): "Still reading" and its line, in tafs cloud's words; its
+    /// answers (the first one primary) while the run waits on it, else how it was answered.
     fn loop_card(
         self: &Rc<Self>,
         id: &str,
