@@ -22,6 +22,10 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
   The count goes to standard error, as a number only; a call left out still waits in KIFF, and is
   never drawn, so nothing offers to approve it. Before, one such call emptied Needs you's held
   calls.
+- The sample's chat answers every message from the taf's record (`sample_chat::reply`): its last
+  three Record lines, what waits in Needs you, and the sample's note. No word in a message is read
+  for its meaning, so typing "stop" or "go" no longer pauses or resumes a sample taf; its Setup's
+  Pause and Resume do.
 
 ## v1.2.0
 
