@@ -71,6 +71,14 @@ const LINES: &[(&str, &[&str])] = &[
     ("needs_you.approve_once", &[]),
     ("needs_you.over_total", &[]),
     ("needs_you.refuse", &[]),
+    // The held card's lines (needs_you.rs held_card): read with unwrap_or_default there, so a
+    // language without one would draw an empty line rather than fail.
+    ("needs_you.extra_room", &[]),
+    ("needs_you.over_total_manager", &[]),
+    ("needs_you.allow_from_now_on", &[]),
+    ("needs_you.install_from_card", &[]),
+    ("needs_you.prompt.answer", &["summary"]),
+    ("approval.security_key.on_phone", &[]),
     ("common.details", &[]),
     ("record.title", &[]),
     ("record.lead", &[]),
