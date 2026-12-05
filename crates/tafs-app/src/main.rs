@@ -3276,11 +3276,23 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     else {
         return Read::Unreachable(home_failed.unwrap_or(tafs_core::sidebar::Unreachable::Error));
     };
-    // KIFF's held calls: none read, none shown, and Home still is.
-    let held = held
+    // KIFF's held calls: none read, none shown, and Home still is. Each is read on its own: one
+    // this app can't read is left out and counted here (no content), never the others.
+    let held = match held
         .filter(|a| a.status == 200)
-        .and_then(|a| tafs_core::held::read_held(&a.body))
-        .unwrap_or_default();
+        .and_then(|a| tafs_core::held::read_held_each(&a.body))
+    {
+        Some(read) => {
+            if read.unread > 0 {
+                eprintln!(
+                    "KIFF's held calls: {} of a shape this app doesn't read were left out of Needs you",
+                    read.unread
+                );
+            }
+            read.calls
+        }
+        None => vec![],
+    };
     // KIFF's activity: none read, an empty Record, and the rest still is.
     let activity = activity
         .filter(|a| a.status == 200)
