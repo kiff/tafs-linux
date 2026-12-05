@@ -3,6 +3,21 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.1
+
+**Connect apps keeps one row per app, and a Card only KIFF can word is never drawn without KIFF's lines**
+- Connect apps keeps one row per app, as tafs cloud sends it: an app's routes (`app`, `route`,
+  `routes`) are read leniently, a later page bringing an app by another route keeps one row with
+  every route, and a connection already made keeps its row. An app's connections are matched by any
+  route's entry or grant, so one made through the route not chosen is listed and can be ended.
+- The two ways: the cloud browser not offered shows tafs cloud's reason; no Chrome paired gives the
+  Chrome way a Pair a Chrome button, opening Account › Chrome, shown only once Chromes are listed.
+- A Card with an opening, listed values or a purchase rule (or a Card it revises or retires) that
+  arrives without KIFF's lines, or with only blank ones, is never drawn with this app's own lines or
+  signed: it shows `approval.card_words_missing`, Coach's offer to approve isn't made, and Approve,
+  Install, a trial and "Allow this from now on" all refuse it (`Act::confirm_draft`,
+  `Act::allow_from_now_on`).
+
 ## v1.2.0
 
 **Choose a plan and buy on kiff.dev, Get tafs ready, and saved sign-ins**
