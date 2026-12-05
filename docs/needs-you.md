@@ -133,8 +133,14 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
   sums, as a bare number.
 - **When it lapses:** KIFF's time, else 10 minutes after it was held.
 - **Its taf:** the one Home lists for the KIFF agent it's held for, else "A taf".
-- Read as strictly as the iPad's decoder: a field it requires and an answer lacks fails the read,
-  and no held calls are drawn; Home still is.
+- Each held call is read on its own, as strictly as the iPad's decoder (`heldRead`,
+  `held::read_held_each`): a call lacking a field it requires, or with one of the wrong type, is
+  left out and counted, and every other call shows, in KIFF's order. The count goes to the app's
+  log (standard error), as a number only, never the call's content. A call left out is never
+  drawn, so nothing offers to approve it; it still waits in KIFF. A line on Needs you saying a call
+  couldn't be shown comes with the words every app shares; until then it isn't said here.
+- A body that isn't KIFF's list fails the read, and no held calls are drawn; Home still is. It's
+  never taken for "nothing held". The minute watch for notifications reads the same way.
 
 The held calls also feed the sidebar's NEEDS YOU and the Overview's, Needs you's count where
 tafs cloud sends none, and Your tafs (a taf a call waits on is relevant now, and comes first).

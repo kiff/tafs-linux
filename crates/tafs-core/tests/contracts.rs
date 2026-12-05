@@ -260,8 +260,49 @@ fn a_held_call_from_kiff_reads_as_the_ipad_shows_it() {
     .unwrap();
     assert!(matches!(late.cards[0].answers, Answers::Expired(_)));
     assert_eq!(late.cards[0].remaining, "expired");
-    // A held call missing a field the iPad requires fails the read.
-    assert!(read_held(br#"{"exceptions":[{"id":"x"}]}"#).is_none());
+    // A held call missing a field the iPad requires is left out and counted, never the list.
+    let one = tafs_core::held::read_held_each(br#"{"exceptions":[{"id":"x"}]}"#).unwrap();
+    assert!(one.calls.is_empty());
+    assert_eq!(one.unread, 1);
+    // A body that isn't KIFF's list still fails the read: it's never taken for "nothing held".
+    assert!(read_held(br#"{"held":[]}"#).is_none());
+    assert!(read_held(b"not json").is_none());
+}
+
+/// KIFF's held list read each call on its own (`heldRead`): a call of a shape this app doesn't
+/// read is left out and counted, and the others show, in KIFF's order.
+#[test]
+fn one_held_call_that_doesnt_read_leaves_the_others_in_needs_you() {
+    use tafs_core::held::read_held_each;
+    let daily = r#"{"id":"exc_day","subject":"rae","action":"send_email","entity_id":"e1","status":"held",
+        "breaches":[{"outcome":"limit_reached","reason":null,"limit":20,"quantity":"count","unit":null,"scale":null,"used":20,"draw":1,"window":"calendar_day"}],
+        "parameters":null,"reason":null,"parameter_units":null,"units_unavailable":null,"next_steps":null,
+        "created_at":"2026-12-05T09:00:00Z","expires_at":null,"accounting_version":null}"#;
+    let each = r#"{"id":"exc_each","subject":"rae","action":"send_email","entity_id":"e1","status":"held",
+        "breaches":[{"outcome":"needs_approval","reason":"owner_ask","limit":null,"quantity":null,"unit":null,"scale":null,"used":null,"draw":null,"window":null}],
+        "parameters":null,"reason":"owner_ask","parameter_units":null,"units_unavailable":null,"next_steps":null,
+        "created_at":"2026-12-05T09:05:00Z","expires_at":"2026-12-05T09:20:00Z","accounting_version":null}"#;
+    // A limit of the wrong type, and a call with no id.
+    let wrong = daily
+        .replace(r#""id":"exc_day""#, r#""id":"exc_bad""#)
+        .replace(r#""limit":20"#, r#""limit":"twenty""#);
+    let no_id = each.replace(r#""id":"exc_each","#, "");
+    let body = format!(r#"{{"exceptions":[{daily},{wrong},{each},{no_id}]}}"#);
+    let read = read_held_each(body.as_bytes()).expect("KIFF's list reads");
+    let ids: Vec<_> = read.calls.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["exc_day", "exc_each"]);
+    assert_eq!(read.unread, 2);
+    // The each-call hold keeps its approval window.
+    assert_eq!(
+        read.calls[1].expires_at.map(|t| t.to_rfc3339()),
+        Some("2026-12-05T09:20:00+00:00".to_string())
+    );
+    // A list where none reads is empty, never a failed read.
+    let none = read_held_each(format!(r#"{{"exceptions":[{wrong},{no_id}]}}"#).as_bytes()).unwrap();
+    assert!(none.calls.is_empty());
+    assert_eq!(none.unread, 2);
+    // A body that isn't the list still fails.
+    assert!(read_held_each(br#"{"exceptions":{}}"#).is_none());
 }
 
 #[test]

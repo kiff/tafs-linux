@@ -1,7 +1,7 @@
 //! The sample's chat with a taf (`AppModel.sampleReply`, `sampleHello`, `loadSample`'s Support
-//! replies, `deliverChatOnce`'s sample branch): nothing is sent. A taf says hello; told to stop it
-//! pauses, told to go it carries on, asked for more room it points at its Card, and anything else
-//! is answered with what it did lately and what waits on the owner.
+//! replies, `deliverChatOnce`'s sample branch): nothing is sent. A taf says hello, and every
+//! message is answered from its record: what it did lately and what waits on the owner. No
+//! message's words are read for what they mean; pausing and resuming are its Setup's button.
 
 use chrono::{DateTime, Duration, Utc};
 
@@ -15,78 +15,22 @@ pub const SESSION: &str = "sample";
 /// How long the iPad's sample takes to answer (`sampleReplyDelay`): half of it is a beat.
 pub const REPLY_MS: u64 = 700;
 
-/// What an answer does to the taf beside what it says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Effect {
-    /// Stop, pause, hold off: paused, if it wasn't.
-    Pause,
-    /// Go, carry on, resume, continue: back to work, if it was paused.
-    Resume,
-    None,
-}
-
-/// Which of `sampleReply`'s answers a message gets, the first that matches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Paused,
-    BackToWork,
-    MoreRoom,
-    Lately,
-}
-
-/// `sampleReply`'s rules, on the message as it's sent (trimmed): "stop", "pause" or "hold off"
-/// anywhere; "go", "carry on", "resume" or "continue" as the whole message or its first words;
-/// "more", "raise", "limit", "bigger" or "increase" anywhere; else what it did lately.
-pub fn kind(text: &str) -> Kind {
-    let lower = text.trim().to_lowercase();
-    if ["stop", "pause", "hold off"]
-        .iter()
-        .any(|w| lower.contains(w))
-    {
-        return Kind::Paused;
+/// `sampleReply`: every message gets the same answer, from the taf's record: its last three Record
+/// lines (or that nothing's done yet), how many things wait on the owner, and the sample's note.
+/// What the message says isn't read for what it means.
+pub fn reply(w: &WordBook, done: &[String], waiting: usize) -> Result<String, WordsError> {
+    let mut lines = Vec::new();
+    let first: Vec<String> = done.iter().take(3).map(|t| format!("• {t}")).collect();
+    lines.push(if first.is_empty() {
+        w.line("sample.reply.nothing_done")?
+    } else {
+        w.get("sample.reply.lately", &[("done", &first.join("\n"))])?
+    });
+    if waiting > 0 {
+        lines.push(w.count("sample.reply.waiting", waiting as i64, &[])?);
     }
-    if ["go", "carry on", "resume", "continue"]
-        .iter()
-        .any(|w| lower == *w || lower.starts_with(&format!("{w} ")))
-    {
-        return Kind::BackToWork;
-    }
-    if ["more", "raise", "limit", "bigger", "increase"]
-        .iter()
-        .any(|w| lower.contains(w))
-    {
-        return Kind::MoreRoom;
-    }
-    Kind::Lately
-}
-
-/// The answer to `text` and what it does: `done`, the titles of the taf's Record lines, newest
-/// first; `waiting`, how many of its calls wait on the owner. None for a taf that's gone.
-pub fn reply(
-    w: &WordBook,
-    text: &str,
-    done: &[String],
-    waiting: usize,
-) -> Result<(String, Effect), WordsError> {
-    Ok(match kind(text) {
-        Kind::Paused => (w.line("sample.reply.paused")?, Effect::Pause),
-        Kind::BackToWork => (w.line("sample.reply.back_to_work")?, Effect::Resume),
-        Kind::MoreRoom => (w.line("sample.reply.more_room")?, Effect::None),
-        Kind::Lately => {
-            let mut lines = Vec::new();
-            let first: Vec<String> = done.iter().take(3).map(|t| format!("• {t}")).collect();
-            lines.push(if first.is_empty() {
-                w.line("sample.reply.nothing_done")?
-            } else {
-                w.get("sample.reply.lately", &[("done", &first.join("\n"))])?
-            });
-            if waiting > 0 {
-                lines.push(w.count("sample.reply.waiting", waiting as i64, &[])?);
-            }
-            lines.push(w.line("sample.reply.note")?);
-            (lines.join("\n\n"), Effect::None)
-        }
-    })
+    lines.push(w.line("sample.reply.note")?);
+    Ok(lines.join("\n\n"))
 }
 
 /// `sampleReply` for a taf the sample no longer has.
@@ -131,7 +75,7 @@ pub fn opening(
     )];
     if key == "support" {
         let question = w.line("sample.chat.question")?;
-        let (answer, _) = reply(w, &question, done, waiting)?;
+        let answer = reply(w, done, waiting)?;
         // A millisecond apart, in the order they're read: each its own row (a message is known by
         // its time, as tafs cloud's are).
         out.push(message(
@@ -223,41 +167,26 @@ mod tests {
         assert!(o[0]
             .text
             .starts_with("Hi, I'm Invoices. I'm on it: Next run 9:00."));
-        let (r, e) = reply(&w, "What did you do?", &[], 0).unwrap();
-        assert_eq!(e, Effect::None);
+        let r = reply(&w, &[], 0).unwrap();
         assert_eq!(
             r,
             "Nothing done yet today.\n\n(Sample reply. Signed in with KIFF, your taf answers for real.)"
         );
     }
 
+    /// What's done and what waits, whatever the message said: no word in it pauses, resumes or
+    /// asks for room.
     #[test]
-    fn telling_a_sample_taf_to_stop_pauses_it_and_go_resumes_it() {
+    fn every_message_is_answered_from_the_record() {
         let w = en();
-        assert_eq!(
-            reply(&w, "Please stop for today", &[], 0).unwrap(),
-            (w.line("sample.reply.paused").unwrap(), Effect::Pause)
+        let done = ["Sent invoice 12".to_string(), "Filed a receipt".to_string()];
+        let r = reply(&w, &done, 2).unwrap();
+        assert!(r.contains("• Sent invoice 12\n• Filed a receipt"), "{r}");
+        assert!(
+            r.contains(&w.count("sample.reply.waiting", 2, &[]).unwrap()),
+            "{r}"
         );
-        assert_eq!(
-            reply(&w, "go", &[], 0).unwrap(),
-            (w.line("sample.reply.back_to_work").unwrap(), Effect::Resume)
-        );
-        // As the iPad's rules read: anywhere for stop, whole or first words for go.
-        assert_eq!(kind("That's unstoppable"), Kind::Paused);
-        assert_eq!(kind("Carry on, don't stop"), Kind::Paused);
-        assert_eq!(kind("Go ahead"), Kind::BackToWork);
-        assert_eq!(kind("let's go"), Kind::Lately);
-        assert_eq!(kind("  CONTINUE  "), Kind::BackToWork);
-    }
-
-    #[test]
-    fn asking_for_more_room_is_answered_with_the_card() {
-        let w = en();
-        let (r, e) = reply(&w, "Raise your limit to €500", &[], 0).unwrap();
-        assert!(r.contains("only you can"), "{r}");
-        assert_eq!(e, Effect::None);
-        assert_eq!(kind("anymore"), Kind::MoreRoom);
-        assert_eq!(kind("How did this morning go?"), Kind::Lately);
+        assert!(r.ends_with(&w.line("sample.reply.note").unwrap()), "{r}");
     }
 
     #[test]
@@ -283,7 +212,7 @@ mod tests {
         // Each its own row, in order.
         assert!(o[0].at < o[1].at && o[1].at < o[2].at);
         assert!(o[0].id() != o[2].id());
-        let (r, _) = reply(&w, "?", &done[..1], 2).unwrap();
+        let r = reply(&w, &done[..1], 2).unwrap();
         assert!(r.contains("2 things wait on you in Needs you."), "{r}");
     }
 

@@ -101,15 +101,40 @@ pub struct CardException {
     pub browser: Value,
 }
 
-/// `heldCalls`: KIFF's answer, `{"exceptions": […]}`. None when it can't be read.
-pub fn read_held(body: &[u8]) -> Option<Vec<CardException>> {
+/// KIFF's held calls as read (`heldRead`): those that read, and how many didn't.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HeldRead {
+    pub calls: Vec<CardException>,
+    /// The held calls of a shape this app doesn't read: left out, never the others.
+    pub unread: usize,
+}
+
+/// `heldRead`: KIFF's answer, `{"exceptions": […]}`, each held call read on its own. One of a
+/// shape this app doesn't read is left out and counted, so it never takes the others with it:
+/// Needs you never loses every call KIFF holds to one. Every call that reads shows, as before.
+/// None only when the body isn't KIFF's list, so it's never taken for "nothing held".
+pub fn read_held_each(body: &[u8]) -> Option<HeldRead> {
+    // Each call is kept as the bytes KIFF sent, so its `arguments` still read exactly
+    // (`held_arguments`): a number past an f64's range never fails one call, nor the list.
     #[derive(Deserialize)]
     struct Response {
-        exceptions: Vec<CardException>,
+        exceptions: Vec<Box<serde_json::value::RawValue>>,
     }
-    serde_json::from_slice::<Response>(body)
-        .ok()
-        .map(|r| r.exceptions)
+    let r = serde_json::from_slice::<Response>(body).ok()?;
+    let mut read = HeldRead::default();
+    for e in r.exceptions {
+        match serde_json::from_str::<CardException>(e.get()) {
+            Ok(call) => read.calls.push(call),
+            Err(_) => read.unread += 1,
+        }
+    }
+    Some(read)
+}
+
+/// `heldCalls`: the held calls that read ([`read_held_each`]). None when the body isn't KIFF's
+/// list.
+pub fn read_held(body: &[u8]) -> Option<Vec<CardException>> {
+    read_held_each(body).map(|r| r.calls)
 }
 
 /// `ArgumentText`.
