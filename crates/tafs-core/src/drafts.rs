@@ -146,7 +146,9 @@ impl DraftCard {
 
     /// KIFF sent its own lines for it, at least one with words: lines that are all blank are none.
     pub fn kiff_worded(&self) -> bool {
-        self.kiff_lines.as_ref().is_some_and(|l| l.iter().any(|line| !line.trim().is_empty()))
+        self.kiff_lines
+            .as_ref()
+            .is_some_and(|l| l.iter().any(|line| !line.trim().is_empty()))
     }
 
     fn unworded(&self) -> bool {
@@ -163,7 +165,9 @@ impl AgentDraft {
         let cards = self.cards.as_deref().unwrap_or_default();
         self.retires_unworded
             || cards.iter().any(|c| c.unworded())
-            || cards.iter().any(|c| c.current.as_deref().is_some_and(DraftCard::unworded))
+            || cards
+                .iter()
+                .any(|c| c.current.as_deref().is_some_and(DraftCard::unworded))
     }
 }
 
@@ -492,23 +496,39 @@ mod tests {
         let read = |cards: &str| AgentDraft::read(format!("{HEAD}{cards}}}").as_bytes()).unwrap();
         let opens = r#"[{"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
         assert!(read(opens).words_missing(), "an opening with no KIFF lines");
-        let listed = r#"[{"grants":[{"action":"write","resources":{"parameter":"sheet","values":["A"]}}]}]"#;
-        assert!(read(listed).words_missing(), "listed values with no KIFF lines");
+        let listed =
+            r#"[{"grants":[{"action":"write","resources":{"parameter":"sheet","values":["A"]}}]}]"#;
+        assert!(
+            read(listed).words_missing(),
+            "listed values with no KIFF lines"
+        );
         let buys = r#"[{"grants":[{"action":"buy","purchase":{"max":1}}]}]"#;
-        assert!(read(buys).words_missing(), "a purchase rule with no KIFF lines");
+        assert!(
+            read(buys).words_missing(),
+            "a purchase rule with no KIFF lines"
+        );
         let empty = r#"[{"lines":[],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
         assert!(read(empty).words_missing(), "empty KIFF lines are none");
-        let blank = r#"[{"lines":[" "],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
+        let blank =
+            r#"[{"lines":[" "],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
         assert!(read(blank).words_missing(), "blank KIFF lines are none");
         let worded = r#"[{"lines":["Sends a payment: asks you first"],"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
         assert!(!read(worded).words_missing(), "KIFF's lines word it");
         let plain = r#"[{"grants":[{"action":"list"},{"action":"send","opens":[]}]}]"#;
         assert!(!read(plain).words_missing(), "nothing only KIFF can word");
         let revises = r#"[{"lines":["New"],"grants":[{"action":"list"}],"current":{"id":"c1","grants":[{"action":"send","opens":[{"class":"money"}]}]}}]"#;
-        assert!(read(revises).words_missing(), "the Card in force it revises, unworded");
+        assert!(
+            read(revises).words_missing(),
+            "the Card in force it revises, unworded"
+        );
         assert!(!read("[]").words_missing());
         let retired = r#"{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":[],"retires":[{"id":"m9","current":{"grants":[{"action":"send","opens":[{"class":"money"}]}]}}]}"#;
-        assert!(AgentDraft::read(retired.as_bytes()).unwrap().words_missing(), "a Card it retires");
+        assert!(
+            AgentDraft::read(retired.as_bytes())
+                .unwrap()
+                .words_missing(),
+            "a Card it retires"
+        );
         // Drawn, it says KIFF's words are missing, never this app's own lines.
         let w = words("en");
         let said = w.line("approval.card_words_missing").unwrap();
