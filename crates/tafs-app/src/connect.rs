@@ -114,6 +114,9 @@ pub(crate) struct Ctx {
     pub using: Vec<tafs_core::connections::Using>,
     /// The Record's lines, for a connection's last failure (`lastFailure`).
     pub record: Vec<tafs_core::record::Entry>,
+    /// Where Account › Chrome is read, and opening it: the Chrome way's "Pair a Chrome" when
+    /// tafs cloud says none is paired, shown only once planque lists Chromes. None in the sample.
+    pub pair_chrome: Option<(crate::chrome::ChromeSource, Rc<dyn Fn()>)>,
     /// Reads the connections again (`refreshConnections`), after an act the key approved.
     pub reread: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -361,7 +364,12 @@ impl Screens {
     }
 }
 
-pub fn page(w: Rc<WordBook>, source: ConnectSource, open_coach: Rc<dyn Fn()>) -> gtk::Widget {
+pub fn page(
+    w: Rc<WordBook>,
+    source: ConnectSource,
+    open_coach: Rc<dyn Fn()>,
+    pair_chrome: Option<(crate::chrome::ChromeSource, Rc<dyn Fn()>)>,
+) -> gtk::Widget {
     let l = |k: &str| w.line(k).unwrap_or_default();
     // The account's connections, and the tafs they're for: the sample's in a screenshot.
     let (grants, holders) = match &source {
@@ -397,6 +405,7 @@ pub fn page(w: Rc<WordBook>, source: ConnectSource, open_coach: Rc<dyn Fn()>) ->
             _ => vec![],
         },
         reread: RefCell::new(None),
+        pair_chrome,
     });
     let device: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let screens = Rc::new(Screens {
@@ -664,7 +673,7 @@ pub fn page(w: Rc<WordBook>, source: ConnectSource, open_coach: Rc<dyn Fn()>) ->
                     if i > 0 {
                         ways.append(&separator());
                     }
-                    ways.append(&way_row(way));
+                    ways.append(&way_row(&ctx, way));
                 }
                 list.append(&ways);
             }
@@ -863,8 +872,10 @@ pub(crate) fn section_header(words: &str) -> gtk::Label {
 }
 
 /// One of the two ways (the iPad's `BrowserWayRow`): its title, its state on this account as a
-/// pill when tafs cloud has one, its line, and its facts.
-fn way_row(way: &tafs_core::browser_ways::Way) -> gtk::Box {
+/// pill when tafs cloud has one, its line, and its facts. The cloud browser not offered on this
+/// account says tafs cloud's reason, where Connect would be; with no Chrome paired, the Chrome way
+/// offers "Pair a Chrome" (Account › Chrome), only once planque lists Chromes, as Account's row.
+fn way_row(ctx: &Ctx, way: &tafs_core::browser_ways::Way) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
     row.set_margin_top(12);
     row.set_margin_bottom(12);
@@ -883,6 +894,22 @@ fn way_row(way: &tafs_core::browser_ways::Way) -> gtk::Box {
     row.append(&text(&way.line, 13, 400, &["tafs-soft"]));
     for fact in &way.facts {
         row.append(&text(&format!("· {fact}"), 12, 400, &["tafs-dim"]));
+    }
+    if let Some(reason) = way.not_offered() {
+        let said = text(reason, 13, 600, &["tafs-soft"]);
+        said.set_widget_name(&format!("connect.way.reason.{}", way.way));
+        row.append(&said);
+    }
+    if let (true, Some((source, open))) = (way.unpaired_chrome(), &ctx.pair_chrome) {
+        let pair = crate::widgets::outline(&ctx.w.line("chrome.pair").unwrap_or_default());
+        pair.set_hexpand(false);
+        pair.set_halign(gtk::Align::Start);
+        pair.set_margin_top(4);
+        pair.set_widget_name("connect.way.pair_chrome");
+        let open = open.clone();
+        pair.connect_clicked(move |_| open());
+        crate::chrome::show_when_offered(ctx.w.clone(), source.clone(), pair.upcast_ref());
+        row.append(&pair);
     }
     row
 }

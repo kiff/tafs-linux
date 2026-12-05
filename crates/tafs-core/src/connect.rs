@@ -34,6 +34,51 @@ pub struct App {
     pub needed_by: Option<Vec<UsedBy>>,
     /// Its live connections made under a taf that doesn't need it (`misplaced`).
     pub misplaced: Vec<Misplaced>,
+    /// The app's key, one row per app (kiff/tafs `docs/api.md`, "One row per app"): tafs cloud
+    /// merges an app's routes into one row, whose other fields are the chosen route's. None from a
+    /// tafs cloud before it, and then the row is its entry.
+    pub app: Option<String>,
+    /// The chosen route's entry, the one Connect starts (`route`).
+    pub route: Option<String>,
+    /// Every route to the app, the chosen one first (`routes`), each with its grant when it has
+    /// one. Empty from a tafs cloud before it.
+    pub routes: Vec<Route>,
+}
+
+/// One route to an app (`routes[]`, the iPhone's `ConnectApps.Route`): our own registered app
+/// (`own`) or the managed sign-in (`managed`), with where it stands and its grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub entry: String,
+    /// `own` or `managed`; empty when unsaid.
+    pub kind: String,
+    pub state: String,
+    pub grant: Option<String>,
+}
+
+impl Route {
+    /// Read on its own, as the iPhone's `LenientItem<Route>`: none without its entry; a field of
+    /// another shape is unsaid.
+    fn read(v: &Value) -> Option<Route> {
+        Some(Route {
+            entry: v.get("entry")?.as_str()?.to_string(),
+            kind: v
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: v
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("available")
+                .to_string(),
+            grant: v
+                .get("grant")
+                .and_then(Value::as_str)
+                .filter(|g| !g.is_empty())
+                .map(str::to_string),
+        })
+    }
 }
 
 /// A taf by tafs cloud's id and name (`ConnectApps.UsedBy`): each field a string where it's there,
@@ -209,7 +254,70 @@ impl App {
                         .ok()
                 })
                 .unwrap_or_default(),
+            // Read leniently, as the iPhone's: a key or route of another shape is unsaid, never
+            // the app.
+            app: v
+                .get("app")
+                .and_then(Value::as_str)
+                .filter(|a| !a.is_empty())
+                .map(str::to_string),
+            route: v
+                .get("route")
+                .and_then(Value::as_str)
+                .filter(|r| !r.is_empty())
+                .map(str::to_string),
+            routes: v
+                .get("routes")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Route::read).collect())
+                .unwrap_or_default(),
         })
+    }
+
+    /// `rowKey`: what makes a row one, the app's key, else its entry.
+    pub fn key(&self) -> &str {
+        self.app.as_deref().unwrap_or(&self.entry)
+    }
+
+    /// The entries of all its routes, its own first, once each.
+    pub fn entries(&self) -> Vec<&str> {
+        let mut out = vec![self.entry.as_str()];
+        for r in &self.routes {
+            if !out.contains(&r.entry.as_str()) {
+                out.push(&r.entry);
+            }
+        }
+        out
+    }
+
+    /// `grants`: every connection to the app, through any route: the row's own and each route's,
+    /// once each.
+    pub fn grants(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for g in std::iter::once(self.grant.as_deref())
+            .chain(self.routes.iter().map(|r| r.grant.as_deref()))
+        {
+            if let Some(g) = g.filter(|g| !g.is_empty()) {
+                if !out.contains(&g) {
+                    out.push(g);
+                }
+            }
+        }
+        out
+    }
+
+    /// Its routes; from a tafs cloud that sent none, its own entry as its one route.
+    fn routes_or_own(&self) -> Vec<Route> {
+        if self.routes.is_empty() {
+            vec![Route {
+                entry: self.entry.clone(),
+                kind: String::new(),
+                state: self.state.clone(),
+                grant: self.grant.clone(),
+            }]
+        } else {
+            self.routes.clone()
+        }
     }
 
     /// `displayName`: tafs cloud's `name`, else its `title`.
@@ -288,13 +396,10 @@ impl ConnectApps {
         })
     }
 
-    /// `loadMoreConnectApps`: the next page's apps added after those shown, none twice; `by_key`
-    /// from either; the next page's cursor.
+    /// `loadMoreConnectApps`: the next page's apps merged into those shown, one row per app
+    /// ([`merged`]); `by_key` from either; the next page's cursor.
     pub fn add(&mut self, page: ConnectApps) {
-        let seen: std::collections::BTreeSet<String> =
-            self.apps.iter().map(|a| a.entry.clone()).collect();
-        self.apps
-            .extend(page.apps.into_iter().filter(|a| !seen.contains(&a.entry)));
+        self.apps = merged(std::mem::take(&mut self.apps), page.apps);
         self.by_key = self.by_key || page.by_key;
         // The removed tafs stay as the first page read them, with its proof: a further page only
         // adds apps.
@@ -407,6 +512,41 @@ pub fn split(apps: &[App]) -> (Vec<&App>, Vec<&App>) {
         .filter(|a| !a.yours() && keys(a).is_disjoint(&had))
         .collect();
     (yours, discover)
+}
+
+/// The iPhone's `ConnectApps.merged`: a further page's apps added to those shown, one row per app
+/// ([`App::key`]), in the earlier row's place. A later page can list an app by another route only
+/// (planque lists some direct entries on the first page alone), so a connection already made keeps
+/// its row: the earlier row stays when it's the person's own and the later one isn't, else the
+/// later read takes the place. Either way the row keeps every route both pages listed, so each
+/// connection is reachable. Apps new to the list go under it. A tafs cloud before one row per app
+/// keys rows by entry, as before.
+pub fn merged(shown: Vec<App>, page: Vec<App>) -> Vec<App> {
+    let mut rows = shown;
+    for app in page {
+        let Some(at) = rows.iter().position(|r| r.key() == app.key()) else {
+            rows.push(app);
+            continue;
+        };
+        let earlier = rows[at].clone();
+        let keep_earlier = earlier.yours() && !app.yours();
+        let (mut row, other) = if keep_earlier {
+            (earlier, app)
+        } else if app.entry == earlier.entry && app.grant == earlier.grant {
+            (app.clone(), app)
+        } else {
+            (app, earlier)
+        };
+        let mut routes = row.routes_or_own();
+        for r in other.routes_or_own() {
+            if !routes.iter().any(|x| x.entry == r.entry) {
+                routes.push(r);
+            }
+        }
+        row.routes = routes;
+        rows[at] = row;
+    }
+    rows
 }
 
 /// `ConnectRow.keys`: the names one app goes by across the catalog's forms: its entry's last part
@@ -845,5 +985,298 @@ mod tests {
         assert!(!says_make_a_taf(0, false, 0));
         assert!(!says_make_a_taf(4, true, 0));
         assert!(!says_make_a_taf(4, false, 1));
+    }
+}
+
+/// One row per app (kiff/tafs `docs/api.md`, "One row per app"), as the iPhone's and Android's
+/// tests: tafs cloud merges an app's routes into one row; this computer keeps one row per app
+/// across pages, lists a connection made through any route under it, and reads the ways'
+/// `available` and `paired` as sent.
+#[cfg(test)]
+mod one_row_tests {
+    use super::*;
+    use crate::browser_ways::{ways, Way};
+    use crate::connections::{connections_of, opens_connections, Grant};
+    use serde_json::json;
+
+    fn contract() -> ConnectApps {
+        let v: Value = serde_json::from_slice(
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../shared/contracts/connect-apps.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        ConnectApps::read(v["answer"].to_string().as_bytes()).unwrap()
+    }
+
+    fn app(v: Value) -> App {
+        App::read(&v).unwrap()
+    }
+
+    fn grant(id: &str, entry: &str, status: &str) -> Grant {
+        let body = json!({"grants": [{
+            "id": id, "status": status, "text": "", "digest": "d", "entry": entry,
+            "request": {"server": "https://mcp.example.com", "agent": "refunds-1", "tools": []},
+            "events": []
+        }]});
+        Grant::read_all(body.to_string().as_bytes())
+            .unwrap()
+            .remove(0)
+    }
+
+    fn way(v: Value) -> Way {
+        let mut w = ways(&json!({ "ways": [v] }));
+        assert_eq!(w.len(), 1);
+        w.remove(0)
+    }
+
+    fn ids(gs: Vec<&Grant>) -> Vec<&str> {
+        gs.into_iter().map(|g| g.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_contracts_rows_are_one_each_with_the_chosen_route_first() {
+        let apps = contract().apps;
+        assert!(!apps.is_empty());
+        let keys: std::collections::BTreeSet<&str> = apps.iter().map(App::key).collect();
+        assert_eq!(keys.len(), apps.len());
+        for a in &apps {
+            assert_eq!(a.app.as_deref(), Some(a.key()));
+            assert_eq!(a.route.as_deref(), Some(a.entry.as_str()));
+            assert_eq!(a.routes[0].entry, a.entry);
+        }
+        // Gmail: the managed sign-in chosen (its connection to sign in again), our own registered
+        // app beside it.
+        let gmail = apps.iter().find(|a| a.key() == "gmail").unwrap();
+        assert_eq!(gmail.entries(), ["connector:p:gmail", "gmail@1"]);
+        assert_eq!(gmail.grants(), ["g-gmail"]);
+        assert_eq!(
+            gmail
+                .routes
+                .iter()
+                .map(|r| r.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["managed", "own"]
+        );
+    }
+
+    #[test]
+    fn the_contracts_ways_say_the_cloud_is_offered_and_nothing_of_an_unread_pairing() {
+        let ways = contract().ways;
+        let cloud = ways.iter().find(|w| w.way == "cloud").unwrap();
+        let chrome = ways.iter().find(|w| w.way == "chrome").unwrap();
+        assert_eq!(cloud.available, Some(true));
+        assert_eq!(cloud.not_offered(), None);
+        // The contract's read had no grants proof, so tafs cloud leaves `paired` out: no pairing
+        // is offered on a guess.
+        assert_eq!(chrome.paired, None);
+        assert!(!chrome.unpaired_chrome());
+    }
+
+    #[test]
+    fn an_unpaired_chrome_leads_to_pairing_one_and_nothing_else_does() {
+        let words = json!({"title": "Chrome extension", "line": "In your Chrome."});
+        assert!(way(json!({"way": "chrome", "paired": false, "words": words})).unpaired_chrome());
+        // Paired, unsaid (a tafs cloud before it), or not a boolean: no pairing.
+        assert!(!way(json!({"way": "chrome", "paired": true, "words": words})).unpaired_chrome());
+        assert!(!way(json!({"way": "chrome", "words": words})).unpaired_chrome());
+        assert!(
+            !way(json!({"way": "chrome", "paired": "false", "words": words})).unpaired_chrome()
+        );
+        // `paired` on the cloud way means nothing.
+        let cloud = json!({"title": "Cloud browser", "line": "Works while your computer is off."});
+        assert!(!way(json!({"way": "cloud", "paired": false, "words": cloud})).unpaired_chrome());
+    }
+
+    #[test]
+    fn a_cloud_not_offered_says_tafs_clouds_reason_and_nothing_else_does() {
+        let words = json!({"title": "Cloud browser", "line": "Works while your computer is off.", "reason": "Not offered on this account yet"});
+        assert_eq!(
+            way(json!({"way": "cloud", "available": false, "words": words})).not_offered(),
+            Some("Not offered on this account yet")
+        );
+        // Offered, or unsaid: nothing in Connect's place.
+        assert_eq!(
+            way(json!({"way": "cloud", "available": true, "words": words})).not_offered(),
+            None
+        );
+        assert_eq!(
+            way(json!({"way": "cloud", "words": words})).not_offered(),
+            None
+        );
+        // No reason worth drawing: nothing.
+        let blank = json!({"title": "Cloud browser", "line": "Works while your computer is off.", "reason": "  "});
+        assert_eq!(
+            way(json!({"way": "cloud", "available": false, "words": blank})).not_offered(),
+            None
+        );
+        // Only the cloud way has `available`.
+        let chrome = json!({"title": "Chrome extension", "line": "In your Chrome.", "reason": "Not offered"});
+        assert_eq!(
+            way(json!({"way": "chrome", "available": false, "words": chrome})).not_offered(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_later_pages_row_for_an_app_takes_the_earlier_ones_place() {
+        let shown = vec![
+            app(json!({"entry": "notion@1", "app": "notion"})),
+            app(json!({"entry": "gmail@1", "app": "gmail"})),
+            app(json!({"entry": "qonto@2", "app": "qonto"})),
+        ];
+        let page = vec![
+            app(json!({"entry": "connector:p:gmail", "app": "gmail", "state": "connected"})),
+            app(json!({"entry": "connector:p:slack", "app": "slack"})),
+            app(json!({"entry": "connector:p:slack", "app": "slack"})),
+        ];
+        let rows = merged(shown, page);
+        assert_eq!(
+            rows.iter().map(App::key).collect::<Vec<_>>(),
+            ["notion", "gmail", "qonto", "slack"]
+        );
+        assert_eq!(rows[1].entry, "connector:p:gmail");
+        assert!(rows[1].connected());
+    }
+
+    /// As the iPhone's: a direct connection the account holds keeps its row when a later page
+    /// brings the app by its managed route alone, not connected; a later read that is the person's
+    /// own takes the place. The row keeps both routes.
+    #[test]
+    fn the_persons_own_row_stays_and_keeps_both_pages_routes() {
+        let direct = app(
+            json!({"entry": "stripe", "app": "stripe", "state": "connected", "grant": "g_direct",
+            "routes": [{"entry": "stripe", "kind": "own", "state": "connected", "grant": "g_direct"}]}),
+        );
+        let managed_later = app(
+            json!({"entry": "connector:composio:stripe", "app": "stripe", "state": "connected", "grant": "g_managed",
+            "routes": [{"entry": "connector:composio:stripe", "kind": "managed", "state": "connected", "grant": "g_managed"}]}),
+        );
+        let offered = app(
+            json!({"entry": "connector:composio:stripe", "app": "stripe",
+            "routes": [{"entry": "connector:composio:stripe", "kind": "managed"}]}),
+        );
+
+        let taken = merged(vec![direct.clone()], vec![managed_later]);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].entry, "connector:composio:stripe");
+        assert_eq!(taken[0].entries(), ["connector:composio:stripe", "stripe"]);
+        assert_eq!(taken[0].grants(), ["g_managed", "g_direct"]);
+
+        let kept = merged(vec![direct], vec![offered]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].entry, "stripe");
+        assert!(kept[0].connected());
+        assert_eq!(kept[0].entries(), ["stripe", "connector:composio:stripe"]);
+        // Its connection through either route is still listed under the one row.
+        let g = [grant("g1", "connector:composio:stripe", "connected")];
+        assert_eq!(ids(connections_of(&kept[0], &g)), ["g1"]);
+    }
+
+    /// Rows sent without routes (a tafs cloud before them) still merge by key, each keeping the
+    /// other's entry as a route.
+    #[test]
+    fn rows_without_routes_merge_into_one_with_each_as_a_route() {
+        let rows = merged(
+            vec![app(
+                json!({"entry": "gmail@1", "app": "gmail", "state": "connected", "grant": "g1"}),
+            )],
+            vec![app(json!({"entry": "connector:p:gmail", "app": "gmail"}))],
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].entry, "gmail@1");
+        assert_eq!(
+            rows[0]
+                .routes
+                .iter()
+                .map(|r| (r.entry.as_str(), r.grant.as_deref()))
+                .collect::<Vec<_>>(),
+            [("gmail@1", Some("g1")), ("connector:p:gmail", None)]
+        );
+    }
+
+    #[test]
+    fn rows_from_a_tafs_cloud_before_one_row_are_kept_by_entry() {
+        let rows = merged(
+            vec![app(json!({"entry": "connector:p:gmail"}))],
+            vec![
+                app(json!({"entry": "connector:p:gmail"})),
+                app(json!({"entry": "gmail@1"})),
+            ],
+        );
+        assert_eq!(
+            rows.iter().map(|a| a.entry.as_str()).collect::<Vec<_>>(),
+            ["connector:p:gmail", "gmail@1"]
+        );
+    }
+
+    #[test]
+    fn a_connection_made_through_the_route_not_chosen_is_listed_under_the_row() {
+        let row = app(
+            json!({"entry": "connector:p:gmail", "app": "gmail", "state": "needs_reconnect", "routes": [
+                {"entry": "connector:p:gmail", "kind": "managed", "grant": "g-managed"},
+                {"entry": "gmail@1", "kind": "own", "grant": "g-own"},
+                {"kind": "own"}
+            ]}),
+        );
+        assert_eq!(row.routes.len(), 2);
+        let gs = [
+            grant("g-managed", "connector:p:gmail", "connected"),
+            grant("g-own", "gmail@1", "connected"),
+            grant("g-old", "gmail@1", "disconnected"),
+            grant("g-other", "slack@1", "connected"),
+        ];
+        assert_eq!(ids(connections_of(&row, &gs)), ["g-managed", "g-own"]);
+        // By the other route's entry alone: a connection tafs cloud names no grant for.
+        let new = [
+            grant("g-new", "gmail@1", "connected"),
+            grant("g-other", "slack@1", "connected"),
+        ];
+        assert_eq!(ids(connections_of(&row, &new)), ["g-new"]);
+        // By its grant alone too: planque may name another entry for it.
+        assert_eq!(
+            ids(connections_of(&row, &[grant("g-own", "x", "connected")])),
+            ["g-own"]
+        );
+        assert!(opens_connections(
+            &row,
+            &[grant("g-own", "gmail@1", "listed")]
+        ));
+    }
+
+    #[test]
+    fn a_route_and_the_rows_key_read_leniently() {
+        let a = app(
+            json!({"entry": "gmail@1", "app": 5, "route": ["x"], "routes": [
+                {"entry": "gmail@1", "kind": "own", "state": "connected", "grant": "g1"},
+                {"entry": "connector:p:gmail", "kind": 3, "state": null, "grant": ""}
+            ]}),
+        );
+        assert_eq!(
+            (a.app.as_deref(), a.route.as_deref(), a.key()),
+            (None, None, "gmail@1")
+        );
+        assert_eq!(
+            a.routes,
+            [
+                Route {
+                    entry: "gmail@1".into(),
+                    kind: "own".into(),
+                    state: "connected".into(),
+                    grant: Some("g1".into())
+                },
+                Route {
+                    entry: "connector:p:gmail".into(),
+                    kind: String::new(),
+                    state: "available".into(),
+                    grant: None
+                },
+            ]
+        );
+        assert!(app(json!({"entry": "a", "routes": "none"}))
+            .routes
+            .is_empty());
     }
 }

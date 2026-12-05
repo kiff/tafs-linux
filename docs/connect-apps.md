@@ -14,6 +14,12 @@ the person's own first, in tafs cloud's order and words. The lines are
   when sent, its line and its facts (`browser_ways::ways`, `connect.rs` › `way_row`). Each is read
   on its own: a way this app doesn't know, or one without its title and line, is left out, never
   the page.
+  - **The cloud browser not offered** on this account (`available: false`): tafs cloud's
+    `words.reason` under its facts, where Connect would be.
+  - **No Chrome paired** (`paired: false`): the Chrome way offers **Pair a Chrome**, which opens
+    Account › Chrome. It shows only once planque lists the account's Chromes, as Account's row
+    does. When tafs cloud leaves `paired` out (it couldn't read the pairing, or is a tafs cloud
+    before it), nothing is offered on a guess. The sample offers none.
 - **The saved sign-ins** (`saved_sign_ins`, the iPad's `SavedSignInRow`), under the ways: each site signed in
   to on a cloud browser connection, with its initials, its health line and who uses it (amber when it needs the
   person soon, red when it stopped), Why? behind an ⓘ when tafs cloud says why, and Sign in again when tafs
@@ -53,7 +59,17 @@ the person's own first, in tafs cloud's order and words. The lines are
   (`connectableTafs`: a tafs cloud taf this person manages, by KIFF's access read). The sample has
   none.
 - **More apps** while tafs cloud has a next page (`next_cursor`): it adds the next page's apps,
-  none twice, for the same search and provider.
+  for the same search and provider, one row per app (`connect::merged`, the iPhone's
+  `ConnectApps.merged`).
+  - When planque lists two routes to one app (our own registered app and the managed sign-in),
+    tafs cloud sends one row (`app`, `route`, `routes`), whose fields are the chosen route's, so
+    Connect starts that route.
+  - A later page can bring an app again, by another route. Its row takes the earlier one's place,
+    unless the earlier row is the person's own and the later one isn't, so a connection already
+    made keeps its row. Either way the row keeps every route both pages listed.
+  - A row from a tafs cloud before it is keyed by its `entry`.
+  - An app's connections are those of any of its routes, by entry or grant (`connections_of`), so
+    a connection made through the route not chosen is listed, and can be ended.
 - **Not listed? Ask Coach** when tafs cloud says Coach can draft an app nobody listed (`by_key`):
   it opens Coach.
 - Until the first page is read, a spinner; when it can't be read, why, in red ("The apps couldn't
@@ -62,7 +78,9 @@ the person's own first, in tafs cloud's order and words. The lines are
 Read as strictly as the iPad's decoder: an app without its `entry`, or with a field of the wrong
 kind, fails the whole read, as on the iPad; tafs cloud's words (`name`, `subtitle`, `line`,
 `whose`, `method`, `words`) are trimmed and read as none when blank. `used_by` is read as tafs
-cloud's `[{taf, name}]`; anything else reads as none sent.
+cloud's `[{taf, name}]`; anything else reads as none sent. `app`, `route` and `routes` are read
+leniently, as the iPhone's: a key of another shape is none sent, and a route without its entry is
+left out, never the app.
 
 The sample shows the iPad reference set's apps (`ios/Tafs/Samples/connect-apps.json` at the pin,
 synced into `shared/`) in a screenshot, as the iPad's sample does, and nothing otherwise.
