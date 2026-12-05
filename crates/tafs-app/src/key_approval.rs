@@ -766,7 +766,7 @@ mod tests {
                 let at = |what: &str| start + code[start..].find(what).unwrap();
                 let (checked, act, approved, came, reported) = (
                     at("setup_approval::signs_here("),
-                    at("Act::ConfirmDraft"),
+                    at("Act::confirm_draft("),
                     at("crate::key_approval::approve("),
                     at("let Some(came) = outcome"),
                     at(".report_card("),
