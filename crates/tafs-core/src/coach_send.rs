@@ -380,9 +380,10 @@ pub fn answer_value(kind: Kind, text: &str) -> Option<AnswerValue> {
             Some(AnswerValue::Questions(out))
         }
         // Only the refusals, which grant nothing and are plain answers on the iPad too (outside
-        // `ApprovalGate`): Decline on an approval or a drive, Not now on a sign-in. Approving,
-        // signing in and a drive's start are signed, the phone's: never built here.
-        Kind::Approval | Kind::Drive => {
+        // `ApprovalGate`): Decline on an approval or a drive, Not now on a sign-in or an app
+        // event. Approving, signing in, a drive's start and an event's approval are signed, the
+        // phone's: never built here.
+        Kind::Approval | Kind::Drive | Kind::AppEvent => {
             (text == "declined").then(|| AnswerValue::Text("declined".into()))
         }
         Kind::SignIn => (text == "not now").then(|| AnswerValue::Text("not now".into())),
@@ -898,7 +899,8 @@ impl Conversation {
         let mut out: Vec<String> = Vec::new();
         for c in &self.thread.components {
             let c = &c.component;
-            if c.kind != Kind::Knob {
+            // A dial card's taf, and an app-event card's: both are drawn from its dial.
+            if c.kind != Kind::Knob && c.kind != Kind::AppEvent {
                 continue;
             }
             let Some(id) = c.taf_id.as_deref().filter(|i| !i.is_empty()) else {

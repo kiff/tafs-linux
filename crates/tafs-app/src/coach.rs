@@ -3107,7 +3107,42 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             p.upcast()
         }
         Card::Knob(k) => knob_card(page, k),
+        Card::AppEvent(e) => app_event_card(page, e),
     }
+}
+
+/// `AppEventCard`: the dial's stop the card names, its label in amber, the taf by its own name and
+/// the stop's words; then Not now, and the gate's line where Approve event would be, since an
+/// event's approval is signed; or that it's listening already, replaced, or still being read.
+fn app_event_card(page: &Rc<Page>, e: &tafs_core::coach_lines::AppEventLines) -> gtk::Widget {
+    use tafs_core::coach_lines::AppEventBody;
+    let p = card_panel(Tone::Amber);
+    if let Some(l) = &e.eyebrow {
+        p.append(&eyebrow_in(l, Tone::Amber));
+    }
+    if let Some(t) = &e.taf {
+        p.append(&text(t, 16, 700, &["tafs-ink"]));
+    }
+    if let Some(w) = &e.words {
+        p.append(&text(w, 14, 400, &["tafs-ink"]));
+    }
+    match &e.body {
+        AppEventBody::Reading => {
+            let s = gtk::Spinner::new();
+            s.start();
+            s.set_halign(gtk::Align::Start);
+            p.append(&s);
+        }
+        AppEventBody::Replaced(l) => p.append(&text(l, 14, 400, &["tafs-dim"])),
+        AppEventBody::Listening(l) => p.append(&text(l, 13, 400, &["tafs-ok"])),
+        AppEventBody::Asks { gate, not_now } => {
+            p.append(&refuse_button(page, not_now));
+            if let Some(g) = gate {
+                p.append(&crate::approval::not_ready(g));
+            }
+        }
+    }
+    p.upcast()
 }
 
 /// `KnobDraftCard`: whose dial it is, then its rings in tafs cloud's words, each connection's

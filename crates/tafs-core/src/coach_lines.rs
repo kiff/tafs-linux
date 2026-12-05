@@ -321,6 +321,8 @@ pub enum Card {
         /// Not now, which declines the drive.
         not_now: Refuse,
     },
+    /// An app event a live version still waits on (`AppEventCard`), drawn from the taf's dial.
+    AppEvent(AppEventLines),
     /// A dial card: its title alone, until it's ported.
     Title(String),
 }
@@ -719,6 +721,8 @@ pub fn owner_words(w: &WordBook, thread: &SetupThread, text: &str) -> Result<Str
         Some(Kind::SignIn) => w.line("coach.answer.signed_in")?,
         Some(Kind::Drive) if a.text == "declined" => w.line("common.not_now")?,
         Some(Kind::Drive) => w.line("approval.approve")?,
+        Some(Kind::AppEvent) if a.text == APP_EVENT_DECLINED => w.line("common.not_now")?,
+        Some(Kind::AppEvent) => w.line("knob.approve_event")?,
         Some(Kind::Questions) => {
             let questions = component(&a.id)
                 .and_then(|c| c.questions.clone())
@@ -1651,6 +1655,23 @@ fn card(
                 },
             }
         }
+        Kind::AppEvent => match thread.answer_to(&c.id) {
+            Some(a) => {
+                let approved = a.text == APP_EVENT_APPROVED;
+                Card::Outcome(Outcome {
+                    text: match a.text.as_str() {
+                        APP_EVENT_APPROVED => w.line("coach.answer.approved_short")?,
+                        APP_EVENT_DECLINED => w.line("coach.answer.declined_short")?,
+                        other => other.to_string(),
+                    },
+                    tone: if approved { Tone::Ok } else { Tone::Dim },
+                    mark: if approved { Mark::Check } else { Mark::Minus },
+                    more: false,
+                    hint: None,
+                })
+            }
+            None => Card::AppEvent(app_event_card(w, c, listed, mode, drafts)?),
+        },
         Kind::Knob => match knob_card(w, c, listed, mode, drafts)? {
             Some(k) => Card::Knob(k),
             None => match nonblank(c.title.as_deref()).or(nonblank(c.text.as_deref())) {
@@ -1772,6 +1793,125 @@ fn knob_card(
         _ => KnobBody::Reading,
     };
     Ok(Some(lines))
+}
+
+/// An app-event card's answers, as tafs cloud takes them: approved once the dial's approval went
+/// through (on a device that signs), declined for Not now.
+pub const APP_EVENT_APPROVED: &str = "approved";
+pub const APP_EVENT_DECLINED: &str = "declined";
+
+/// Coach's app-event card (approvals in Coach, as Android's `AppEventCard`): the live dial's stop
+/// the card names, under the taf's own name, never in Coach's words. Approving an event is the
+/// dial's own approval, signed: on this computer the gate's line stands in its place, as on the
+/// dial's own Approve event, and Not now declines it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppEventLines {
+    /// The stop's label, in amber, once the stop is read.
+    pub eyebrow: Option<String>,
+    /// The taf the event wakes, by its own name.
+    pub taf: Option<String>,
+    /// The stop's words, when it has any.
+    pub words: Option<String>,
+    pub body: AppEventBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppEventBody {
+    /// The dial, or Home's list that names the taf, isn't read yet.
+    Reading,
+    /// No version or stop named, another version live, no such stop, or a taf not on this
+    /// computer's list: a newer dial replaced it, and nothing is answered from it.
+    Replaced(String),
+    /// Approved already, as Setup says it.
+    Listening(String),
+    /// It waits on the owner: why this computer can't approve, in Approve's place, and Not now.
+    Asks {
+        gate: Option<NotReady>,
+        not_now: Refuse,
+    },
+}
+
+/// The stop an app-event card is drawn from: the live dial's app event named by the card's
+/// `trigger`, only while the dial's live version is the card's.
+pub fn app_event_stop<'a>(
+    knob: &'a crate::knob::Knob,
+    c: &Component,
+) -> Option<&'a crate::knob::Item> {
+    let (Some(version), Some(trigger)) = (c.version, c.trigger.as_deref()) else {
+        return None;
+    };
+    if c.kind != Kind::AppEvent || knob.version != Some(version) {
+        return None;
+    }
+    knob.wakes
+        .iter()
+        .find(|i| i.kind.as_deref() == Some("app_event") && i.id == trigger)
+}
+
+/// Whether a stop still waits on the owner's approval (`KnobEvent.asks`).
+fn event_asks(i: &crate::knob::Item) -> bool {
+    i.kind.as_deref() == Some("app_event")
+        && i.ok.as_deref() == Some("approve")
+        && i.approval.as_ref().is_some_and(|a| a.state == "needed")
+}
+
+fn app_event_card(
+    w: &WordBook,
+    c: &Component,
+    listed: &[Listed],
+    mode: Mode,
+    drafts: Drafts,
+) -> Result<AppEventLines, WordsError> {
+    let replaced = || -> Result<AppEventLines, WordsError> {
+        Ok(AppEventLines {
+            eyebrow: None,
+            taf: None,
+            words: None,
+            body: AppEventBody::Replaced(w.line("knob.replaced")?),
+        })
+    };
+    let reading = AppEventLines {
+        eyebrow: None,
+        taf: None,
+        words: None,
+        body: AppEventBody::Reading,
+    };
+    let Some(id) = c.taf_id.as_deref().filter(|i| !i.is_empty()) else {
+        return replaced();
+    };
+    let Some(knob) = drafts.knobs.and_then(|k| k.get(id)) else {
+        return Ok(reading);
+    };
+    let Some(stop) = app_event_stop(knob, c) else {
+        return replaced();
+    };
+    // Never drawn without naming whose event it is: until Home's list is read, reading; a taf
+    // not on it, as a replaced one.
+    let Some(taf) = listed.iter().find(|l| l.key == id) else {
+        return if listed.is_empty() {
+            Ok(reading)
+        } else {
+            replaced()
+        };
+    };
+    Ok(AppEventLines {
+        eyebrow: nonblank(Some(&stop.label)),
+        taf: Some(taf.name.clone()),
+        words: nonblank(Some(&stop.words)),
+        body: if event_asks(stop) {
+            AppEventBody::Asks {
+                gate: gate(w, mode)?,
+                not_now: Refuse {
+                    kind: Kind::AppEvent,
+                    id: c.id.clone(),
+                    words: w.line("common.not_now")?,
+                    answer: APP_EVENT_DECLINED,
+                },
+            }
+        } else {
+            AppEventBody::Listening(w.line("setup.listening")?)
+        },
+    })
 }
 
 /// `DriveRecapCard`: "What I did", the task, each step with what it touched, then why it ended:
@@ -3131,6 +3271,152 @@ mod tests {
             knob_of(&c).body,
             KnobBody::Replaced("A newer dial replaced this one.".into())
         );
+    }
+
+    /// Coach's app-event card: drawn from the live dial's stop it names, under the taf's own
+    /// name; Not now and the gate's line while it waits, since approving an event is signed;
+    /// listening once approved; replaced once another version is live; and answered, one line.
+    #[test]
+    fn an_app_event_card_is_drawn_from_the_live_dials_stop() {
+        let card = |id: &str, trigger: &str, version: i64| {
+            json!({
+                "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+                "component": {"type": "app_event", "id": id, "taf_id": "taf-1",
+                              "version": version, "trigger": trigger},
+                "key": format!("sess1#{id}")
+            })
+        };
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(
+            read(&json!({"messages": [], "components": [card("e1", "event_2", 7)]})),
+            now(),
+        );
+        let listed = [Listed {
+            agent: "a1".into(),
+            key: "taf-1".into(),
+            name: "Refunds".into(),
+        }];
+        let lines_of = |c: &crate::coach_send::Conversation, listed: &[Listed]| {
+            conversation_lines(&book(), c, listed, Mode::Kiff, now())
+                .unwrap()
+                .lines
+                .into_iter()
+                .find_map(|l| match l {
+                    Line::Card { card, .. } => match card {
+                        Card::AppEvent(e) => Some(Ok(e)),
+                        Card::Outcome(o) => Some(Err(o.text)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // Not read: reading, and its taf's dial is asked for.
+        assert_eq!(c.knobs_to_read(), ["taf-1"]);
+        assert_eq!(lines_of(&c, &listed).unwrap().body, AppEventBody::Reading);
+        let mut dial: Value = serde_json::from_slice(
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tafs-app/fixtures/taf-knob-dial.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let stop = dial["wakes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|i| i["id"] == "event_2")
+            .unwrap();
+        stop["ok"] = json!("approve");
+        stop["approval"] =
+            json!({"state": "needed", "grant": "g_1", "event": "NEW_TICKET", "config": {}});
+        let took = |c: &mut crate::coach_send::Conversation, dial: &Value| {
+            c.took_knob(
+                "taf-1",
+                crate::knob::read(&serde_json::to_vec(dial).unwrap()).unwrap(),
+            )
+        };
+        took(&mut c, &dial);
+        assert!(c.knobs_to_read().is_empty());
+        // Waiting: the stop's label, the taf by its own name, the stop's words, Not now and the
+        // gate's line where Approve event would be.
+        let e = lines_of(&c, &listed).unwrap();
+        assert_eq!(e.eyebrow.as_deref(), Some("Service 2"));
+        assert_eq!(e.taf.as_deref(), Some("Refunds"));
+        assert_eq!(e.words.as_deref(), Some("An event from Service 2"));
+        match e.body {
+            AppEventBody::Asks { gate, not_now } => {
+                assert!(gate.is_some(), "approving an event is the device's");
+                assert_eq!(
+                    (not_now.kind, not_now.id.as_str(), not_now.answer),
+                    (Kind::AppEvent, "e1", APP_EVENT_DECLINED)
+                );
+                // Not now is a plain answer; approving is never built here.
+                assert_eq!(
+                    crate::coach_send::answer_value(Kind::AppEvent, "declined"),
+                    Some(crate::coach_send::AnswerValue::Text("declined".into()))
+                );
+                assert_eq!(
+                    crate::coach_send::answer_value(Kind::AppEvent, "approved"),
+                    None
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // Home's list read, and the taf not on it: never drawn under another's name.
+        let other = [Listed {
+            agent: "a2".into(),
+            key: "taf-2".into(),
+            name: "Billing".into(),
+        }];
+        assert_eq!(
+            lines_of(&c, &other).unwrap().body,
+            AppEventBody::Replaced("A newer dial replaced this one.".into())
+        );
+        // Not read yet: reading, not replaced.
+        assert_eq!(lines_of(&c, &[]).unwrap().body, AppEventBody::Reading);
+        // Approved since, on another device: listening, as Setup says it.
+        let mut approved = dial.clone();
+        approved["wakes"][1]["approval"]["state"] = json!("active");
+        took(&mut c, &approved);
+        assert_eq!(
+            lines_of(&c, &listed).unwrap().body,
+            AppEventBody::Listening("Listening".into())
+        );
+        // Another version live, or no such stop: replaced, and nothing to answer.
+        dial["version"] = json!(8);
+        took(&mut c, &dial);
+        assert_eq!(
+            lines_of(&c, &listed).unwrap().body,
+            AppEventBody::Replaced("A newer dial replaced this one.".into())
+        );
+        let mut gone = crate::coach_send::Conversation::default();
+        gone.took(
+            read(&json!({"messages": [], "components": [card("e2", "event_9", 8)]})),
+            now(),
+        );
+        took(&mut gone, &dial);
+        assert_eq!(
+            lines_of(&gone, &listed).unwrap().body,
+            AppEventBody::Replaced("A newer dial replaced this one.".into())
+        );
+        // Answered: one line, Approved or Declined; other words as they are.
+        for (words, line) in [
+            ("approved", "Approved"),
+            ("Declined", "Declined"),
+            ("Not now", "Declined"),
+            ("Approved on the phone", "Approved on the phone"),
+        ] {
+            let mut answered = card("e1", "event_2", 7);
+            answered["answer"] = json!({"state": "answered", "words": words});
+            let mut a = crate::coach_send::Conversation::default();
+            a.took(
+                read(&json!({"messages": [], "components": [answered]})),
+                now(),
+            );
+            assert_eq!(lines_of(&a, &listed), Err(line.to_string()), "{words}");
+        }
     }
 
     fn confirm_of(cards: Value) -> (Vec<(String, String)>, Option<String>) {
