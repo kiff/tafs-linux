@@ -86,6 +86,7 @@ pub mod signin;
 pub mod stream;
 pub mod taf_chat;
 pub mod taf_page;
+pub mod taf_result;
 pub mod theme;
 pub mod unproven;
 pub mod update;
