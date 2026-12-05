@@ -277,12 +277,14 @@ from a screen recording or a clipboard manager's history.
   Install this version or Finish goes live (`POST …/live`), or a trial's Install does (`POST
   …/trial/install`), KIFF's held calls are read again and the one install whose arguments name
   this taf's id and this version exactly is found (`held::held_install_for`: by KIFF's record,
-  never a name; never one that needs the phone's release). The key then approves it once, with
+  never a name; only one KIFF lets be approved once; never one that needs the phone's release). The key then approves it once, with
   its own touch, under "Answer {summary}" (`signed::Act::ApproveInstalled`, signed as Approve
-  once's `approve-once`). `ApproveInstalled` is signed only for a hold read as an install
-  (`held::install_held`), and Approve once still never is, so nothing but a live version
-  answers one. Nothing held, a read that fails, or a key that can't approve asks nothing, and the
-  hold stays in Needs you. A refusal is said under the versions.
+  once's `approve-once`). `ApproveInstalled` is signed only for a hold surely read as an install
+  (`held::read_as_install`: a poisoned record says no), and Approve once still never is, so
+  nothing but a live version answers one. Nothing held, a read that fails, a key that can't
+  approve, or a screen closed meanwhile asks nothing, and the hold stays in Needs you. A refusal
+  is said in a dialog of its own, "KIFF doesn't take your answer to this one.", with KIFF's why.
+  Only the first such hold is answered, as Windows does: one touch.
 - **Disconnect and Clear** (as macOS 12's with Touch ID):
   ending a connection only takes access away, so on a computer with a security key the key's
   touch and PIN check the person, and then this computer's device key signs each connection's

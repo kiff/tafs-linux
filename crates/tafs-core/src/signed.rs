@@ -296,8 +296,8 @@ pub enum Act {
     },
     /// `useVersion(approving:)` (Windows' `AnswerHeldInstallAsync`): Coach's held install of a
     /// version, approved once only after that version went live from this computer, with its own
-    /// approval, signed as Approve once (`approve-once`). Only for a hold read as an install
-    /// (`held::install_held`); any other call is never signed through it.
+    /// approval, signed as Approve once (`approve-once`). Only for a hold surely read as an install
+    /// (`held::read_as_install`); any other call, or a guess, is never signed through it.
     ApproveInstalled {
         call: String,
         accounting_version: Option<i64>,
@@ -590,7 +590,7 @@ impl Act {
             }
         }
         if let Act::ApproveInstalled { call, .. } = self {
-            if crate::held::release_needed(call) || !crate::held::install_held(call) {
+            if crate::held::release_needed(call) || !crate::held::read_as_install(call) {
                 return None;
             }
         }

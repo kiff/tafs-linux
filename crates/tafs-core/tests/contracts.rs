@@ -1319,16 +1319,19 @@ fn a_live_version_answers_coachs_held_install_of_it() {
     use tafs_core::held::{held, held_install_for, read_held};
     use tafs_core::signed::Act;
     let w = en();
-    let call = |id: &str, action: &str, arguments: &str, browser: &str| {
+    let held_as = |id: &str, action: &str, arguments: &str, browser: &str, once: bool| {
         let body = format!(
             r#"{{"exceptions":[{{"id":"{id}","subject":"setup-acme","action":"{action}","entity_id":"call_1","status":"held",
             "breaches":[{{"mandate_id":"coach-version-install","outcome":"limit_reached","quantity":"count","limit":0}}],
             "parameters":null,"reason":null,"parameter_units":null,"units_unavailable":null,"next_steps":null,
             "created_at":"2026-12-05T12:00:00Z","expires_at":"2099-01-01T00:00:00Z","accounting_version":3,
-            "can_approve_once":true,"arguments":{arguments},"browser":{browser}}}]}}"#
+            "can_approve_once":{once},"arguments":{arguments},"browser":{browser}}}]}}"#
         );
         let e = read_held(body.as_bytes()).expect("read");
         held(&w, &e[0], "").unwrap()
+    };
+    let call = |id: &str, action: &str, arguments: &str, browser: &str| {
+        held_as(id, action, arguments, browser, true)
     };
     let calls = [
         call(
@@ -1395,6 +1398,16 @@ fn a_live_version_answers_coachs_held_install_of_it() {
         accounting_version: Some(3),
     };
     assert_eq!(fill_act.answer(), None);
+    // One KIFF won't let be approved once is left in Needs you: the key never signs an answer
+    // KIFF would refuse.
+    let not_once = [held_as(
+        "exc_fold_not_once",
+        "version_install",
+        r#"{"taf":"taf-aaaa","n":2}"#,
+        "null",
+        false,
+    )];
+    assert!(held_install_for(&not_once, "taf-aaaa", 2).is_none());
 }
 
 #[test]

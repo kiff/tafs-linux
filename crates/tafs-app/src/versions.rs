@@ -503,11 +503,7 @@ impl Opener {
                             glib::spawn_future_local(async move {
                                 match outcome {
                                     // Live: Coach's held install of it, if KIFF holds one, answered.
-                                    Some(Ok(())) => me.answer_held_install(
-                                        n,
-                                        body.upcast_ref(),
-                                        Some(body.clone()),
-                                    ),
+                                    Some(Ok(())) => me.answer_held_install(n, body.upcast_ref()),
                                     // Sent and refused: the switch stays, with Finish and Cancel.
                                     Some(Err(why)) => {
                                         slot.append(&text(
@@ -558,9 +554,10 @@ impl Opener {
     /// approved once with the key's own approval (`Act::ApproveInstalled`, Approve once's answer),
     /// so it never waits in Needs you for a version that's live. Matched on KIFF's record only:
     /// this taf's id and this version, exactly (`held::held_install_for`). Nothing held, a read
-    /// that fails, or a key that can't approve asks nothing, and the hold stays in Needs you to be
-    /// answered in KIFF. A refusal is said in `say`, when there's one.
-    fn answer_held_install(self: &Rc<Self>, n: i64, parent: &gtk::Widget, say: Option<gtk::Box>) {
+    /// that fails, a key that can't approve, or a screen no longer shown asks nothing, and the
+    /// hold stays in Needs you to be answered in KIFF. A refusal is said in a dialog of its own
+    /// over the window, never in a panel that's filled again.
+    fn answer_held_install(self: &Rc<Self>, n: i64, parent: &gtk::Widget) {
         let Some((token, languages)) = self.session() else {
             return;
         };
@@ -596,19 +593,29 @@ impl Opener {
             let Some(kept) = crate::store::load(chrono::Utc::now().timestamp()) else {
                 return;
             };
-            if !crate::key_approval::can_approve(Some(&kept), &act) {
+            // Closed meanwhile (the versions or the trial gone): nothing to ask over.
+            if !crate::key_approval::can_approve(Some(&kept), &act) || parent.root().is_none() {
                 return;
             }
             // The key's sheet names the call it answers, as Needs you's does.
             let what =
                 me.w.get("needs_you.prompt.answer", &[("summary", &call.summary)])
                     .ok();
-            let done: crate::key_approval::Approved = Rc::new(move |outcome| {
-                if let (Some(Err(why)), Some(say)) = (outcome, say.as_ref()) {
-                    say.append(&text(&why, 13, 400, &["tafs-no"]));
-                    say.set_visible(true);
-                }
-            });
+            let done: crate::key_approval::Approved = {
+                let (w, over) = (me.w.clone(), parent.clone());
+                Rc::new(move |outcome| {
+                    let Some(Err(why)) = outcome else {
+                        return;
+                    };
+                    let said = adw::AlertDialog::new(
+                        w.line("needs_you.answer_not_taken").ok().as_deref(),
+                        Some(&why),
+                    );
+                    said.add_response("ok", &w.line("common.ok").unwrap_or_default());
+                    said.set_close_response("ok");
+                    said.present(over.root().is_some().then_some(&over));
+                })
+            };
             crate::key_approval::approve(
                 me.w.clone(),
                 &parent,
@@ -1239,7 +1246,7 @@ impl Opener {
                                 // Live: the trial ends, and Coach's held install of it is answered.
                                 Ok(_) => {
                                     dialog.close();
-                                    me.answer_held_install(t.n, over.upcast_ref(), None);
+                                    me.answer_held_install(t.n, over.upcast_ref());
                                 }
                                 Err(why) => {
                                     slot.append(&text(
@@ -1272,7 +1279,7 @@ impl Opener {
                         let (me, n, dialog, over) = (me.clone(), t.n, dialog.clone(), over.clone());
                         Rc::new(move || {
                             dialog.close();
-                            me.answer_held_install(n, over.upcast_ref(), None);
+                            me.answer_held_install(n, over.upcast_ref());
                         })
                     };
                     crate::approval::refuse_then(
