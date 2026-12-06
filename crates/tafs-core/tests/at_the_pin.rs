@@ -2006,15 +2006,25 @@ fn every_right_to_left_line_takes_the_layout_s_direction() {
                     started_left_to_right += 1;
                 }
                 let drawn = tafs_core::locale::in_layout(line, true);
-                if tafs_core::locale::has_right_to_left_letter(line) {
-                    assert_eq!(
-                        paragraph_right_to_left(&drawn),
-                        Some(true),
-                        "{lang} {key}: {line}"
-                    );
-                } else {
+                if !tafs_core::locale::has_right_to_left_letter(line) {
                     // "Coach", "Card", "PIN": nothing right to left, drawn as written.
                     assert_eq!(drawn, line.as_str(), "{lang} {key}");
+                }
+                // Each paragraph (rule P1) takes its own direction: with a right-to-left letter,
+                // the layout's; without one, as written.
+                let written: Vec<&str> = line.split(tafs_core::locale::ends_paragraph).collect();
+                let laid: Vec<&str> = drawn.split(tafs_core::locale::ends_paragraph).collect();
+                assert_eq!(written.len(), laid.len(), "{lang} {key}");
+                for (was, is) in written.iter().zip(&laid) {
+                    if tafs_core::locale::has_right_to_left_letter(was) {
+                        assert_eq!(
+                            paragraph_right_to_left(is),
+                            Some(true),
+                            "{lang} {key}: {line}"
+                        );
+                    } else {
+                        assert_eq!(was, is, "{lang} {key}");
+                    }
                 }
             }
         }

@@ -88,10 +88,12 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
 - **Each label's paragraph** takes the layout's direction, not its first letter's. Pango reads a
   paragraph's direction from its first strong letter, so under Arabic a line starting with "taf",
   "Card", a figure or tafs cloud's "1 taf ..." read left to right. Right to left, `widgets::text`,
-  `one_line` and `eyebrow` start a label that has a right-to-left letter in it with U+200F
-  (`locale::in_layout`), now and whenever its text changes; a label with none (an English line, a
+  `one_line` and `eyebrow` start each paragraph that has a right-to-left letter in it with U+200F
+  (`locale::in_layout`), now and whenever its text changes. A newline starts a paragraph (bidi
+  class B, `locale::ends_paragraph`), and Pango reads each one's direction on its own, so a second
+  Arabic paragraph that starts with "taf" is marked too. A paragraph with none (an English line, a
   name, "Coach") keeps its own direction. The mark is the app's own, added after tafs cloud's
-  marks are taken out (`every_right_to_left_line_takes_the_layout_s_direction`).
+  marks are taken out (`every_right_to_left_line_takes_the_layout_s_direction`, per paragraph).
 - **What a person wrote or will send** is drawn with `widgets::written`, in its own direction and
   never marked, so it reads as it will go: a knock's sender, subject and body, a case's messages,
   a held draft, and the held mail above Approve once (each field's value, the body, a file's
