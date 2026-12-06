@@ -42,18 +42,32 @@ pub fn right_to_left(language: &str) -> bool {
 /// U+200F, the right-to-left mark: a strong right-to-left character with nothing to draw.
 pub const RIGHT_TO_LEFT_MARK: char = '\u{200f}';
 
-/// A line as a right-to-left layout draws it: started with U+200F, so its paragraph takes the
-/// layout's direction whatever its first letter. Without it, Pango takes the direction from the
-/// first strong letter, and the app's own "taf \u{648}\u{627}\u{62d}\u{62f} ..." or tafs cloud's "1 taf
-/// ..." would read left to right. Unchanged in a left-to-right layout, when empty, or when it
-/// starts with the mark already. The mark is the app's, added after tafs cloud's own marks are
-/// taken out, so a value still can't turn a line.
+/// A line as a right-to-left layout draws it: a line with right-to-left letters in it is started
+/// with U+200F, so its paragraph takes the layout's direction whatever its first letter. Without
+/// it, Pango takes the direction from the first strong letter, and the app's own "taf
+/// \u{648}\u{627}\u{62d}\u{62f} ..." or tafs cloud's "1 taf ..." would read left to right. A
+/// line with no right-to-left letter (an English message someone wrote, a name, "Coach") is left
+/// as written, as are a left-to-right layout, an empty line and one that starts with the mark
+/// already. The mark is the app's, added after tafs cloud's own marks are taken out, so a value
+/// still can't turn a line.
 pub fn in_layout(text: &str, right_to_left: bool) -> std::borrow::Cow<'_, str> {
-    if right_to_left && !text.is_empty() && !text.starts_with(RIGHT_TO_LEFT_MARK) {
+    if right_to_left && !text.starts_with(RIGHT_TO_LEFT_MARK) && has_right_to_left_letter(text) {
         format!("{RIGHT_TO_LEFT_MARK}{text}").into()
     } else {
         text.into()
     }
+}
+
+/// Whether any letter in the text is written right to left (Unicode's bidi class R or AL).
+pub fn has_right_to_left_letter(text: &str) -> bool {
+    use icu::properties::{props::BidiClass, CodePointMapData};
+    let bidi = CodePointMapData::<BidiClass>::new();
+    text.chars().any(|c| {
+        matches!(
+            bidi.get(c),
+            BidiClass::RightToLeft | BidiClass::ArabicLetter
+        )
+    })
 }
 
 /// The language without its region or script: "pt-BR" is "pt", "zh-Hant" is "zh".
@@ -349,6 +363,14 @@ mod tests {
         );
         assert_eq!(in_layout(home, false), home);
         assert_eq!(in_layout("", true), "");
+        // Nothing right to left in it: as written, so an English message keeps its full stop.
+        assert_eq!(in_layout("See you at 5.", true), "See you at 5.");
+        assert_eq!(
+            in_layout("1 taf \u{5e2}\u{5d5}\u{5d1}\u{5d3}.", true)
+                .chars()
+                .next(),
+            Some('\u{200f}')
+        );
     }
 
     /// The direction comes from CLDR, not a list: languages tafs doesn't ship yet read right to

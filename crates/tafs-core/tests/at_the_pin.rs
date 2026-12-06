@@ -1979,8 +1979,9 @@ fn paragraph_right_to_left(line: &str) -> Option<bool> {
     })
 }
 
-/// Every line of every shipped right-to-left language reads right to left in its layout, the
-/// ones that start with "taf" or a figure included: `locale::in_layout` is what the labels draw.
+/// Every line of every shipped right-to-left language with a right-to-left letter in it reads
+/// right to left in its layout, the ones that start with "taf" or a figure included:
+/// `locale::in_layout` is what the labels draw.
 #[test]
 fn every_right_to_left_line_takes_the_layout_s_direction() {
     let mut started_left_to_right = 0;
@@ -2005,11 +2006,16 @@ fn every_right_to_left_line_takes_the_layout_s_direction() {
                     started_left_to_right += 1;
                 }
                 let drawn = tafs_core::locale::in_layout(line, true);
-                assert_eq!(
-                    paragraph_right_to_left(&drawn),
-                    Some(true),
-                    "{lang} {key}: {line}"
-                );
+                if tafs_core::locale::has_right_to_left_letter(line) {
+                    assert_eq!(
+                        paragraph_right_to_left(&drawn),
+                        Some(true),
+                        "{lang} {key}: {line}"
+                    );
+                } else {
+                    // "Coach", "Card", "PIN": nothing right to left, drawn as written.
+                    assert_eq!(drawn, line.as_str(), "{lang} {key}");
+                }
             }
         }
     }
