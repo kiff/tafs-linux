@@ -96,6 +96,11 @@ pub struct CardLines {
     /// against before it's signed (`allow::matches`).
     pub agent: String,
     pub action: String,
+    /// Read only in part (`HeldCall.partly_read`): it says so (`needs_you.held_unreadable`) and
+    /// has Refuse only, in KIFF.
+    pub partly_read: bool,
+    /// A held mail send as it will leave, drawn under the reason (`HeldMailView`).
+    pub mail: Option<crate::held_mail::HeldMail>,
 }
 
 /// A Card unit request's panel (`CardUnitExceptionPanel`): tafs cloud's title, words and history;
@@ -283,6 +288,7 @@ pub fn lines(
                 && manages_cards
                 && !call.approvable_once
                 && !call.needs_release
+                && !call.partly_read
                 && !call.is_install(),
             needs_release: call.needs_release,
             install: call.is_install(),
@@ -293,6 +299,8 @@ pub fn lines(
                 && crate::allow::allowable(call),
             agent: call.agent.clone(),
             action: call.action.clone(),
+            partly_read: call.partly_read,
+            mail: call.mail.clone(),
             taf: call.taf.clone(),
             record: crate::record::held_key(
                 call.proposal_id.as_deref(),

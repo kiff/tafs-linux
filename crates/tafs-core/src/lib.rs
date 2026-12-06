@@ -40,6 +40,7 @@ pub mod files;
 pub mod follow;
 pub mod halt;
 pub mod held;
+pub mod held_mail;
 pub mod hold_alert;
 pub mod home;
 pub mod jcs;

@@ -99,6 +99,23 @@ pub struct CardException {
     /// answer without its release"), which this computer, with no approval key, can't make.
     #[serde(default)]
     pub browser: Value,
+    /// KIFF's held words (`withHeldWords`): its line for the call, the amount and its text, every
+    /// argument written out, and whether it could read the arguments. Read only to say whether the
+    /// call reads whole (`held_mail::partly_read`).
+    #[serde(default)]
+    pub summary: Value,
+    #[serde(default, rename = "amount")]
+    pub held_amount: Value,
+    #[serde(default)]
+    pub amount_text: Value,
+    #[serde(default)]
+    pub details: Value,
+    #[serde(default)]
+    pub arguments_unavailable: Value,
+    /// A held mail send's parts (`mail`), drawn as it will leave when it reads whole
+    /// (`held_mail::HeldMail::of`).
+    #[serde(default)]
+    pub mail: Value,
 }
 
 /// KIFF's held calls as read (`heldRead`): those that read, and how many didn't.
@@ -200,6 +217,12 @@ pub struct HeldCall {
     /// (`KIFFMapping.install`): what an install elsewhere is matched against. Whether it's an
     /// install at all is the action's (`is_install`), never this parse.
     pub install: Option<VersionInstall>,
+    /// Something the owner must see before saying yes was sent but can't be read here
+    /// (`held_mail::partly_read`): listed with Refuse only (`needs_you.held_unreadable`), never
+    /// approved, given extra room or allowed, and with no next step.
+    pub partly_read: bool,
+    /// A held mail send as it will leave, when KIFF names it whole; none for any other call.
+    pub mail: Option<crate::held_mail::HeldMail>,
 }
 
 impl HeldCall {
@@ -270,6 +293,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         },
     };
     let name = says(&e.action, e.title.as_deref());
+    let partly_read = noted_partly_read(&e.id, crate::held_mail::partly_read(e));
     // A gateway call is filed under its tool call's id: what it's on is in its arguments.
     let summary = if e.arguments.is_none() {
         format!("{name} {}", e.entity_id)
@@ -290,7 +314,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
             .with_timezone(&Local),
         kiff_id: Some(e.id.clone()),
         proposal_id: e.proposal_id.clone(),
-        approvable_once: e.can_approve_once.unwrap_or(true),
+        approvable_once: e.can_approve_once.unwrap_or(true) && !partly_read,
         accounting_version: e.accounting_version,
         next_steps: e.next_steps.clone().unwrap_or_default(),
         details: details(e),
@@ -301,7 +325,33 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         action: e.action.clone(),
         breach_outcomes: e.breaches.iter().map(|b| b.outcome.clone()).collect(),
         install: noted_install(&e.id, e.action == INSTALL_ACTION, install_of(e)),
+        partly_read,
+        mail: crate::held_mail::HeldMail::of(&e.mail),
     })
+}
+
+/// The held calls read only in part, by KIFF's id: `signed::Act::answer` refuses to sign any
+/// allowing answer for one of them, whatever draws the button. Shared, since a read may run off
+/// the main loop.
+static PARTLY_READ: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Notes whether the held call `id` was read only in part, and says so back.
+fn noted_partly_read(id: &str, partly: bool) -> bool {
+    if let Ok(mut set) = PARTLY_READ.lock() {
+        if partly {
+            set.insert(id.to_string());
+        } else {
+            set.remove(id);
+        }
+    }
+    partly
+}
+
+/// Whether the held call `id` was read only in part. A poisoned record says yes: never signed
+/// here on a guess.
+pub fn read_in_part(id: &str) -> bool {
+    PARTLY_READ.lock().map_or(true, |set| set.contains(id))
 }
 
 /// The held calls read as fills in the person's Chrome, by KIFF's id: `signed::Act::answer`

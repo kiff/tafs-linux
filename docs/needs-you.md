@@ -42,6 +42,15 @@ An amber-edged panel (`Panel(stroke: amber 40%)`):
 - **Why it's held**, as an amber chip (12 medium on the amber at 14%).
 - A screen reader reads the face as one sentence: "Rae asks: Refund a payment, €150. €150 is over
   the €100 limit for one call. It lapses at 13:10. Nothing is sent until you approve."
+- **A held mail send as it will leave**, when KIFF names it whole (`mail` on the held call, read
+  from the call's own arguments; the iPad's `HeldMailView`, `held_mail::HeldMail` here): To, and
+  Cc, Bcc and From when sent; the subject on one line; KIFF's flags as lines (replies in the
+  thread, saves a draft, adds the signature); the body with its breaks, the disclosure line
+  included, as plain text (HTML shown as written, never rendered); and each file as the taf's own
+  label ("Attached by the taf: agenda.pdf") with the file it actually sends under it, whole, and
+  its size in the person's language ("File it sends: … · 2 kB"), never as a checked file. Every
+  line is selectable, never markup or a link. A `mail` that doesn't read whole is none, and the
+  call is read only in part (below).
 - **The taf says:** what the call is on and why, in the taf's own words, under their own heading
   on a soft wash: drawn verbatim, never as markup or a link, and never in place of KIFF's amount,
   rule or action. One plain line each, control characters and line breaks as spaces, cut to
@@ -139,6 +148,15 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
   log (standard error), as a number only, never the call's content. A call left out is never
   drawn, so nothing offers to approve it; it still waits in KIFF. A line on Needs you saying a call
   couldn't be shown comes with the words every app shares; until then it isn't said here.
+- **Read only in part** (`held_mail::partly_read`, the same field list on every app, from KIFF's
+  `withHeldWords`): something the owner must see before saying yes was sent but doesn't read here.
+  That is KIFF's line for the call (`summary`), the amount or its text, an argument line
+  (`details`, where a send's recipient is), the mail, or `arguments_unavailable`, or argument lines
+  with no arguments to match. A field that's absent or null is no field, and the taf's own words
+  count neither way. Such a call is listed, says "This held call can't be read, so it can't be
+  approved. You can still refuse it.", and offers no Approve once, Extra room or Allow this from
+  now on; `signed::Act::answer` refuses to sign either for it, whatever draws the button
+  (`held::read_in_part`). Refuse goes in KIFF.
 - A body that isn't KIFF's list fails the read, and no held calls are drawn; Home still is. It's
   never taken for "nothing held". The minute watch for notifications reads the same way.
 
