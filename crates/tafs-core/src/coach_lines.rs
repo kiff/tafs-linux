@@ -2290,7 +2290,7 @@ pub fn healed(text: &str) -> String {
     for &i in &opens {
         let rest = &last[i + 1..];
         if let Some(j) = rest.find("](") {
-            if !rest[..j].contains(']') && !rest[j + 2..].contains(')') {
+            if !rest[..j].contains(']') && closing_paren(&rest[j + 2..]).is_none() {
                 last = format!("{}{}", &last[..i], &rest[..j]);
                 break;
             }
@@ -2356,6 +2356,21 @@ pub fn linked_markup(text: &str) -> String {
     markup_as(text, true)
 }
 
+/// Where a link's address ends: at the `)` that closes it, the ones inside it balanced, so an
+/// address with parentheses in it (a wiki page's) stays whole. None when it never closes.
+fn closing_paren(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Where a link stands in a line while its line is formatted: a private-use pair around its
 /// number, which Markdown never writes.
 const LINK_OPEN: char = '\u{E000}';
@@ -2403,7 +2418,7 @@ fn markup_as(text: &str, linked: bool) -> String {
         while let Some(open) = rest.find('[') {
             let after = &rest[open + 1..];
             if let Some(close) = after.find("](") {
-                if let Some(end) = after[close + 2..].find(')') {
+                if let Some(end) = closing_paren(&after[close + 2..]) {
                     out.push_str(&rest[..open]);
                     let words = &after[..close];
                     match found.as_deref_mut() {
@@ -3060,6 +3075,13 @@ mod tests {
             linked_markup("- [x](https://x.example) `[y](z)`"),
             "• <a href=\"https://x.example\">x</a> <tt>[y](z)</tt>"
         );
+        // An address with parentheses in it stays whole.
+        assert_eq!(
+            linked_markup(
+                "[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)) (lang)"
+            ),
+            "<a href=\"https://en.wikipedia.org/wiki/Rust_(programming_language)\">Rust</a> (lang)"
+        );
         // A mark written in the text itself is never read as a link.
         assert_eq!(linked_markup("a\u{E000}0\u{E001}b"), "a0b");
         assert_eq!(markup("[a](https://a.example)"), "a");
@@ -3071,6 +3093,15 @@ mod tests {
         assert_eq!(healed("Run `refund"), "Run `refund`");
         assert_eq!(healed("See [the order](https://shop.te"), "See the order");
         assert_eq!(healed("See [the ord"), "See the ord");
+        // An address with parentheses in it is still coming until its own ")" closes it.
+        assert_eq!(
+            healed("See [Rust](https://w.example/Rust_(lang)"),
+            "See Rust"
+        );
+        assert_eq!(
+            healed("See [Rust](https://w.example/Rust_(lang))"),
+            "See [Rust](https://w.example/Rust_(lang))"
+        );
         assert_eq!(healed("Refunded **"), "Refunded ");
         // Finished formatting, earlier lines and an open code block stay as they are.
         assert_eq!(healed("**Done**"), "**Done**");
