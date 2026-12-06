@@ -215,16 +215,35 @@ fn a_held_call_read_only_in_part_is_listed_with_refuse_only() {
 #[test]
 fn nothing_allowing_is_signed_for_a_call_read_only_in_part() {
     use crate::signed::Act;
+    // Coach's install of a version, read whole and read in part: what Approve installed signs.
+    let install =
+        |id: &str, extra: &str| call(id, extra).replace("OUTLOOK_REPLY", "version_install");
     let _ = shown(&[
         call("ce_part_sign", LINES),
         call("ce_whole_sign", &format!("{LINES}{ARGUMENTS}")),
+        install("ce_part_install", LINES),
+        install("ce_whole_install", &format!("{LINES}{ARGUMENTS}")),
     ]);
-    let once = |id: &str| Act::ApproveOnce {
-        call: id.into(),
-        accounting_version: Some(3),
-    };
+    let (once, room, installed) = (
+        |id: &str| Act::ApproveOnce {
+            call: id.into(),
+            accounting_version: Some(3),
+        },
+        |id: &str| Act::ExtraRoom {
+            call: id.into(),
+            accounting_version: Some(3),
+        },
+        |id: &str| Act::ApproveInstalled {
+            call: id.into(),
+            accounting_version: Some(3),
+        },
+    );
     assert!(once("ce_part_sign").answer().is_none());
+    assert!(room("ce_part_sign").answer().is_none());
+    assert!(installed("ce_part_install").answer().is_none());
     assert!(once("ce_whole_sign").answer().is_some());
+    assert!(room("ce_whole_sign").answer().is_some());
+    assert!(installed("ce_whole_install").answer().is_some());
 }
 
 #[test]
