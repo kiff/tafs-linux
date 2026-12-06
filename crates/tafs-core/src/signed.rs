@@ -371,6 +371,14 @@ impl Act {
     /// `KIFFClient` writes it. None for the rest: planque's (their own signing), a held call's or
     /// a step's answer (its signature is in the body), and Make live (the device checks it first).
     /// Raise the limit's and Decline's are the device key's alone (`device_signed`).
+    /// Whether the act's own request is still the one signed (`method`, `path`, `body`): read at
+    /// each check, so a held call read again since the key was asked (only in part, as a fill or
+    /// an install) is no longer one this computer sends, and nothing goes.
+    pub fn still_requests(&self, method: &str, path: &str, body: &[u8]) -> bool {
+        self.request()
+            .is_some_and(|(m, p, b)| m == method && p == path && b == body)
+    }
+
     pub fn request(&self) -> Option<(&'static str, String, Vec<u8>)> {
         let empty = || b"{}".to_vec();
         let body = match self {

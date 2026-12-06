@@ -123,6 +123,16 @@ pub fn approve(
                 }
             }
             .map_err(|_| KeyError::Unreadable)?;
+            // The act's call read again while the key was asked (only in part, a fill, an
+            // install) is no longer the one signed: nothing is sent, and the sheet closes saying
+            // the answer wasn't taken, as Approve once and the allow sheet say it.
+            if let Signs::Request { method, path, body } = &signs {
+                if !act_sent.still_requests(method, path, body) {
+                    *refused.lock().unwrap_or_else(|e| e.into_inner()) =
+                        w2.line("needs_you.answer_not_taken").ok();
+                    return Err(KeyError::Sent);
+                }
+            }
             // Its Cards first, as the iPad's removal: approved, then revoked, then sent.
             let cards_left = revoke_first
                 .iter()
