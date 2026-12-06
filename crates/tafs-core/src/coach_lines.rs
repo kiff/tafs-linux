@@ -2591,11 +2591,39 @@ fn markup_as(text: &str, linked: bool, hold: bool) -> String {
                 let href = escape(&link.href)
                     .replace('"', "&quot;")
                     .replace('\'', "&apos;");
-                // A bare address's words are an address, never formatting.
+                // A bare address's words are an address, never formatting. A written link's
+                // words that read as its own address show it readable; ones that name another site
+                // get the real one after them, styled as the words start, part of the link.
                 let words = if link.bare {
                     escape(&link.words)
                 } else {
-                    emphasis(&link.words)
+                    let marked = emphasis_marks(&link.words);
+                    let plain: String = marked.chars().filter(|c| !is_mark(*c)).collect();
+                    let lead: String = marked
+                        .chars()
+                        .take_while(|c| *c == BOLD_OPEN || *c == ITALIC_OPEN)
+                        .collect();
+                    let styled = |s: &str| {
+                        let close: String = lead
+                            .chars()
+                            .rev()
+                            .map(|c| {
+                                if c == BOLD_OPEN {
+                                    BOLD_CLOSE
+                                } else {
+                                    ITALIC_CLOSE
+                                }
+                            })
+                            .collect();
+                        tags(&format!("{lead}{}{close}", escape(s)))
+                    };
+                    match crate::chat_links::link_words(&plain, &link.href) {
+                        crate::chat_links::LinkWords::AsWritten => emphasis(&link.words),
+                        crate::chat_links::LinkWords::Readable(shown) => styled(&shown),
+                        crate::chat_links::LinkWords::Noted(site) => {
+                            emphasis(&link.words) + &styled(&format!(" ({site})"))
+                        }
+                    }
                 };
                 out.push_str(&format!("<a href=\"{href}\">{words}</a>"));
             }
@@ -3207,7 +3235,7 @@ mod tests {
         );
         assert_eq!(
             linked_markup("[https://kiff.dev](https://evil.example) and https://kiff.dev/x"),
-            "<a href=\"https://evil.example\">https://kiff.dev</a> and <a href=\"https://kiff.dev/x\">kiff.dev/x</a>"
+            "<a href=\"https://evil.example\">https://kiff.dev (evil.example)</a> and <a href=\"https://kiff.dev/x\">kiff.dev/x</a>"
         );
         assert_eq!(
             linked_markup("`https://shop.example/a` [b (https://c.example)"),
@@ -3247,6 +3275,43 @@ mod tests {
         assert_eq!(
             linked_markup("a\u{E002}b\u{E003} https://shop.example/x"),
             "ab <a href=\"https://shop.example/x\">shop.example/x</a>"
+        );
+    }
+
+    /// A written link's words, as the iPad's `ChatLinks.linked`: words that name another site get
+    /// the real one after them, part of the link and styled as the words start; words that are its
+    /// own address show it readable; any other words are as written.
+    #[test]
+    fn a_link_s_words_name_the_site_it_really_opens() {
+        let otto = "https://www.otto.de/suche/55%20zoll%20fernseher/";
+        assert_eq!(
+            linked_markup(&format!("[Otto: 55 zoll fernseher]({otto})")),
+            format!("<a href=\"{otto}\">Otto: 55 zoll fernseher</a>")
+        );
+        assert_eq!(
+            linked_markup("[https://www.otto.de/a%20b?x=1](https://www.otto.de/a%20b?x=1)"),
+            "<a href=\"https://www.otto.de/a%20b?x=1\">otto.de/a b?\u{2026}</a>"
+        );
+        assert_eq!(
+            linked_markup("[otto.de](https://evil.example/otto)"),
+            "<a href=\"https://evil.example/otto\">otto.de (evil.example)</a>"
+        );
+        assert_eq!(
+            linked_markup("[**otto.de**](https://a.b.evil.co.uk/x)"),
+            "<a href=\"https://a.b.evil.co.uk/x\"><b>otto.de</b><b> (evil.co.uk)</b></a>"
+        );
+        assert_eq!(
+            linked_markup("[*www.kiff.dev*](https://kiff.dev/x/)"),
+            "<a href=\"https://kiff.dev/x/\"><i>kiff.dev/x</i></a>"
+        );
+        // Words that aren't a host, and a link with no host, are as written.
+        assert_eq!(
+            linked_markup("[your bank](https://evil.example)"),
+            "<a href=\"https://evil.example\">your bank</a>"
+        );
+        assert_eq!(
+            linked_markup("[call otto.de](tel:+15551234)"),
+            "<a href=\"tel:+15551234\">call otto.de</a>"
         );
     }
 

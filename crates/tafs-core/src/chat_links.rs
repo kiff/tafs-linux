@@ -396,6 +396,78 @@ pub fn host(address: &str) -> Option<String> {
     })
 }
 
+/// A link's words as the chat draws them, as the iPad's `ChatLinks.linked`: words that read as the
+/// address or host it opens are shown as the readable address; words that name another site keep
+/// the real one after them, in brackets; any other words are as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkWords {
+    AsWritten,
+    Readable(String),
+    Noted(String),
+}
+
+/// What a link's words (`words`, its formatting left off) say about the address it opens.
+pub fn link_words(words: &str, address: &str) -> LinkWords {
+    let (Some(target), Some(named)) = (host(address), named_host(words)) else {
+        return LinkWords::AsWritten;
+    };
+    if registrable(&named) == registrable(&target) {
+        LinkWords::Readable(readable(address))
+    } else {
+        LinkWords::Noted(registrable(&target))
+    }
+}
+
+/// Words that read as an address or a host (`otto.de`, `https://otto.de/x`), and the host they
+/// name, no "www.", as the iPad's `ChatLinks.namedHost`: an optional scheme and user, a host of two
+/// labels or more and an optional dot, port and path, nothing else.
+pub fn named_host(words: &str) -> Option<String> {
+    let w = words.trim().to_lowercase();
+    let mut rest = w.as_str();
+    if let Some(at) = rest.find("://") {
+        let scheme = &rest[..at];
+        let mut chars = scheme.chars();
+        if !chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            || !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c))
+        {
+            return None;
+        }
+        rest = &rest[at + 3..];
+    }
+    if let Some(at) = rest.find('@') {
+        let user = &rest[..at];
+        if !user.is_empty() && !user.contains(|c: char| c == '/' || c.is_whitespace()) {
+            rest = &rest[at + 1..];
+        }
+    }
+    let run = rest
+        .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-'))
+        .unwrap_or(rest.len());
+    let (host, mut after) = (
+        rest[..run].strip_suffix('.').unwrap_or(&rest[..run]),
+        &rest[run..],
+    );
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 || labels.iter().any(|l| l.is_empty()) {
+        return None;
+    }
+    if let Some(port) = after.strip_prefix(':') {
+        let digits = port
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(port.len());
+        if digits == 0 {
+            return None;
+        }
+        after = &port[digits..];
+    }
+    let path_ok = after.is_empty()
+        || (after.starts_with(['/', '?', '#']) && !after.contains(char::is_whitespace));
+    if !path_ok {
+        return None;
+    }
+    Some(host.strip_prefix("www.").unwrap_or(host).to_string())
+}
+
 /// The part of a host someone registered, which is what the owner should read: its last two
 /// labels, or three under a country's second level (`shop.co.uk`) or a host anyone can publish
 /// under (`someone.github.io`). An IP address is itself.

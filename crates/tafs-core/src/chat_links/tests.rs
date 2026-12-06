@@ -405,3 +405,39 @@ fn a_bare_address_takes_the_same_steps_as_a_written_link() {
     let t = "xhttps://shop.example/a";
     assert_eq!(bare(t), [(1, t.len())]);
 }
+
+/// Words that read as a host or an address, and the host they name (the iPad's `namedHost`).
+#[test]
+fn words_that_read_as_a_host_name_it() {
+    for (words, named) in [
+        ("otto.de", Some("otto.de")),
+        ("https://www.otto.de/x", Some("otto.de")),
+        ("  OTTO.DE.  ", Some("otto.de")),
+        ("user@shop.example:8080/a?b#c", Some("shop.example")),
+        ("ftp://a.b", Some("a.b")),
+        ("otto", None),
+        ("otto.de is great", None),
+        ("a..b", None),
+        ("shop.example:/x", None),
+        ("1x://a.b", None),
+        ("b\u{00FC}cher.de", None),
+    ] {
+        assert_eq!(named_host(words).as_deref(), named, "{words}");
+    }
+    assert_eq!(
+        link_words("otto.de", "https://evil.example/otto"),
+        LinkWords::Noted("evil.example".into())
+    );
+    assert_eq!(
+        link_words("shop.otto.de", "https://www.otto.de/a/"),
+        LinkWords::Readable("otto.de/a".into())
+    );
+    assert_eq!(
+        link_words("your bank", "https://evil.example"),
+        LinkWords::AsWritten
+    );
+    assert_eq!(
+        link_words("otto.de", "mailto:a@otto.de"),
+        LinkWords::AsWritten
+    );
+}
