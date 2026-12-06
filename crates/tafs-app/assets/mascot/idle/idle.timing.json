@@ -1,11 +1,12 @@
 {
   "state": "idle",
-  "about": "The Idle motion, for any app that draws the layers in layers.json. Every value is in that file's canvas units (512 x 512): scale by (drawn size / 512). Each wave is amplitude * sin(2 * pi * (cycles * t / loop_seconds + phase)), with whole cycles, so the last frame meets the first with no jump. With the system's reduced motion on, draw every layer at its x and y with no transform: that is the approved still, cut out.",
-  "loop_seconds": 3.7083,
+  "about": "The Idle motion, for any app that draws the layers in layers.json. Every value is in that file's canvas units (512 x 512): scale by (drawn size / 512). Each wave is amplitude * sin(2 * pi * (cycles * t / loop_seconds + phase)), with whole cycles, so the last frame meets the first with no jump. The loop and the float match mascot_motion simple's (4 s, 8 points top to bottom at 220), so moving between simple and this keeps the same pace. With the system's reduced motion on, draw every layer at its x and y with no transform: that is the approved still, cut out.",
+  "loop_seconds": 4.0,
   "float": {
     "applies_to": "every layer, together",
     "x": { "amplitude": 1.5, "cycles": 1, "phase": 0.25 },
-    "y": { "amplitude": 7, "cycles": 1, "phase": 0 }
+    "y": { "amplitude": 7.78, "cycles": 1, "phase": 0 },
+    "note": "y: 8 points top to bottom at 220 points (the drawing's square is 428 units: 4 x 428 / 220 = 7.78)"
   },
   "drift": {
     "applies_to": "each detached piece, on top of the float, about its own pivot",
@@ -40,10 +41,14 @@
     "easing": "cubic ease-in-out on each of close and open",
     "closed_layers": "eye-left-closed and eye-right-closed are the same eyes at min_scale_y, for an app that swaps images rather than scaling"
   },
+  "settle": {
+    "loops": 3,
+    "how": "after a change (a new state, or the mascot shown again), Idle moves for this many loops. Over the last one the float and the drift ease to nothing (half a cosine), so it comes to rest on the still with no jump; the blink keeps its time. Then it stays still until the next change."
+  },
   "sizes": {
     "call_screen": 220,
     "bubble": 56,
-    "bubble_drawn": 48,
-    "note": "points: the call screen's mascot, and the chat bubble's 56-point tap target with the mascot drawn 48 inside it"
+    "bubble_drawn": 44,
+    "note": "points: the call screen's mascot, and the chat bubble's 56-point tap target with the mascot drawn 44 inside it, so the farthest piece, moving, stays within 24.6 points of the middle, clear of the bubble's edge fade (from 92%, 25.8 points)"
   }
 }

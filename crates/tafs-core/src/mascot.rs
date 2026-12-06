@@ -85,6 +85,14 @@ struct Timing {
     float: Float,
     drift: HashMap<String, serde_json::Value>,
     blink: Blink,
+    #[serde(default)]
+    settle: Option<Settle>,
+}
+
+/// How Idle comes to rest after a change: `loops` loops of motion, the last easing to the still.
+#[derive(Debug, Clone, Deserialize)]
+struct Settle {
+    loops: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -132,6 +140,9 @@ impl Idle {
         if timing.loop_seconds <= 0.0 {
             return Err("timing: loop_seconds must be above 0".into());
         }
+        if timing.settle.as_ref().is_some_and(|s| s.loops == 0) {
+            return Err("timing: settle.loops must be at least 1".into());
+        }
         let mut drift = HashMap::new();
         for (name, v) in &timing.drift {
             // `applies_to` sits beside the pieces as a note.
@@ -168,6 +179,41 @@ impl Idle {
 
     pub fn loop_seconds(&self) -> f64 {
         self.timing.loop_seconds
+    }
+
+    /// How long Idle moves after a change before it rests on the still (`None`: it never rests).
+    pub fn settle_seconds(&self) -> Option<f64> {
+        self.timing
+            .settle
+            .as_ref()
+            .map(|s| f64::from(s.loops) * self.timing.loop_seconds)
+    }
+
+    /// Whether Idle has come to rest, `elapsed` seconds after a change.
+    pub fn settled(&self, elapsed: f64) -> bool {
+        self.settle_seconds().is_some_and(|end| elapsed >= end)
+    }
+
+    /// The layer's pose `elapsed` seconds after a change. It loops; with a settle, the float and
+    /// the drift ease to nothing over the last loop (half a cosine, so with no jump at either end),
+    /// the blink keeps its time, and from then on it's the still.
+    pub fn pose_after(&self, layer: &Layer, elapsed: f64) -> Pose {
+        let Some(end) = self.settle_seconds() else {
+            return self.pose(layer, elapsed);
+        };
+        if elapsed >= end {
+            return Pose::REST;
+        }
+        let mut pose = self.pose(layer, elapsed);
+        let last = end - self.timing.loop_seconds;
+        if elapsed > last {
+            let u = (elapsed - last) / self.timing.loop_seconds;
+            let k = 0.5 * (1.0 + (std::f64::consts::PI * u).cos());
+            pose.dx *= k;
+            pose.dy *= k;
+            pose.rotate_degrees *= k;
+        }
+        pose
     }
 
     /// The layer's pose `t` seconds into the loop (any `t`: it's taken within the loop).
@@ -335,7 +381,65 @@ mod tests {
     fn a_broken_timing_is_refused() {
         assert!(Idle::parse(LAYERS, "{}").is_err());
         assert!(Idle::parse("[]", TIMING).is_err());
-        let zero = TIMING.replace("\"loop_seconds\": 3.7083", "\"loop_seconds\": 0");
+        let zero = TIMING.replace("\"loop_seconds\": 4.0", "\"loop_seconds\": 0");
+        assert_ne!(zero, TIMING);
         assert!(Idle::parse(LAYERS, &zero).is_err());
+        let never = TIMING.replace("\"loops\": 3", "\"loops\": 0");
+        assert_ne!(never, TIMING);
+        assert!(Idle::parse(LAYERS, &never).is_err());
+    }
+
+    /// After a change Idle moves for its loops, comes to rest on the still with no jump, and stays.
+    #[test]
+    fn idle_settles_on_the_still_with_no_jump() {
+        let i = idle();
+        let end = i.settle_seconds().expect("the timing settles");
+        assert!((end - 3.0 * i.loop_seconds()).abs() < 1e-9);
+        let steps = 3000;
+        for l in &i.layers {
+            let mut before = i.pose_after(l, 0.0);
+            assert_eq!(
+                before,
+                i.pose(l, 0.0),
+                "{}: moves as the loop does at first",
+                l.name
+            );
+            for k in 1..=steps {
+                let t = end * f64::from(k) / f64::from(steps);
+                let p = i.pose_after(l, t);
+                // A frame at 30 fps moves a piece at most a few units, even while it eases out.
+                assert!(
+                    (p.dx - before.dx).abs() < 1.0 && (p.dy - before.dy).abs() < 1.0,
+                    "{} at {t}",
+                    l.name
+                );
+                assert!(
+                    (p.rotate_degrees - before.rotate_degrees).abs() < 0.5,
+                    "{}",
+                    l.name
+                );
+                before = p;
+            }
+            assert_eq!(i.pose_after(l, end), Pose::REST, "{}", l.name);
+            assert_eq!(i.pose_after(l, end + 100.0), Pose::REST, "{}", l.name);
+        }
+        assert!(!i.settled(end - 0.01) && i.settled(end));
+    }
+
+    /// The loop and the float match the simple motion's: 4 s, and 8 points top to bottom at 220.
+    #[test]
+    fn the_loop_and_float_match_simple() {
+        let i = idle();
+        assert_eq!(i.loop_seconds(), 4.0);
+        let (_, _, side) = i.bounds(16.0);
+        let body = i.layers.iter().find(|l| l.role == Role::Body).unwrap();
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for k in 0..400 {
+            let dy = i.pose(body, i.loop_seconds() * f64::from(k) / 400.0).dy;
+            lo = lo.min(dy);
+            hi = hi.max(dy);
+        }
+        let points = (hi - lo) * 220.0 / side;
+        assert!((points - 8.0).abs() < 0.1, "{points}");
     }
 }

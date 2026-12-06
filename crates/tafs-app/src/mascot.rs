@@ -1,6 +1,8 @@
 //! The mascot's Idle state, drawn from the approved still's layers and moved by the shared timing
 //! (`tafs_core::mascot`): a small float, each detached piece drifting on its own, one soft blink.
-//! With the desktop's animations off (reduced motion), it's the approved still, cut out, and stays.
+//! After a change it moves for the timing's settle loops, then rests on the still until the next
+//! change (`Mascot::wake`). It moves only while it's on screen. With the desktop's animations off
+//! (reduced motion), it's the approved still, cut out, and stays.
 //! A screen reader skips it: it's a picture, and whatever it stands for says so in words.
 //!
 //! A trial: only Idle, only on the preview page (`--page mascot-idle`), until the look is approved.
@@ -56,10 +58,12 @@ mod imp {
     pub struct Mascot {
         /// Its side, in points.
         pub side: Cell<f64>,
-        /// The frame clock's time when the loop started, in microseconds.
+        /// The frame clock's time that counts as the change, in microseconds, while it moves.
         pub start: Cell<Option<i64>>,
-        /// Seconds into the loop, for this frame.
-        pub now: Cell<f64>,
+        /// Seconds since the last change, for this frame (kept while it's off screen).
+        pub elapsed: Cell<f64>,
+        /// Whether the desktop animates (reduced motion off).
+        pub animate: Cell<bool>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
         pub motion: RefCell<Option<glib::SignalHandlerId>>,
     }
@@ -85,6 +89,19 @@ mod imp {
     }
 
     impl WidgetImpl for Mascot {
+        fn map(&self) {
+            self.parent_map();
+            self.obj().follow_motion();
+        }
+
+        fn unmap(&self) {
+            // Off screen it stops; back on, it goes on from where it was.
+            if let Some(tick) = self.tick.take() {
+                tick.remove();
+            }
+            self.parent_unmap();
+        }
+
         fn measure(&self, _: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
             let side = self.side.get().ceil() as i32;
             (side, side, -1, -1)
@@ -100,11 +117,10 @@ mod imp {
             let scale = side / bside;
             let ox = (f64::from(obj.width()) - side) / 2.0 - bx * scale;
             let oy = (f64::from(obj.height()) - side) / 2.0 - by * scale;
-            let moving = self.tick.borrow().is_some();
-            let t = self.now.get();
+            let elapsed = self.elapsed.get();
             for (layer, texture) in d.idle.layers.iter().zip(&d.textures) {
-                let pose = if moving {
-                    d.idle.pose(layer, t)
+                let pose = if self.animate.get() {
+                    d.idle.pose_after(layer, elapsed)
                 } else {
                     Pose::REST
                 };
@@ -168,22 +184,42 @@ impl Mascot {
         m
     }
 
-    /// Moving while the desktop animates; the approved still while it doesn't.
+    /// Something changed (a new state, or the mascot shown again for it): Idle moves its settle
+    /// loops again from the start.
+    pub fn wake(&self) {
+        let imp = self.imp();
+        imp.elapsed.set(0.0);
+        imp.start.set(None);
+        self.follow_motion();
+    }
+
+    /// Moving while the desktop animates, it's on screen and it hasn't settled; the approved still
+    /// otherwise.
     fn follow_motion(&self) {
         let animate = gtk::Settings::default().is_none_or(|s| s.is_gtk_enable_animations());
         let imp = self.imp();
+        imp.animate.set(animate);
+        let move_now = animate && self.is_mapped() && !drawn().idle.settled(imp.elapsed.get());
         let ticking = imp.tick.borrow().is_some();
-        match (animate, ticking) {
+        match (move_now, ticking) {
             (true, false) => {
                 imp.start.set(None);
                 let tick = self.add_tick_callback(|m, clock| {
                     let imp = m.imp();
                     let now = clock.frame_time();
-                    let start = *imp.start.get().get_or_insert(now);
+                    // Going on from where it was: a first frame, or back on screen.
+                    let start = *imp
+                        .start
+                        .get()
+                        .get_or_insert(now - (imp.elapsed.get() * 1e6) as i64);
                     imp.start.set(Some(start));
-                    let period = drawn().idle.loop_seconds();
-                    imp.now.set(((now - start) as f64 / 1e6).rem_euclid(period));
+                    let elapsed = (now - start) as f64 / 1e6;
+                    imp.elapsed.set(elapsed);
                     m.queue_draw();
+                    if drawn().idle.settled(elapsed) {
+                        imp.tick.take();
+                        return glib::ControlFlow::Break;
+                    }
                     glib::ControlFlow::Continue
                 });
                 imp.tick.replace(Some(tick));
@@ -201,20 +237,28 @@ impl Mascot {
 
 /// The trial's preview page (`--page mascot-idle`): Idle at the call screen's size (220), and in the
 /// chat's bubble (a 56-point round button, a subtle surface in either appearance, with the mascot
-/// drawn 48 inside it), on the app's own
-/// background, in the appearance asked for (`--theme light|dark`).
+/// drawn 44 inside it so a moving piece stays clear of its edge), on the app's own background, in
+/// the appearance asked for (`--theme light|dark`). A tap on either is a change: both move again.
 pub fn preview(window: &adw::ApplicationWindow) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 32);
     page.set_valign(gtk::Align::Center);
     page.set_halign(gtk::Align::Center);
-    page.append(&Mascot::idle(220.0));
+    let big = Mascot::idle(220.0);
+    let small = Mascot::idle(44.0);
+    page.append(&big);
     let bubble = gtk::Button::builder()
-        .child(&Mascot::idle(48.0))
+        .child(&small)
         .width_request(56)
         .height_request(56)
         .halign(gtk::Align::Center)
         .css_classes(["circular", "mascot-bubble"])
         .build();
+    let both = [big.clone(), small.clone()];
+    bubble.connect_clicked(move |_| both.iter().for_each(Mascot::wake));
+    let tap = gtk::GestureClick::new();
+    let both = [big.clone(), small];
+    tap.connect_released(move |_, _, _, _| both.iter().for_each(Mascot::wake));
+    big.add_controller(tap);
     page.append(&bubble);
     let css = gtk::CssProvider::new();
     css.load_from_string(
