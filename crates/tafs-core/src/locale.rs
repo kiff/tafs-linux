@@ -42,20 +42,36 @@ pub fn right_to_left(language: &str) -> bool {
 /// U+200F, the right-to-left mark: a strong right-to-left character with nothing to draw.
 pub const RIGHT_TO_LEFT_MARK: char = '\u{200f}';
 
-/// A line as a right-to-left layout draws it: a line with right-to-left letters in it is started
-/// with U+200F, so its paragraph takes the layout's direction whatever its first letter. Without
-/// it, Pango takes the direction from the first strong letter, and the app's own "taf
-/// \u{648}\u{627}\u{62d}\u{62f} ..." or tafs cloud's "1 taf ..." would read left to right. A
-/// line with no right-to-left letter (an English message someone wrote, a name, "Coach") is left
-/// as written, as are a left-to-right layout, an empty line and one that starts with the mark
-/// already. The mark is the app's, added after tafs cloud's own marks are taken out, so a value
-/// still can't turn a line.
+/// A line as a right-to-left layout draws it: each paragraph with right-to-left letters in it is
+/// started with U+200F, so it takes the layout's direction whatever its first letter. Without it,
+/// Pango takes each paragraph's direction from its own first strong letter, and the app's own "taf
+/// \u{648}\u{627}\u{62d}\u{62f} ..." or tafs cloud's "1 taf ..." would read left to right, a
+/// second paragraph after a newline too. A paragraph with no right-to-left letter (an English
+/// message someone wrote, a name, "Coach") is left as written, as are a left-to-right layout, an
+/// empty line and a paragraph that starts with the mark already. The mark is the app's, added
+/// after tafs cloud's own marks are taken out, so a value still can't turn a line.
 pub fn in_layout(text: &str, right_to_left: bool) -> std::borrow::Cow<'_, str> {
-    if right_to_left && !text.starts_with(RIGHT_TO_LEFT_MARK) && has_right_to_left_letter(text) {
-        format!("{RIGHT_TO_LEFT_MARK}{text}").into()
-    } else {
-        text.into()
+    if !right_to_left || !has_right_to_left_letter(text) {
+        return text.into();
     }
+    let mut drawn = String::with_capacity(text.len() + RIGHT_TO_LEFT_MARK.len_utf8());
+    for paragraph in text.split_inclusive(ends_paragraph) {
+        if !paragraph.starts_with(RIGHT_TO_LEFT_MARK) && has_right_to_left_letter(paragraph) {
+            drawn.push(RIGHT_TO_LEFT_MARK);
+        }
+        drawn.push_str(paragraph);
+    }
+    if drawn.len() == text.len() {
+        text.into()
+    } else {
+        drawn.into()
+    }
+}
+
+/// Whether a character ends a paragraph (Unicode's bidi class B, rule P1): a newline, a carriage
+/// return, the information separators U+001C to U+001E, U+0085 and U+2029.
+pub fn ends_paragraph(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2029}')
 }
 
 /// Whether any letter in the text is written right to left (Unicode's bidi class R or AL).
@@ -371,6 +387,18 @@ mod tests {
                 .next(),
             Some('\u{200f}')
         );
+        // Each paragraph takes its own direction: a second Arabic paragraph that starts with
+        // "taf" is marked too, and an English one between them is left as written.
+        let two = format!("{home}\nSee you at 5.\r\n{home}");
+        assert_eq!(
+            in_layout(&two, true),
+            format!("\u{200f}{home}\nSee you at 5.\r\n\u{200f}{home}")
+        );
+        assert_eq!(
+            in_layout(&in_layout(&two, true), true),
+            in_layout(&two, true)
+        );
+        assert_eq!(in_layout(&two, false), two);
     }
 
     /// The direction comes from CLDR, not a list: languages tafs doesn't ship yet read right to
