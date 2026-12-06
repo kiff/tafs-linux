@@ -428,6 +428,8 @@ button.tafs-link.tafs-tint-link { font-size: 17px; font-weight: 400; color: @taf
 button.tafs-knock-do { background: @tafs_amber; color: white; font-size: 14px; font-weight: 600; border-radius: 999px; padding: 8px 14px; border: none; box-shadow: none; min-height: 0; }
 button.tafs-knock-pair { background: none; color: @tafs_ink; font-size: 14px; font-weight: 500; border-radius: 999px; padding: 8px 12px; border: 1px solid alpha(@tafs_ink, 0.2); box-shadow: none; min-height: 0; }
 button.tafs-knock-ignore { background: none; color: @tafs_soft; font-size: 14px; font-weight: 500; padding: 8px 12px; border: none; box-shadow: none; min-height: 0; }
+/* A taf's mail threads: each row a knock's card that opens its thread. */
+button.tafs-case-row { padding: 0; background: none; border: none; box-shadow: none; }
 .tafs-do-it-field { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 12px; padding: 6px; font-size: 15px; }
 /* The sign-in's phone half: the QR on its white card, 20 round, with a soft shadow. */
 .tafs-qr-card { background-color: white; border-radius: 20px; padding: 16px; box-shadow: 0 10px 18px alpha(black, 0.14); }

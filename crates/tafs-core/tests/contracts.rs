@@ -1478,3 +1478,54 @@ fn an_open_trial_has_its_row_under_its_taf() {
     let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
     assert_eq!(home::taf(&w, &h.tafs[0]).unwrap().trial, None);
 }
+
+#[test]
+fn a_doors_case_reads_as_served_and_this_computer_signs_nothing() {
+    use tafs_core::approval;
+    use tafs_core::door_cases::{self, CaseView};
+
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shared/contracts/door-case.json");
+    let file: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("run tools/sync.sh first")).unwrap();
+    let answer = &file["answer"];
+    let case: CaseView = serde_json::from_value(answer["case"].clone()).unwrap();
+    assert_eq!(case.who(), "Ben");
+    assert_eq!(case.subject.as_deref(), Some("Order 4471"));
+    assert_eq!(case.messages.len(), 1);
+    assert!(case.messages[0].incoming());
+    let reason = door_cases::reason_shown(case.proposal.as_ref()).expect("the taf's reason");
+    assert_eq!(reason.label, "Note from Refunds");
+    // The draft drawn is the one tafs cloud hashed.
+    let draft = case
+        .proposal
+        .as_ref()
+        .and_then(|p| p.draft.as_ref())
+        .unwrap();
+    assert!(door_cases::drawn_as_served(draft));
+    // This computer can't sign: no Send, Edit or Reply myself as a button, and the thread says so.
+    let here = door_cases::drawn(&case.actions, approval::THIS_COMPUTER.is_ready());
+    let ids: Vec<&str> = here.buttons.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["close"]);
+    assert!(here.signs_elsewhere);
+    // Every text's hash, CRLF, a trailing space and non-ASCII included, as tafs cloud names it.
+    let rows = answer["text_sha256"].as_array().unwrap();
+    assert!(rows.len() >= 5);
+    for row in rows {
+        let text = row["text"].as_str().unwrap();
+        assert_eq!(
+            door_cases::text_sha256(text),
+            row["text_sha256"].as_str().unwrap(),
+            "{text:?}"
+        );
+    }
+    // The taf's reason is drawn as given: each served text is already one plain line.
+    let reasons: Value = serde_json::from_slice(&contract("door-case-reason.json")).unwrap();
+    for row in reasons.as_array().unwrap() {
+        let text = row["text"].as_str().unwrap();
+        assert!(
+            !text.contains('\n') && text.chars().count() <= 200,
+            "{text:?}"
+        );
+    }
+}

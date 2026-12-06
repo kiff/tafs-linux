@@ -32,6 +32,7 @@ pub mod connections;
 pub mod device_signed;
 pub mod devices;
 pub mod disconnect_check;
+pub mod door_cases;
 pub mod doors;
 pub mod drafts;
 pub mod export_chats;

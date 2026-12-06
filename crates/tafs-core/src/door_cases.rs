@@ -1,0 +1,394 @@
+//! A door's mail threads, one case each, as tafs cloud serves them (`docs/doors.md`, "Cases":
+//! `GET /v1/tafs/{id}/cases`, `GET …/cases/{case}`, `POST …/cases/{case}/actions`). Everything here
+//! is tafs cloud's: the status, the taf's proposal and its reason, and the actions. The app draws
+//! them and decides nothing: its buttons come only from a case's `actions`, never from its status or
+//! the taf's reason.
+//!
+//! This computer can't sign (`approval::THIS_COMPUTER`), so the actions the route takes a signature
+//! for (`signed`: Send and Reply myself) are never drawn as buttons here: the thread says they're
+//! done on another device instead, as the cases' docs ask of an app that can't sign.
+
+use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+/// The actions this build can take. Anything else tafs cloud offers later isn't drawn, never guessed
+/// at.
+pub const KNOWN: [&str; 9] = [
+    "send",
+    "edit",
+    "reply_myself",
+    "close",
+    "archive",
+    "keep",
+    "undo",
+    "pair",
+    "do_it",
+];
+
+/// The actions signed with a device's key (the fingerprint) and bound to the text's hash: an outside
+/// mail goes. Signed whenever tafs cloud marks them so, and these always, so a missing flag never
+/// sends one unsigned.
+pub const SIGNED: [&str; 2] = ["send", "reply_myself"];
+
+/// The taf's cases for Activity, waiting on the owner first; none for someone it's only shared
+/// with, or while cases are off.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CaseList {
+    #[serde(default)]
+    pub cases: Vec<CaseRow>,
+}
+
+/// A case as Activity lists it: who wrote, the subject, where it stands.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CaseRow {
+    pub id: String,
+    pub door: String,
+    #[serde(default)]
+    pub app: String,
+    pub from: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// `waiting_on_you`, `working`, `handled`, `waiting_on_them` or `closed`: tafs cloud's.
+    pub status: String,
+    #[serde(default)]
+    pub at: String,
+}
+
+impl CaseRow {
+    /// The writer as shown: their name, else their address.
+    pub fn who(&self) -> String {
+        who(self.name.as_deref(), &self.from)
+    }
+
+    /// Drawn with the amber edge every "needs you" has.
+    pub fn waits_on_you(&self) -> bool {
+        self.status == "waiting_on_you"
+    }
+}
+
+/// One case's thread: its messages, the taf's proposal, and the actions allowed now.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CaseView {
+    pub id: String,
+    pub door: String,
+    #[serde(default)]
+    pub app: String,
+    pub from: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    pub status: String,
+    #[serde(default)]
+    pub messages: Vec<CaseMessage>,
+    #[serde(default)]
+    pub proposal: Option<CaseProposal>,
+    #[serde(default)]
+    pub actions: Vec<CaseAction>,
+}
+
+impl CaseView {
+    pub fn who(&self) -> String {
+        who(self.name.as_deref(), &self.from)
+    }
+}
+
+/// One message on the thread: in from the writer, or out (the taf's reply, or the owner's own).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CaseMessage {
+    pub dir: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The text, plain, as tafs cloud kept it. Absent while cases keep no text.
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub attachment_names: Vec<String>,
+    #[serde(default)]
+    pub at: String,
+}
+
+impl CaseMessage {
+    pub fn incoming(&self) -> bool {
+        self.dir == "in"
+    }
+
+    pub fn who(&self) -> String {
+        who(self.name.as_deref(), &self.from)
+    }
+}
+
+/// The taf's proposal: a held draft (`draft`), what it needs from the owner (`needs_you`), or
+/// nothing to answer (`archive`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CaseProposal {
+    pub kind: String,
+    #[serde(default)]
+    pub reason: Option<CaseReason>,
+    #[serde(default)]
+    pub draft: Option<CaseDraft>,
+}
+
+/// The taf's own one-line reason, labelled as its words ("Note from Refunds"). tafs cloud has made it
+/// plain text on one line; it's shown as the taf's, never in the app's voice, and never decides
+/// anything.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CaseReason {
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// The taf's held reply: to the thread's sender only, with the hash of its exact text.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CaseDraft {
+    pub to: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub subject: String,
+    pub text: String,
+    pub text_sha256: String,
+}
+
+/// A button tafs cloud offers now: its id and its label in the person's language. `signed` marks one
+/// the route takes a device's signature for; `prompt` is the fingerprint prompt's words for it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CaseAction {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub signed: bool,
+    #[serde(default)]
+    pub prompt: Option<String>,
+}
+
+impl CaseAction {
+    /// Signed when tafs cloud marks it so, or when it's one this build always signs.
+    pub fn signs(&self) -> bool {
+        self.signed || SIGNED.contains(&self.id.as_str())
+    }
+}
+
+fn who(name: Option<&str>, from: &str) -> String {
+    name.map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| from.to_string())
+}
+
+/// What a thread draws below its draft: the buttons, in tafs cloud's order, and whether it offered
+/// an action only a device that signs can take (then the thread says so, with no button for it).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Drawn {
+    pub buttons: Vec<CaseAction>,
+    pub signs_elsewhere: bool,
+}
+
+/// The buttons one case draws: tafs cloud's, each this build can take and with a label; a signed one
+/// only where this device signs and tafs cloud sent its prompt's words (nothing is signed under words
+/// of the app's own); and Edit only beside Send, since Edit only leads to Send.
+pub fn drawn(actions: &[CaseAction], can_sign: bool) -> Drawn {
+    let known: Vec<&CaseAction> = actions
+        .iter()
+        .filter(|a| KNOWN.contains(&a.id.as_str()) && !a.label.trim().is_empty())
+        .collect();
+    let signable =
+        |a: &CaseAction| can_sign && a.prompt.as_deref().is_some_and(|p| !p.trim().is_empty());
+    let shown: Vec<CaseAction> = known
+        .iter()
+        .filter(|a| !a.signs() || signable(a))
+        .map(|a| (*a).clone())
+        .collect();
+    let has_send = shown.iter().any(|a| a.id == "send");
+    Drawn {
+        signs_elsewhere: known.iter().any(|a| a.signs() && !signable(a)),
+        buttons: shown
+            .into_iter()
+            .filter(|a| a.id != "edit" || has_send)
+            .collect(),
+    }
+}
+
+/// The reason to show: only one tafs cloud marks as the taf's, with both its label and its text.
+pub fn reason_shown(p: Option<&CaseProposal>) -> Option<&CaseReason> {
+    p.and_then(|p| p.reason.as_ref())
+        .filter(|r| r.by == "taf" && !r.label.trim().is_empty() && !r.text.trim().is_empty())
+}
+
+/// The hash Send and Reply myself name: SHA-256 of the exact UTF-8 bytes of the text, lower-case
+/// hex, as tafs cloud's `textSHA256`.
+pub fn text_sha256(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Whether the draft drawn is the one tafs cloud hashed.
+pub fn drawn_as_served(d: &CaseDraft) -> bool {
+    text_sha256(&d.text) == d.text_sha256
+}
+
+/// An action's body, the exact bytes sent: `{action}`, with the owner's words (`say`) for Do it when
+/// they wrote some. The signed actions' bodies aren't made here: this computer never sends them.
+pub fn body(action: &str, say: Option<&str>) -> Vec<u8> {
+    let mut b = serde_json::Map::new();
+    b.insert("action".into(), Value::from(action));
+    if let Some(say) = say.map(str::trim).filter(|s| !s.is_empty()) {
+        b.insert("say".into(), Value::from(say));
+    }
+    Value::Object(b).to_string().into_bytes()
+}
+
+pub fn list_path(taf: &str) -> String {
+    format!("/v1/tafs/{}/cases", crate::work::segment(taf))
+}
+
+pub fn case_path(taf: &str, case: &str) -> String {
+    format!(
+        "/v1/tafs/{}/cases/{}",
+        crate::work::segment(taf),
+        crate::work::segment(case)
+    )
+}
+
+pub fn action_path(taf: &str, case: &str) -> String {
+    format!("{}/actions", case_path(taf, case))
+}
+
+/// The list, as served; `None` when it can't be read.
+pub fn read_list(body: &[u8]) -> Option<CaseList> {
+    serde_json::from_slice(body).ok()
+}
+
+/// One case, as served (bare, or under `case`); `None` when it can't be read.
+pub fn read_case(body: &[u8]) -> Option<CaseView> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let case = v.get("case").filter(|c| c.is_object()).unwrap_or(&v);
+    serde_json::from_value(case.clone()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn action(id: &str, signed: bool, prompt: Option<&str>) -> CaseAction {
+        CaseAction {
+            id: id.into(),
+            label: id.to_uppercase(),
+            signed,
+            prompt: prompt.map(str::to_string),
+        }
+    }
+
+    fn ids(d: &Drawn) -> Vec<&str> {
+        d.buttons.iter().map(|a| a.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_draft_on_this_computer_draws_close_and_says_send_is_elsewhere() {
+        let offered = [
+            action("send", true, Some("Send this reply to Ben")),
+            action("edit", false, None),
+            action("reply_myself", true, Some("Send this reply to Ben")),
+            action("close", false, None),
+        ];
+        let here = drawn(&offered, false);
+        assert_eq!(ids(&here), ["close"]);
+        assert!(here.signs_elsewhere);
+        // A device that signs draws them all, in tafs cloud's order.
+        let phone = drawn(&offered, true);
+        assert_eq!(ids(&phone), ["send", "edit", "reply_myself", "close"]);
+        assert!(!phone.signs_elsewhere);
+    }
+
+    #[test]
+    fn a_signed_action_is_never_drawn_without_its_flag_or_its_prompt() {
+        // No `signed` flag: Send is still one this build signs, so it's not a plain button here.
+        let unflagged = drawn(
+            &[action("send", false, None), action("edit", false, None)],
+            false,
+        );
+        assert!(ids(&unflagged).is_empty(), "Edit goes with Send");
+        assert!(unflagged.signs_elsewhere);
+        // A device that signs, with no prompt words from tafs cloud: not drawn.
+        let unprompted = drawn(&[action("reply_myself", true, Some("  "))], true);
+        assert!(ids(&unprompted).is_empty());
+        assert!(unprompted.signs_elsewhere);
+    }
+
+    #[test]
+    fn only_known_actions_with_a_label_are_drawn() {
+        let mut blank = action("close", false, None);
+        blank.label = " ".into();
+        let d = drawn(
+            &[
+                action("pair", false, None),
+                action("teleport", false, None),
+                blank,
+                action("do_it", false, None),
+                action("archive", false, None),
+                action("keep", false, None),
+                action("undo", false, None),
+            ],
+            false,
+        );
+        assert_eq!(ids(&d), ["pair", "do_it", "archive", "keep", "undo"]);
+        assert!(!d.signs_elsewhere);
+    }
+
+    #[test]
+    fn the_reason_shows_only_as_the_tafs_with_its_label() {
+        let p = |by: &str, label: &str, text: &str| CaseProposal {
+            kind: "draft".into(),
+            reason: Some(CaseReason {
+                by: by.into(),
+                label: label.into(),
+                text: text.into(),
+            }),
+            draft: None,
+        };
+        assert!(reason_shown(Some(&p("taf", "Note from Refunds", "Charged twice."))).is_some());
+        assert!(reason_shown(Some(&p("tafs", "Note from Refunds", "Charged twice."))).is_none());
+        assert!(reason_shown(Some(&p("taf", "", "Charged twice."))).is_none());
+        assert!(reason_shown(Some(&p("taf", "Note from Refunds", " "))).is_none());
+        assert!(reason_shown(None).is_none());
+    }
+
+    #[test]
+    fn bodies_and_paths() {
+        assert_eq!(body("close", None), br#"{"action":"close"}"#);
+        assert_eq!(body("do_it", Some("  ")), br#"{"action":"do_it"}"#);
+        assert_eq!(
+            body("do_it", Some(" Refund it ")),
+            br#"{"action":"do_it","say":"Refund it"}"#
+        );
+        assert_eq!(list_path("taf a"), "/v1/tafs/taf%20a/cases");
+        assert_eq!(case_path("t1", "c/1"), "/v1/tafs/t1/cases/c%2F1");
+        assert_eq!(action_path("t1", "c1"), "/v1/tafs/t1/cases/c1/actions");
+    }
+
+    #[test]
+    fn a_case_reads_bare_or_under_case_and_a_list_reads_empty() {
+        let bare = br#"{"id":"c1","door":"email","from":"ben@x.example","status":"handled","actions":[{"id":"archive","label":"Archive"}]}"#;
+        let c = read_case(bare).unwrap();
+        assert_eq!(
+            (c.id.as_str(), c.who()),
+            ("c1", "ben@x.example".to_string())
+        );
+        let wrapped = br#"{"case":{"id":"c2","door":"email","from":"a@x.example","name":" Ana ","status":"closed"}}"#;
+        assert_eq!(read_case(wrapped).unwrap().who(), "Ana");
+        assert!(read_case(b"{}").is_none());
+        assert_eq!(read_list(b"{}").unwrap().cases, vec![]);
+        assert!(read_list(b"[").is_none());
+    }
+}

@@ -118,6 +118,36 @@ model for the taf, shared by its chat, this panel and its doors' screen.
 its answers send nothing: `crates/tafs-app/fixtures/taf-doors.json` (synthetic), with
 `access-manage.json` so the taf is managed, CI's `taf-knocks`.
 
+## Its mail threads
+
+Where tafs cloud keeps cases (`docs/doors.md` › Cases at the pin), each mail thread through a door
+is one case, and the same panel lists them first, above its knocks, as tafs cloud orders them
+(`crates/tafs-app/src/knocks.rs`, `tafs-core/src/door_cases.rs`). The list is read with the doors
+(`GET /v1/tafs/{id}/cases`), once: one that fails leaves the last list, and the doors read stands on
+its own. tafs cloud leaves out of the knocks whatever a case covers, so nothing shows twice and the
+app sorts nothing out.
+
+- **Each thread's row:** who wrote (their name, else their address) and the subject, on amber with
+  an amber edge while it waits on the owner (`waiting_on_you`), calmly otherwise. A click opens it.
+- **The thread** (`GET …/cases/{case}`), in the panel's place, with Back: each message as mail
+  (plain, selectable, nothing in it a link, attachments by name only); the taf's reason under its
+  label, only one tafs cloud marks `by: "taf"`; the draft that would go, with its subject, on an
+  amber edge.
+- **Its buttons come only from `actions`,** in tafs cloud's order, each one this build knows
+  (`door_cases::KNOWN`) with a label: Close, Archive, Keep, Undo, Pair, and Do it, which opens the
+  same "Tell Rae what to do" sheet as a knock's and sends the owner's words as `say`. Each goes
+  unsigned, `POST …/cases/{case}/actions` with `{action, say?}`, then the thread and the list are
+  read again; a refusal (`action_not_offered`: the case moved on) reads them again and says why.
+- **This computer signs nothing.** Send and Reply myself are the actions the route takes a
+  signature for (`signed`, and always these two), and this computer can't sign
+  (`approval::THIS_COMPUTER`), so they're never drawn as buttons, and Edit, which only leads to
+  Send, isn't either. In their place the thread says "This device can't approve. Approve on another
+  device signed in to your account." Connect an app isn't drawn yet.
+
+`--doors <file>` reads a file's `cases` beside its doors, and `open_case` as the thread open:
+`crates/tafs-app/fixtures/taf-doors-cases.json` and `taf-doors-case-open.json` (the contract's
+case), CI's `taf-cases` and `taf-case`. Nothing is sent.
+
 ## Its doors
 
 `DoorsView` (`crates/tafs-app/src/doors.rs`, `tafs-core/src/doors.rs`), with one `DoorsModel` per
