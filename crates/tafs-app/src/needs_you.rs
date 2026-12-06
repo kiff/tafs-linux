@@ -646,8 +646,6 @@ pub fn card_unit_panel(w: &Rc<WordBook>, ask: &tafs_core::needs_you::CardUnitLin
     p
 }
 
-/// `HeldCallCard`: an amber-edged panel with the taf, its countdown, the amount, what it asks,
-/// why it's held, the taf's own words, its details, and what can be done.
 /// A held mail send as it will leave, as the iPad's `HeldMailView` (kiff/tafs docs/approvals.md,
 /// the held mail card): To, and Cc, Bcc and From when sent, the subject, KIFF's flags as lines,
 /// the body with its breaks as plain text (HTML shown as written, never rendered), and each file
@@ -691,6 +689,8 @@ fn held_mail(w: &WordBook, mail: &tafs_core::held_mail::HeldMail) -> gtk::Box {
     b
 }
 
+/// `HeldCallCard`: an amber-edged panel with the taf, its countdown, the amount, what it asks,
+/// why it's held, the mail it would send, the taf's own words, its details, and what can be done.
 pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
     let p = panel(true);
     let face = gtk::Box::new(gtk::Orientation::Vertical, 12);
