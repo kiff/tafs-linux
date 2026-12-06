@@ -120,7 +120,9 @@ sent with `error.sent_with_other_text`. The rules are `tafs-core/src/coach_send.
   quote, a backtick or a bracket, the sentence's own punctuation after it left out. Its words are
   the address shown readable (`chat_links::readable`, the iPad's `ChatLinks.shown`): the host
   first without "www.", the path decoded without its last slash, a query as "?…", no direction
-  mark or hidden character, at most 64 characters. What the dialog names and what opens is the
+  mark, and at most 64 characters as a reader counts them (an accented letter written with a
+  combining mark is one); a character with a hidden code point in it, such as a joined emoji's
+  joiner, is left out whole, as the iPad's filter does. What the dialog names and what opens is the
   address as written, through the same steps. Bold or italic around it stays outside it, read
   first as the iPad reads its Markdown. While an answer is revealed, an address the reveal is in
   the middle of stays text until all of it shows (`coach_lines::revealed_markup`), so part of it
