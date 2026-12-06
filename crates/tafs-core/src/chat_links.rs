@@ -328,6 +328,9 @@ pub fn readable(address: &str) -> String {
     }
 }
 
+/// What a bare address leaves off its end: the sentence's own punctuation after it.
+pub const TRIMMED: &str = ".,;:!?'\"";
+
 /// Each bare `https://` address in `text`, as the iPad's `ChatLinks.bare`: its byte range, up to
 /// a space, an angle bracket, a quote, a backtick or a bracket, without the sentence's own
 /// punctuation after it. Only one that parses.
@@ -344,7 +347,7 @@ pub fn bare(text: &str) -> Vec<(usize, usize)> {
         let mut end = text[after..]
             .find(|c: char| c.is_whitespace() || "<>\"'`[]()".contains(c))
             .map_or(text.len(), |k| after + k);
-        while end > after && text[..end].ends_with(|c: char| ".,;:!?'\"".contains(c)) {
+        while end > after && text[..end].ends_with(|c: char| TRIMMED.contains(c)) {
             end -= 1;
         }
         if end > after && url::Url::parse(&text[at..end]).is_ok() {

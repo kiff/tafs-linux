@@ -2459,7 +2459,9 @@ fn markup_as(text: &str, linked: bool, hold: bool) -> String {
     /// Each bare address in `s` as a mark for the link it notes in `found`: its readable words,
     /// drawn as they are, and its address as written. Read after bold and italic, as the iPad
     /// reads its Markdown first, so an address never takes a closing mark with it. With `hold`,
-    /// an address with only marks after it is still being revealed, so it stays text.
+    /// the address the cut falls inside, the last in the line, stays text: after its match come only
+    /// marks and the characters `bare` trims from an address's end (its own dots, until the next
+    /// letter shows), so a cut just after one of them still holds it.
     fn bare(s: &str, list: &mut Vec<Found>, hold: bool) -> String {
         // The runs between marks, each read on its own.
         let mut runs = Vec::new();
@@ -2476,7 +2478,11 @@ fn markup_as(text: &str, linked: bool, hold: bool) -> String {
         for run in runs {
             let text = &s[run.clone()];
             for (start, end) in crate::chat_links::bare(text) {
-                if hold && s[run.start + end..].chars().all(is_mark) {
+                if hold
+                    && s[run.start + end..]
+                        .chars()
+                        .all(|c| is_mark(c) || crate::chat_links::TRIMMED.contains(c))
+                {
                     continue;
                 }
                 out.push_str(&s[done..run.start + start]);
@@ -2589,7 +2595,7 @@ fn markup_as(text: &str, linked: bool, hold: bool) -> String {
                 let words = if link.bare {
                     escape(&link.words)
                 } else {
-                    emphasis(&escape(&link.words))
+                    emphasis(&link.words)
                 };
                 out.push_str(&format!("<a href=\"{href}\">{words}</a>"));
             }
@@ -3228,6 +3234,15 @@ mod tests {
                 "{source}"
             );
         }
+        // A written link's words are escaped once.
+        assert_eq!(
+            linked_markup("[Tom & Jerry](https://x.example)"),
+            "<a href=\"https://x.example\">Tom &amp; Jerry</a>"
+        );
+        assert_eq!(
+            linked_markup("[A & B <c>](https://x.example)"),
+            "<a href=\"https://x.example\">A &amp; B &lt;c&gt;</a>"
+        );
         // A bold mark written in the text itself is never read as bold.
         assert_eq!(
             linked_markup("a\u{E002}b\u{E003} https://shop.example/x"),
@@ -3256,6 +3271,28 @@ mod tests {
         assert_eq!(
             revealed_markup(text, text.chars().count()),
             linked_markup(text)
+        );
+        // A cut just after one of the address's own dots, which a whole address would drop as
+        // the sentence's, still holds it.
+        assert_eq!(
+            revealed_markup("Go to https://good.com/a now", 19),
+            "Go to https://good."
+        );
+        let file = "Get https://shop.example/file.pdf here";
+        assert_eq!(
+            revealed_markup(file, file.find(".pdf").unwrap() + 1),
+            "Get https://shop.example/file."
+        );
+        let sub = "https://good.com.evil.example/x";
+        assert_eq!(
+            revealed_markup(sub, "https://good.com.".len()),
+            "https://good.com."
+        );
+        // A whole address at the end of a sentence is a link once its full stop shows.
+        let end = "See https://shop.example/a.";
+        assert_eq!(
+            revealed_markup(end, end.chars().count()),
+            "See <a href=\"https://shop.example/a\">shop.example/a</a>."
         );
     }
 
