@@ -2,6 +2,13 @@
 <gresources>
   <gresource prefix="/dev/kiff/tafs">
     <file>mascot.png</file>
+    <file>mascot/idle/body.png</file>
+    <file>mascot/idle/eye-left.png</file>
+    <file>mascot/idle/eye-right.png</file>
+    <file>mascot/idle/piece-top-left.png</file>
+    <file>mascot/idle/piece-bottom-right.png</file>
+    <file>mascot/idle/piece-right-small.png</file>
+    <file>mascot/idle/piece-bottom-left.png</file>
     <file alias="icons/scalable/actions/tafs-bell-symbolic.svg">icons/tafs-bell-symbolic.svg</file>
     <file alias="icons/scalable/actions/tafs-stack-symbolic.svg">icons/tafs-stack-symbolic.svg</file>
     <file alias="icons/scalable/actions/tafs-hand-raised-symbolic.svg">icons/tafs-hand-raised-symbolic.svg</file>

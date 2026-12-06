@@ -1,0 +1,49 @@
+{
+  "state": "idle",
+  "about": "The Idle motion, for any app that draws the layers in layers.json. Every value is in that file's canvas units (512 x 512): scale by (drawn size / 512). Each wave is amplitude * sin(2 * pi * (cycles * t / loop_seconds + phase)), with whole cycles, so the last frame meets the first with no jump. With the system's reduced motion on, draw every layer at its x and y with no transform: that is the approved still, cut out.",
+  "loop_seconds": 3.7083,
+  "float": {
+    "applies_to": "every layer, together",
+    "x": { "amplitude": 1.5, "cycles": 1, "phase": 0.25 },
+    "y": { "amplitude": 7, "cycles": 1, "phase": 0 }
+  },
+  "drift": {
+    "applies_to": "each detached piece, on top of the float, about its own pivot",
+    "piece-top-left": {
+      "x": { "amplitude": 4, "cycles": 1, "phase": 0.1 },
+      "y": { "amplitude": 6, "cycles": 1, "phase": 0.35 },
+      "rotate_degrees": { "amplitude": 3, "cycles": 1, "phase": 0.6 }
+    },
+    "piece-bottom-right": {
+      "x": { "amplitude": 5, "cycles": 1, "phase": 0.55 },
+      "y": { "amplitude": 7, "cycles": 1, "phase": 0.8 },
+      "rotate_degrees": { "amplitude": 4, "cycles": 1, "phase": 0.15 }
+    },
+    "piece-right-small": {
+      "x": { "amplitude": 3, "cycles": 1, "phase": 0.9 },
+      "y": { "amplitude": 5, "cycles": 2, "phase": 0.2 },
+      "rotate_degrees": { "amplitude": 8, "cycles": 1, "phase": 0.7 }
+    },
+    "piece-bottom-left": {
+      "x": { "amplitude": 3, "cycles": 2, "phase": 0.3 },
+      "y": { "amplitude": 4, "cycles": 1, "phase": 0.05 },
+      "rotate_degrees": { "amplitude": 6, "cycles": 1, "phase": 0.4 }
+    }
+  },
+  "blink": {
+    "applies_to": "both eyes, together: the eye's height scaled about its pivot (scale_y), its width unchanged",
+    "at_seconds": 2.3,
+    "close_seconds": 0.11,
+    "hold_seconds": 0.05,
+    "open_seconds": 0.16,
+    "min_scale_y": 0.1,
+    "easing": "cubic ease-in-out on each of close and open",
+    "closed_layers": "eye-left-closed and eye-right-closed are the same eyes at min_scale_y, for an app that swaps images rather than scaling"
+  },
+  "sizes": {
+    "call_screen": 220,
+    "bubble": 56,
+    "bubble_drawn": 48,
+    "note": "points: the call screen's mascot, and the chat bubble's 56-point tap target with the mascot drawn 48 inside it"
+  }
+}

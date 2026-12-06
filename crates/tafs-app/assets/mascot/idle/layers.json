@@ -1,0 +1,136 @@
+{
+  "source": "the approved Idle still, idle.jpg (5 Dec 2026)",
+  "canvas": [
+    512,
+    512
+  ],
+  "background_removed": "#10131C",
+  "layers": [
+    {
+      "name": "body",
+      "file": "body.png",
+      "role": "body",
+      "z": 0,
+      "x": 58.0,
+      "y": 107.0,
+      "width": 362,
+      "height": 326
+    },
+    {
+      "name": "eye-left",
+      "file": "eye-left.png",
+      "role": "eye",
+      "z": 2,
+      "x": 275.0,
+      "y": 223.0,
+      "width": 48,
+      "height": 68,
+      "pivot": [
+        26.0,
+        41.3
+      ]
+    },
+    {
+      "name": "eye-left-closed",
+      "file": "eye-left-closed.png",
+      "role": "eye-closed",
+      "z": 2,
+      "x": 276.0,
+      "y": 258.0,
+      "width": 47,
+      "height": 11,
+      "pivot": [
+        25.0,
+        6.3
+      ],
+      "state_of": "eye-left",
+      "drawn": false
+    },
+    {
+      "name": "eye-right",
+      "file": "eye-right.png",
+      "role": "eye",
+      "z": 2,
+      "x": 337.0,
+      "y": 213.0,
+      "width": 45,
+      "height": 62,
+      "pivot": [
+        23.75,
+        40.53
+      ]
+    },
+    {
+      "name": "eye-right-closed",
+      "file": "eye-right-closed.png",
+      "role": "eye-closed",
+      "z": 2,
+      "x": 337.0,
+      "y": 248.0,
+      "width": 45,
+      "height": 10,
+      "pivot": [
+        23.75,
+        5.53
+      ],
+      "state_of": "eye-right",
+      "drawn": false
+    },
+    {
+      "name": "piece-top-left",
+      "file": "piece-top-left.png",
+      "role": "piece",
+      "z": 1,
+      "x": 58.0,
+      "y": 78.0,
+      "width": 126,
+      "height": 128,
+      "pivot": [
+        59.57,
+        57.77
+      ]
+    },
+    {
+      "name": "piece-bottom-right",
+      "file": "piece-bottom-right.png",
+      "role": "piece",
+      "z": 1,
+      "x": 357.0,
+      "y": 322.0,
+      "width": 97,
+      "height": 112,
+      "pivot": [
+        49.83,
+        57.47
+      ]
+    },
+    {
+      "name": "piece-bottom-left",
+      "file": "piece-bottom-left.png",
+      "role": "piece",
+      "z": 1,
+      "x": 174.0,
+      "y": 422.0,
+      "width": 39,
+      "height": 32,
+      "pivot": [
+        18.75,
+        16.85
+      ]
+    },
+    {
+      "name": "piece-right-small",
+      "file": "piece-right-small.png",
+      "role": "piece",
+      "z": 1,
+      "x": 426.0,
+      "y": 274.0,
+      "width": 28,
+      "height": 37,
+      "pivot": [
+        13.34,
+        17.84
+      ]
+    }
+  ]
+}
