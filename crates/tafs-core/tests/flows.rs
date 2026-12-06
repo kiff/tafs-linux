@@ -94,3 +94,43 @@ fn the_open_right_to_left_cases_each_name_their_question() {
         );
     }
 }
+
+/// KIFF's answer to a sign-out as this app's client reads it: 2xx is done, 401 is `Unauthorized`,
+/// another status a refusal, and `offline` one that didn't reach KIFF.
+fn kiff_answer(kiff: &Value) -> Result<(), tafs_core::signin::KiffError> {
+    use tafs_core::signin::KiffError;
+    match (kiff.as_u64(), kiff.as_str()) {
+        (Some(s), _) if (200..300).contains(&s) => Ok(()),
+        (Some(401), _) => Err(KiffError::Unauthorized),
+        (Some(s), _) => Err(KiffError::Server {
+            status: u16::try_from(s).expect("an HTTP status"),
+            message: String::new(),
+        }),
+        (_, Some("offline")) => Err(KiffError::Offline),
+        _ => panic!("KIFF's answer is a status or \"offline\": {kiff}"),
+    }
+}
+
+/// Linux registers no alerts with tafs cloud, so it runs the cases with `alerts: none`: KIFF is
+/// asked, and its answer alone says whether the device is signed out.
+#[test]
+fn sign_out_follows_the_file_where_there_are_no_alerts_to_take_back() {
+    let file = flow("sign-out.json");
+    assert_eq!(file["flow"], "sign-out");
+    let mut ran = 0;
+    for case in file["cases"].as_array().expect("cases") {
+        if case["given"]["alerts"] != "none" {
+            continue;
+        }
+        let id = case["id"].as_str().unwrap();
+        assert_eq!(case["expect"]["kiff_asked"], true, "{id}");
+        let out = tafs_core::account::signed_out(kiff_answer(&case["kiff"]));
+        assert_eq!(
+            Value::Bool(out.is_ok()),
+            case["expect"]["signed_out"],
+            "{id}: {out:?}"
+        );
+        ran += 1;
+    }
+    assert!(ran >= 5, "the file's cases without alerts: {ran}");
+}
