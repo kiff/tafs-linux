@@ -422,7 +422,18 @@ pub fn link_words(words: &str, address: &str) -> LinkWords {
 /// name, no "www.", as the iPad's `ChatLinks.namedHost`: an optional scheme and user, a host of two
 /// labels or more and an optional dot, port and path, nothing else.
 pub fn named_host(words: &str) -> Option<String> {
-    let w = words.trim().to_lowercase();
+    // A character the reader can't see is left out first, so it can't stop the host being read
+    // and the real site's note with it: `paypal<soft hyphen>.com` names paypal.com.
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let seen: String = words
+        .chars()
+        .filter(|&c| {
+            !default_ignorable(c)
+                && !matches!(categories.get(c), GeneralCategory::Format)
+                && !(matches!(categories.get(c), GeneralCategory::Control) && !c.is_whitespace())
+        })
+        .collect();
+    let w = seen.trim().to_lowercase();
     let mut rest = w.as_str();
     // A scheme is left off only where the words start with one; otherwise they're read whole,
     // so a `://` later in a path doesn't hide the host before it.

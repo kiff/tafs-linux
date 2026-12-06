@@ -437,6 +437,49 @@ fn words_that_read_as_a_host_name_it() {
         link_words("your bank", "https://evil.example"),
         LinkWords::AsWritten
     );
+    // A character the reader can't see never stops the words naming their host, and with it the
+    // real site's note: one from each run `default_ignorable` names, and other format or control
+    // characters.
+    for hidden in [
+        '\u{00AD}',
+        '\u{034F}',
+        '\u{061C}',
+        '\u{115F}',
+        '\u{17B4}',
+        '\u{180B}',
+        '\u{200B}',
+        '\u{200E}',
+        '\u{202E}',
+        '\u{2060}',
+        '\u{2066}',
+        '\u{3164}',
+        '\u{FE0F}',
+        '\u{FEFF}',
+        '\u{FFA0}',
+        '\u{FFF0}',
+        '\u{1BCA0}',
+        '\u{1D173}',
+        '\u{E0001}',
+        '\u{0007}',
+        '\u{0600}',
+    ] {
+        let words = format!("paypal{hidden}.com");
+        assert_eq!(
+            named_host(&words).as_deref(),
+            Some("paypal.com"),
+            "{:X}",
+            hidden as u32
+        );
+        assert_eq!(
+            link_words(&words, "https://evil.example"),
+            LinkWords::Noted("evil.example".into()),
+            "{:X}",
+            hidden as u32
+        );
+    }
+    // A space still ends the words' host: prose names none.
+    assert_eq!(named_host("paypal .com"), None);
+    assert_eq!(named_host("paypal\u{00A0}.com"), None);
     assert_eq!(
         link_words("otto.de", "mailto:a@otto.de"),
         LinkWords::AsWritten
