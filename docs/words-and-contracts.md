@@ -85,17 +85,18 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   (`uz-Arab`), takes its direction with nothing changed here; a tag that can't be read is left to
   right. Of the shipped languages, Arabic, Hebrew and Urdu are right to left
   (`every_shipped_language_keeps_its_direction`).
-- **Each label's paragraph** takes the layout's direction, not its first letter's: right to left,
-  `widgets::text`, `one_line` and `eyebrow` start a label that has a right-to-left letter in it
-  with U+200F (`locale::in_layout`), now and whenever its text changes. A label with none (an
-  English message someone wrote, a name, "Coach") keeps its own direction. What a person wrote or
-  will send (a knock's sender, subject and body, a case's messages, a held draft) is drawn with
-  `widgets::written`, never marked, so a draft reads as it would go; so is the held mail above
-  Approve once (each field's value, the body, a file's label)
-  (`what_a_person_wrote_is_drawn_as_written`). Pango otherwise reads a paragraph's direction from its first
-  strong letter, so a line starting with "taf", "Card", a figure or tafs cloud's "1 taf ..." read
-  left to right. The mark is the app's own, added after tafs cloud's marks are taken out
-  (`every_right_to_left_line_takes_the_layout_s_direction`).
+- **Each label's paragraph** takes the layout's direction, not its first letter's. Pango reads a
+  paragraph's direction from its first strong letter, so under Arabic a line starting with "taf",
+  "Card", a figure or tafs cloud's "1 taf ..." read left to right. Right to left, `widgets::text`,
+  `one_line` and `eyebrow` start a label that has a right-to-left letter in it with U+200F
+  (`locale::in_layout`), now and whenever its text changes; a label with none (an English line, a
+  name, "Coach") keeps its own direction. The mark is the app's own, added after tafs cloud's
+  marks are taken out (`every_right_to_left_line_takes_the_layout_s_direction`).
+- **What a person wrote or will send** is drawn with `widgets::written`, in its own direction and
+  never marked, so it reads as it will go: a knock's sender, subject and body, a case's messages,
+  a held draft, and the held mail above Approve once (each field's value, the body, a file's
+  label). The field names and flags stay in the layout's direction
+  (`what_a_person_wrote_is_drawn_as_written`).
 
 - **Each value** filled into a right-to-left line is put in a first-strong isolate (U+2068 …
   U+2069) with any direction character of its own taken out (`words::isolated`, the iPad's
