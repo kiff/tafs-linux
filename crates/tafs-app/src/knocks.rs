@@ -309,6 +309,12 @@ fn case_thread(
             l.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             card.append(&l);
         }
+        // How many it had, never opened, as a knock says it.
+        if m.attachments > 0 {
+            if let Ok(line) = w.count("door.knock.attachments", m.attachments, &[]) {
+                card.append(&text(&line, 12, 400, &["tafs-dim"]));
+            }
+        }
         column.append(&card);
     }
     // The taf's own one-line reason: its words, under its label, never the app's voice.
@@ -421,6 +427,12 @@ pub fn panel_for(
                     p.append(&case_row(&m, row, s.busy));
                 }
                 root.append(&p);
+            }
+            // The cases couldn't be read: the last list stays, and it says so, even with none
+            // before, since what a case covers is left out of the knocks.
+            let not_read = m.w.line("door.not_read").unwrap_or_default();
+            if s.cases_not_read && s.error.as_deref() != Some(not_read.as_str()) {
+                root.append(&text(&not_read, 13, 400, &["tafs-no"]));
             }
             let (waiting, paired) = doors::panel(d);
             if !waiting.is_empty() {
