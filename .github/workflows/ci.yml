@@ -44,6 +44,17 @@ jobs:
       - name: The app's tests
         run: cargo test -p tafs
 
+  # Fails when the pin is more than 20 commits behind kiff/tafs main, or has gone without a change on
+  # main for more than 7 days.
+  pin-drift:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The pin is near main
+        run: tools/pin-drift.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
   app:
     runs-on: ubuntu-24.04
     steps:

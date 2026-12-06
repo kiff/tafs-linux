@@ -24,6 +24,10 @@ unreserved path, and no user, port, query or fragment).
 values English has. It also fills every line at the pin, in every language, and fails if a `{`
 is left, so a form this app doesn't read yet fails CI before the pin moves. A new key goes into kiff/tafs first, then the pin moves, in its own PR.
 
+CI's `pin-drift` job (`tools/pin-drift.sh`) fails when the pin is more than 20 commits behind
+kiff/tafs main, or when the first commit past it is more than 7 days old: the pin then moves to
+main's commit in a PR of its own.
+
 ## New lines and contracts
 
 A line a screen needs goes into kiff/tafs's `app/strings` first, in every language, and the pin
