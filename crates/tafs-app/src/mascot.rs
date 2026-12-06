@@ -119,8 +119,9 @@ mod imp {
             let oy = (f64::from(obj.height()) - side) / 2.0 - by * scale;
             let elapsed = self.elapsed.get();
             for (layer, texture) in d.idle.layers.iter().zip(&d.textures) {
+                // The float's height follows the drawn size, as the simple motion's does.
                 let pose = if self.animate.get() {
-                    d.idle.pose_after(layer, elapsed)
+                    d.idle.pose_after_drawn(layer, elapsed, side, bside / side)
                 } else {
                     Pose::REST
                 };
@@ -235,16 +236,16 @@ impl Mascot {
     }
 }
 
-/// The trial's preview page (`--page mascot-idle`): Idle at the call screen's size (220), and in the
-/// chat's bubble (a 56-point round button, a subtle surface in either appearance, with the mascot
-/// drawn 44 inside it so a moving piece stays clear of its edge), on the app's own background, in
-/// the appearance asked for (`--theme light|dark`). A tap on either is a change: both move again.
+/// The trial's preview page (`--page mascot-idle`): Idle at the call screen's size (200), and in the
+/// chat's bubble (a 56-point round button, a subtle surface in either appearance, with the face
+/// drawn 46 inside it, as every app draws it), on the app's own background, in the appearance asked
+/// for (`--theme light|dark`). A tap on either is a change: both move again.
 pub fn preview(window: &adw::ApplicationWindow) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 32);
     page.set_valign(gtk::Align::Center);
     page.set_halign(gtk::Align::Center);
-    let big = Mascot::idle(220.0);
-    let small = Mascot::idle(44.0);
+    let big = Mascot::idle(200.0);
+    let small = Mascot::idle(46.0);
     page.append(&big);
     let bubble = gtk::Button::builder()
         .child(&small)

@@ -87,6 +87,16 @@ struct Timing {
     blink: Blink,
     #[serde(default)]
     settle: Option<Settle>,
+    #[serde(default)]
+    float_points: Option<FloatPoints>,
+}
+
+/// The float's height in points by the mascot's drawn size, the simple motion's rule: two anchors
+/// `(drawn size, points top to bottom)`, linear between them, proportional below the first and
+/// above the second.
+#[derive(Debug, Clone, Deserialize)]
+struct FloatPoints {
+    anchors: [(f64, f64); 2],
 }
 
 /// How Idle comes to rest after a change: `loops` loops of motion, the last easing to the still.
@@ -143,6 +153,12 @@ impl Idle {
         if timing.settle.as_ref().is_some_and(|s| s.loops == 0) {
             return Err("timing: settle.loops must be at least 1".into());
         }
+        if let Some(f) = &timing.float_points {
+            let [(d0, p0), (d1, p1)] = f.anchors;
+            if !(d0 > 0.0 && d1 > d0 && p0 > 0.0 && p1 > 0.0) {
+                return Err("timing: float_points.anchors must be two growing sizes, each with points above 0".into());
+            }
+        }
         let mut drift = HashMap::new();
         for (name, v) in &timing.drift {
             // `applies_to` sits beside the pieces as a note.
@@ -194,17 +210,51 @@ impl Idle {
         self.settle_seconds().is_some_and(|end| elapsed >= end)
     }
 
+    /// How far the float goes, top to bottom, in points, for the mascot drawn `drawn` points
+    /// square (`None` when the timing gives no rule: the float's own amplitude holds).
+    pub fn float_points(&self, drawn: f64) -> Option<f64> {
+        let [(d0, p0), (d1, p1)] = self.timing.float_points.as_ref()?.anchors;
+        Some(if drawn < d0 {
+            p0 * drawn / d0
+        } else if drawn > d1 {
+            p1 * drawn / d1
+        } else {
+            p0 + (drawn - d0) * (p1 - p0) / (d1 - d0)
+        })
+    }
+
     /// The layer's pose `elapsed` seconds after a change. It loops; with a settle, the float and
     /// the drift ease to nothing over the last loop (half a cosine, so with no jump at either end),
     /// the blink keeps its time, and from then on it's the still.
     pub fn pose_after(&self, layer: &Layer, elapsed: f64) -> Pose {
+        self.eased(layer, elapsed, self.timing.float.y.amplitude)
+    }
+
+    /// The same, for the mascot drawn `drawn` points square with `units_per_point` canvas units to
+    /// a point: the float's height follows the size by the timing's points rule.
+    pub fn pose_after_drawn(
+        &self,
+        layer: &Layer,
+        elapsed: f64,
+        drawn: f64,
+        units_per_point: f64,
+    ) -> Pose {
+        let float_y = self
+            .float_points(drawn)
+            .map_or(self.timing.float.y.amplitude, |points| {
+                points / 2.0 * units_per_point
+            });
+        self.eased(layer, elapsed, float_y)
+    }
+
+    fn eased(&self, layer: &Layer, elapsed: f64, float_y: f64) -> Pose {
         let Some(end) = self.settle_seconds() else {
-            return self.pose(layer, elapsed);
+            return self.pose_with(layer, elapsed, float_y);
         };
         if elapsed >= end {
             return Pose::REST;
         }
-        let mut pose = self.pose(layer, elapsed);
+        let mut pose = self.pose_with(layer, elapsed, float_y);
         let last = end - self.timing.loop_seconds;
         if elapsed > last {
             let u = (elapsed - last) / self.timing.loop_seconds;
@@ -218,12 +268,20 @@ impl Idle {
 
     /// The layer's pose `t` seconds into the loop (any `t`: it's taken within the loop).
     pub fn pose(&self, layer: &Layer, t: f64) -> Pose {
+        self.pose_with(layer, t, self.timing.float.y.amplitude)
+    }
+
+    fn pose_with(&self, layer: &Layer, t: f64, float_y: f64) -> Pose {
         let period = self.timing.loop_seconds;
         let t = t.rem_euclid(period);
         let f = &self.timing.float;
+        let y = Wave {
+            amplitude: float_y,
+            ..f.y
+        };
         let mut pose = Pose {
             dx: f.x.at(t, period),
-            dy: f.y.at(t, period),
+            dy: y.at(t, period),
             ..Pose::REST
         };
         match layer.role {
@@ -426,20 +484,45 @@ mod tests {
         assert!(!i.settled(end - 0.01) && i.settled(end));
     }
 
-    /// The loop and the float match the simple motion's: 4 s, and 8 points top to bottom at 220.
+    /// The loop and the float follow the simple motion's: 4 s, and the float's height by drawn
+    /// size from its two anchors (a 46-point face floats 3, a 200-point mascot 8).
     #[test]
-    fn the_loop_and_float_match_simple() {
+    fn the_loop_and_float_follow_simple() {
         let i = idle();
         assert_eq!(i.loop_seconds(), 4.0);
+        for (drawn, points) in [
+            (23.0, 1.5),
+            (44.0, 2.87),
+            (46.0, 3.0),
+            (120.0, 5.4),
+            (200.0, 8.0),
+            (220.0, 8.8),
+        ] {
+            let got = i.float_points(drawn).unwrap();
+            assert!((got - points).abs() < 0.01, "{drawn}: {got}");
+        }
+        // Drawn: the body's float, top to bottom, is that many points at each size.
         let (_, _, side) = i.bounds(16.0);
         let body = i.layers.iter().find(|l| l.role == Role::Body).unwrap();
-        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
-        for k in 0..400 {
-            let dy = i.pose(body, i.loop_seconds() * f64::from(k) / 400.0).dy;
-            lo = lo.min(dy);
-            hi = hi.max(dy);
+        for drawn in [46.0, 200.0] {
+            let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+            for k in 0..400 {
+                let dy = i
+                    .pose_after_drawn(
+                        body,
+                        i.loop_seconds() * f64::from(k) / 400.0,
+                        drawn,
+                        side / drawn,
+                    )
+                    .dy;
+                lo = lo.min(dy);
+                hi = hi.max(dy);
+            }
+            let points = (hi - lo) * drawn / side;
+            assert!(
+                (points - i.float_points(drawn).unwrap()).abs() < 0.02,
+                "{drawn}: {points}"
+            );
         }
-        let points = (hi - lo) * 220.0 / side;
-        assert!((points - 8.0).abs() < 0.1, "{points}");
     }
 }
