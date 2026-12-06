@@ -101,9 +101,14 @@ pub fn keep(
         return Err(KiffError::Unreadable);
     }
     // The key that signed in stays as this computer's device key, apart from the session, so a
-    // sign-out keeps it. A keyring that refuses only means the next sign-in makes a new one.
-    if let Err(refused) = crate::store::keep_device_key(key) {
-        eprintln!("the keyring didn't keep the device key: {}", refused.0);
+    // sign-out keeps it; kept already, it isn't written again. A keyring that refuses only means
+    // the next sign-in makes a new one.
+    let kept_already =
+        crate::store::device_key().is_some_and(|k| k.public_spki_der() == key.public_spki_der());
+    if !kept_already {
+        if let Err(refused) = crate::store::keep_device_key(key) {
+            eprintln!("the keyring didn't keep the device key: {}", refused.0);
+        }
     }
     Ok(kept)
 }
@@ -329,16 +334,23 @@ pub fn present(
             glib::spawn_future_local(async move {
                 let language = w.language().to_string();
                 let name = signin::device_name(&w).unwrap_or_else(|e| panic!("{e}"));
-                // This computer's device key, made the first time: the same device to KIFF.
-                let key = Arc::new(crate::store::device_key().unwrap_or_else(DeviceKey::generate));
-                let body = signin::start_body(&key.public_spki_b64(), &name);
                 let words: WordBook = (*w).clone();
                 let langs = languages.clone();
-                let started = gio::spawn_blocking(move || {
-                    signin::start(&Kiff::new(langs), &body, &language, Some(&words))
+                // This computer's device key, made the first time: the same device to KIFF. The
+                // keyring is read here, off the main thread: a locked one asks first.
+                let (key, started) = match gio::spawn_blocking(move || {
+                    let key =
+                        Arc::new(crate::store::device_key().unwrap_or_else(DeviceKey::generate));
+                    let body = signin::start_body(&key.public_spki_b64(), &name);
+                    let started = signin::start(&Kiff::new(langs), &body, &language, Some(&words));
+                    (key, started)
                 })
                 .await
-                .unwrap_or(Err(KiffError::Unreadable));
+                {
+                    Ok(made) => made,
+                    // The read panicked: the start is shown as failed, and this key is never sent.
+                    Err(_) => (Arc::new(DeviceKey::generate()), Err(KiffError::Unreadable)),
+                };
                 if cancelled.load(Ordering::SeqCst) {
                     return;
                 }
