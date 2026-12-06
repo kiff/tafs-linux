@@ -326,6 +326,13 @@ fn case_thread(
         card.append(&text(&reason.text, 14, 400, &["tafs-ink"]));
         column.append(&card);
     }
+    // Why tafs cloud held the reply, in its words, before the text and Send: one click would send
+    // what they name.
+    for concern in door_cases::concerns_shown(w, view.proposal.as_ref()) {
+        let l = text(&concern, 13, 600, &["tafs-amber-text"]);
+        l.add_css_class("tafs-case-concern");
+        column.append(&l);
+    }
     if let Some(draft) = view.proposal.as_ref().and_then(|p| p.draft.as_ref()) {
         let card = panel(true);
         card.add_css_class("tafs-case-draft");
@@ -432,8 +439,8 @@ pub fn panel_for(
                 return;
             }
             // The door's mail threads first, as tafs cloud lists them (waiting on the owner first).
-            // tafs cloud leaves out of the knocks below whatever a case covers, so nothing shows
-            // twice and the app sorts nothing out itself.
+            // tafs cloud marks a knock a case covers with that case, and one on a thread drawn
+            // here is left out of the knocks below, so nothing shows twice.
             if !s.cases.is_empty() {
                 let p = panel(s.cases.iter().any(|c| c.waits_on_you()));
                 for row in &s.cases {
@@ -442,12 +449,12 @@ pub fn panel_for(
                 root.append(&p);
             }
             // The cases couldn't be read: the last list stays, and it says so, even with none
-            // before, since what a case covers is left out of the knocks.
+            // before, since a knock its threads cover is left out of the knocks.
             let not_read = m.w.line("door.not_read").unwrap_or_default();
             if s.cases_not_read && s.error.as_deref() != Some(not_read.as_str()) {
                 root.append(&text(&not_read, 13, 400, &["tafs-no"]));
             }
-            let (waiting, paired) = doors::panel(d);
+            let (waiting, paired) = doors::panel(&d.beside(s.cases.iter().map(|c| c.id.as_str())));
             if !waiting.is_empty() {
                 let p = panel(false);
                 p.add_css_class("knocks-edge");

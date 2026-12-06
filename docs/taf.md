@@ -124,15 +124,19 @@ Where tafs cloud keeps cases (`docs/doors.md` › Cases at the pin), each mail t
 is one case, and the same panel lists them first, above its knocks, as tafs cloud orders them
 (`crates/tafs-app/src/knocks.rs`, `tafs-core/src/door_cases.rs`). The list is read with the doors
 (`GET /v1/tafs/{id}/cases`), once: one that fails leaves the last list, and the doors read stands on
-its own. tafs cloud leaves out of the knocks whatever a case covers, so nothing shows twice and the
-app sorts nothing out.
+its own. tafs cloud marks a knock a case covers with that case (`case`, kiff/tafs
+`contracts/doors-covered.json`); one on a thread drawn here is left out of the knocks, in the
+panel, the taf's chat, the dial and the doors' page alike (`Doors::beside`), and any other is
+shown, so nothing shows twice and nothing waiting goes unseen.
 
 - **Each thread's row:** who wrote (their name, else their address) and the subject, on amber with
   an amber edge while it waits on the owner (`waiting_on_you`), calmly otherwise. A click opens it.
 - **The thread** (`GET …/cases/{case}`), in the panel's place, with Back: each message as mail
   (plain, selectable, nothing in it a link, attachments by name only); the taf's reason under its
-  label, only one tafs cloud marks `by: "taf"`; the draft that would go, with its subject, on an
-  amber edge.
+  label, only one tafs cloud marks `by: "taf"`; why tafs cloud held the draft (the proposal's
+  `concerns`, kiff/tafs `contracts/door-case-concerns.json`), each line amber as served, and "Held
+  for a reason this app couldn't read" when one can't be read, so Send is never drawn without them;
+  the draft that would go, with its subject, on an amber edge.
 - **Its buttons come only from `actions`,** in tafs cloud's order, each one this build knows
   (`door_cases::KNOWN`) with a label: Close, Archive, Keep, Undo, Pair, and Do it, which opens the
   same "Tell Rae what to do" sheet as a knock's and sends the owner's words as `say`. Each goes
