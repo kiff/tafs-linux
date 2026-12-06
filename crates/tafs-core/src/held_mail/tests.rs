@@ -282,4 +282,15 @@ fn allowing_from_now_on_never_sends_a_call_read_only_in_part() {
     assert!(with("ce_fill_allow").is_none());
     assert!(with("ce_whole_allow").is_some());
     assert!(Act::allow_from_now_on(&draft, None).is_some());
+    // Built while the call read whole, then read again only in part before the key is asked:
+    // its request is none, so nothing is signed.
+    let act = with("ce_whole_allow").unwrap();
+    assert!(act.request().is_some());
+    let _ = shown(&[call("ce_whole_allow", LINES)]);
+    assert!(crate::held::read_in_part("ce_whole_allow"));
+    assert!(act.request().is_none());
+    // Without the call, the change alone still goes.
+    assert!(Act::allow_from_now_on(&draft, None)
+        .and_then(|a| a.request())
+        .is_some());
 }

@@ -121,7 +121,9 @@ third answer changes the taf's Card, as narrowly as it can, so calls like it go 
   needs. Without the hold's accounting version, nothing is signed ("KIFF doesn't take your answer
   to this one."). Nor with the switch on for a call `Act::answer` never approves once (read only in
   part, a sign-in fill, Coach's install): `Act::allow_from_now_on` refuses the whole answer rather
-  than send the change without the call, and the sheet says the same line. Its key sheet says
+  than send the change without the call, and the sheet says the same line. The check runs again
+  as the key is asked (`Act::request`), so a call read again since the tap is judged as it reads
+  then, as `Act::answer` judges Approve once. Its key sheet says
   "Change the Card so requests like this go on their own".
 - **After:** the sheet closes. With the call sent too, its card goes and the run that paused on
   it goes on (`continueHeld`), as after Approve once. With the switch off, the card stays for its
