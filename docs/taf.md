@@ -142,7 +142,10 @@ app sorts nothing out.
   signature for (`signed`, and always these two), and this computer can't sign
   (`approval::THIS_COMPUTER`), so they're never drawn as buttons, and Edit, which only leads to
   Send, isn't either. In their place the thread says "This device can't approve. Approve on another
-  device signed in to your account." Connect an app isn't drawn yet.
+  device signed in to your account."
+- **Connect an app** (`connect_app`, on a writer the taf couldn't answer for want of an app) opens
+  Connect apps and is never posted: tafs cloud answers it with 400, as it does Edit
+  (`door_cases::APP_ONLY`). The cases show only to whoever manages the taf, as on the other apps.
 
 `--doors <file>` reads a file's `cases` beside its doors, and `open_case` as the thread open:
 `crates/tafs-app/fixtures/taf-doors-cases.json` and `taf-doors-case-open.json` (the contract's

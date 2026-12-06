@@ -1504,7 +1504,7 @@ fn a_doors_case_reads_as_served_and_this_computer_signs_nothing() {
         .unwrap();
     assert!(door_cases::drawn_as_served(draft));
     // This computer can't sign: no Send, Edit or Reply myself as a button, and the thread says so.
-    let here = door_cases::drawn(&case.actions, approval::THIS_COMPUTER.is_ready());
+    let here = door_cases::drawn(&case.actions, approval::THIS_COMPUTER.is_ready(), true);
     let ids: Vec<&str> = here.buttons.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["close"]);
     assert!(here.signs_elsewhere);

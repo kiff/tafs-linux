@@ -311,6 +311,8 @@ pub fn page(
             id.clone(),
             Some(t.name.clone()),
             t.doors.clone(),
+            // A case's Connect an app opens Connect apps: shown only to whoever manages the taf.
+            Some(open_connect.clone()),
         ));
     }
     // Its held calls: here, or in the side column beside it on a wide window.
