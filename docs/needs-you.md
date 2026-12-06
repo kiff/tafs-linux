@@ -125,7 +125,8 @@ third answer changes the taf's Card, as narrowly as it can, so calls like it go 
   as the key is asked (`Act::request`), and once more just before the signed request is sent
   (`Act::still_requests`, in `key_approval::approve` and `kiff::send_with_key`), so a call read
   again since the tap is judged as it reads then, as `Act::answer` judges Approve once. Read
-  again while the key was asked, nothing is sent and the key sheet closes with the same line.
+  again while the key was asked, nothing is sent and the key sheet closes with the same line; so
+  does Approve once's or Extra room's signed answer (`Act::still_answers`).
   Its key sheet says
   "Change the Card so requests like this go on their own".
 - **After:** the sheet closes. With the call sent too, its card goes and the run that paused on

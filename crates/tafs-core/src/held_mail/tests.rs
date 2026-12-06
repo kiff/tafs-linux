@@ -244,6 +244,15 @@ fn nothing_allowing_is_signed_for_a_call_read_only_in_part() {
     assert!(once("ce_whole_sign").answer().is_some());
     assert!(room("ce_whole_sign").answer().is_some());
     assert!(installed("ce_whole_install").answer().is_some());
+    // Signed while the call read whole, then read again only in part before it's sent: the
+    // answer the key signed is no longer the act's, so it never goes.
+    let _ = shown(&[call("ce_reread_sign", &format!("{LINES}{ARGUMENTS}"))]);
+    let act = once("ce_reread_sign");
+    let (hold, answer, version) = act.answer().map(|(h, a, v)| (h.to_string(), a, v)).unwrap();
+    assert!(act.still_answers(&hold, answer, version));
+    assert!(!act.still_answers(&hold, answer, version + 1));
+    let _ = shown(&[call("ce_reread_sign", LINES)]);
+    assert!(!act.still_answers(&hold, answer, version));
 }
 
 #[test]
