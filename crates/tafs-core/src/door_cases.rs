@@ -107,6 +107,9 @@ pub struct CaseMessage {
     /// The text, plain, as tafs cloud kept it. Absent while cases keep no text.
     #[serde(default)]
     pub text: Option<String>,
+    /// How many attachments it had, never opened: served as a count, their names only when kept.
+    #[serde(default)]
+    pub attachments: i64,
     #[serde(default)]
     pub attachment_names: Vec<String>,
     #[serde(default)]
@@ -390,5 +393,20 @@ mod tests {
         assert!(read_case(b"{}").is_none());
         assert_eq!(read_list(b"{}").unwrap().cases, vec![]);
         assert!(read_list(b"[").is_none());
+    }
+
+    #[test]
+    fn a_message_has_its_attachments_count_and_names_as_served() {
+        let c = read_case(br#"{"id":"c1","door":"email","from":"a@x.example","status":"waiting_on_you","messages":[
+            {"dir":"in","from":"a@x.example","text":"See attached","attachments":2,"attachment_names":["a.pdf"]},
+            {"dir":"in","from":"a@x.example"}]}"#).unwrap();
+        assert_eq!(
+            (
+                c.messages[0].attachments,
+                c.messages[0].attachment_names.as_slice()
+            ),
+            (2, ["a.pdf".to_string()].as_slice())
+        );
+        assert_eq!(c.messages[1].attachments, 0);
     }
 }

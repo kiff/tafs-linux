@@ -87,6 +87,9 @@ pub struct DoorsState {
     pub cases: Vec<CaseRow>,
     /// The case open on Activity, read whole.
     pub open_case: Option<CaseView>,
+    /// The last cases read failed: the last list stays, and Activity says it wasn't read, since
+    /// what a case covers is left out of the knocks and would otherwise vanish with nothing said.
+    pub cases_not_read: bool,
     pub error: Option<String>,
     pub busy: bool,
 }
@@ -247,6 +250,8 @@ impl DoorsModel {
                                     Ok(a) if a.status == 200 => {
                                         door_cases::read_list(&a.body).map(|l| l.cases)
                                     }
+                                    // A tafs cloud without the case route keeps no cases.
+                                    Ok(a) if a.status == 404 => Some(Vec::new()),
                                     _ => None,
                                 }
                             }
@@ -279,6 +284,7 @@ impl DoorsModel {
                         if open.is_some() {
                             s.open_case = open;
                         }
+                        s.cases_not_read = cases.is_none();
                         if let Some(cases) = cases {
                             s.cases = cases;
                         }
