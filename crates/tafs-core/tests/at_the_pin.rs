@@ -1953,3 +1953,16 @@ fn regex_lite(pattern: &str) -> impl Fn(&str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || "/_.~-".contains(c))
     }
 }
+
+/// Every shipped language takes CLDR's direction: Arabic, Hebrew and Urdu right to left, every
+/// other left to right, so moving off the list changed no language that ships.
+#[test]
+fn every_shipped_language_keeps_its_direction() {
+    for lang in SHIPPED {
+        assert_eq!(
+            tafs_core::locale::right_to_left(lang),
+            matches!(lang, "ar" | "he" | "ur"),
+            "{lang}"
+        );
+    }
+}

@@ -14,7 +14,7 @@ use icu::decimal::input::Decimal;
 use icu::decimal::DecimalFormatter;
 use icu::list::options::ListFormatterOptions;
 use icu::list::ListFormatter;
-use icu::locale::Locale;
+use icu::locale::{LanguageIdentifier, Locale, LocaleDirectionality};
 use icu::plurals::{PluralCategory, PluralRuleType, PluralRules};
 use icu_experimental::relativetime::options::{Numeric, RelativeTimeFormatterOptions};
 use icu_experimental::relativetime::RelativeTimeFormatter;
@@ -29,9 +29,14 @@ pub fn locale(language: &str) -> Locale {
         .unwrap_or_else(|_| "en".parse().expect("en is a locale"))
 }
 
-/// Whether the language is written right to left.
+/// Whether the language is written right to left, from CLDR's likely script for it (ICU4X's
+/// `LocaleDirectionality`), as the iPad reads `Locale.Language.characterDirection`: a language added
+/// later needs no list changed here. A tag that can't be read is left to right.
 pub fn right_to_left(language: &str) -> bool {
-    matches!(base(language), "ar" | "he" | "fa" | "ur")
+    language
+        .replace('_', "-")
+        .parse::<LanguageIdentifier>()
+        .is_ok_and(|id| LocaleDirectionality::new_extended().is_right_to_left(&id))
 }
 
 /// The language without its region or script: "pt-BR" is "pt", "zh-Hant" is "zh".
@@ -308,9 +313,28 @@ mod tests {
 
     #[test]
     fn direction() {
-        assert!(right_to_left("ar"));
-        assert!(right_to_left("ur"));
-        assert!(!right_to_left("zh-Hant"));
+        for rtl in ["ar", "he", "fa", "ur", "ar-EG", "he_IL"] {
+            assert!(right_to_left(rtl), "{rtl}");
+        }
+        for ltr in ["en", "fr", "zh-Hant", "pt-BR", "tk", "hi", "az", "sr-Latn"] {
+            assert!(!right_to_left(ltr), "{ltr}");
+        }
         assert_eq!(base("pt-BR"), "pt");
+    }
+
+    /// The direction comes from CLDR, not a list: languages tafs doesn't ship yet read right to
+    /// left, a script subtag wins over the language's usual one, and a tag that isn't one is
+    /// left to right.
+    #[test]
+    fn direction_is_cldr_s() {
+        for rtl in ["ps", "sd", "ckb", "dv", "yi", "ug", "uz-Arab", "pa-Arab"] {
+            assert!(right_to_left(rtl), "{rtl}");
+        }
+        for ltr in ["uz", "pa", "ku", "az-Latn"] {
+            assert!(!right_to_left(ltr), "{ltr}");
+        }
+        for unread in ["", "not a tag", "-"] {
+            assert!(!right_to_left(unread), "{unread:?}");
+        }
     }
 }

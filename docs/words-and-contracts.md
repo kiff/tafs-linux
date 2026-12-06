@@ -79,6 +79,13 @@ list and row is mirrored, and the arrows take Adwaita's `-rtl` icons, as `chevro
 the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
 `docs/languages.md`, "Direction").
 
+- **Which languages** are right to left comes from CLDR, not a list: `locale::right_to_left` asks
+  ICU4X's `LocaleDirectionality` for the language's likely script, as the iPad reads
+  `Locale.Language.characterDirection`. A language added later, or one written in another script
+  (`uz-Arab`), takes its direction with nothing changed here; a tag that can't be read is left to
+  right. Of the shipped languages, Arabic, Hebrew and Urdu are right to left
+  (`every_shipped_language_keeps_its_direction`).
+
 - **Each value** filled into a right-to-left line is put in a first-strong isolate (U+2068 …
   U+2069) with any direction character of its own taken out (`words::isolated`, the iPad's
   `Words.isolated`), so a name in Latin letters takes its own direction without turning the
