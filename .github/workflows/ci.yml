@@ -6,6 +6,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Nightly, so a pin that falls behind turns the run red even when nobody pushes.
+  schedule:
+    - cron: "41 2 * * *"
   workflow_dispatch:
 
 permissions:
