@@ -3208,12 +3208,22 @@ impl App {
     }
 }
 
-/// Forgets the kept session and its key, tried twice. A keyring that still refuses is said in
+/// Forgets the kept session and its own key, tried twice. A keyring that still refuses is said in
 /// the log by its fixed word; the token it keeps is one KIFF has ended, so the next launch's
-/// reads get a 401 and forget it again.
+/// reads get a 401 and forget it again. This computer's device key stays (`store::device_key`).
 fn forget_kept() {
     // The files opened from the account's chats go with it.
     attach::clear_opened();
+    // A session an older build kept holds this computer's only copy of its sign-in's key: it
+    // becomes the device key now, so signing in again is the same device.
+    if store::device_key().is_none() {
+        let now = chrono::Utc::now().timestamp();
+        if let Some(key) = store::load(now).and_then(|k| k.device_key_to_keep()) {
+            if let Err(refused) = store::keep_device_key(&key) {
+                eprintln!("the keyring didn't keep the device key: {}", refused.0);
+            }
+        }
+    }
     if let Err(first) = store::clear() {
         if let Err(again) = store::clear() {
             eprintln!(
