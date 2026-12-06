@@ -294,8 +294,9 @@ pub const CAP: usize = 64;
 
 /// A bare address as the chat shows it, as the iPad's `ChatLinks.shown`: the host first
 /// ([`host`]), the path percent-decoded without its last slash, the query as "?…", no direction
-/// mark, control, format or line-breaking character, and at most [`CAP`] characters, cut with
-/// "…". Display words only: what opens is the address itself. As written when it doesn't parse.
+/// mark, control, format or line-breaking character, and at most [`CAP`] characters as a reader
+/// counts them, cut with "…". Display words only: what opens is the address itself. As written
+/// when it doesn't parse.
 pub fn readable(address: &str) -> String {
     let Ok(u) = url::Url::parse(address) else {
         return address.to_string();
@@ -308,23 +309,32 @@ pub fn readable(address: &str) -> String {
     if u.query().is_some() {
         out.push_str("?\u{2026}");
     }
+    // Counted and kept as the iPad's Characters (grapheme clusters): one with a hidden code point
+    // in it is left out whole, and the cap never cuts one in two.
     let categories = CodePointMapData::<GeneralCategory>::new();
-    let out: String = crate::words::without_direction(&out)
-        .chars()
-        .filter(|c| {
-            !matches!(
-                categories.get(*c),
-                GeneralCategory::Control
-                    | GeneralCategory::Format
-                    | GeneralCategory::LineSeparator
-                    | GeneralCategory::ParagraphSeparator
-            )
+    let text = crate::words::without_direction(&out);
+    let breaks: Vec<usize> = icu::segmenter::GraphemeClusterSegmenter::new()
+        .segment_str(&text)
+        .collect();
+    let kept: Vec<&str> = breaks
+        .windows(2)
+        .map(|w| &text[w[0]..w[1]])
+        .filter(|character| {
+            !character.chars().any(|c| {
+                matches!(
+                    categories.get(c),
+                    GeneralCategory::Control
+                        | GeneralCategory::Format
+                        | GeneralCategory::LineSeparator
+                        | GeneralCategory::ParagraphSeparator
+                )
+            })
         })
         .collect();
-    if out.chars().count() > CAP {
-        out.chars().take(CAP - 1).collect::<String>() + "\u{2026}"
+    if kept.len() > CAP {
+        kept[..CAP - 1].concat() + "\u{2026}"
     } else {
-        out
+        kept.concat()
     }
 }
 

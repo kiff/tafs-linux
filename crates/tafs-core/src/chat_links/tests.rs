@@ -485,3 +485,24 @@ fn words_that_read_as_a_host_name_it() {
         LinkWords::AsWritten
     );
 }
+
+/// The readable address counts and keeps characters as the iPad's do (grapheme clusters): an
+/// accented letter written with a combining mark is one and is never cut in two, and one with a
+/// hidden code point in it (a joined emoji's joiner) is left out whole.
+#[test]
+fn a_bare_address_counts_characters_as_the_ipad_does() {
+    let accents = readable(&format!("https://shop.example/{}", "e%CC%81".repeat(70)));
+    let characters: Vec<usize> = icu::segmenter::GraphemeClusterSegmenter::new()
+        .segment_str(&accents)
+        .collect();
+    assert_eq!(characters.len() - 1, CAP);
+    assert!(accents.ends_with("e\u{0301}\u{2026}"));
+    assert_eq!(
+        readable("https://shop.example/a%F0%9F%91%A8%E2%80%8D%F0%9F%91%A9b"),
+        "shop.example/ab"
+    );
+    assert_eq!(
+        readable("https://shop.example/a%F0%9F%98%80b"),
+        "shop.example/a\u{1F600}b"
+    );
+}
