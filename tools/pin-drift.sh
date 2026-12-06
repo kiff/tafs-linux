@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Fails when the pin (shared-pin.json) is too far behind the shared repository's main: more than
+# 20 commits, or a change on main that this app has gone without for more than 7 days (the days
+# since the first commit after the pin). The same rule as the other desktop apps' drift checks.
+#   tools/pin-drift.sh            asks GitHub how far main is past the pin
+#   tools/pin-drift.sh verdict C D    the rule alone: C commits behind, the first of them D days old
+set -euo pipefail
+cd "$(dirname "$0")/.."
+MAX_COMMITS=20
+MAX_DAYS=7
+repo=$(python3 -c 'import json;print(json.load(open("shared-pin.json"))["repo"])')
+commit=$(python3 -c 'import json;print(json.load(open("shared-pin.json"))["commit"])')
+# The pin is a full commit id and nothing else, before it reaches the API.
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "shared-pin.json's commit is not a full commit id" >&2; exit 2; }
+
+verdict() {
+  if (( $1 > MAX_COMMITS || $2 > MAX_DAYS )); then
+    echo "The pin is $1 commits and $2 days behind $repo main (at most $MAX_COMMITS commits, $MAX_DAYS days)."
+    echo "Set shared-pin.json's commit to main's in a pull request of its own."
+    return 1
+  fi
+  echo "The pin is $1 commits and $2 days behind $repo main."
+}
+
+if [[ "${1:-}" == verdict ]]; then
+  verdict "$2" "$3"
+  exit
+fi
+
+auth=()
+[[ -n "${GITHUB_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+# The compare lists main's commits past the pin, oldest first.
+compare=$(curl -fsSL "${auth[@]}" -H "Accept: application/vnd.github+json" \
+  "https://api.github.com/repos/$repo/compare/$commit...main")
+read -r ahead days < <(python3 -c '
+import json, sys, datetime
+c = json.loads(sys.stdin.read())
+ahead = c["ahead_by"]
+if ahead == 0 or not c["commits"]:
+    print(ahead, 0)
+else:
+    first = datetime.datetime.fromisoformat(c["commits"][0]["commit"]["committer"]["date"].replace("Z", "+00:00"))
+    print(ahead, (datetime.datetime.now(datetime.timezone.utc) - first).days)
+' <<<"$compare")
+verdict "$ahead" "$days"

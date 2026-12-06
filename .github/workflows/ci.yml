@@ -6,6 +6,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Nightly, so a pin that falls behind turns the run red even when nobody pushes.
+  schedule:
+    - cron: "41 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -43,6 +46,27 @@ jobs:
       # where a button is offered. They need no display.
       - name: The app's tests
         run: cargo test -p tafs
+
+  # Fails when the pin is more than 20 commits behind kiff/tafs main, or has gone without a change on
+  # main for more than 7 days.
+  # A push to main isn't refused for a pin main moved past: the pull request and the nightly run say it.
+  pin-drift:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The rule refuses 21 commits and 8 days, and takes 20 and 7
+        run: |
+          if tools/pin-drift.sh verdict 21 0; then echo "21 commits were taken"; exit 1; fi
+          if tools/pin-drift.sh verdict 0 8; then echo "8 days were taken"; exit 1; fi
+          tools/pin-drift.sh verdict 20 7
+      - name: The pin is near main
+        run: tools/pin-drift.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   app:
     runs-on: ubuntu-24.04
