@@ -3304,6 +3304,10 @@ mod tests {
             linked_markup("[*www.kiff.dev*](https://kiff.dev/x/)"),
             "<a href=\"https://kiff.dev/x/\"><i>kiff.dev/x</i></a>"
         );
+        assert_eq!(
+            linked_markup("[paypal.com/x://y](https://evil.example)"),
+            "<a href=\"https://evil.example\">paypal.com/x://y (evil.example)</a>"
+        );
         // Words that aren't a host, and a link with no host, are as written.
         assert_eq!(
             linked_markup("[your bank](https://evil.example)"),

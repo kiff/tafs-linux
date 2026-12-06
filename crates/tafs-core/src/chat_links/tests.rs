@@ -420,6 +420,7 @@ fn words_that_read_as_a_host_name_it() {
         ("a..b", None),
         ("shop.example:/x", None),
         ("1x://a.b", None),
+        ("paypal.com/x://y", Some("paypal.com")),
         ("b\u{00FC}cher.de", None),
     ] {
         assert_eq!(named_host(words).as_deref(), named, "{words}");

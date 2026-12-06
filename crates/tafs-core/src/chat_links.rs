@@ -424,15 +424,15 @@ pub fn link_words(words: &str, address: &str) -> LinkWords {
 pub fn named_host(words: &str) -> Option<String> {
     let w = words.trim().to_lowercase();
     let mut rest = w.as_str();
+    // A scheme is left off only where the words start with one; otherwise they're read whole,
+    // so a `://` later in a path doesn't hide the host before it.
     if let Some(at) = rest.find("://") {
-        let scheme = &rest[..at];
-        let mut chars = scheme.chars();
-        if !chars.next().is_some_and(|c| c.is_ascii_lowercase())
-            || !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c))
+        let mut chars = rest[..at].chars();
+        if chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c))
         {
-            return None;
+            rest = &rest[at + 3..];
         }
-        rest = &rest[at + 3..];
     }
     if let Some(at) = rest.find('@') {
         let user = &rest[..at];
