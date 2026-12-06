@@ -120,7 +120,8 @@ fn redeem(
         let words: WordBook = (*w).clone();
         let (a, c) = (attempt.clone(), code.clone());
         let done = gio::spawn_blocking(move || {
-            let key = Arc::new(DeviceKey::generate());
+            // This computer's device key, made the first time: the same device to KIFF each time.
+            let key = Arc::new(crate::store::device_key().unwrap_or_else(DeviceKey::generate));
             let device = signin::start_body(&key.public_spki_b64(), &name);
             let body = a.token_body(&c, &terms, &device);
             let token = app_signin::token(&Kiff::new(languages), &body, Some(&words))?;

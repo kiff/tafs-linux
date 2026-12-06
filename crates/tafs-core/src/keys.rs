@@ -46,6 +46,21 @@ impl DeviceKey {
             .map(|key| DeviceKey { key })
     }
 
+    /// As the keyring keeps it: PKCS#8 DER in base64, as a session keeps its key.
+    pub fn to_kept(&self) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(self.to_pkcs8())
+    }
+
+    /// A key as `to_kept` wrote it, or none for anything else.
+    pub fn from_kept(text: &str) -> Option<DeviceKey> {
+        use base64::Engine;
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(text.trim())
+            .ok()?;
+        DeviceKey::from_pkcs8(&der)
+    }
+
     /// The public half, SPKI DER.
     pub fn public_spki_der(&self) -> Vec<u8> {
         self.key

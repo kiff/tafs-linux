@@ -175,8 +175,16 @@ so, so no device is left at KIFF that this computer forgot.
   doesn't stay there out of reach.
 - **A session handed over after the sign-in closed** is never kept: it's signed out at KIFF.
 - **KIFF ending the session** (a 401 on the account, Home or the held calls: the computer removed
-  in Devices, the account gone): the keyring forgets it and its key, and the welcome opens, saying
+  in Devices, the account gone): the keyring forgets it, and the welcome opens, saying
   "Signed out of KIFF. Sign in again."
+- **This computer's device key** is kept on its own, apart from the session (`store::device_key`,
+  `DeviceKey::to_kept`), as the phones and the Mac keep theirs. A sign-in here signs in with it,
+  made the first time, so KIFF finds the same device again: it looks a key up among the person's
+  live devices only, so after an expired session it's the same device, and after the device was
+  removed it's a new one. Signing out and KIFF ending the session forget the session and never
+  this key. A pairing's key goes with its session (`KeptSession::device_key_to_keep`): KIFF
+  won't pair a key its live device holds again, and the next pairing makes its own. A session an
+  older build kept gives its sign-in's key over as the device key when it's forgotten.
 
 ## Tests
 

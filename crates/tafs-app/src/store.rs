@@ -4,12 +4,23 @@
 
 use std::collections::HashMap;
 
+use tafs_core::keys::DeviceKey;
 use tafs_core::session::KeptSession;
 
 const LABEL: &str = "tafs: KIFF session";
+const DEVICE_LABEL: &str = "tafs: device key";
 
 fn attributes() -> HashMap<&'static str, &'static str> {
     HashMap::from([("application", "dev.kiff.tafs"), ("kind", "kiff-session")])
+}
+
+/// This computer's device key: its own item, apart from the session, so signing out never takes
+/// it (`clear` matches the session's attributes only).
+fn device_attributes() -> HashMap<&'static str, &'static str> {
+    HashMap::from([
+        ("application", "dev.kiff.tafs"),
+        ("kind", "kiff-device-key"),
+    ])
 }
 
 /// Why the keyring refused, without anything that could hold a path or a secret.
@@ -91,7 +102,41 @@ pub fn check_writable(now: i64) -> Result<(), StoreError> {
     }
 }
 
-/// Forgets the session (sign out): the token and its key leave the keyring.
+/// This computer's device key, if one is kept: what a sign-in here signs in with, so KIFF finds
+/// the same device again (it looks a key up among the person's live devices). Read off the main
+/// thread.
+pub fn device_key() -> Option<DeviceKey> {
+    let text = run(async {
+        let keyring = oo7::Keyring::new().await?;
+        let _ = keyring.unlock().await;
+        for item in keyring.search_items(&device_attributes()).await? {
+            let secret = item.secret().await?;
+            if let Ok(text) = std::str::from_utf8(secret.as_bytes()) {
+                return Ok(Some(text.to_string()));
+            }
+        }
+        Ok(None)
+    })
+    .ok()
+    .flatten()?;
+    DeviceKey::from_kept(&text)
+}
+
+/// Keeps `key` as this computer's device key, in place of any kept before.
+pub fn keep_device_key(key: &DeviceKey) -> Result<(), StoreError> {
+    let text = key.to_kept();
+    run(async {
+        let keyring = oo7::Keyring::new().await?;
+        let _ = keyring.unlock().await;
+        keyring
+            .create_item(DEVICE_LABEL, &device_attributes(), text.as_bytes(), true)
+            .await
+    })
+}
+
+/// Forgets the session (sign out, or a session KIFF ended): the token and the session's own key
+/// leave the keyring. This computer's device key stays (`device_key`), as the phones and the Mac
+/// keep theirs: sign-out ends the session, never the device.
 pub fn clear() -> Result<(), StoreError> {
     run(async {
         let keyring = oo7::Keyring::new().await?;
