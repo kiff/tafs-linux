@@ -90,7 +90,8 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   with U+200F (`locale::in_layout`), now and whenever its text changes. A label with none (an
   English message someone wrote, a name, "Coach") keeps its own direction. What a person wrote or
   will send (a knock's sender, subject and body, a case's messages, a held draft) is drawn with
-  `widgets::written`, never marked, so a draft reads as it would go
+  `widgets::written`, never marked, so a draft reads as it would go; so is the held mail above
+  Approve once (each field's value, the body, a file's label)
   (`what_a_person_wrote_is_drawn_as_written`). Pango otherwise reads a paragraph's direction from its first
   strong letter, so a line starting with "taf", "Card", a figure or tafs cloud's "1 taf ..." read
   left to right. The mark is the app's own, added after tafs cloud's marks are taken out

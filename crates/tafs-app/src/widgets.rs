@@ -388,6 +388,22 @@ mod tests {
         for kept in ["written(&draft.text", "written(&lines.text", "written(body"] {
             assert!(code.contains(kept), "{kept}");
         }
+        // The held mail above Approve once: each value, the body and a file's label as they leave.
+        let held =
+            std::fs::read_to_string(format!("{}/src/needs_you.rs", env!("CARGO_MANIFEST_DIR")))
+                .unwrap();
+        let start = held.find("fn held_mail(").unwrap();
+        let held_mail = &held[start..start + held[start..].find("\n}\n").unwrap()];
+        for sent in ["sent(&value,", "sent(&mail.body,", "sent(&label, 13,"] {
+            assert!(held_mail.contains(sent), "held_mail: {sent}");
+        }
+        for value in ["line(&value,", "line(&mail.body,", "line(&label, 13,"] {
+            assert!(
+                !held_mail.contains(value),
+                "held_mail draws {value} in the layout's direction"
+            );
+        }
+        assert!(held_mail.contains("written(words,"));
     }
 
     /// One layout on every app (kiff/tafs `docs/parity.md`): a page's column is set only through
