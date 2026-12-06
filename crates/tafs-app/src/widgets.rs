@@ -2,9 +2,28 @@
 
 use gtk::prelude::*;
 
+/// A label in the layout's direction: right to left, it starts with U+200F
+/// (`locale::in_layout`), now and whenever its text changes, so a line whose first letter is Latin
+/// or a figure ("taf ...", "1 taf ...") still reads right to left. Pango otherwise takes a
+/// paragraph's direction from its first strong letter.
+pub fn in_layout_direction(l: &gtk::Label) {
+    if gtk::Widget::default_direction() != gtk::TextDirection::Rtl {
+        return;
+    }
+    fn mark(l: &gtk::Label) {
+        let s = l.label();
+        if let std::borrow::Cow::Owned(marked) = tafs_core::locale::in_layout(&s, true) {
+            l.set_label(&marked);
+        }
+    }
+    mark(l);
+    l.connect_label_notify(mark);
+}
+
 /// A label in a size and weight, with style classes (`scaledFont`).
 pub fn text(s: &str, size: u32, weight: u16, classes: &[&str]) -> gtk::Label {
     let l = gtk::Label::new(Some(s));
+    in_layout_direction(&l);
     l.set_xalign(0.0);
     l.set_wrap(true);
     l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
@@ -41,6 +60,7 @@ fn weight_of(w: u16) -> gtk::pango::Weight {
 /// `Eyebrow`: in capitals, monospaced 12, tracked, in the dim colour or the amber.
 pub fn eyebrow(s: &str, amber: bool) -> gtk::Label {
     let l = gtk::Label::new(Some(&tafs_core::words::upper(s)));
+    in_layout_direction(&l);
     l.set_xalign(0.0);
     l.add_css_class("tafs-eyebrow");
     plain_if_ideographic(&l, s);

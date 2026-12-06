@@ -39,6 +39,23 @@ pub fn right_to_left(language: &str) -> bool {
         .is_ok_and(|id| LocaleDirectionality::new_extended().is_right_to_left(&id))
 }
 
+/// U+200F, the right-to-left mark: a strong right-to-left character with nothing to draw.
+pub const RIGHT_TO_LEFT_MARK: char = '\u{200f}';
+
+/// A line as a right-to-left layout draws it: started with U+200F, so its paragraph takes the
+/// layout's direction whatever its first letter. Without it, Pango takes the direction from the
+/// first strong letter, and the app's own "taf \u{648}\u{627}\u{62d}\u{62f} ..." or tafs cloud's "1 taf
+/// ..." would read left to right. Unchanged in a left-to-right layout, when empty, or when it
+/// starts with the mark already. The mark is the app's, added after tafs cloud's own marks are
+/// taken out, so a value still can't turn a line.
+pub fn in_layout(text: &str, right_to_left: bool) -> std::borrow::Cow<'_, str> {
+    if right_to_left && !text.is_empty() && !text.starts_with(RIGHT_TO_LEFT_MARK) {
+        format!("{RIGHT_TO_LEFT_MARK}{text}").into()
+    } else {
+        text.into()
+    }
+}
+
 /// The language without its region or script: "pt-BR" is "pt", "zh-Hant" is "zh".
 pub fn base(language: &str) -> &str {
     language.split(['-', '_']).next().unwrap_or(language)
@@ -320,6 +337,18 @@ mod tests {
             assert!(!right_to_left(ltr), "{ltr}");
         }
         assert_eq!(base("pt-BR"), "pt");
+    }
+
+    #[test]
+    fn a_line_takes_the_layout_s_direction() {
+        let home = "taf \u{648}\u{627}\u{62d}\u{62f} \u{64a}\u{639}\u{645}\u{644}.";
+        assert_eq!(in_layout(home, true), format!("\u{200f}{home}"));
+        assert_eq!(
+            in_layout(&in_layout(home, true), true),
+            in_layout(home, true)
+        );
+        assert_eq!(in_layout(home, false), home);
+        assert_eq!(in_layout("", true), "");
     }
 
     /// The direction comes from CLDR, not a list: languages tafs doesn't ship yet read right to

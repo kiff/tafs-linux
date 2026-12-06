@@ -85,6 +85,12 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   (`uz-Arab`), takes its direction with nothing changed here; a tag that can't be read is left to
   right. Of the shipped languages, Arabic, Hebrew and Urdu are right to left
   (`every_shipped_language_keeps_its_direction`).
+- **Each label's paragraph** takes the layout's direction, not its first letter's: right to left,
+  `widgets::text`, `one_line` and `eyebrow` start the label with U+200F (`locale::in_layout`), now
+  and whenever its text changes. Pango otherwise reads a paragraph's direction from its first
+  strong letter, so a line starting with "taf", "Card", a figure or tafs cloud's "1 taf ..." read
+  left to right. The mark is the app's own, added after tafs cloud's marks are taken out
+  (`every_right_to_left_line_takes_the_layout_s_direction`).
 
 - **Each value** filled into a right-to-left line is put in a first-strong isolate (U+2068 …
   U+2069) with any direction character of its own taken out (`words::isolated`, the iPad's
