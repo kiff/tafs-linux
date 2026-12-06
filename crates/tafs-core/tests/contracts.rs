@@ -1655,3 +1655,38 @@ fn a_knock_on_a_drawn_case_is_left_to_its_thread() {
         ["k1", "k10"]
     );
 }
+
+/// Why tafs cloud held a draft, as `door-case-concerns.json` serves it in French and English: each
+/// line drawn as served, above the draft and Send, whenever Send is drawn.
+#[test]
+fn a_held_drafts_concerns_are_drawn_above_send_in_each_language() {
+    use tafs_core::door_cases;
+
+    let answer: Value = serde_json::from_slice(&contract("door-case-concerns.json")).unwrap();
+    for lang in ["fr", "en"] {
+        let mut case = answer[lang].clone();
+        for (k, v) in [
+            ("id", "c1"),
+            ("door", "door_1"),
+            ("from", "ben@partner.example"),
+            ("status", "waiting_on_you"),
+        ] {
+            case[k] = Value::from(v);
+        }
+        let view =
+            door_cases::read_case(&serde_json::to_vec(&case).unwrap()).expect("the case reads");
+        let served: Vec<String> = answer[lang]["proposal"]["concerns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap().to_string())
+            .collect();
+        assert!(!served.is_empty());
+        let p = view.proposal.as_ref().unwrap();
+        assert_eq!(p.concerns(), (served.clone(), false));
+        let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+        assert_eq!(door_cases::concerns_shown(&w, Some(p)), served);
+        let drawn = door_cases::drawn(&view.actions, true, false);
+        assert!(drawn.buttons.iter().any(|a| a.id == "send"), "{lang}");
+    }
+}

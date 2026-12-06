@@ -133,8 +133,10 @@ shown, so nothing shows twice and nothing waiting goes unseen.
   an amber edge while it waits on the owner (`waiting_on_you`), calmly otherwise. A click opens it.
 - **The thread** (`GET …/cases/{case}`), in the panel's place, with Back: each message as mail
   (plain, selectable, nothing in it a link, attachments by name only); the taf's reason under its
-  label, only one tafs cloud marks `by: "taf"`; the draft that would go, with its subject, on an
-  amber edge.
+  label, only one tafs cloud marks `by: "taf"`; why tafs cloud held the draft (the proposal's
+  `concerns`, kiff/tafs `contracts/door-case-concerns.json`), each line amber as served, and "Held
+  for a reason this app couldn't read" when one can't be read, so Send is never drawn without them;
+  the draft that would go, with its subject, on an amber edge.
 - **Its buttons come only from `actions`,** in tafs cloud's order, each one this build knows
   (`door_cases::KNOWN`) with a label: Close, Archive, Keep, Undo, Pair, and Do it, which opens the
   same "Tell Rae what to do" sheet as a knock's and sends the owner's words as `say`. Each goes

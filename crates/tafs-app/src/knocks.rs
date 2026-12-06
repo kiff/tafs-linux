@@ -326,6 +326,13 @@ fn case_thread(
         card.append(&text(&reason.text, 14, 400, &["tafs-ink"]));
         column.append(&card);
     }
+    // Why tafs cloud held the reply, in its words, before the text and Send: one click would send
+    // what they name.
+    for concern in door_cases::concerns_shown(w, view.proposal.as_ref()) {
+        let l = text(&concern, 13, 600, &["tafs-amber-text"]);
+        l.add_css_class("tafs-case-concern");
+        column.append(&l);
+    }
     if let Some(draft) = view.proposal.as_ref().and_then(|p| p.draft.as_ref()) {
         let card = panel(true);
         card.add_css_class("tafs-case-draft");

@@ -10,6 +10,8 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+
+use crate::words::WordBook;
 use sha2::{Digest, Sha256};
 
 /// The actions this build can take. Anything else tafs cloud offers later isn't drawn, never guessed
@@ -141,6 +143,44 @@ pub struct CaseProposal {
     pub reason: Option<CaseReason>,
     #[serde(default)]
     pub draft: Option<CaseDraft>,
+    /// Why tafs cloud held the reply, in the person's language, as served (kiff/tafs
+    /// `contracts/door-case-concerns.json`): read with `concerns`, never trusted to be a list.
+    #[serde(default)]
+    pub concerns: Option<Value>,
+}
+
+impl CaseProposal {
+    /// Its reasons, read leniently as the iPad's `ConcernList`: each line with no direction mark or
+    /// line break, blank ones left out; and whether some couldn't be read (not a list of lines, or
+    /// an entry that isn't a line with words). None given is none.
+    pub fn concerns(&self) -> (Vec<String>, bool) {
+        match &self.concerns {
+            None | Some(Value::Null) => (Vec::new(), false),
+            Some(Value::Array(raw)) => {
+                let lines: Vec<String> = raw
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|l| crate::held::visible(l).trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let unread = lines.len() < raw.len();
+                (lines, unread)
+            }
+            Some(_) => (Vec::new(), true),
+        }
+    }
+}
+
+/// What a thread draws above its draft and Send: why tafs cloud held the reply, its lines as
+/// served, and, when some couldn't be read, that it was held for a reason this app couldn't read.
+/// So Send is never drawn without them.
+pub fn concerns_shown(w: &WordBook, p: Option<&CaseProposal>) -> Vec<String> {
+    let Some(p) = p else { return Vec::new() };
+    let (mut lines, unread) = p.concerns();
+    if unread {
+        lines.push(w.line("door.held_reason_unread").unwrap_or_default());
+    }
+    lines
 }
 
 /// The taf's own one-line reason, labelled as its words ("Note from Refunds"). tafs cloud has made it
@@ -395,6 +435,7 @@ mod tests {
                 text: text.into(),
             }),
             draft: None,
+            concerns: None,
         };
         assert!(reason_shown(Some(&p("taf", "Note from Refunds", "Charged twice."))).is_some());
         assert!(reason_shown(Some(&p("tafs", "Note from Refunds", "Charged twice."))).is_none());
@@ -444,5 +485,44 @@ mod tests {
             (2, ["a.pdf".to_string()].as_slice())
         );
         assert_eq!(c.messages[1].attachments, 0);
+    }
+
+    #[test]
+    fn concerns_read_leniently_and_one_that_cant_be_read_is_said() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let unread_line = w.line("door.held_reason_unread").unwrap();
+        let read = |concerns: Value| {
+            let p: CaseProposal =
+                serde_json::from_value(serde_json::json!({"kind": "draft", "concerns": concerns}))
+                    .unwrap();
+            (p.concerns(), concerns_shown(&w, Some(&p)))
+        };
+        let none: Vec<String> = Vec::new();
+        assert_eq!(read(Value::Null), ((none.clone(), false), none.clone()));
+        assert_eq!(
+            read(serde_json::json!([])),
+            ((none.clone(), false), none.clone())
+        );
+        assert_eq!(
+            read(serde_json::json!("it names google drive")),
+            ((none.clone(), true), vec![unread_line.clone()])
+        );
+        assert_eq!(
+            read(serde_json::json!([
+                "it names \u{202E}google drive",
+                5,
+                "  "
+            ]))
+            .1,
+            ["it names google drive".to_string(), unread_line]
+        );
+        assert_eq!(
+            read(serde_json::json!(["it links\na site"])).0,
+            (vec!["it links a site".to_string()], false)
+        );
+        let bare: CaseProposal =
+            serde_json::from_value(serde_json::json!({"kind": "draft"})).unwrap();
+        assert_eq!(bare.concerns(), (none, false));
+        assert!(concerns_shown(&w, None).is_empty());
     }
 }
