@@ -366,6 +366,22 @@ impl Act {
         }
     }
 
+    /// Whether the act's own request is still the one signed (`method`, `path`, `body`): read at
+    /// each check, so a held call read again since the key was asked (only in part, as a fill or
+    /// an install) is no longer one this computer sends, and nothing goes.
+    pub fn still_requests(&self, method: &str, path: &str, body: &[u8]) -> bool {
+        self.request()
+            .is_some_and(|(m, p, b)| m == method && p == path && b == body)
+    }
+
+    /// Whether the held call's answer is still the one signed (`hold`, `answer`, `version`), as
+    /// [`Act::still_requests`] for a request: a call read again since the key was asked is no
+    /// longer one Approve once or Extra room answers, and nothing goes.
+    pub fn still_answers(&self, hold: &str, answer: &str, version: i64) -> bool {
+        self.answer()
+            .is_some_and(|(h, a, v)| h == hold && a == answer && v == version)
+    }
+
     /// The whole request a security key would approve (method, path with its query, body), for
     /// the acts KIFF or tafs cloud take signed and whose body their fields hold, as the iPad's
     /// `KIFFClient` writes it. None for the rest: planque's (their own signing), a held call's or

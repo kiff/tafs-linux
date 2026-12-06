@@ -504,13 +504,7 @@ pub fn send_with_key(
     // Only the act's own request, to where it's taken: tafs cloud for what the device signs there
     // and an `api` door's changes, else KIFF, and only a call KIFF takes signed; never one KIFF
     // takes from the device key alone (`send_device_signed`).
-    if act.device_signed()
-        || act
-            .request()
-            .as_ref()
-            .map(|(m, p, b)| (*m, p.as_str(), b.as_slice()))
-            != Some((method, path, body))
-    {
+    if act.device_signed() || !act.still_requests(method, path, body) {
         return Err(KiffError::Unreadable);
     }
     let base = if act.at_cloud() {

@@ -203,7 +203,8 @@ pub enum KeyError {
     Cancelled,
     /// The key approved and the request went to KIFF, or may have: KIFF refused it, or its answer
     /// was lost. The sheet closes rather than try again, so an act is never sent twice; the
-    /// caller says why.
+    /// caller says why. Also when the act's call changed since the key was asked, so nothing was
+    /// sent: the caller says the answer wasn't taken.
     Sent,
 }
 

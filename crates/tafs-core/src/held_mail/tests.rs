@@ -244,6 +244,15 @@ fn nothing_allowing_is_signed_for_a_call_read_only_in_part() {
     assert!(once("ce_whole_sign").answer().is_some());
     assert!(room("ce_whole_sign").answer().is_some());
     assert!(installed("ce_whole_install").answer().is_some());
+    // Signed while the call read whole, then read again only in part before it's sent: the
+    // answer the key signed is no longer the act's, so it never goes.
+    let _ = shown(&[call("ce_reread_sign", &format!("{LINES}{ARGUMENTS}"))]);
+    let act = once("ce_reread_sign");
+    let (hold, answer, version) = act.answer().map(|(h, a, v)| (h.to_string(), a, v)).unwrap();
+    assert!(act.still_answers(&hold, answer, version));
+    assert!(!act.still_answers(&hold, answer, version + 1));
+    let _ = shown(&[call("ce_reread_sign", LINES)]);
+    assert!(!act.still_answers(&hold, answer, version));
 }
 
 #[test]
@@ -285,10 +294,13 @@ fn allowing_from_now_on_never_sends_a_call_read_only_in_part() {
     // Built while the call read whole, then read again only in part before the key is asked:
     // its request is none, so nothing is signed.
     let act = with("ce_whole_allow").unwrap();
-    assert!(act.request().is_some());
+    let (method, path, body) = act.request().unwrap();
+    assert!(act.still_requests(method, &path, &body));
     let _ = shown(&[call("ce_whole_allow", LINES)]);
     assert!(crate::held::read_in_part("ce_whole_allow"));
     assert!(act.request().is_none());
+    // And the request the key signed is no longer this act's, so it's never sent.
+    assert!(!act.still_requests(method, &path, &body));
     // Without the call, the change alone still goes.
     assert!(Act::allow_from_now_on(&draft, None)
         .and_then(|a| a.request())
