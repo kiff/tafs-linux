@@ -663,11 +663,33 @@ fn week_strip(ctx: &Ctx) -> gtk::Widget {
     // It scrolls without showing a bar (`showsIndicators: false`).
     s.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
     s.set_child(Some(&row));
-    // The selected day's week first.
+    // The selected day's week first, at the strip's start edge: the right one right to left, where
+    // the first day is drawn on the right but GTK still counts the scroll from the left. Placed once
+    // the row's width is known, so a later week isn't clamped back to the first.
     let adj = s.hadjustment();
     let x = f64::from(first_shown as i32 * (46 + 6));
-    gtk::glib::idle_add_local_once(move || adj.set_value(x));
+    let right_to_left = s.direction() == gtk::TextDirection::Rtl;
+    let placed = std::rc::Rc::new(std::cell::Cell::new(false));
+    adj.connect_changed(move |a| {
+        let room = a.upper() - a.page_size();
+        if placed.get() || room <= 0.0 {
+            return;
+        }
+        placed.set(true);
+        // Not from inside the layout that reported the width: a scroll set there isn't drawn.
+        let a = a.clone();
+        gtk::glib::idle_add_local_once(move || {
+            let room = a.upper() - a.page_size();
+            a.set_value(strip_offset(x, room, right_to_left));
+        });
+    });
     s.upcast()
+}
+
+/// Where the strip scrolls to show the day `x` from its start: from the left, or right to left
+/// from the right, within the `room` it can scroll.
+fn strip_offset(x: f64, room: f64, right_to_left: bool) -> f64 {
+    if right_to_left { room - x } else { x }.clamp(0.0, room.max(0.0))
 }
 
 /// Day and Week's time slots: a heading for each day in Week, then the 24 hours in a view 520
@@ -905,4 +927,23 @@ fn empty(words: &str) -> gtk::Label {
     l.set_margin_top(6);
     l.set_margin_bottom(6);
     l
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_offset;
+
+    #[test]
+    fn the_strip_opens_on_the_selected_week_from_its_start_edge() {
+        // Six weeks of 46-wide cells 6 apart, 2000 of room to scroll: the third week, 2 x 7 cells in.
+        let x = f64::from(14 * (46 + 6));
+        assert_eq!(strip_offset(x, 2000.0, false), x);
+        // Right to left the first day is on the right: the same week, counted from the right.
+        assert_eq!(strip_offset(x, 2000.0, true), 2000.0 - x);
+        // The first week right to left is the far right, not the left edge GTK starts at.
+        assert_eq!(strip_offset(0.0, 2000.0, true), 2000.0);
+        // Never past either end.
+        assert_eq!(strip_offset(3000.0, 2000.0, false), 2000.0);
+        assert_eq!(strip_offset(3000.0, 2000.0, true), 0.0);
+    }
 }
