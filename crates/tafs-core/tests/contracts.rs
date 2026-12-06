@@ -1529,3 +1529,67 @@ fn a_doors_case_reads_as_served_and_this_computer_signs_nothing() {
         );
     }
 }
+
+#[test]
+fn a_doors_cases_list_and_cases_read_as_served_with_connect_an_app() {
+    use tafs_core::approval;
+    use tafs_core::door_cases;
+
+    let answer: Value = serde_json::from_slice(&contract("door-cases.json")).unwrap();
+    // The list's rows aren't cases (a proposal's kind, a message count, closed a record): each reads.
+    let list = door_cases::read_list(&serde_json::to_vec(&answer["list"]).unwrap())
+        .expect("the list reads whole");
+    let rows: Vec<(&str, bool)> = list
+        .cases
+        .iter()
+        .map(|c| (c.status.as_str(), c.waits_on_you()))
+        .collect();
+    assert_eq!(rows, [("waiting_on_you", true), ("closed", false)]);
+    assert_eq!(list.cases[0].who(), "Cara");
+    let cases: Vec<_> = answer["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| door_cases::read_case(&serde_json::to_vec(c).unwrap()).expect("a case reads"))
+        .collect();
+    // Ben's: archived, with the owner's reply sent (no message id of its own), and only Undo.
+    let ben = &cases[0];
+    assert_eq!(ben.messages.len(), 2);
+    assert!(!ben.messages[1].incoming());
+    let undo = door_cases::drawn(&ben.actions, approval::THIS_COMPUTER.is_ready(), true);
+    assert_eq!(
+        undo.buttons
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>(),
+        ["undo"]
+    );
+    // Cara's: the taf couldn't answer with no app. Connect an app first, where the page opens
+    // Connect apps; this computer signs nothing, so Close beside it and the thread says so.
+    let cara = &cases[1];
+    let drawn = door_cases::drawn(&cara.actions, approval::THIS_COMPUTER.is_ready(), true);
+    assert_eq!(
+        drawn
+            .buttons
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>(),
+        ["connect_app", "close"]
+    );
+    assert!(drawn.signs_elsewhere);
+    let without = door_cases::drawn(&cara.actions, approval::THIS_COMPUTER.is_ready(), false);
+    assert_eq!(
+        without
+            .buttons
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>(),
+        ["close"]
+    );
+    let draft = cara
+        .proposal
+        .as_ref()
+        .and_then(|p| p.draft.as_ref())
+        .unwrap();
+    assert!(door_cases::drawn_as_served(draft));
+}
