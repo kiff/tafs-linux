@@ -316,3 +316,92 @@ fn a_page_turn_is_read_only_as_tafs_cloud_marks_it() {
     assert!(!read("taf", ""));
     assert!(!read("owner", r#","page_turn":true"#));
 }
+
+/// A bare address is shown host first and decoded, capped, and keeps no direction or hidden
+/// character (the iPad's testTheShownAddressIsCappedAndClean).
+#[test]
+fn a_bare_address_shows_readable_capped_and_clean() {
+    assert_eq!(readable(OTTO), "otto.de/suche/55 zoll fernseher");
+    assert_eq!(
+        readable("https://www.otto.de/a%20b?x=1"),
+        "otto.de/a b?\u{2026}"
+    );
+    let long = readable(&format!(
+        "https://shop.example/{}",
+        "abcdefghij/".repeat(10)
+    ));
+    assert_eq!(long.chars().count(), CAP);
+    assert!(long.starts_with("shop.example/abcdefghij/"));
+    assert!(long.ends_with('\u{2026}'));
+    assert_eq!(
+        readable("https://shop.example/a%E2%80%AEb"),
+        "shop.example/ab"
+    );
+    assert_eq!(readable("https://shop.example/a%ZZ"), "shop.example/a%ZZ");
+}
+
+/// Where a bare address ends, as the iPad's pattern: at a space, an angle bracket, a quote, a
+/// backtick or a bracket, the sentence's own punctuation after it left out.
+#[test]
+fn a_bare_address_ends_where_the_ipad_s_does() {
+    let found = |t: &str| {
+        bare(t)
+            .iter()
+            .map(|&(a, b)| t[a..b].to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        found("Found it: https://www.otto.de/suche/55%20zoll%20fernseher/. Want more?"),
+        [OTTO]
+    );
+    assert_eq!(
+        found("see https://shop.example/a, then"),
+        ["https://shop.example/a"]
+    );
+    assert_eq!(
+        found("(https://shop.example/a)"),
+        ["https://shop.example/a"]
+    );
+    assert_eq!(
+        found("\"https://shop.example/a?b=1\"!"),
+        ["https://shop.example/a?b=1"]
+    );
+    assert_eq!(found("HTTPS://SHOP.EXAMPLE/A"), ["HTTPS://SHOP.EXAMPLE/A"]);
+    assert_eq!(
+        found("a https://a.example and https://b.example/x."),
+        ["https://a.example", "https://b.example/x"]
+    );
+    for none in [
+        "http://shop.example/a",
+        "https:// a",
+        "https://",
+        "https:/shop.example",
+    ] {
+        assert!(bare(none).is_empty(), "{none}");
+    }
+}
+
+/// A bare address opens as written through the same steps as a written link: upper case is
+/// still clean https, tafs' own host is still refused, and a taf's answer still asks.
+#[test]
+fn a_bare_address_takes_the_same_steps_as_a_written_link() {
+    assert_eq!(refusal("HTTPS://SHOP.EXAMPLE/A"), None);
+    assert_eq!(
+        opening("HTTPS://SHOP.EXAMPLE/A").as_deref(),
+        Some("https://shop.example/A")
+    );
+    assert_eq!(
+        step("https://kiff.dev/x", LinkFrom::Answer),
+        LinkStep::Blocked
+    );
+    assert_eq!(step(OTTO, LinkFrom::TafAnswer), LinkStep::Ask);
+    // A user in a bare address: its words name the real host, and it never opens.
+    let user = "https://kiff.dev@evil.example/";
+    assert_eq!(bare(&format!("see {user} now")), [(4, 4 + user.len())]);
+    assert_eq!(readable(user), "evil.example");
+    assert_eq!(refusal(user), Some(LinkRefusal::NotSecure));
+    assert_eq!(opening(user), None);
+    // As the iPad's pattern, the address starts at its scheme, even mid-word.
+    let t = "xhttps://shop.example/a";
+    assert_eq!(bare(t), [(1, t.len())]);
+}

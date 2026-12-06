@@ -115,7 +115,13 @@ sent with `error.sent_with_other_text`. The rules are `tafs-core/src/coach_send.
   from a page Coach read or while the answer is still being written, and otherwise opens at once.
   The dialog names the site the link really goes to on its own line first (its registrable part,
   a label mixing scripts in punycode), then the whole address as it opens, both isolated left to
-  right. What opens is checked again just before. A bare address in the text isn't a link.
+  right. What opens is checked again just before. A bare `https://` address outside code is a
+  link too (`chat_links::bare`, the iPad's `ChatLinks.bare`): up to a space, an angle bracket, a
+  quote, a backtick or a bracket, the sentence's own punctuation after it left out. Its words are
+  the address shown readable (`chat_links::readable`, the iPad's `ChatLinks.shown`): the host
+  first without "www.", the path decoded without its last slash, a query as "?…", no direction
+  mark or hidden character, at most 64 characters. What the dialog names and what opens is the
+  address as written, through the same steps.
 - **A run picked back up** (`resumeChat`): when the chat opens, and at each read after, a run
   tafs cloud says is at work while nothing here follows it (the owner left the chat or the app and
   came back) is followed from its first step, `GET /v1/tafs/{id}/runs/{run}/stream?after=0` at the
