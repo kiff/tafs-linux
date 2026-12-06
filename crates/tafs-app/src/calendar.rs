@@ -683,7 +683,88 @@ fn week_strip(ctx: &Ctx) -> gtk::Widget {
             a.set_value(strip_offset(x, room, right_to_left));
         });
     });
+    if STRIP_CHECK.with(|c| c.replace(false)) {
+        strip_check(&s, &row, &days, ctx.state.selected.as_str(), right_to_left);
+    }
     s.upcast()
+}
+
+thread_local! {
+    /// `--calendar-on YYYY-MM-DD`: the calendar opens on that day rather than today, for a
+    /// screenshot or a check that mustn't depend on the date it runs.
+    pub static OPENS_ON: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// `--strip-check`: the first compact strip drawn checks itself, then the app quits with the
+    /// outcome (`tools/strip-check.sh`).
+    pub static STRIP_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The compact strip as the person sees it, a second and a half after it's drawn (tafs-linux#199,
+/// found on a screen): the selected day's cell is wholly inside the strip's view, and its week's
+/// first day is at the strip's start edge, the left or, right to left, the right. Prints what it
+/// saw and quits: 0 when both held, 1 when one didn't.
+fn strip_check(
+    s: &gtk::ScrolledWindow,
+    row: &gtk::Box,
+    days: &[String],
+    selected: &str,
+    right_to_left: bool,
+) {
+    let cells: Vec<gtk::Widget> = {
+        let mut v = Vec::new();
+        let mut c = row.first_child();
+        while let Some(w) = c {
+            c = w.next_sibling();
+            v.push(w);
+        }
+        v
+    };
+    let start = cal::week_start(selected);
+    let chosen = days.iter().position(|d| d == selected);
+    let first = days.iter().position(|d| *d == start);
+    let (s, row, selected) = (s.clone(), row.clone(), selected.to_string());
+    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+        let view = f64::from(s.width());
+        let bounds = |i: Option<usize>| {
+            i.and_then(|i| cells.get(i))
+                .and_then(|c| c.compute_bounds(&s))
+                .map(|b| (f64::from(b.x()), f64::from(b.x() + b.width())))
+        };
+        let mut failed = Vec::new();
+        match bounds(chosen) {
+            Some((from, to)) if from >= -0.5 && to <= view + 0.5 => {}
+            seen => failed.push(format!(
+                "the selected day is out of view: {seen:?} of 0..{view}"
+            )),
+        }
+        // The week's first day at the start edge: within one cell of it.
+        let edge = |(from, to): (f64, f64)| {
+            if right_to_left {
+                (view - to).abs() <= 46.0
+            } else {
+                from.abs() <= 46.0
+            }
+        };
+        match bounds(first) {
+            Some(b) if edge(b) => {}
+            seen => failed.push(format!(
+                "the week's first day isn't at the start edge: {seen:?} of 0..{view}"
+            )),
+        }
+        let direction = if right_to_left {
+            "right to left"
+        } else {
+            "left to right"
+        };
+        if failed.is_empty() {
+            println!("strip-check ok, {direction}: {selected}'s week at the start edge, in view");
+        } else {
+            for f in &failed {
+                println!("strip-check FAILED, {direction}: {f}");
+            }
+        }
+        drop(row);
+        std::process::exit(i32::from(!failed.is_empty()));
+    });
 }
 
 /// Where the strip scrolls to show the day `x` from its start: from the left, or right to left
