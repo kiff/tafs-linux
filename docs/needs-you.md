@@ -119,7 +119,10 @@ third answer changes the taf's Card, as narrowly as it can, so calls like it go 
   `{"hold": {"id", "accounting_version"}}` when the switch is on, so KIFF lets the call go under
   the same signature. KIFF takes a passkey's assertion as critical, as a Card change that widens
   needs. Without the hold's accounting version, nothing is signed ("KIFF doesn't take your answer
-  to this one."). Its key sheet says "Change the Card so requests like this go on their own".
+  to this one."). Nor with the switch on for a call `Act::answer` never approves once (read only in
+  part, a sign-in fill, Coach's install): `Act::allow_from_now_on` refuses the whole answer rather
+  than send the change without the call, and the sheet says the same line. Its key sheet says
+  "Change the Card so requests like this go on their own".
 - **After:** the sheet closes. With the call sent too, its card goes and the run that paused on
   it goes on (`continueHeld`), as after Approve once. With the switch off, the card stays for its
   own answer.
@@ -155,8 +158,8 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
   with no arguments to match. A field that's absent or null is no field, and the taf's own words
   count neither way. Such a call is listed, says "This held call can't be read, so it can't be
   approved. You can still refuse it.", and offers no Approve once, Extra room or Allow this from
-  now on; `signed::Act::answer` refuses to sign either for it, whatever draws the button
-  (`held::read_in_part`). Refuse goes in KIFF.
+  now on; `signed::Act::answer` refuses to sign either for it, and `Act::allow_from_now_on` to send
+  it, whatever draws the button (`held::read_in_part`). Refuse goes in KIFF.
 - A body that isn't KIFF's list fails the read, and no held calls are drawn; Home still is. It's
   never taken for "nothing held". The minute watch for notifications reads the same way.
 

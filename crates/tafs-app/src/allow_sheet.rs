@@ -401,7 +401,15 @@ fn confirm(
         }
         let exception = target.exception.clone();
         let hold = send.then(|| (exception, target.accounting_version.unwrap_or_default()));
+        // A call this app never signs through (read only in part, a fill, an install) isn't sent: the answer
+        // isn't taken, and the sheet says so rather than send the change without the call. A draft missing
+        // KIFF's words never gets here: it has no Approve (`probe` above, the same draft).
         let Some(act) = Act::allow_from_now_on(&read, hold) else {
+            state.borrow_mut().error =
+                Some(w.line("needs_you.answer_not_taken").unwrap_or_default());
+            if let Some(r) = redraw.borrow().clone() {
+                r();
+            }
             return;
         };
         let (dialog, done) = (dialog.clone(), done.clone());
