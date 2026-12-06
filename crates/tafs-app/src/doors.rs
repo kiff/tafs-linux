@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{cairo, gio, glib};
+use tafs_core::door_cases::{self, CaseAction, CaseRow, CaseView};
 use tafs_core::doors::{self, dial, BadgeColor, Door, DoorApp, Doors, Key, Knock};
 use tafs_core::whatsapp_signup::{self, Signup};
 use tafs_core::words::WordBook;
@@ -81,6 +82,11 @@ pub enum DoorsSource {
 #[derive(Default)]
 pub struct DoorsState {
     pub doors: Option<Doors>,
+    /// The door's mail threads, one case each, as tafs cloud lists them (`door_cases`); none while
+    /// it keeps no cases. A read that fails leaves the last list.
+    pub cases: Vec<CaseRow>,
+    /// The case open on Activity, read whole.
+    pub open_case: Option<CaseView>,
     pub error: Option<String>,
     pub busy: bool,
 }
@@ -205,10 +211,16 @@ impl DoorsModel {
     /// `DoorsModel.load`: read, trying again quietly after 1 s and 3 s when a read fails; only a
     /// read that keeps failing says so.
     pub fn load(&self) {
+        self.load_keeping(false);
+    }
+
+    /// `load`, keeping the error shown when `keep_error` (a case's refusal, read again).
+    fn load_keeping(&self, keep_error: bool) {
         let me = self.clone();
         glib::spawn_future_local(async move {
             let (source, id) = (me.source.clone(), me.id.clone());
-            let read = gio::spawn_blocking(move || -> Option<Doors> {
+            type Read = (Doors, Option<Vec<CaseRow>>, Option<CaseView>);
+            let read = gio::spawn_blocking(move || -> Option<Read> {
                 for (attempt, wait) in [0u64, 1, 3].into_iter().enumerate() {
                     if attempt > 0 {
                         std::thread::sleep(std::time::Duration::from_secs(wait));
@@ -224,7 +236,34 @@ impl DoorsModel {
                         DoorsSource::None => return None,
                     };
                     if let Some(d) = doors::read(&body) {
-                        return Some(d);
+                        // The mail threads beside them, once: the doors read stands on its own.
+                        let cases = match &source {
+                            DoorsSource::Cloud { token, languages } => {
+                                match crate::kiff::cloud(
+                                    token,
+                                    languages,
+                                    &door_cases::list_path(&id),
+                                ) {
+                                    Ok(a) if a.status == 200 => {
+                                        door_cases::read_list(&a.body).map(|l| l.cases)
+                                    }
+                                    _ => None,
+                                }
+                            }
+                            // A screenshot's cases, beside its doors in the same file.
+                            _ => door_cases::read_list(&body).map(|l| l.cases),
+                        };
+                        // A screenshot's open thread (`open_case`), from the same file.
+                        let open = match &source {
+                            DoorsSource::File(_) => {
+                                serde_json::from_slice::<serde_json::Value>(&body)
+                                    .ok()
+                                    .and_then(|v| v.get("open_case").map(|c| c.to_string()))
+                                    .and_then(|c| door_cases::read_case(c.as_bytes()))
+                            }
+                            _ => None,
+                        };
+                        return Some((d, cases, open));
                     }
                 }
                 None
@@ -235,9 +274,17 @@ impl DoorsModel {
             {
                 let mut s = me.state.borrow_mut();
                 match read {
-                    Some(d) => {
+                    Some((d, cases, open)) => {
                         s.doors = Some(d);
-                        s.error = None;
+                        if open.is_some() {
+                            s.open_case = open;
+                        }
+                        if let Some(cases) = cases {
+                            s.cases = cases;
+                        }
+                        if !keep_error {
+                            s.error = None;
+                        }
                     }
                     None => s.error = me.w.line("door.not_read").ok(),
                 }
@@ -334,6 +381,132 @@ impl DoorsModel {
             done();
             if reload {
                 me.load();
+            }
+        });
+    }
+
+    /// Opens one of the taf's mail threads, read whole from tafs cloud. A screenshot's opens with
+    /// what its list shows, and no messages.
+    pub fn open_case(&self, case: &str) {
+        let me = self.clone();
+        let case = case.to_string();
+        glib::spawn_future_local(async move {
+            let (words, source, id, c) = (
+                (*me.w).clone(),
+                me.source.clone(),
+                me.id.clone(),
+                case.clone(),
+            );
+            let read = gio::spawn_blocking(move || -> Result<Option<CaseView>, String> {
+                match &source {
+                    DoorsSource::Cloud { token, languages } => {
+                        let a =
+                            crate::kiff::cloud(token, languages, &door_cases::case_path(&id, &c))
+                                .map_err(|e| e.words(&words).unwrap_or_default())?;
+                        match (a.status, door_cases::read_case(&a.body)) {
+                            (200, Some(v)) => Ok(Some(v)),
+                            _ => Err(DoorsModel::refused(&words, &a, false)),
+                        }
+                    }
+                    DoorsSource::File(file) => Ok(std::fs::read(file).ok().and_then(|b| {
+                        let v: serde_json::Value = serde_json::from_slice(&b).ok()?;
+                        let open = v.get("open_case")?;
+                        door_cases::read_case(open.to_string().as_bytes()).filter(|v| v.id == c)
+                    })),
+                    DoorsSource::None => Ok(None),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| Err(String::new()));
+            {
+                let mut s = me.state.borrow_mut();
+                match read {
+                    // An action's own outcome stays on screen: reading the thread says nothing new.
+                    Ok(Some(v)) => s.open_case = Some(v),
+                    Ok(None) => {}
+                    Err(why) => s.error = Some(why),
+                }
+            }
+            me.changed();
+        });
+    }
+
+    /// Back from a thread to the list.
+    pub fn close_case(&self) {
+        self.state.borrow_mut().open_case = None;
+        self.changed();
+    }
+
+    /// Takes one of a case's actions as tafs cloud offers it, unsigned: never one the route takes a
+    /// signature for, which this computer can't make. Afterwards the thread and the list are read
+    /// again, so what's drawn is what tafs cloud says now; a refusal (the case moved on) reads the
+    /// thread again and says why.
+    pub fn act_on_case(
+        &self,
+        case: &str,
+        action: &CaseAction,
+        say: Option<String>,
+        done: Rc<dyn Fn()>,
+    ) {
+        if self.state.borrow().busy
+            || action.signs()
+            || !door_cases::KNOWN.contains(&action.id.as_str())
+        {
+            return;
+        }
+        self.state.borrow_mut().busy = true;
+        self.changed();
+        let me = self.clone();
+        let (case, act) = (case.to_string(), action.id.clone());
+        glib::spawn_future_local(async move {
+            let (words, source, id, c) = (
+                (*me.w).clone(),
+                me.source.clone(),
+                me.id.clone(),
+                case.clone(),
+            );
+            let sent = gio::spawn_blocking(move || -> Result<bool, String> {
+                match &source {
+                    DoorsSource::Cloud { token, languages } => {
+                        let a = crate::kiff::cloud_send(
+                            token,
+                            languages,
+                            "POST",
+                            &door_cases::action_path(&id, &c),
+                            Some(&door_cases::body(&act, say.as_deref())),
+                        )
+                        .map_err(|e| e.words(&words).unwrap_or_default())?;
+                        if (200..300).contains(&a.status) {
+                            return Ok(true);
+                        }
+                        Err(DoorsModel::refused(&words, &a, true))
+                    }
+                    // A screenshot's cases: nothing is sent, and nothing changes.
+                    _ => Ok(false),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| Err(String::new()));
+            let read_again = {
+                let mut s = me.state.borrow_mut();
+                s.busy = false;
+                match sent {
+                    Ok(taken) => {
+                        s.error = None;
+                        taken
+                    }
+                    Err(why) => {
+                        s.error = Some(why);
+                        true
+                    }
+                }
+            };
+            me.changed();
+            done();
+            if read_again {
+                // Read again, keeping why a refusal was refused on screen.
+                me.open_case(&case);
+                me.load_keeping(true);
             }
         });
     }

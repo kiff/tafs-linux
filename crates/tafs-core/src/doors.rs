@@ -489,14 +489,22 @@ pub struct DoItLines {
 }
 
 pub fn do_it_lines(w: &WordBook, k: &Knock, taf: Option<&str>) -> Result<DoItLines, WordsError> {
+    do_it_lines_for(w, &k.who(), taf)
+}
+
+/// The same sheet for a message written by `who`: a knock's, or a mail thread's (`door_cases`).
+pub fn do_it_lines_for(
+    w: &WordBook,
+    who: &str,
+    taf: Option<&str>,
+) -> Result<DoItLines, WordsError> {
     let your_taf = w.line("chat.your_taf")?;
     let it = w.line("chat.it_fallback")?;
-    let who = k.who();
     Ok(DoItLines {
         title: w.get("door.do_it.title", &[("taf", taf.unwrap_or(&your_taf))])?,
         intro: w.get(
             "door.do_it.intro",
-            &[("who", &who), ("taf", taf.unwrap_or(&it))],
+            &[("who", who), ("taf", taf.unwrap_or(&it))],
         )?,
         placeholder: w.line("door.what_do")?,
         default_say: w.line("door.do_it.default")?,

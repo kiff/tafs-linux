@@ -5,10 +5,13 @@
 //! `DoItSheet`. The doors are read as the session when the Activity opens (`GET /v1/tafs/{id}/doors`),
 //! tried again quietly after 1 s and 3 s (`DoorsModel`, `doors.rs`); an answer is
 //! `POST /v1/tafs/{id}/doors/knocks/{knock}`, unsigned. The lines are `tafs-core/src/doors.rs`.
+//! Above the knocks, a door's mail threads, one case each (`tafs-core/src/door_cases.rs`), and one
+//! thread open in the panel's place.
 
 use std::rc::Rc;
 
 use adw::prelude::*;
+use tafs_core::door_cases::{self, CaseRow, CaseView};
 use tafs_core::doors::{self, Knock};
 use tafs_core::words::WordBook;
 
@@ -85,7 +88,14 @@ pub(crate) fn knock_card(
             knock.clone(),
             parent.clone(),
         );
-        b.connect_clicked(move |_| do_it_sheet(&m, taf.as_deref(), &knock, &parent));
+        b.connect_clicked(move |_| {
+            let Ok(lines) = doors::do_it_lines(&m.w, &knock, taf.as_deref()) else {
+                return;
+            };
+            let (model, knock) = (m.clone(), knock.clone());
+            let send: Send = Rc::new(move |say, done| model.answer(&knock, "do", Some(say), done));
+            do_it_sheet(&m, lines, send, &parent);
+        });
         row.append(&b);
     }
     if let Some(label) = &lines.pair {
@@ -108,11 +118,12 @@ pub(crate) fn knock_card(
     card
 }
 
-/// `DoItSheet`: what the owner tells the taf to do about a knock; their words are the instruction.
-fn do_it_sheet(k: &DoorsModel, taf: Option<&str>, knock: &Knock, parent: &gtk::Widget) {
-    let Ok(lines) = doors::do_it_lines(&k.w, knock, taf) else {
-        return;
-    };
+/// What Do it's sheet sends: the owner's words, and what to do once tafs cloud has answered.
+type Send = Rc<dyn Fn(String, Rc<dyn Fn()>)>;
+
+/// `DoItSheet`: what the owner tells the taf to do about a message (a knock, or a mail thread's);
+/// their words are the instruction.
+fn do_it_sheet(k: &DoorsModel, lines: doors::DoItLines, send_words: Send, parent: &gtk::Widget) {
     // `onAppear`: no error from before.
     k.state.borrow_mut().error = None;
     k.changed();
@@ -168,9 +179,9 @@ fn do_it_sheet(k: &DoorsModel, taf: Option<&str>, knock: &Knock, parent: &gtk::W
         say.buffer().connect_changed(move |_| refresh());
     }
     {
-        let (k, knock, say, dialog, why, refresh) = (
+        let (k, send_words, say, dialog, why, refresh) = (
             k.clone(),
-            knock.clone(),
+            send_words.clone(),
             say.clone(),
             dialog.clone(),
             why.clone(),
@@ -196,7 +207,7 @@ fn do_it_sheet(k: &DoorsModel, taf: Option<&str>, knock: &Knock, parent: &gtk::W
                     }
                 }
             });
-            k.answer(&knock, "do", Some(words_of(&say)), done);
+            send_words(words_of(&say), done);
             refresh();
         });
     }
@@ -207,6 +218,159 @@ fn do_it_sheet(k: &DoorsModel, taf: Option<&str>, knock: &Knock, parent: &gtk::W
         });
     }
     dialog.present(Some(parent));
+}
+
+/// One of the taf's mail threads on Activity (`CaseRowCard`): who wrote and the subject, as tafs
+/// cloud sends them; one waiting on the owner has the amber edge every "needs you" has. A click
+/// opens the thread.
+fn case_row(model: &DoorsModel, row: &CaseRow, busy: bool) -> gtk::Button {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    card.add_css_class("tafs-knock");
+    if !row.waits_on_you() {
+        card.add_css_class("paired");
+    }
+    let who = text(&row.who(), 14, 600, &["tafs-ink"]);
+    who.set_lines(1);
+    who.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    card.append(&who);
+    if let Some(subject) = row.subject.as_deref().filter(|s| !s.trim().is_empty()) {
+        let l = text(subject, 13, 400, &["tafs-soft"]);
+        l.set_lines(1);
+        l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        card.append(&l);
+    }
+    let b = gtk::Button::builder()
+        .child(&card)
+        .css_classes(["flat", "tafs-case-row"])
+        .build();
+    b.set_sensitive(!busy);
+    let (m, id) = (model.clone(), row.id.clone());
+    b.connect_clicked(move |_| m.open_case(&id));
+    b
+}
+
+/// One case's thread (`CaseThread`), as tafs cloud serves it: each message as mail, then the taf's
+/// proposal (its reason, labelled as the taf's, and the draft that would go), then the buttons
+/// tafs cloud offers now that this computer can take, and no others. Send and Reply myself need a
+/// signature, which this computer can't make: in their place the thread says they're done on
+/// another device.
+fn case_thread(
+    model: &DoorsModel,
+    taf: Option<&str>,
+    view: &CaseView,
+    busy: bool,
+    error: Option<&str>,
+    parent: &impl IsA<gtk::Widget>,
+) -> gtk::Box {
+    let w = &model.w;
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    column.add_css_class("tafs-case-thread");
+    let back = gtk::Button::with_label(&w.line("common.back").unwrap_or_default());
+    back.add_css_class("tafs-knock-ignore");
+    back.set_halign(gtk::Align::Start);
+    {
+        let m = model.clone();
+        back.connect_clicked(move |_| m.close_case());
+    }
+    column.append(&back);
+    column.append(&text(&view.who(), 16, 700, &["tafs-ink"]));
+    if let Some(subject) = view.subject.as_deref().filter(|s| !s.trim().is_empty()) {
+        column.append(&text(subject, 14, 400, &["tafs-soft"]));
+    }
+    for m in &view.messages {
+        let card = panel(false);
+        card.add_css_class(if m.incoming() {
+            "tafs-case-in"
+        } else {
+            "tafs-case-out"
+        });
+        let who = text(
+            &m.who(),
+            13,
+            600,
+            &[if m.incoming() {
+                "tafs-ink"
+            } else {
+                "tafs-soft"
+            }],
+        );
+        who.set_lines(1);
+        who.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        card.append(&who);
+        // Plain text, as kept: nothing in it is a link.
+        if let Some(body) = m.text.as_deref().filter(|t| !t.trim().is_empty()) {
+            let l = text(body, 14, 400, &["tafs-ink"]);
+            l.set_selectable(true);
+            card.append(&l);
+        }
+        for name in &m.attachment_names {
+            let l = text(name, 12, 400, &["tafs-dim"]);
+            l.set_lines(1);
+            l.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            card.append(&l);
+        }
+        column.append(&card);
+    }
+    // The taf's own one-line reason: its words, under its label, never the app's voice.
+    if let Some(reason) = door_cases::reason_shown(view.proposal.as_ref()) {
+        let card = panel(false);
+        card.add_css_class("tafs-case-reason");
+        card.append(&text(&reason.label, 12, 600, &["tafs-soft"]));
+        card.append(&text(&reason.text, 14, 400, &["tafs-ink"]));
+        column.append(&card);
+    }
+    if let Some(draft) = view.proposal.as_ref().and_then(|p| p.draft.as_ref()) {
+        let card = panel(true);
+        card.add_css_class("tafs-case-draft");
+        if !draft.subject.trim().is_empty() {
+            card.append(&text(&draft.subject, 13, 500, &["tafs-soft"]));
+        }
+        let l = text(&draft.text, 14, 400, &["tafs-ink"]);
+        l.set_selectable(true);
+        card.append(&l);
+        column.append(&card);
+    }
+    if let Some(e) = error {
+        column.append(&text(e, 13, 400, &["tafs-no"]));
+    }
+    let drawn = door_cases::drawn(&view.actions, tafs_core::approval::THIS_COMPUTER.is_ready());
+    if drawn.signs_elsewhere {
+        column.append(&text(
+            &w.line("approval.device_can_not_approve_approve")
+                .unwrap_or_default(),
+            13,
+            400,
+            &["tafs-dim"],
+        ));
+    }
+    let parent: gtk::Widget = parent.clone().upcast();
+    for action in drawn.buttons {
+        let b = outline(&action.label);
+        b.add_css_class(&format!("tafs-case-{}", action.id));
+        b.set_sensitive(!busy);
+        let (m, case, who, taf, parent) = (
+            model.clone(),
+            view.id.clone(),
+            view.who(),
+            taf.map(str::to_string),
+            parent.clone(),
+        );
+        b.connect_clicked(move |_| {
+            if action.id == "do_it" {
+                let Ok(lines) = doors::do_it_lines_for(&m.w, &who, taf.as_deref()) else {
+                    return;
+                };
+                let (model, case, action) = (m.clone(), case.clone(), action.clone());
+                let send: Send =
+                    Rc::new(move |say, done| model.act_on_case(&case, &action, Some(say), done));
+                do_it_sheet(&m, lines, send, &parent);
+            } else {
+                m.act_on_case(&case, &action, None, Rc::new(|| {}));
+            }
+        });
+        column.append(&b);
+    }
+    column
 }
 
 /// The panel for the taf `id` (tafs cloud's), `taf` its name for Do it; nothing until its doors
@@ -233,6 +397,31 @@ pub fn panel_for(
             let Some(d) = &s.doors else {
                 return;
             };
+            // An open mail thread, drawn whole, in the panel's place.
+            if let Some(open) = &s.open_case {
+                let p = panel(open.status == "waiting_on_you");
+                p.append(&case_thread(
+                    &m,
+                    taf.as_deref(),
+                    open,
+                    s.busy,
+                    s.error.as_deref(),
+                    &root,
+                ));
+                root.append(&p);
+                root.set_visible(true);
+                return;
+            }
+            // The door's mail threads first, as tafs cloud lists them (waiting on the owner first).
+            // tafs cloud leaves out of the knocks below whatever a case covers, so nothing shows
+            // twice and the app sorts nothing out itself.
+            if !s.cases.is_empty() {
+                let p = panel(s.cases.iter().any(|c| c.waits_on_you()));
+                for row in &s.cases {
+                    p.append(&case_row(&m, row, s.busy));
+                }
+                root.append(&p);
+            }
             let (waiting, paired) = doors::panel(d);
             if !waiting.is_empty() {
                 let p = panel(false);
@@ -257,7 +446,7 @@ pub fn panel_for(
                 }
                 root.append(&p);
             }
-            if !waiting.is_empty() || !paired.is_empty() {
+            if !waiting.is_empty() || !paired.is_empty() || !s.cases.is_empty() {
                 if let Some(e) = &s.error {
                     root.append(&text(e, 13, 400, &["tafs-no"]));
                 }
