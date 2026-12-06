@@ -4,6 +4,7 @@
 
 use adw::prelude::*;
 use gtk::glib;
+use tafs_core::chat_links::{LinkFrom, LinkStep};
 use tafs_core::coach_lines::{StepStatus, WorkLines};
 use tafs_core::signin::Answer;
 use tafs_core::words::WordBook;
@@ -539,25 +540,31 @@ pub fn message_files(
     v
 }
 
-pub fn answer(work: Option<&WorkLines>, words: &str) -> gtk::Box {
+pub fn answer(w: &WordBook, work: Option<&WorkLines>, words: &str, from: LinkFrom) -> gtk::Box {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     if let Some(work) = work {
         v.append(&work_summary(work));
     }
-    v.append(&answer_words(words));
+    v.append(&answer_words(w, words, from));
     v
 }
 
-/// The answer's words alone: Markdown as Pango markup, 16, selectable.
-pub fn answer_words(words: &str) -> gtk::Label {
+/// The answer's words alone: Markdown as Pango markup, 16, selectable. Its links are links, each
+/// click answered here (`follow`), never by GTK's own opening.
+pub fn answer_words(w: &WordBook, words: &str, from: LinkFrom) -> gtk::Label {
     let l = text("", 16, 400, &["tafs-ink"]);
+    let w = w.clone();
+    l.connect_activate_link(move |label, address| {
+        follow(&w, label.upcast_ref(), address, from);
+        glib::Propagation::Stop
+    });
     // Its size alone: a weight over the whole would undo the words' own bold.
     let attrs = gtk::pango::AttrList::new();
     attrs.insert(gtk::pango::AttrSize::new_size_absolute(
         16 * gtk::pango::SCALE,
     ));
     l.set_attributes(Some(&attrs));
-    l.set_markup(&tafs_core::coach_lines::markup(words));
+    l.set_markup(&tafs_core::coach_lines::linked_markup(words));
     l.set_selectable(true);
     l.set_margin_top(2);
     l.set_margin_bottom(2);
@@ -571,20 +578,20 @@ pub type Shown = std::rc::Rc<std::cell::Cell<Option<usize>>>;
 /// `SteadyMarkdown`: an answer streaming in, shown at an even pace rather than in the bursts it
 /// arrives in, catching up within a few frames, with what it's in the middle of closed so no
 /// Markdown symbol shows on the way. With animations off, all of it at once.
-pub fn steady_answer_words(words: &str, shown: &Shown) -> gtk::Label {
-    let l = answer_words("");
+pub fn steady_answer_words(w: &WordBook, words: &str, shown: &Shown, from: LinkFrom) -> gtk::Label {
+    let l = answer_words(w, "", from);
     let healed = tafs_core::coach_lines::healed(words);
     // Paced over what was written, each step healed: the last step is the whole answer, healed.
     let target = words.chars().count();
     let animates = gtk::Settings::default().is_some_and(|s| s.is_gtk_enable_animations());
     let draw = |l: &gtk::Label, n: usize| {
-        l.set_markup(&tafs_core::coach_lines::markup(
+        l.set_markup(&tafs_core::coach_lines::linked_markup(
             &tafs_core::coach_lines::healed_prefix(words, n),
         ));
     };
     if !animates {
         shown.set(Some(target));
-        l.set_markup(&tafs_core::coach_lines::markup(&healed));
+        l.set_markup(&tafs_core::coach_lines::linked_markup(&healed));
         return l;
     }
     // The first words show at once; what comes after, paced.
@@ -600,7 +607,7 @@ pub fn steady_answer_words(words: &str, shown: &Shown) -> gtk::Label {
             // The iPad's step: at least two, else a sixth of what's left, rounded up.
             at = target.min(at + 2.max((target - at).div_ceil(6)));
             shown.set(Some(at));
-            l.set_markup(&tafs_core::coach_lines::markup(
+            l.set_markup(&tafs_core::coach_lines::linked_markup(
                 &tafs_core::coach_lines::healed_prefix(&words, at),
             ));
             if at >= target {
@@ -618,16 +625,18 @@ pub fn steady_answer_words(words: &str, shown: &Shown) -> gtk::Label {
 /// across redraws); what it's in the middle of closed on the way. With animations off, at once.
 /// `whole` hears once it has all been shown by this reveal.
 pub fn revealed_answer_words(
+    w: &WordBook,
     words: &str,
     shown: &Shown,
     whole: std::rc::Rc<dyn Fn()>,
+    from: LinkFrom,
 ) -> gtk::Label {
-    let l = answer_words("");
+    let l = answer_words(w, "", from);
     let target = words.chars().count();
     let animates = gtk::Settings::default().is_some_and(|s| s.is_gtk_enable_animations());
     if !animates || shown.get().is_some_and(|n| n >= target) {
         shown.set(Some(target));
-        l.set_markup(&tafs_core::coach_lines::markup(
+        l.set_markup(&tafs_core::coach_lines::linked_markup(
             &tafs_core::coach_lines::healed(words),
         ));
         return l;
@@ -635,7 +644,7 @@ pub fn revealed_answer_words(
     let step = 8.max(target / 120);
     let at = shown.get().unwrap_or(0).min(target);
     shown.set(Some(at));
-    l.set_markup(&tafs_core::coach_lines::markup(
+    l.set_markup(&tafs_core::coach_lines::linked_markup(
         &tafs_core::coach_lines::healed_prefix(words, at),
     ));
     let (weak, shown, words) = (l.downgrade(), shown.clone(), words.to_string());
@@ -645,7 +654,7 @@ pub fn revealed_answer_words(
         };
         let at = target.min(shown.get().unwrap_or(0) + step);
         shown.set(Some(at));
-        l.set_markup(&tafs_core::coach_lines::markup(
+        l.set_markup(&tafs_core::coach_lines::linked_markup(
             &tafs_core::coach_lines::healed_prefix(&words, at),
         ));
         if at >= target {
@@ -1334,4 +1343,53 @@ impl Jump {
             .update_property(&[gtk::accessible::Property::Label(label)]);
         self.down.set_tooltip_text(Some(label));
     }
+}
+
+/// A click on a link in an answer, as the iPad's `PageLinkGuard`: what `chat_links` refuses says
+/// it won't open, with the site, the whole address and Cancel alone; one that asks names the site
+/// on its own line, then the whole address, with Open and Cancel; Coach's plain answer opens it at
+/// once. What opens is the address as serialized, the one the question showed, checked again just
+/// before it opens.
+fn follow(w: &WordBook, over: &gtk::Widget, address: &str, from: LinkFrom) {
+    use adw::prelude::{AdwDialogExt, AlertDialogExt};
+    let step = tafs_core::chat_links::step(address, from);
+    if step == LinkStep::Open {
+        launch(over, address);
+        return;
+    }
+    let l = |k: &str| w.line(k).unwrap_or_default();
+    let title = if step == LinkStep::Blocked {
+        tafs_core::chat_links::blocked_title(w)
+    } else {
+        tafs_core::chat_links::title(w)
+    };
+    let ask = adw::AlertDialog::new(
+        title.ok().as_deref(),
+        tafs_core::chat_links::message(w, address, from)
+            .ok()
+            .as_deref(),
+    );
+    ask.add_response("cancel", &l("common.cancel"));
+    if let Some(open) = tafs_core::chat_links::open(w, address).ok().flatten() {
+        ask.add_response("open", &open);
+        ask.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    }
+    ask.set_default_response(Some("cancel"));
+    ask.set_close_response("cancel");
+    let (address, at) = (address.to_string(), over.downgrade());
+    ask.connect_response(None, move |_, answer| {
+        if let (true, Some(at)) = (answer == "open", at.upgrade()) {
+            launch(&at, &address);
+        }
+    });
+    ask.present(Some(over));
+}
+
+/// Opens `address` in the browser, only when `chat_links` lets it open, as serialized.
+fn launch(over: &gtk::Widget, address: &str) {
+    let Some(opens) = tafs_core::chat_links::opening(address) else {
+        return;
+    };
+    let window = over.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(&opens).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
 }

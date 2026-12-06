@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::glib;
+use tafs_core::chat_links::LinkFrom;
 use tafs_core::coach_send::{self, Delivery, Refusal, Steered, Submit};
 use tafs_core::needs_you::CardLines;
 use tafs_core::taf_chat::{
@@ -2032,6 +2033,7 @@ impl Page {
                     stamp,
                     report,
                     streaming,
+                    page_turn,
                 } => {
                     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
                     // Its menu: Report this answer, where it can be reported.
@@ -2047,10 +2049,16 @@ impl Page {
                     }
                     // Only the part being written now is paced and healed; a part finished before
                     // a tool call is drawn as written, so its own "[1]" stays.
-                    let answer = if *streaming && pacing == Some(i) {
-                        crate::chat::steady_answer_words(words, &self.live_shown)
+                    // Every link in a taf's answer asks: it may come from any page it read.
+                    let from = if *page_turn {
+                        LinkFrom::TafPageTurn
                     } else {
-                        crate::chat::answer_words(words)
+                        LinkFrom::TafAnswer
+                    };
+                    let answer = if *streaming && pacing == Some(i) {
+                        crate::chat::steady_answer_words(&self.w, words, &self.live_shown, from)
+                    } else {
+                        crate::chat::answer_words(&self.w, words, from)
                     };
                     answer.set_widget_name("taf-message");
                     v.append(&answer);

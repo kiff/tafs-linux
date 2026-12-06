@@ -208,6 +208,7 @@ mod tests {
             delivered: None,
             counted: None,
             refused: None,
+            page_turn: false,
         }
     }
 

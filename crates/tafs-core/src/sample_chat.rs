@@ -54,6 +54,7 @@ pub fn message(from: From, text: &str, at: DateTime<Utc>) -> ChatMessage {
         delivered: None,
         counted: None,
         refused: None,
+        page_turn: false,
     }
 }
 

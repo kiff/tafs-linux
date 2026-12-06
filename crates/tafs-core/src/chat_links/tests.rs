@@ -1,0 +1,318 @@
+//! The iPad's ChatLinksTests, as Windows' ChatLinksTests and PageLinksTests port them: what opens,
+//! what's refused (a user or password, a hidden code point in the host, tafs' own scheme and
+//! services), every link in a taf's answer asking, and the question naming the site the link
+//! really goes to first.
+
+use super::*;
+
+fn en() -> WordBook {
+    WordBook::load(&WordBook::default_root(), "en").unwrap()
+}
+
+const OTTO: &str = "https://www.otto.de/suche/55%20zoll%20fernseher/";
+
+#[test]
+fn only_https_opens() {
+    for address in [
+        "javascript:alert(1)",
+        "data:text/html,<b>x</b>",
+        "file:///etc/hosts",
+        "tel:+15551234",
+        "mailto:a@shop.example",
+        "http://www.otto.de/",
+        "https://",
+        "not a link",
+    ] {
+        assert_eq!(refusal(address), Some(LinkRefusal::NotSecure), "{address}");
+        assert_eq!(
+            step(address, LinkFrom::TafAnswer),
+            LinkStep::Blocked,
+            "{address}"
+        );
+        assert_eq!(
+            step(address, LinkFrom::Answer),
+            LinkStep::Blocked,
+            "{address}"
+        );
+    }
+}
+
+#[test]
+fn a_search_address_s_encoded_spaces_open_as_on_the_ipad() {
+    assert_eq!(refusal(OTTO), None);
+    assert!(opens(OTTO));
+    // A space written as one, or any other kind of space decoded, still never opens.
+    for address in [
+        "https://shop.example/a b",
+        "https://shop.example/a%C2%A0b",
+        "https://shop.example/a%E2%80%A8b",
+        "https://shop.example/a%E2%80%AEb",
+        "https://shop.example/a\u{202E}b",
+        "https://shop.example/a%0Ab",
+        "https://shop.example/a%FFb",
+        "https://shop.example/a%2",
+    ] {
+        assert!(!opens(address), "{address}");
+        assert_eq!(refusal(address), Some(LinkRefusal::NotSecure), "{address}");
+    }
+}
+
+#[test]
+fn a_host_with_a_hidden_code_point_is_refused() {
+    for host in [
+        "sh%CD%8Fop.example",
+        "sh%EF%B8%8Fop.example",
+        "sh%E3%85%A4op.example",
+        "sh%E1%A0%8Bop.example",
+        "sh%EF%BE%A0op.example",
+        "sh\u{034F}op.example",
+    ] {
+        let address = format!("https://{host}/a");
+        assert!(hides_code_points(&address), "{host}");
+        assert_eq!(refusal(&address), Some(LinkRefusal::NotSecure), "{host}");
+    }
+}
+
+#[test]
+fn a_host_escape_that_doesn_t_decode_hides_what_follows_it() {
+    assert!(!hides_code_points(OTTO));
+    assert!(!hides_code_points("https://xn--bcher-kva.de/"));
+    let undecodable = "https://shop%FF%E2%80%AE.example/";
+    assert!(hides_code_points(undecodable));
+    assert_eq!(refusal(undecodable), Some(LinkRefusal::NotSecure));
+}
+
+#[test]
+fn a_user_in_the_address_is_refused_and_the_real_host_named() {
+    let u = "https://otto.de@evil.example/login";
+    assert_eq!(refusal(u), Some(LinkRefusal::NotSecure));
+    assert_eq!(step(u, LinkFrom::TafAnswer), LinkStep::Blocked);
+    assert!(message(&en(), u, LinkFrom::TafAnswer)
+        .unwrap()
+        .starts_with("\u{2066}evil.example\u{2069}\n\n"));
+    assert_eq!(
+        refusal("https://a:b@shop.example/"),
+        Some(LinkRefusal::NotSecure)
+    );
+    // The user's name can't pass for tafs' own host, nor hide it.
+    assert_eq!(
+        refusal("https://evil.example@kiff.dev/"),
+        Some(LinkRefusal::Own)
+    );
+}
+
+#[test]
+fn tafs_own_links_are_refused() {
+    for address in [
+        "tafs://open",
+        "TAFS:open",
+        "https://kiff.dev/",
+        "https://app.kiff.dev/approve?id=1",
+        "https://planque.kiff.dev/signed-in",
+        "https://KIFF.DEV./x",
+        "https://cloud.tafs.kiff.dev/tafs",
+        "https://ghjfunc5ppretjo22bl5izlnya0zrocm.lambda-url.eu-west-1.on.aws",
+        "https://ghjfunc5ppretjo22bl5izlnya0zrocm.lambda-url.eu-west-1.on.aws/v1/stream?x=1",
+        "https://GHJFUNC5PPRETJO22BL5IZLNYA0ZROCM.lambda-url.eu-west-1.on.aws./x",
+        "https://planque.kiff.dev../x",
+        "https://%6B%69%66%66.dev/",
+        "https://planque%2Ekiff%2Edev/approve",
+        "https://planque%252Ekiff%252Edev/x",
+        "https://ki%C2%ADff.dev/x",
+        "https://ki%E2%80%8Bff.dev/x",
+        "https://kiff%EF%BB%BF.dev/x",
+        "https://kiff%E2%81%A0.dev/x",
+        "https://ki%CD%8Fff.dev/x",
+        "https://\u{FF4B}\u{FF49}\u{FF46}\u{FF46}\u{3002}dev/",
+        "https:\\\\kiff.dev/x",
+        "https://kiff.dev:443/",
+    ] {
+        assert_eq!(refusal(address), Some(LinkRefusal::Own), "{address}");
+        assert_eq!(
+            step(address, LinkFrom::Answer),
+            LinkStep::Blocked,
+            "{address}"
+        );
+    }
+}
+
+#[test]
+fn tafs_cloud_s_stream_host_is_one_of_tafs_own() {
+    let stream = crate::stream::stream_host().unwrap();
+    assert!(own_domains().iter().any(|d| d == stream));
+    assert_eq!(refusal("https://other.lambda-url.eu-west-1.on.aws/"), None);
+}
+
+#[test]
+fn an_address_whose_host_isn_t_written_after_a_double_slash_never_opens() {
+    // The url crate reads a backslash as a slash in an https address, so the host it parses is
+    // shop.example while the text has no "://".
+    assert_eq!(
+        url::Url::parse("https:\\\\shop.example/x")
+            .unwrap()
+            .host_str(),
+        Some("shop.example")
+    );
+    assert_eq!(
+        refusal("https:\\\\shop.example/x"),
+        Some(LinkRefusal::NotSecure)
+    );
+    assert_eq!(
+        refusal("https:shop.example/x"),
+        Some(LinkRefusal::NotSecure)
+    );
+}
+
+#[test]
+fn tafs_own_hosts_are_compared_as_a_browser_resolves_them() {
+    let w = en();
+    assert_eq!(comparable("planque%2Ekiff%2Edev"), "planque.kiff.dev");
+    assert_eq!(comparable("planque%252Ekiff%252Edev"), "planque.kiff.dev");
+    assert_eq!(comparable("KIFF.DEV."), "kiff.dev");
+    assert_eq!(
+        comparable("\u{FF4B}\u{FF49}\u{FF46}\u{FF46}\u{3002}dev"),
+        "kiff.dev"
+    );
+    assert_eq!(comparable("app\u{FF0E}kiff\u{FF61}dev"), "app.kiff.dev");
+    assert_eq!(refusal("https://notkiff.dev/"), None);
+    assert_eq!(refusal("https://kiff.dev.shop.example/"), None);
+    assert_eq!(
+        blocked_body(&w, "https://kiff.dev/").unwrap(),
+        "A link in a chat never opens tafs itself. This link goes to: \u{2066}https://kiff.dev/\u{2069}"
+    );
+    assert_eq!(open(&w, "https://kiff.dev/").unwrap(), None);
+    assert_eq!(open(&w, OTTO).unwrap().as_deref(), Some("Open"));
+}
+
+#[test]
+fn a_taf_s_answer_always_asks_and_coach_s_plain_one_opens() {
+    let w = en();
+    assert_eq!(step(OTTO, LinkFrom::TafAnswer), LinkStep::Ask);
+    assert_eq!(step(OTTO, LinkFrom::TafPageTurn), LinkStep::Ask);
+    assert_eq!(step(OTTO, LinkFrom::PageTurn), LinkStep::Ask);
+    assert_eq!(step(OTTO, LinkFrom::StillWriting), LinkStep::Ask);
+    assert_eq!(step(OTTO, LinkFrom::Answer), LinkStep::Open);
+    let isolated = "\u{2066}https://www.otto.de/suche/55%20zoll%20fernseher/\u{2069}";
+    assert_eq!(
+        body(&w, OTTO, LinkFrom::TafAnswer).unwrap(),
+        format!("This link opens in your browser. It goes to: {isolated}")
+    );
+    assert_eq!(
+        body(&w, OTTO, LinkFrom::TafPageTurn).unwrap(),
+        format!("It came from a page this taf read. It goes to: {isolated}")
+    );
+    assert_eq!(
+        body(&w, OTTO, LinkFrom::PageTurn).unwrap(),
+        format!("It came from a page Coach read. It goes to: {isolated}")
+    );
+    assert_eq!(
+        body(&w, OTTO, LinkFrom::StillWriting).unwrap(),
+        format!("This answer is still being written. This link goes to: {isolated}")
+    );
+    assert_eq!(title(&w).unwrap(), "Open this link?");
+    assert_eq!(blocked_title(&w).unwrap(), "This link won't open");
+    assert!(message(&w, OTTO, LinkFrom::TafAnswer)
+        .unwrap()
+        .starts_with("\u{2066}otto.de\u{2069}\n\n"));
+    // Every shipped language has the words.
+    let root = WordBook::default_root();
+    let mut languages = 0;
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.is_dir() {
+            continue;
+        }
+        let language = path.file_name().unwrap().to_str().unwrap().to_string();
+        let Ok(w) = WordBook::load(&root, &language) else {
+            continue;
+        };
+        languages += 1;
+        for key in [
+            "chat.link_blocked_title",
+            "chat.link_blocked_body",
+            "chat.link_blocked_self_body",
+            "chat.link_confirm_title",
+            "chat.link_confirm_body",
+            "chat.link_confirm_body_live",
+            "chat.link_confirm_body_taf",
+            "chat.link_confirm_body_plain",
+            "chat.link_confirm_open",
+        ] {
+            assert!(w.raw(key).is_some(), "{key} in {language}");
+        }
+    }
+    assert!(languages > 10);
+}
+
+#[test]
+fn the_site_named_is_the_registrable_domain() {
+    for (host, site) in [
+        ("otto.de.evil.example", "evil.example"),
+        ("otto.de", "otto.de"),
+        ("www.amazon.co.uk", "amazon.co.uk"),
+        ("a.b.shop.com.au", "shop.com.au"),
+        ("192.168.1.10", "192.168.1.10"),
+        ("otto.github.io", "otto.github.io"),
+        ("a.evil.github.io", "evil.github.io"),
+        ("github.io", "github.io"),
+    ] {
+        assert_eq!(registrable(host), site, "{host}");
+    }
+}
+
+#[test]
+fn a_mixed_script_host_shows_as_punycode() {
+    assert!(!single_script("p\u{0430}ypal"));
+    assert!(single_script("b\u{00FC}cher"));
+    assert!(single_script(
+        "\u{043F}\u{0440}\u{0438}\u{043C}\u{0435}\u{0440}"
+    ));
+    assert!(single_script("\u{4F8B}\u{3048}"));
+    assert_eq!(
+        host("https://xn--pypal-4ve.com/").as_deref(),
+        Some("xn--pypal-4ve.com")
+    );
+    assert_eq!(
+        host("https://p\u{0430}ypal.com/").as_deref(),
+        Some("xn--pypal-4ve.com")
+    );
+    // A label in one script reads as written.
+    assert_eq!(
+        host("https://www.xn--bcher-kva.de/").as_deref(),
+        Some("b\u{00FC}cher.de")
+    );
+    // A character outside the BMP stays whole.
+    let emoji = "https://\u{1F600}.example/";
+    assert!(!host(emoji).unwrap_or_default().contains('\u{FFFD}'));
+}
+
+/// The address shown is the one that opens, serialized: a space in it as its code.
+#[test]
+fn the_address_shown_is_the_one_that_opens() {
+    assert_eq!(
+        shown("https://shop.example/a b"),
+        "\u{2066}https://shop.example/a%20b\u{2069}"
+    );
+    assert_eq!(shown(OTTO), format!("\u{2066}{OTTO}\u{2069}"));
+    assert_eq!(opening(OTTO).as_deref(), Some(OTTO));
+    assert_eq!(opening("https://kiff.dev/"), None);
+    assert_eq!(opening("http://shop.example/"), None);
+}
+
+/// tafs cloud's `page_turn` on a taf's answer, only ever `true`: anything else, or on the owner's
+/// message, is no page turn.
+#[test]
+fn a_page_turn_is_read_only_as_tafs_cloud_marks_it() {
+    let read = |from: &str, mark: &str| {
+        let v: serde_json::Value = serde_json::from_str(&format!(
+            r#"{{"at":"2026-12-06T07:00:00Z","from":"{from}","text":"See [it](https://shop.example/)","session":"s1"{mark}}}"#
+        ))
+        .unwrap();
+        crate::coach::ChatMessage::read(&v).unwrap().page_turn
+    };
+    assert!(read("taf", r#","page_turn":true"#));
+    assert!(!read("taf", r#","page_turn":"true""#));
+    assert!(!read("taf", r#","page_turn":false"#));
+    assert!(!read("taf", ""));
+    assert!(!read("owner", r#","page_turn":true"#));
+}

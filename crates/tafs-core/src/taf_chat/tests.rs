@@ -343,6 +343,7 @@ fn mine_like(text: &str) -> ChatMessage {
         delivered: None,
         counted: None,
         refused: None,
+        page_turn: false,
     }
 }
 

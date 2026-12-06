@@ -514,6 +514,7 @@ impl TafChat {
             delivered: None,
             counted: None,
             refused: None,
+            page_turn: false,
         };
         let local = mine.id();
         self.sent.push(mine.clone());
@@ -1495,6 +1496,9 @@ pub enum Line {
         /// Still being written: shown at an even pace, what it's in the middle of closed
         /// (`SteadyMarkdown`).
         streaming: bool,
+        /// From a turn that read a page in Chrome (`ChatMessage::page_turn`): a link in it asks
+        /// with the page-turn line.
+        page_turn: bool,
     },
     /// A call KIFF holds for the owner: its card, by its key.
     Held(String),
@@ -1812,6 +1816,7 @@ pub fn lines(
                 stamp: None,
                 report: None,
                 streaming: true,
+                page_turn: false,
             },
             Item::Message(m) => message(w, m, &c.tool_titles)?,
             Item::Held { key, .. } => Line::Held(key.to_string()),
@@ -1972,6 +1977,7 @@ fn message(
             stamp: door.map(|d| door_stamp(w, d, false)).transpose()?,
             report: crate::report::reportable(m),
             streaming: false,
+            page_turn: m.page_turn,
         },
     })
 }

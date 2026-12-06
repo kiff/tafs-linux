@@ -320,6 +320,9 @@ pub struct ChatMessage {
     pub delivered: Option<String>,
     pub counted: Option<String>,
     pub refused: Option<Refused>,
+    /// A taf's answer from a turn that read a page in Chrome (tafs cloud's `page_turn`, only ever
+    /// `true`): its links came from that page, and the question about one says so.
+    pub page_turn: bool,
 }
 
 impl ChatMessage {
@@ -385,6 +388,7 @@ impl ChatMessage {
             answers: text_lenient(c, "answers"),
             delivered: line(text_lenient(c, "delivered").as_deref()),
             counted: line(text_lenient(c, "counted").as_deref()),
+            page_turn: from == From::Taf && field(c, "page_turn") == Some(&Value::Bool(true)),
             refused: field(c, "refused")
                 .and_then(|r| {
                     let r = object(r).ok()?;

@@ -349,6 +349,8 @@ pub enum Line {
         /// Its id and time: an answer that came with no stream is revealed once, as it arrives.
         id: String,
         at: DateTime<Utc>,
+        /// From a turn that read a page in Chrome (`ChatMessage::page_turn`): a link in it asks.
+        page_turn: bool,
     },
     Card {
         card_ref: String,
@@ -2265,6 +2267,7 @@ fn message(w: &WordBook, thread: &SetupThread, m: &ChatMessage) -> Result<Line, 
             report: crate::report::reportable(m),
             id: m.id(),
             at: m.at,
+            page_turn: m.page_turn,
         },
     })
 }
@@ -2343,6 +2346,22 @@ pub fn healed_prefix(text: &str, count: usize) -> String {
 /// Coach's Markdown as Pango markup (`MarkdownText`), the parts Coach writes: headings, lists,
 /// bold, italic, code and links (their words). Everything else is its text, escaped.
 pub fn markup(text: &str) -> String {
+    markup_as(text, false)
+}
+
+/// [`markup`], each link's words a Pango link to its address as written (`<a href>`), for a label
+/// that answers every click itself through `chat_links` (what opens, what asks, what won't).
+/// Nothing else ever draws a link.
+pub fn linked_markup(text: &str) -> String {
+    markup_as(text, true)
+}
+
+/// Where a link stands in a line while its line is formatted: a private-use pair around its
+/// number, which Markdown never writes.
+const LINK_OPEN: char = '\u{E000}';
+const LINK_CLOSE: char = '\u{E001}';
+
+fn markup_as(text: &str, linked: bool) -> String {
     fn escape(s: &str) -> String {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -2371,7 +2390,14 @@ pub fn markup(text: &str) -> String {
         out.push_str(rest);
         out
     }
-    fn links(s: &str) -> String {
+    fn emphasis(s: &str) -> String {
+        let t = pairs(s, "**", "<b>", "</b>");
+        let t = pairs(&t, "__", "<b>", "</b>");
+        pairs(&t, "*", "<i>", "</i>")
+    }
+    /// Each link as its words; when `found` is given, as a mark for the link it notes there
+    /// (its words and its address, a title after it left off).
+    fn links(s: &str, mut found: Option<&mut Vec<(String, String)>>) -> String {
         let mut out = String::new();
         let mut rest = s;
         while let Some(open) = rest.find('[') {
@@ -2379,7 +2405,21 @@ pub fn markup(text: &str) -> String {
             if let Some(close) = after.find("](") {
                 if let Some(end) = after[close + 2..].find(')') {
                     out.push_str(&rest[..open]);
-                    out.push_str(&after[..close]);
+                    let words = &after[..close];
+                    match found.as_deref_mut() {
+                        Some(list) => {
+                            let target = after[close + 2..close + 2 + end].trim();
+                            let href = match target.split_once(' ') {
+                                Some((u, title)) if title.trim_start().starts_with('"') => u,
+                                _ => target,
+                            };
+                            out.push(LINK_OPEN);
+                            out.push_str(&list.len().to_string());
+                            out.push(LINK_CLOSE);
+                            list.push((words.to_string(), href.to_string()));
+                        }
+                        None => out.push_str(words),
+                    }
                     rest = &after[close + 2 + end + 1..];
                     continue;
                 }
@@ -2390,7 +2430,7 @@ pub fn markup(text: &str) -> String {
         out.push_str(rest);
         out
     }
-    fn inline(s: &str) -> String {
+    fn inline(s: &str, linked: bool) -> String {
         // Code first, so nothing inside it is read as formatting.
         let mut out = String::new();
         let parts: Vec<&str> = s.split('`').collect();
@@ -2404,13 +2444,47 @@ pub fn markup(text: &str) -> String {
                     // A backtick never closed is itself.
                     out.push('`');
                 }
-                let t = escape(&links(part));
-                let t = pairs(&t, "**", "<b>", "</b>");
-                let t = pairs(&t, "__", "<b>", "</b>");
-                let t = pairs(&t, "*", "<i>", "</i>");
-                out.push_str(&t);
+                // The text's own marks are taken out first, so only a link's stand in it.
+                let plain: String = part
+                    .chars()
+                    .filter(|c| *c != LINK_OPEN && *c != LINK_CLOSE)
+                    .collect();
+                let mut found = Vec::new();
+                let t = emphasis(&escape(&links(&plain, linked.then_some(&mut found))));
+                out.push_str(&with_links(&t, &found));
             }
         }
+        out
+    }
+    /// Each mark as its link: its words, formatted, inside `<a href>` with the address escaped
+    /// for an attribute.
+    fn with_links(t: &str, found: &[(String, String)]) -> String {
+        if found.is_empty() {
+            return t.to_string();
+        }
+        let mut out = String::new();
+        let mut rest = t;
+        while let Some(open) = rest.find(LINK_OPEN) {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + LINK_OPEN.len_utf8()..];
+            let Some(close) = after.find(LINK_CLOSE) else {
+                rest = after;
+                continue;
+            };
+            if let Some((words, href)) = after[..close]
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| found.get(n))
+            {
+                let href = escape(href).replace('"', "&quot;").replace('\'', "&apos;");
+                out.push_str(&format!(
+                    "<a href=\"{href}\">{}</a>",
+                    emphasis(&escape(words))
+                ));
+            }
+            rest = &after[close + LINK_CLOSE.len_utf8()..];
+        }
+        out.push_str(rest);
         out
     }
     text.lines()
@@ -2422,11 +2496,11 @@ pub fn markup(text: &str) -> String {
                 .or(t.strip_prefix("## "))
                 .or(t.strip_prefix("# "))
             {
-                format!("<b>{}</b>", inline(h))
+                format!("<b>{}</b>", inline(h, linked))
             } else if let Some(item) = t.strip_prefix("- ").or(t.strip_prefix("* ")) {
-                format!("{indent}• {}", inline(item))
+                format!("{indent}• {}", inline(item, linked))
             } else {
-                format!("{indent}{}", inline(t))
+                format!("{indent}{}", inline(t, linked))
             }
         })
         .collect::<Vec<_>>()
@@ -2967,6 +3041,28 @@ mod tests {
         );
         assert_eq!(markup("a * b * c"), "a * b * c");
         assert_eq!(markup("*one*"), "<i>one</i>");
+    }
+
+    /// In an answer, a link's words are a Pango link to its address as written, escaped for the
+    /// attribute; its words keep their own formatting; a title after the address is left off.
+    /// Plain `markup` never draws one.
+    #[test]
+    fn an_answer_s_links_are_links_and_nothing_else_draws_one() {
+        assert_eq!(
+            linked_markup("see [the **docs**](https://x.example/a?b=1&c=\"2\") <now>"),
+            "see <a href=\"https://x.example/a?b=1&amp;c=&quot;2&quot;\">the <b>docs</b></a> &lt;now&gt;"
+        );
+        assert_eq!(
+            linked_markup("**[a](https://a.example \"Title\")** and [b](javascript:x)"),
+            "<b><a href=\"https://a.example\">a</a></b> and <a href=\"javascript:x\">b</a>"
+        );
+        assert_eq!(
+            linked_markup("- [x](https://x.example) `[y](z)`"),
+            "• <a href=\"https://x.example\">x</a> <tt>[y](z)</tt>"
+        );
+        // A mark written in the text itself is never read as a link.
+        assert_eq!(linked_markup("a\u{E000}0\u{E001}b"), "a0b");
+        assert_eq!(markup("[a](https://a.example)"), "a");
     }
 
     #[test]

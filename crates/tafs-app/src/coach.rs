@@ -15,6 +15,7 @@ use std::rc::Rc;
 use crate::chat::Streamed;
 use adw::prelude::*;
 use gtk::glib;
+use tafs_core::chat_links::LinkFrom;
 use tafs_core::coach::{self, Kind, SetupThread};
 use tafs_core::coach_lines::{
     ApprovalLines, Card, CoachLines, ComposerLines, DraftShown, EndedLines, Line, Listed, Mark,
@@ -2514,7 +2515,14 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                 report,
                 id,
                 at,
+                page_turn,
             } => {
+                // A link in it asks when it came from a page Coach read; else it opens at once.
+                let from = if *page_turn {
+                    LinkFrom::PageTurn
+                } else {
+                    LinkFrom::Answer
+                };
                 // An answer that came with no stream after the page opened: revealed letter by
                 // letter, once (`RevealingBubble`); every other as it is.
                 let revealing = !page.stream_works.get() && *at > page.opened_at;
@@ -2532,6 +2540,7 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                     // Whole, the cards it held are drawn.
                     let p = Rc::downgrade(page);
                     v.append(&crate::chat::revealed_answer_words(
+                        &page.w,
                         words,
                         &shown,
                         Rc::new(move || {
@@ -2539,10 +2548,11 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                                 p.draw();
                             }
                         }),
+                        from,
                     ));
                     v
                 } else {
-                    crate::chat::answer(work.as_ref(), words)
+                    crate::chat::answer(&page.w, work.as_ref(), words, from)
                 };
                 // Its menu: Report this answer, where it can be reported.
                 if let Some(r) = report {
@@ -2631,7 +2641,13 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
     match &lines.live_text {
         Some(words) => {
             let live = gtk::Box::new(gtk::Orientation::Vertical, 6);
-            live.append(&crate::chat::steady_answer_words(words, &page.live_shown));
+            // Still being written, it can't be told from a page turn's yet: its links ask.
+            live.append(&crate::chat::steady_answer_words(
+                &page.w,
+                words,
+                &page.live_shown,
+                LinkFrom::StillWriting,
+            ));
             live.set_widget_name("live");
             column.append(&live);
         }

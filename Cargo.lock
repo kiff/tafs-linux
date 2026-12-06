@@ -2652,6 +2652,7 @@ dependencies = [
  "chrono-tz",
  "icu",
  "icu_experimental",
+ "idna",
  "image",
  "k256",
  "p256",
