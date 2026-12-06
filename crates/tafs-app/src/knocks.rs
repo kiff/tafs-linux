@@ -17,7 +17,7 @@ use tafs_core::words::WordBook;
 
 use crate::doors::DoorsModel;
 pub use crate::doors::DoorsSource;
-use crate::widgets::{eyebrow, outline, panel, primary, text};
+use crate::widgets::{eyebrow, outline, panel, primary, text, written};
 
 /// `KnockCard`: who wrote, what, and the owner's three answers; or the door's line about its
 /// day's messages, with OK. `taf` names it in Do it; `compact` keeps a message to three lines
@@ -66,7 +66,7 @@ pub(crate) fn knock_card(
         return card;
     }
     card.append(&text(&lines.wrote, 14, 600, &["tafs-ink"]));
-    let body = text(&lines.text, 14, 400, &["tafs-soft"]);
+    let body = written(&lines.text, 14, 400, &["tafs-soft"]);
     body.set_selectable(true);
     body.set_lines(if compact { 3 } else { 8 });
     body.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -229,12 +229,12 @@ fn case_row(model: &DoorsModel, row: &CaseRow, busy: bool) -> gtk::Button {
     if !row.waits_on_you() {
         card.add_css_class("paired");
     }
-    let who = text(&row.who(), 14, 600, &["tafs-ink"]);
+    let who = written(&row.who(), 14, 600, &["tafs-ink"]);
     who.set_lines(1);
     who.set_ellipsize(gtk::pango::EllipsizeMode::End);
     card.append(&who);
     if let Some(subject) = row.subject.as_deref().filter(|s| !s.trim().is_empty()) {
-        let l = text(subject, 13, 400, &["tafs-soft"]);
+        let l = written(subject, 13, 400, &["tafs-soft"]);
         l.set_lines(1);
         l.set_ellipsize(gtk::pango::EllipsizeMode::End);
         card.append(&l);
@@ -274,9 +274,9 @@ fn case_thread(
         back.connect_clicked(move |_| m.close_case());
     }
     column.append(&back);
-    column.append(&text(&view.who(), 16, 700, &["tafs-ink"]));
+    column.append(&written(&view.who(), 16, 700, &["tafs-ink"]));
     if let Some(subject) = view.subject.as_deref().filter(|s| !s.trim().is_empty()) {
-        column.append(&text(subject, 14, 400, &["tafs-soft"]));
+        column.append(&written(subject, 14, 400, &["tafs-soft"]));
     }
     for m in &view.messages {
         let card = panel(false);
@@ -285,7 +285,7 @@ fn case_thread(
         } else {
             "tafs-case-out"
         });
-        let who = text(
+        let who = written(
             &m.who(),
             13,
             600,
@@ -300,12 +300,12 @@ fn case_thread(
         card.append(&who);
         // Plain text, as kept: nothing in it is a link.
         if let Some(body) = m.text.as_deref().filter(|t| !t.trim().is_empty()) {
-            let l = text(body, 14, 400, &["tafs-ink"]);
+            let l = written(body, 14, 400, &["tafs-ink"]);
             l.set_selectable(true);
             card.append(&l);
         }
         for name in &m.attachment_names {
-            let l = text(name, 12, 400, &["tafs-dim"]);
+            let l = written(name, 12, 400, &["tafs-dim"]);
             l.set_lines(1);
             l.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             card.append(&l);
@@ -337,9 +337,9 @@ fn case_thread(
         let card = panel(true);
         card.add_css_class("tafs-case-draft");
         if !draft.subject.trim().is_empty() {
-            card.append(&text(&draft.subject, 13, 500, &["tafs-soft"]));
+            card.append(&written(&draft.subject, 13, 500, &["tafs-soft"]));
         }
-        let l = text(&draft.text, 14, 400, &["tafs-ink"]);
+        let l = written(&draft.text, 14, 400, &["tafs-ink"]);
         l.set_selectable(true);
         card.append(&l);
         column.append(&card);

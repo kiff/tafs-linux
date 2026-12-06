@@ -15,7 +15,7 @@ use tafs_core::sidebar::Mode;
 use tafs_core::signin::is_kiff_link;
 use tafs_core::words::WordBook;
 
-use crate::widgets::{avatar, outline, panel, primary, text};
+use crate::widgets::{avatar, outline, panel, primary, text, written};
 
 pub fn page(
     w: Rc<WordBook>,
@@ -650,10 +650,18 @@ pub fn card_unit_panel(w: &Rc<WordBook>, ask: &tafs_core::needs_you::CardUnitLin
 /// the held mail card): To, and Cc, Bcc and From when sent, the subject, KIFF's flags as lines,
 /// the body with its breaks as plain text (HTML shown as written, never rendered), and each file
 /// as the taf's own label with the file it actually sends under it. Every line is KIFF's as sent,
-/// selectable, never markup or a link.
+/// selectable, never markup or a link. What goes out (each field's value, the body, a file's
+/// label) is drawn `written`, in its own direction, so it reads as it will leave; the field names
+/// and the flags are the app's words, in the layout's.
 fn held_mail(w: &WordBook, mail: &tafs_core::held_mail::HeldMail) -> gtk::Box {
     let line = |words: &str, size: u32, weight: u16, class: &str| {
         let l = text(words, size, weight, &[class]);
+        l.set_use_markup(false);
+        l.set_selectable(true);
+        l
+    };
+    let sent = |words: &str, size: u32, weight: u16, class: &str| {
+        let l = written(words, size, weight, &[class]);
         l.set_use_markup(false);
         l.set_selectable(true);
         l
@@ -664,14 +672,14 @@ fn held_mail(w: &WordBook, mail: &tafs_core::held_mail::HeldMail) -> gtk::Box {
         let field = gtk::Box::new(gtk::Orientation::Vertical, 1);
         field.set_widget_name(&format!("held.mail.{id}"));
         field.append(&line(&label, 11, 600, "tafs-soft"));
-        field.append(&line(&value, 14, 400, "tafs-ink"));
+        field.append(&sent(&value, 14, 400, "tafs-ink"));
         b.append(&field);
     }
     for flag in mail.flags(w).unwrap_or_default() {
         b.append(&line(&flag, 12, 400, "tafs-soft"));
     }
     // The body as it goes, the disclosure line included: plain text, never a link or markup.
-    let body = line(&mail.body, 14, 400, "tafs-ink");
+    let body = sent(&mail.body, 14, 400, "tafs-ink");
     body.set_widget_name("held.mail.body");
     body.add_css_class("tafs-taf-says");
     b.append(&body);
@@ -682,7 +690,7 @@ fn held_mail(w: &WordBook, mail: &tafs_core::held_mail::HeldMail) -> gtk::Box {
         };
         let f = gtk::Box::new(gtk::Orientation::Vertical, 2);
         f.set_widget_name("held.mail.file");
-        f.append(&line(&label, 13, 400, "tafs-ink"));
+        f.append(&sent(&label, 13, 400, "tafs-ink"));
         f.append(&line(&sends, 12, 400, "tafs-soft"));
         b.append(&f);
     }
