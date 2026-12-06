@@ -253,3 +253,26 @@ fn a_card_change_never_offers_to_allow_a_call_read_only_in_part() {
     c.partly_read = true;
     assert!(!crate::allow::allowable(&c));
 }
+
+/// "Allow from now on" with "Send this one too" never sends a call read only in part: the whole
+/// answer is refused, never sent without the call. Without the call, or with one read whole, it
+/// goes.
+#[test]
+fn allowing_from_now_on_never_sends_a_call_read_only_in_part() {
+    use crate::signed::Act;
+    let _ = shown(&[
+        call("ce_part_allow", LINES),
+        call("ce_whole_allow", &format!("{LINES}{ARGUMENTS}")),
+        call("ce_install_allow", &format!("{LINES}{ARGUMENTS}"))
+            .replace("OUTLOOK_REPLY", "version_install"),
+    ]);
+    let draft = crate::drafts::AgentDraft::read(
+        br#"{"id":"drf_1","agent_id":"agt_1","status":"draft","version":"v2","from_hold":"ce_part_allow"}"#,
+    )
+    .unwrap();
+    let with = |id: &str| Act::allow_from_now_on(&draft, Some((id.to_string(), 3)));
+    assert!(with("ce_part_allow").is_none());
+    assert!(with("ce_install_allow").is_none());
+    assert!(with("ce_whole_allow").is_some());
+    assert!(Act::allow_from_now_on(&draft, None).is_some());
+}

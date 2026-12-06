@@ -744,10 +744,22 @@ impl Act {
 
     /// "Allow this from now on" for the Card change this computer read, at the version it read, with the held call
     /// when "Send this one too" is on: none when the draft needs KIFF's words and came without them, as `confirm_draft`.
+    /// None too when the call to send is one `answer` never signs Approve once for: read as a fill in the person's
+    /// Chrome (`held::release_needed`), Coach's install of a version (`held::install_held`), or read only in part
+    /// (`held::read_in_part`). Sending it would let it through as Approve once does, so the whole answer is refused,
+    /// never sent without the call the person asked to send.
     pub fn allow_from_now_on(
         d: &crate::drafts::AgentDraft,
         hold: Option<(String, i64)>,
     ) -> Option<Act> {
+        if let Some((call, _)) = &hold {
+            if crate::held::release_needed(call)
+                || crate::held::install_held(call)
+                || crate::held::read_in_part(call)
+            {
+                return None;
+            }
+        }
         (!d.words_missing()).then(|| Act::AllowFromNowOn {
             draft: d.id.clone(),
             version: d.version.clone(),
