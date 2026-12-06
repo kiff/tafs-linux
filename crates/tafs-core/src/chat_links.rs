@@ -289,6 +289,77 @@ pub fn shown(address: &str) -> String {
     format!("\u{2066}{serialized}\u{2069}")
 }
 
+/// The most characters a bare address shows in the chat (the iPad's `ChatLinks.cap`).
+pub const CAP: usize = 64;
+
+/// A bare address as the chat shows it, as the iPad's `ChatLinks.shown`: the host first
+/// ([`host`]), the path percent-decoded without its last slash, the query as "?…", no direction
+/// mark, control, format or line-breaking character, and at most [`CAP`] characters, cut with
+/// "…". Display words only: what opens is the address itself. As written when it doesn't parse.
+pub fn readable(address: &str) -> String {
+    let Ok(u) = url::Url::parse(address) else {
+        return address.to_string();
+    };
+    let mut path = decoded(u.path()).unwrap_or_else(|| u.path().to_string());
+    if path.ends_with('/') {
+        path.pop();
+    }
+    let mut out = host(address).unwrap_or_else(|| u.to_string()) + &path;
+    if u.query().is_some() {
+        out.push_str("?\u{2026}");
+    }
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let out: String = crate::words::without_direction(&out)
+        .chars()
+        .filter(|c| {
+            !matches!(
+                categories.get(*c),
+                GeneralCategory::Control
+                    | GeneralCategory::Format
+                    | GeneralCategory::LineSeparator
+                    | GeneralCategory::ParagraphSeparator
+            )
+        })
+        .collect();
+    if out.chars().count() > CAP {
+        out.chars().take(CAP - 1).collect::<String>() + "\u{2026}"
+    } else {
+        out
+    }
+}
+
+/// What a bare address leaves off its end: the sentence's own punctuation after it.
+pub const TRIMMED: &str = ".,;:!?'\"";
+
+/// Each bare `https://` address in `text`, as the iPad's `ChatLinks.bare`: its byte range, up to
+/// a space, an angle bracket, a quote, a backtick or a bracket, without the sentence's own
+/// punctuation after it. Only one that parses.
+pub fn bare(text: &str) -> Vec<(usize, usize)> {
+    const SCHEME: &str = "https://";
+    let mut found = Vec::new();
+    let mut i = 0;
+    while let Some(at) = text[i..].char_indices().find_map(|(k, _)| {
+        text.get(i + k..i + k + SCHEME.len())
+            .filter(|s| s.eq_ignore_ascii_case(SCHEME))
+            .map(|_| i + k)
+    }) {
+        let after = at + SCHEME.len();
+        let mut end = text[after..]
+            .find(|c: char| c.is_whitespace() || "<>\"'`[]()".contains(c))
+            .map_or(text.len(), |k| after + k);
+        while end > after && text[..end].ends_with(|c: char| TRIMMED.contains(c)) {
+            end -= 1;
+        }
+        if end > after && url::Url::parse(&text[at..end]).is_ok() {
+            found.push((at, end));
+            i = end;
+        } else {
+            i = after;
+        }
+    }
+    found
+}
+
 /// The address that opens, serialized as the question shows it: none for one [`refusal`] refuses.
 /// The last check before anything opens.
 pub fn opening(address: &str) -> Option<String> {

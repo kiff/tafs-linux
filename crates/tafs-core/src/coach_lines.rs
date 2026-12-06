@@ -2346,14 +2346,29 @@ pub fn healed_prefix(text: &str, count: usize) -> String {
 /// Coach's Markdown as Pango markup (`MarkdownText`), the parts Coach writes: headings, lists,
 /// bold, italic, code and links (their words). Everything else is its text, escaped.
 pub fn markup(text: &str) -> String {
-    markup_as(text, false)
+    markup_as(text, false, false)
 }
 
 /// [`markup`], each link's words a Pango link to its address as written (`<a href>`), for a label
-/// that answers every click itself through `chat_links` (what opens, what asks, what won't).
-/// Nothing else ever draws a link.
+/// that answers every click itself through `chat_links` (what opens, what asks, what won't). A
+/// bare `https://` address outside code is a link too, its words the address shown readable
+/// (`chat_links::readable`, the iPad's `ChatLinks.bare`). Nothing else ever draws a link.
 pub fn linked_markup(text: &str) -> String {
-    markup_as(text, true)
+    markup_as(text, true, false)
+}
+
+/// [`linked_markup`] of the first `count` characters of an answer being revealed, healed
+/// ([`healed_prefix`]). A bare address the cut falls inside is drawn as text until all of it shows:
+/// part of it would open another address, and the iPad's `RevealingBubble` links only whole ones.
+pub fn revealed_markup(text: &str, count: usize) -> String {
+    let cut = text
+        .char_indices()
+        .nth(count)
+        .map_or(text.len(), |(i, _)| i);
+    let inside = crate::chat_links::bare(text)
+        .iter()
+        .any(|&(start, end)| start < cut && cut < end);
+    markup_as(&healed_prefix(text, count), true, inside)
 }
 
 /// Where a link's address ends: at the `)` that closes it, the ones inside it balanced, so an
@@ -2376,7 +2391,26 @@ fn closing_paren(s: &str) -> Option<usize> {
 const LINK_OPEN: char = '\u{E000}';
 const LINK_CLOSE: char = '\u{E001}';
 
-fn markup_as(text: &str, linked: bool) -> String {
+/// Bold and italic while a line is formatted, private-use too, so a bare address is read between
+/// them and never takes one with it.
+const BOLD_OPEN: char = '\u{E002}';
+const BOLD_CLOSE: char = '\u{E003}';
+const ITALIC_OPEN: char = '\u{E004}';
+const ITALIC_CLOSE: char = '\u{E005}';
+
+/// One of the marks a line carries while it's formatted.
+fn is_mark(c: char) -> bool {
+    ('\u{E000}'..='\u{E005}').contains(&c)
+}
+
+/// A link found in a line: its words, its address as written, and whether it was a bare address.
+struct Found {
+    words: String,
+    href: String,
+    bare: bool,
+}
+
+fn markup_as(text: &str, linked: bool, hold: bool) -> String {
     fn escape(s: &str) -> String {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -2405,14 +2439,71 @@ fn markup_as(text: &str, linked: bool) -> String {
         out.push_str(rest);
         out
     }
+    /// Bold and italic read as marks in the text, before it's escaped ([`tags`] draws them).
+    fn emphasis_marks(s: &str) -> String {
+        let bold = (BOLD_OPEN.to_string(), BOLD_CLOSE.to_string());
+        let t = pairs(s, "**", &bold.0, &bold.1);
+        let t = pairs(&t, "__", &bold.0, &bold.1);
+        pairs(&t, "*", &ITALIC_OPEN.to_string(), &ITALIC_CLOSE.to_string())
+    }
+    /// Each bold or italic mark in escaped text as its Pango tag.
+    fn tags(s: &str) -> String {
+        s.replace(BOLD_OPEN, "<b>")
+            .replace(BOLD_CLOSE, "</b>")
+            .replace(ITALIC_OPEN, "<i>")
+            .replace(ITALIC_CLOSE, "</i>")
+    }
     fn emphasis(s: &str) -> String {
-        let t = pairs(s, "**", "<b>", "</b>");
-        let t = pairs(&t, "__", "<b>", "</b>");
-        pairs(&t, "*", "<i>", "</i>")
+        tags(&escape(&emphasis_marks(s)))
+    }
+    /// Each bare address in `s` as a mark for the link it notes in `found`: its readable words,
+    /// drawn as they are, and its address as written. Read after bold and italic, as the iPad
+    /// reads its Markdown first, so an address never takes a closing mark with it. With `hold`,
+    /// the address the cut falls inside, the last in the line, stays text: after its match come only
+    /// marks and the characters `bare` trims from an address's end (its own dots, until the next
+    /// letter shows), so a cut just after one of them still holds it.
+    fn bare(s: &str, list: &mut Vec<Found>, hold: bool) -> String {
+        // The runs between marks, each read on its own.
+        let mut runs = Vec::new();
+        let mut from = 0;
+        for (i, c) in s.char_indices() {
+            if is_mark(c) {
+                runs.push(from..i);
+                from = i + c.len_utf8();
+            }
+        }
+        runs.push(from..s.len());
+        let mut out = String::new();
+        let mut done = 0;
+        for run in runs {
+            let text = &s[run.clone()];
+            for (start, end) in crate::chat_links::bare(text) {
+                if hold
+                    && s[run.start + end..]
+                        .chars()
+                        .all(|c| is_mark(c) || crate::chat_links::TRIMMED.contains(c))
+                {
+                    continue;
+                }
+                out.push_str(&s[done..run.start + start]);
+                out.push(LINK_OPEN);
+                out.push_str(&list.len().to_string());
+                out.push(LINK_CLOSE);
+                let address = &text[start..end];
+                list.push(Found {
+                    words: crate::chat_links::readable(address),
+                    href: address.to_string(),
+                    bare: true,
+                });
+                done = run.start + end;
+            }
+        }
+        out.push_str(&s[done..]);
+        out
     }
     /// Each link as its words; when `found` is given, as a mark for the link it notes there
     /// (its words and its address, a title after it left off).
-    fn links(s: &str, mut found: Option<&mut Vec<(String, String)>>) -> String {
+    fn links(s: &str, mut found: Option<&mut Vec<Found>>) -> String {
         let mut out = String::new();
         let mut rest = s;
         while let Some(open) = rest.find('[') {
@@ -2431,7 +2522,11 @@ fn markup_as(text: &str, linked: bool) -> String {
                             out.push(LINK_OPEN);
                             out.push_str(&list.len().to_string());
                             out.push(LINK_CLOSE);
-                            list.push((words.to_string(), href.to_string()));
+                            list.push(Found {
+                                words: words.to_string(),
+                                href: href.to_string(),
+                                bare: false,
+                            });
                         }
                         None => out.push_str(words),
                     }
@@ -2445,7 +2540,7 @@ fn markup_as(text: &str, linked: bool) -> String {
         out.push_str(rest);
         out
     }
-    fn inline(s: &str, linked: bool) -> String {
+    fn inline(s: &str, linked: bool, hold: bool) -> String {
         // Code first, so nothing inside it is read as formatting.
         let mut out = String::new();
         let parts: Vec<&str> = s.split('`').collect();
@@ -2459,21 +2554,23 @@ fn markup_as(text: &str, linked: bool) -> String {
                     // A backtick never closed is itself.
                     out.push('`');
                 }
-                // The text's own marks are taken out first, so only a link's stand in it.
-                let plain: String = part
-                    .chars()
-                    .filter(|c| *c != LINK_OPEN && *c != LINK_CLOSE)
-                    .collect();
+                // The text's own marks are taken out first, so only ours stand in it.
+                let plain: String = part.chars().filter(|c| !is_mark(*c)).collect();
                 let mut found = Vec::new();
-                let t = emphasis(&escape(&links(&plain, linked.then_some(&mut found))));
-                out.push_str(&with_links(&t, &found));
+                let marked = emphasis_marks(&links(&plain, linked.then_some(&mut found)));
+                let marked = if linked {
+                    bare(&marked, &mut found, hold && i + 1 == parts.len())
+                } else {
+                    marked
+                };
+                out.push_str(&with_links(&tags(&escape(&marked)), &found));
             }
         }
         out
     }
     /// Each mark as its link: its words, formatted, inside `<a href>` with the address escaped
     /// for an attribute.
-    fn with_links(t: &str, found: &[(String, String)]) -> String {
+    fn with_links(t: &str, found: &[Found]) -> String {
         if found.is_empty() {
             return t.to_string();
         }
@@ -2486,24 +2583,33 @@ fn markup_as(text: &str, linked: bool) -> String {
                 rest = after;
                 continue;
             };
-            if let Some((words, href)) = after[..close]
+            if let Some(link) = after[..close]
                 .parse::<usize>()
                 .ok()
                 .and_then(|n| found.get(n))
             {
-                let href = escape(href).replace('"', "&quot;").replace('\'', "&apos;");
-                out.push_str(&format!(
-                    "<a href=\"{href}\">{}</a>",
-                    emphasis(&escape(words))
-                ));
+                let href = escape(&link.href)
+                    .replace('"', "&quot;")
+                    .replace('\'', "&apos;");
+                // A bare address's words are an address, never formatting.
+                let words = if link.bare {
+                    escape(&link.words)
+                } else {
+                    emphasis(&link.words)
+                };
+                out.push_str(&format!("<a href=\"{href}\">{words}</a>"));
             }
             rest = &after[close + LINK_CLOSE.len_utf8()..];
         }
         out.push_str(rest);
         out
     }
+    let last = text.lines().count().saturating_sub(1);
     text.lines()
-        .map(|l| {
+        .enumerate()
+        .map(|(n, l)| {
+            // Only the last line can end inside an address being revealed.
+            let hold = hold && n == last;
             let t = l.trim_start();
             let indent = &l[..l.len() - t.len()];
             if let Some(h) = t
@@ -2511,11 +2617,11 @@ fn markup_as(text: &str, linked: bool) -> String {
                 .or(t.strip_prefix("## "))
                 .or(t.strip_prefix("# "))
             {
-                format!("<b>{}</b>", inline(h, linked))
+                format!("<b>{}</b>", inline(h, linked, hold))
             } else if let Some(item) = t.strip_prefix("- ").or(t.strip_prefix("* ")) {
-                format!("{indent}• {}", inline(item, linked))
+                format!("{indent}• {}", inline(item, linked, hold))
             } else {
-                format!("{indent}{}", inline(t, linked))
+                format!("{indent}{}", inline(t, linked, hold))
             }
         })
         .collect::<Vec<_>>()
@@ -3085,6 +3191,109 @@ mod tests {
         // A mark written in the text itself is never read as a link.
         assert_eq!(linked_markup("a\u{E000}0\u{E001}b"), "a0b");
         assert_eq!(markup("[a](https://a.example)"), "a");
+    }
+
+    /// A bare https address in an answer is a link too, as the iPad's `ChatLinks.bare`: shown
+    /// readable, opened as written; not inside code or a link's words, and never in plain `markup`.
+    #[test]
+    fn an_answer_s_bare_address_is_a_link_shown_readable() {
+        assert_eq!(
+            linked_markup("Found it: https://www.otto.de/suche/55%20zoll%20fernseher/. Want more?"),
+            "Found it: <a href=\"https://www.otto.de/suche/55%20zoll%20fernseher/\">otto.de/suche/55 zoll fernseher</a>. Want more?"
+        );
+        assert_eq!(
+            linked_markup("**see https://shop.example/a_b_c?x=1&y=2 now**"),
+            "<b>see <a href=\"https://shop.example/a_b_c?x=1&amp;y=2\">shop.example/a_b_c?\u{2026}</a> now</b>"
+        );
+        assert_eq!(
+            linked_markup("[https://kiff.dev](https://evil.example) and https://kiff.dev/x"),
+            "<a href=\"https://evil.example\">https://kiff.dev</a> and <a href=\"https://kiff.dev/x\">kiff.dev/x</a>"
+        );
+        assert_eq!(
+            linked_markup("`https://shop.example/a` [b (https://c.example)"),
+            "<tt>https://shop.example/a</tt> [b (<a href=\"https://c.example\">c.example</a>)"
+        );
+        assert_eq!(
+            linked_markup("https://shop.example/a%3Cb%3E"),
+            "<a href=\"https://shop.example/a%3Cb%3E\">shop.example/a&lt;b&gt;</a>"
+        );
+        assert_eq!(
+            markup("see https://shop.example/a"),
+            "see https://shop.example/a"
+        );
+        // Bold or italic around an address stays outside it, as the iPad reads its Markdown first.
+        for (source, open, close) in [
+            ("**https://shop.example/x**", "<b>", "</b>"),
+            ("__https://shop.example/x__", "<b>", "</b>"),
+            ("*https://shop.example/x*", "<i>", "</i>"),
+            ("**see https://shop.example/x.**", "<b>see ", ".</b>"),
+        ] {
+            assert_eq!(
+                linked_markup(source),
+                format!("{open}<a href=\"https://shop.example/x\">shop.example/x</a>{close}"),
+                "{source}"
+            );
+        }
+        // A written link's words are escaped once.
+        assert_eq!(
+            linked_markup("[Tom & Jerry](https://x.example)"),
+            "<a href=\"https://x.example\">Tom &amp; Jerry</a>"
+        );
+        assert_eq!(
+            linked_markup("[A & B <c>](https://x.example)"),
+            "<a href=\"https://x.example\">A &amp; B &lt;c&gt;</a>"
+        );
+        // A bold mark written in the text itself is never read as bold.
+        assert_eq!(
+            linked_markup("a\u{E002}b\u{E003} https://shop.example/x"),
+            "ab <a href=\"https://shop.example/x\">shop.example/x</a>"
+        );
+    }
+
+    /// An address the reveal is in the middle of is text until all of it shows; a whole one
+    /// before the cut is a link.
+    #[test]
+    fn an_address_being_revealed_is_a_link_only_once_whole() {
+        let text = "Go to https://good.com/a now, or **https://shop.example/x**";
+        let at = |s: &str| text.find(s).unwrap() + s.len();
+        assert_eq!(
+            revealed_markup(text, at("https://good.co")),
+            "Go to https://good.co"
+        );
+        assert_eq!(
+            revealed_markup(text, at("https://good.com/a")),
+            "Go to <a href=\"https://good.com/a\">good.com/a</a>"
+        );
+        assert_eq!(
+            revealed_markup(text, at("https://shop.ex")),
+            "Go to <a href=\"https://good.com/a\">good.com/a</a> now, or <b>https://shop.ex</b>"
+        );
+        assert_eq!(
+            revealed_markup(text, text.chars().count()),
+            linked_markup(text)
+        );
+        // A cut just after one of the address's own dots, which a whole address would drop as
+        // the sentence's, still holds it.
+        assert_eq!(
+            revealed_markup("Go to https://good.com/a now", 19),
+            "Go to https://good."
+        );
+        let file = "Get https://shop.example/file.pdf here";
+        assert_eq!(
+            revealed_markup(file, file.find(".pdf").unwrap() + 1),
+            "Get https://shop.example/file."
+        );
+        let sub = "https://good.com.evil.example/x";
+        assert_eq!(
+            revealed_markup(sub, "https://good.com.".len()),
+            "https://good.com."
+        );
+        // A whole address at the end of a sentence is a link once its full stop shows.
+        let end = "See https://shop.example/a.";
+        assert_eq!(
+            revealed_markup(end, end.chars().count()),
+            "See <a href=\"https://shop.example/a\">shop.example/a</a>."
+        );
     }
 
     #[test]

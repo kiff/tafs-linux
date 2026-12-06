@@ -585,9 +585,7 @@ pub fn steady_answer_words(w: &WordBook, words: &str, shown: &Shown, from: LinkF
     let target = words.chars().count();
     let animates = gtk::Settings::default().is_some_and(|s| s.is_gtk_enable_animations());
     let draw = |l: &gtk::Label, n: usize| {
-        l.set_markup(&tafs_core::coach_lines::linked_markup(
-            &tafs_core::coach_lines::healed_prefix(words, n),
-        ));
+        l.set_markup(&tafs_core::coach_lines::revealed_markup(words, n));
     };
     if !animates {
         shown.set(Some(target));
@@ -607,9 +605,7 @@ pub fn steady_answer_words(w: &WordBook, words: &str, shown: &Shown, from: LinkF
             // The iPad's step: at least two, else a sixth of what's left, rounded up.
             at = target.min(at + 2.max((target - at).div_ceil(6)));
             shown.set(Some(at));
-            l.set_markup(&tafs_core::coach_lines::linked_markup(
-                &tafs_core::coach_lines::healed_prefix(&words, at),
-            ));
+            l.set_markup(&tafs_core::coach_lines::revealed_markup(&words, at));
             if at >= target {
                 glib::ControlFlow::Break
             } else {
@@ -644,9 +640,7 @@ pub fn revealed_answer_words(
     let step = 8.max(target / 120);
     let at = shown.get().unwrap_or(0).min(target);
     shown.set(Some(at));
-    l.set_markup(&tafs_core::coach_lines::linked_markup(
-        &tafs_core::coach_lines::healed_prefix(words, at),
-    ));
+    l.set_markup(&tafs_core::coach_lines::revealed_markup(words, at));
     let (weak, shown, words) = (l.downgrade(), shown.clone(), words.to_string());
     glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
         let Some(l) = weak.upgrade() else {
@@ -654,9 +648,7 @@ pub fn revealed_answer_words(
         };
         let at = target.min(shown.get().unwrap_or(0) + step);
         shown.set(Some(at));
-        l.set_markup(&tafs_core::coach_lines::linked_markup(
-            &tafs_core::coach_lines::healed_prefix(&words, at),
-        ));
+        l.set_markup(&tafs_core::coach_lines::revealed_markup(&words, at));
         if at >= target {
             whole();
             glib::ControlFlow::Break
