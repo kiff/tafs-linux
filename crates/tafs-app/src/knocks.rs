@@ -261,6 +261,7 @@ fn case_thread(
     busy: bool,
     error: Option<&str>,
     parent: &impl IsA<gtk::Widget>,
+    open_connect: Option<Rc<dyn Fn()>>,
 ) -> gtk::Box {
     let w = &model.w;
     let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
@@ -339,7 +340,11 @@ fn case_thread(
     if let Some(e) = error {
         column.append(&text(e, 13, 400, &["tafs-no"]));
     }
-    let drawn = door_cases::drawn(&view.actions, tafs_core::approval::THIS_COMPUTER.is_ready());
+    let drawn = door_cases::drawn(
+        &view.actions,
+        tafs_core::approval::THIS_COMPUTER.is_ready(),
+        open_connect.is_some(),
+    );
     if drawn.signs_elsewhere {
         column.append(&text(
             &w.line("approval.device_can_not_approve_approve")
@@ -354,15 +359,21 @@ fn case_thread(
         let b = outline(&action.label);
         b.add_css_class(&format!("tafs-case-{}", action.id));
         b.set_sensitive(!busy);
-        let (m, case, who, taf, parent) = (
+        let (m, case, who, taf, parent, open_connect) = (
             model.clone(),
             view.id.clone(),
             view.who(),
             taf.map(str::to_string),
             parent.clone(),
+            open_connect.clone(),
         );
         b.connect_clicked(move |_| {
-            if action.id == "do_it" {
+            if action.id == "connect_app" {
+                // Opens Connect apps; never posted.
+                if let Some(open) = &open_connect {
+                    open();
+                }
+            } else if action.id == "do_it" {
                 let Ok(lines) = doors::do_it_lines_for(&m.w, &who, taf.as_deref()) else {
                     return;
                 };
@@ -386,6 +397,7 @@ pub fn panel_for(
     id: String,
     taf: Option<String>,
     source: DoorsSource,
+    open_connect: Option<Rc<dyn Fn()>>,
 ) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
     if matches!(source, DoorsSource::None) {
@@ -413,6 +425,7 @@ pub fn panel_for(
                     s.busy,
                     s.error.as_deref(),
                     &root,
+                    open_connect.clone(),
                 ));
                 root.append(&p);
                 root.set_visible(true);

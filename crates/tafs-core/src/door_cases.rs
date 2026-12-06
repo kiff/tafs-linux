@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 /// The actions this build can take. Anything else tafs cloud offers later isn't drawn, never guessed
 /// at.
-pub const KNOWN: [&str; 9] = [
+pub const KNOWN: [&str; 10] = [
     "send",
     "edit",
     "reply_myself",
@@ -24,7 +24,13 @@ pub const KNOWN: [&str; 9] = [
     "undo",
     "pair",
     "do_it",
+    "connect_app",
 ];
+
+/// The actions that stay in the app and are never posted: Edit opens the draft's editor (the edit
+/// goes with Send), and Connect an app (`connect_app`, for a writer the taf couldn't answer with no
+/// app) opens Connect apps. tafs cloud answers either with 400.
+pub const APP_ONLY: [&str; 2] = ["edit", "connect_app"];
 
 /// The actions signed with a device's key (the fingerprint) and bound to the text's hash: an outside
 /// mail goes. Signed whenever tafs cloud marks them so, and these always, so a missing flag never
@@ -198,11 +204,17 @@ pub struct Drawn {
 
 /// The buttons one case draws: tafs cloud's, each this build can take and with a label; a signed one
 /// only where this device signs and tafs cloud sent its prompt's words (nothing is signed under words
-/// of the app's own); and Edit only beside Send, since Edit only leads to Send.
-pub fn drawn(actions: &[CaseAction], can_sign: bool) -> Drawn {
+/// of the app's own); Edit only beside Send, since Edit only leads to Send; and Connect an app only
+/// where the page can open Connect apps (`opens_connect_apps`: for whoever manages the taf's Cards,
+/// as the other apps).
+pub fn drawn(actions: &[CaseAction], can_sign: bool, opens_connect_apps: bool) -> Drawn {
     let known: Vec<&CaseAction> = actions
         .iter()
-        .filter(|a| KNOWN.contains(&a.id.as_str()) && !a.label.trim().is_empty())
+        .filter(|a| {
+            KNOWN.contains(&a.id.as_str())
+                && !a.label.trim().is_empty()
+                && (a.id != "connect_app" || opens_connect_apps)
+        })
         .collect();
     let signable =
         |a: &CaseAction| can_sign && a.prompt.as_deref().is_some_and(|p| !p.trim().is_empty());
@@ -305,11 +317,11 @@ mod tests {
             action("reply_myself", true, Some("Send this reply to Ben")),
             action("close", false, None),
         ];
-        let here = drawn(&offered, false);
+        let here = drawn(&offered, false, false);
         assert_eq!(ids(&here), ["close"]);
         assert!(here.signs_elsewhere);
         // A device that signs draws them all, in tafs cloud's order.
-        let phone = drawn(&offered, true);
+        let phone = drawn(&offered, true, false);
         assert_eq!(ids(&phone), ["send", "edit", "reply_myself", "close"]);
         assert!(!phone.signs_elsewhere);
     }
@@ -320,11 +332,12 @@ mod tests {
         let unflagged = drawn(
             &[action("send", false, None), action("edit", false, None)],
             false,
+            false,
         );
         assert!(ids(&unflagged).is_empty(), "Edit goes with Send");
         assert!(unflagged.signs_elsewhere);
         // A device that signs, with no prompt words from tafs cloud: not drawn.
-        let unprompted = drawn(&[action("reply_myself", true, Some("  "))], true);
+        let unprompted = drawn(&[action("reply_myself", true, Some("  "))], true, false);
         assert!(ids(&unprompted).is_empty());
         assert!(unprompted.signs_elsewhere);
     }
@@ -344,9 +357,32 @@ mod tests {
                 action("undo", false, None),
             ],
             false,
+            false,
         );
         assert_eq!(ids(&d), ["pair", "do_it", "archive", "keep", "undo"]);
         assert!(!d.signs_elsewhere);
+    }
+
+    #[test]
+    fn connect_an_app_is_drawn_first_only_where_the_page_opens_connect_apps_and_never_posted() {
+        // A writer the taf couldn't answer with no app: tafs cloud's order, Connect an app first.
+        let cant_do = [
+            action("connect_app", false, None),
+            action("send", true, Some("Send this reply to Cara")),
+            action("edit", false, None),
+            action("reply_myself", true, Some("Send this reply to Cara")),
+            action("close", false, None),
+        ];
+        let opens = drawn(&cant_do, false, true);
+        assert_eq!(ids(&opens), ["connect_app", "close"]);
+        assert!(opens.signs_elsewhere);
+        assert_eq!(ids(&drawn(&cant_do, false, false)), ["close"]);
+        assert_eq!(
+            ids(&drawn(&cant_do, true, true)),
+            ["connect_app", "send", "edit", "reply_myself", "close"]
+        );
+        assert_eq!(APP_ONLY, ["edit", "connect_app"]);
+        assert!(!SIGNED.contains(&"connect_app"));
     }
 
     #[test]

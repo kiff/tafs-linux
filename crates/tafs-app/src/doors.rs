@@ -457,6 +457,7 @@ impl DoorsModel {
         if self.state.borrow().busy
             || action.signs()
             || !door_cases::KNOWN.contains(&action.id.as_str())
+            || door_cases::APP_ONLY.contains(&action.id.as_str())
         {
             return;
         }
