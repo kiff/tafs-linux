@@ -124,8 +124,10 @@ Where tafs cloud keeps cases (`docs/doors.md` › Cases at the pin), each mail t
 is one case, and the same panel lists them first, above its knocks, as tafs cloud orders them
 (`crates/tafs-app/src/knocks.rs`, `tafs-core/src/door_cases.rs`). The list is read with the doors
 (`GET /v1/tafs/{id}/cases`), once: one that fails leaves the last list, and the doors read stands on
-its own. tafs cloud leaves out of the knocks whatever a case covers, so nothing shows twice and the
-app sorts nothing out.
+its own. tafs cloud marks a knock a case covers with that case (`case`, kiff/tafs
+`contracts/doors-covered.json`); one on a thread drawn here is left out of the knocks, in the
+panel, the taf's chat, the dial and the doors' page alike (`Doors::beside`), and any other is
+shown, so nothing shows twice and nothing waiting goes unseen.
 
 - **Each thread's row:** who wrote (their name, else their address) and the subject, on amber with
   an amber edge while it waits on the owner (`waiting_on_you`), calmly otherwise. A click opens it.

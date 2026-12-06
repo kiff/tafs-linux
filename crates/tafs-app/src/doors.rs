@@ -88,7 +88,7 @@ pub struct DoorsState {
     /// The case open on Activity, read whole.
     pub open_case: Option<CaseView>,
     /// The last cases read failed: the last list stays, and Activity says it wasn't read, since
-    /// what a case covers is left out of the knocks and would otherwise vanish with nothing said.
+    /// a knock its threads cover is left out of the knocks and would otherwise vanish unsaid.
     pub cases_not_read: bool,
     pub error: Option<String>,
     pub busy: bool,
@@ -193,12 +193,16 @@ impl DoorsModel {
             .unwrap_or_default()
     }
 
+    /// The open knocks, but one on a mail thread drawn here: that's on its thread only
+    /// (`Doors::beside`), in the chat, on the dial and on the doors' page alike.
     pub fn open_knocks(&self) -> Vec<Knock> {
-        self.state
-            .borrow()
-            .doors
+        let s = self.state.borrow();
+        s.doors
             .as_ref()
-            .map(Doors::open_knocks)
+            .map(|d| {
+                d.beside(s.cases.iter().map(|c| c.id.as_str()))
+                    .open_knocks()
+            })
             .unwrap_or_default()
     }
 

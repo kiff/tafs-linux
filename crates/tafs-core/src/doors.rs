@@ -278,6 +278,9 @@ pub struct Knock {
     pub dropped: i64,
     /// Its sender was paired from it; the message still waits.
     pub paired: bool,
+    /// The mail thread that covers it, while tafs cloud keeps them (kiff/tafs
+    /// `contracts/doors-covered.json`); none otherwise.
+    pub case: Option<String>,
 }
 
 /// An ISO time as tafs cloud writes it, with or without fractions of a second.
@@ -314,6 +317,7 @@ impl<'de> Deserialize<'de> for Knock {
             rest: s("rest"),
             dropped: n("dropped"),
             paired: v.get("paired").and_then(Value::as_bool).unwrap_or(false),
+            case: s("case"),
         })
     }
 }
@@ -529,6 +533,23 @@ impl Doors {
             .filter(|k| k.state == "open")
             .cloned()
             .collect()
+    }
+
+    /// The doors as drawn beside the mail threads this app drew (kiff/tafs docs/doors.md, "One
+    /// place for each item"): a knock whose `case` names one of them is left to its thread, and
+    /// any other stays, one marked with a case this app didn't draw included, so nothing waiting
+    /// goes unseen.
+    pub fn beside<'a>(&self, drawn: impl IntoIterator<Item = &'a str>) -> Doors {
+        let drawn: std::collections::HashSet<&str> = drawn.into_iter().collect();
+        Doors {
+            knocks: self
+                .knocks
+                .iter()
+                .filter(|k| !k.case.as_deref().is_some_and(|c| drawn.contains(c)))
+                .cloned()
+                .collect(),
+            ..self.clone()
+        }
     }
 
     /// `addable`: the apps that can still be turned on, one door of each kind per taf.

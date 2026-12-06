@@ -1593,3 +1593,65 @@ fn a_doors_cases_list_and_cases_read_as_served_with_connect_an_app() {
         .unwrap();
     assert!(door_cases::drawn_as_served(draft));
 }
+
+/// A knock a case covers, as tafs cloud marks it (`doors-covered.json`): left to its thread once
+/// this app drew that case, and shown otherwise, one on a case not drawn here included.
+#[test]
+fn a_knock_on_a_drawn_case_is_left_to_its_thread() {
+    use tafs_core::doors;
+
+    let answer: Value = serde_json::from_slice(&contract("doors-covered.json")).unwrap();
+    let drawn: Vec<&str> = answer["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    let marked = &answer["knocks"][0];
+    let on = marked["case"].as_str().unwrap();
+    assert!(drawn.contains(&on));
+
+    // The contract's knock, with what a knock always has besides, then one with no case and one
+    // on a case this app didn't draw.
+    let knock = |id: &str, case: Option<&str>| {
+        let mut k = marked.clone();
+        for (key, v) in [
+            ("id", id),
+            ("door", "door_1"),
+            ("app", "email"),
+            ("at", "2026-12-06T14:00:00Z"),
+            ("state", "open"),
+        ] {
+            k[key] = Value::from(v);
+        }
+        match case {
+            Some(c) => k["case"] = Value::from(c),
+            None => {
+                k.as_object_mut().unwrap().remove("case");
+            }
+        }
+        k
+    };
+    let body = serde_json::json!({
+        "doors": [],
+        "apps": [],
+        "knocks": [knock("k1", None), knock("k9", Some(on)), knock("k10", Some("c-not-drawn-here"))],
+    });
+    let d = doors::read(&serde_json::to_vec(&body).unwrap()).expect("the doors read");
+    assert_eq!(d.knocks[1].case.as_deref(), Some(on));
+    assert_eq!(d.knocks[0].case, None);
+
+    let ids = |d: &doors::Doors| {
+        d.open_knocks()
+            .iter()
+            .map(|k| k.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&d.beside(drawn.iter().copied())), ["k1", "k10"]);
+    assert_eq!(ids(&d.beside([])), ["k1", "k9", "k10"]);
+    let (waiting, _) = doors::panel(&d.beside(drawn.iter().copied()));
+    assert_eq!(
+        waiting.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(),
+        ["k1", "k10"]
+    );
+}
