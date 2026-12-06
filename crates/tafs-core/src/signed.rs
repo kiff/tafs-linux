@@ -428,6 +428,12 @@ impl Act {
             })
             .ok()?,
             // `confirmDraft(id:version:hold:accountingVersion:)`'s body, or the plain confirm's.
+            // Checked again here, as the key is asked: a call read since the tap as one this
+            // computer never lets through (`never_approved_once`) isn't sent, and nothing is signed.
+            Act::AllowFromNowOn {
+                hold: Some((call, _)),
+                ..
+            } if never_approved_once(call) => return None,
             Act::AllowFromNowOn { version, hold, .. } => serde_json::to_vec(&match hold {
                 Some((id, accounting)) => serde_json::json!({
                     "version": version,
@@ -586,10 +592,7 @@ impl Act {
     /// (`held::read_in_part`): what it would let through can't be shown, so only Refuse goes.
     pub fn answer(&self) -> Option<(&str, &'static str, i64)> {
         if let Act::ApproveOnce { call, .. } | Act::ExtraRoom { call, .. } = self {
-            if crate::held::release_needed(call)
-                || crate::held::install_held(call)
-                || crate::held::read_in_part(call)
-            {
+            if never_approved_once(call) {
                 return None;
             }
         }
@@ -702,6 +705,16 @@ pub fn tap(w: &WordBook, mode: Mode, act: &Act) -> Result<Option<NotReady>, Word
     approval::notice(w, mode, THIS_COMPUTER)
 }
 
+/// A held call this computer never lets through as Approve once does, whatever draws the button:
+/// read as a fill in the person's Chrome (`held::release_needed`), Coach's install of a version
+/// (`held::install_held`), or read only in part (`held::read_in_part`). Read at each check, so a
+/// call read again since the tap is judged as it reads now.
+fn never_approved_once(call: &str) -> bool {
+    crate::held::release_needed(call)
+        || crate::held::install_held(call)
+        || crate::held::read_in_part(call)
+}
+
 /// A call this computer may make as the session: never one KIFF takes only signed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsigned {
@@ -752,13 +765,11 @@ impl Act {
         d: &crate::drafts::AgentDraft,
         hold: Option<(String, i64)>,
     ) -> Option<Act> {
-        if let Some((call, _)) = &hold {
-            if crate::held::release_needed(call)
-                || crate::held::install_held(call)
-                || crate::held::read_in_part(call)
-            {
-                return None;
-            }
+        if hold
+            .as_ref()
+            .is_some_and(|(call, _)| never_approved_once(call))
+        {
+            return None;
         }
         (!d.words_missing()).then(|| Act::AllowFromNowOn {
             draft: d.id.clone(),
