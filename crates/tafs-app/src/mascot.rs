@@ -113,13 +113,16 @@ mod imp {
                     (ox + (layer.x + pose.dx) * scale) as f32,
                     (oy + (layer.y + pose.dy) * scale) as f32,
                 ));
-                if let Some((px, py)) = layer.pivot {
-                    let pivot = graphene::Point::new((px * scale) as f32, (py * scale) as f32);
-                    snapshot.translate(&pivot);
-                    snapshot.rotate(pose.rotate_degrees as f32);
-                    snapshot.scale(1.0, pose.scale_y as f32);
-                    snapshot.translate(&graphene::Point::new(-pivot.x(), -pivot.y()));
-                }
+                // About its pivot, or its middle when the layers name none, so a turn or a blink
+                // is never dropped.
+                let (px, py) = layer
+                    .pivot
+                    .unwrap_or((layer.width / 2.0, layer.height / 2.0));
+                let pivot = graphene::Point::new((px * scale) as f32, (py * scale) as f32);
+                snapshot.translate(&pivot);
+                snapshot.rotate(pose.rotate_degrees as f32);
+                snapshot.scale(1.0, pose.scale_y as f32);
+                snapshot.translate(&graphene::Point::new(-pivot.x(), -pivot.y()));
                 // Trilinear: a 512-point drawing shown at 48 keeps its gloss, never shimmers.
                 snapshot.append_scaled_texture(
                     texture,
