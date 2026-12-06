@@ -3,6 +3,36 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.2
+
+**A taf's result in its chat, links that ask first, and the held mail card**
+- A taf's result in its chat as a card by kind, never a notification (`taf_result`): a summary, a
+  list, a table or a file, from `GET /v1/tafs/{id}/conversation`'s `results`, with where the run came
+  from and when. ▶ reads it through speech-dispatcher, loaded only when a card is drawn, and “Want
+  more?” reads the rest; a result still to come is re-read less often the longer nothing changes
+  (`result_wait`).
+- Links in an answer are clickable and ask as the iPad's `PageLinks` (`chat_links`): only a clean
+  `https` address opens, one with a user or password, a hidden code point or tafs's own scheme or
+  services is refused, and a clean link in a taf's answer always asks, naming the registrable site
+  first. A bare `https://` address is a link, shown readable and capped at 64 characters as a reader
+  counts them; link words that name another site show the real one after them, read without hidden
+  characters.
+- A held mail send is drawn as it will leave (`held_mail::HeldMail::of`): To, Cc, Bcc, From, the
+  subject, the body and its files' names. A call read only in part is refused, never approved
+  (`held::read_in_part`).
+- The key's answer is checked again as the key is asked (`Act::still_requests`, `Act::still_answers`):
+  a held call or a request that changed meanwhile is refused with `needs_you.answer_not_taken`,
+  and the sheet closes. "Allow this from now on" never sends a call it couldn't approve once.
+- Coach: Agree only under rules drawn above it (`coach.rules_not_shown`, Try again); the app-event
+  card a live version waits on, with Approve event signed and Not now; a held `version_install` is
+  installed from its card, never approved once, and its card's lines are checked at the pin.
+- A currency's digits come from tafs's `vectors/currency-digits.json`; Raise the limit draws no limit
+  for a code with none.
+- Where tafs cloud keeps cases (off today), a taf's Activity lists its door's mail threads, a thread's
+  actions, and Connect an app for a case no app answers; a failed cases read says so.
+- CI fails when the shared pin falls too far behind kiff/tafs main; `taf_work_lines`, which nothing
+  called, is gone.
+
 ## v1.2.1
 
 **Connect apps keeps one row per app, and a Card only KIFF can word is never drawn without KIFF's lines**
