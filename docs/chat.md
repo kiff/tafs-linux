@@ -121,7 +121,10 @@ sent with `error.sent_with_other_text`. The rules are `tafs-core/src/coach_send.
   the address shown readable (`chat_links::readable`, the iPad's `ChatLinks.shown`): the host
   first without "www.", the path decoded without its last slash, a query as "?…", no direction
   mark or hidden character, at most 64 characters. What the dialog names and what opens is the
-  address as written, through the same steps.
+  address as written, through the same steps. Bold or italic around it stays outside it, read
+  first as the iPad reads its Markdown. While an answer is revealed, an address the reveal is in
+  the middle of stays text until all of it shows (`coach_lines::revealed_markup`), so part of it
+  never opens another address.
 - **A run picked back up** (`resumeChat`): when the chat opens, and at each read after, a run
   tafs cloud says is at work while nothing here follows it (the owner left the chat or the app and
   came back) is followed from its first step, `GET /v1/tafs/{id}/runs/{run}/stream?after=0` at the
