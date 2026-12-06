@@ -1953,3 +1953,72 @@ fn regex_lite(pattern: &str) -> impl Fn(&str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || "/_.~-".contains(c))
     }
 }
+
+/// Every shipped language takes CLDR's direction: Arabic, Hebrew and Urdu right to left, every
+/// other left to right, so moving off the list changed no language that ships.
+#[test]
+fn every_shipped_language_keeps_its_direction() {
+    for lang in SHIPPED {
+        assert_eq!(
+            tafs_core::locale::right_to_left(lang),
+            matches!(lang, "ar" | "he" | "ur"),
+            "{lang}"
+        );
+    }
+}
+
+/// UAX #9's P2: the paragraph's direction is its first strong letter's, right to left for R and
+/// AL, left to right for L; none when it has none.
+fn paragraph_right_to_left(line: &str) -> Option<bool> {
+    use icu::properties::{props::BidiClass, CodePointMapData};
+    let bidi = CodePointMapData::<BidiClass>::new();
+    line.chars().find_map(|c| match bidi.get(c) {
+        BidiClass::RightToLeft | BidiClass::ArabicLetter => Some(true),
+        BidiClass::LeftToRight => Some(false),
+        _ => None,
+    })
+}
+
+/// Every line of every shipped right-to-left language with a right-to-left letter in it reads
+/// right to left in its layout, the ones that start with "taf" or a figure included:
+/// `locale::in_layout` is what the labels draw.
+#[test]
+fn every_right_to_left_line_takes_the_layout_s_direction() {
+    let mut started_left_to_right = 0;
+    for lang in SHIPPED
+        .iter()
+        .filter(|l| tafs_core::locale::right_to_left(l))
+    {
+        let w = book(lang);
+        for key in w.keys() {
+            let mut lines = Vec::new();
+            match w.raw(key) {
+                Some(serde_json::Value::String(s)) => lines.push(s.clone()),
+                Some(serde_json::Value::Object(forms)) => lines.extend(
+                    forms
+                        .values()
+                        .filter_map(|v| v.as_str().map(str::to_string)),
+                ),
+                _ => {}
+            }
+            for line in lines.iter().filter(|l| !l.trim().is_empty()) {
+                if paragraph_right_to_left(line) == Some(false) {
+                    started_left_to_right += 1;
+                }
+                let drawn = tafs_core::locale::in_layout(line, true);
+                if tafs_core::locale::has_right_to_left_letter(line) {
+                    assert_eq!(
+                        paragraph_right_to_left(&drawn),
+                        Some(true),
+                        "{lang} {key}: {line}"
+                    );
+                } else {
+                    // "Coach", "Card", "PIN": nothing right to left, drawn as written.
+                    assert_eq!(drawn, line.as_str(), "{lang} {key}");
+                }
+            }
+        }
+    }
+    // The case the owner saw: Arabic's "taf ..." lines start with a Latin letter.
+    assert!(started_left_to_right > 0);
+}

@@ -2,8 +2,36 @@
 
 use gtk::prelude::*;
 
-/// A label in a size and weight, with style classes (`scaledFont`).
+/// A label in the layout's direction: right to left, it starts with U+200F
+/// (`locale::in_layout`), now and whenever its text changes, so a line whose first letter is Latin
+/// or a figure ("taf ...", "1 taf ...") still reads right to left. Pango otherwise takes a
+/// paragraph's direction from its first strong letter.
+pub fn in_layout_direction(l: &gtk::Label) {
+    if gtk::Widget::default_direction() != gtk::TextDirection::Rtl {
+        return;
+    }
+    fn mark(l: &gtk::Label) {
+        let s = l.label();
+        if let std::borrow::Cow::Owned(marked) = tafs_core::locale::in_layout(&s, true) {
+            l.set_label(&marked);
+        }
+    }
+    mark(l);
+    l.connect_label_notify(mark);
+}
+
+/// A label in a size and weight, with style classes (`scaledFont`): the app's own words or tafs
+/// cloud's, in the layout's direction (`in_layout_direction`).
 pub fn text(s: &str, size: u32, weight: u16, classes: &[&str]) -> gtk::Label {
+    let l = written(s, size, weight, classes);
+    in_layout_direction(&l);
+    l
+}
+
+/// What a person wrote or will send, as `text` draws it but never given a mark: a sender, a mail's
+/// subject and body, a held draft. It reads in its own direction, by its first strong letter, as
+/// the iPad's `Text` draws it, so a draft shows exactly as it would go.
+pub fn written(s: &str, size: u32, weight: u16, classes: &[&str]) -> gtk::Label {
     let l = gtk::Label::new(Some(s));
     l.set_xalign(0.0);
     l.set_wrap(true);
@@ -41,6 +69,7 @@ fn weight_of(w: u16) -> gtk::pango::Weight {
 /// `Eyebrow`: in capitals, monospaced 12, tracked, in the dim colour or the amber.
 pub fn eyebrow(s: &str, amber: bool) -> gtk::Label {
     let l = gtk::Label::new(Some(&tafs_core::words::upper(s)));
+    in_layout_direction(&l);
     l.set_xalign(0.0);
     l.add_css_class("tafs-eyebrow");
     plain_if_ideographic(&l, s);
@@ -322,6 +351,61 @@ pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
 
 #[cfg(test)]
 mod tests {
+    /// What a person wrote or will send is drawn with `written`, never given the layout's mark, so
+    /// a held draft reads as it would go: in knocks.rs, no `text(` takes a sender, a subject, a
+    /// body, an attachment's name or a draft's words.
+    #[test]
+    fn what_a_person_wrote_is_drawn_as_written() {
+        let code = std::fs::read_to_string(format!("{}/src/knocks.rs", env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
+        let calls: Vec<String> = code
+            .split("text(")
+            .skip(1)
+            .map(|rest| {
+                rest.trim_start()
+                    .split([',', ')'])
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        for written in [
+            "&draft.subject",
+            "&draft.text",
+            "&lines.text",
+            "&row.who()",
+            "&view.who()",
+            "&m.who()",
+            "subject",
+            "body",
+            "name",
+        ] {
+            assert!(
+                !calls.iter().any(|c| c == written),
+                "knocks.rs draws {written} with text(): use written()"
+            );
+        }
+        for kept in ["written(&draft.text", "written(&lines.text", "written(body"] {
+            assert!(code.contains(kept), "{kept}");
+        }
+        // The held mail above Approve once: each value, the body and a file's label as they leave.
+        let held =
+            std::fs::read_to_string(format!("{}/src/needs_you.rs", env!("CARGO_MANIFEST_DIR")))
+                .unwrap();
+        let start = held.find("fn held_mail(").unwrap();
+        let held_mail = &held[start..start + held[start..].find("\n}\n").unwrap()];
+        for sent in ["sent(&value,", "sent(&mail.body,", "sent(&label, 13,"] {
+            assert!(held_mail.contains(sent), "held_mail: {sent}");
+        }
+        for value in ["line(&value,", "line(&mail.body,", "line(&label, 13,"] {
+            assert!(
+                !held_mail.contains(value),
+                "held_mail draws {value} in the layout's direction"
+            );
+        }
+        assert!(held_mail.contains("written(words,"));
+    }
+
     /// One layout on every app (kiff/tafs `docs/parity.md`): a page's column is set only through
     /// `page_column`, so no source but this one sets a page cap of its own, and each page uses it.
     #[test]
