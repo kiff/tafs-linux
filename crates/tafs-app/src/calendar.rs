@@ -736,12 +736,13 @@ fn strip_check(
                 "the selected day is out of view: {seen:?} of 0..{view}"
             )),
         }
-        // The week's first day at the start edge: within one cell of it.
+        // The week's first day at the start edge: within one cell of it, the cell's own drawn width.
         let edge = |(from, to): (f64, f64)| {
+            let cell = to - from;
             if right_to_left {
-                (view - to).abs() <= 46.0
+                (view - to).abs() <= cell
             } else {
-                from.abs() <= 46.0
+                from.abs() <= cell
             }
         };
         match bounds(first) {
