@@ -1065,6 +1065,7 @@ impl Conversation {
             delivered: None,
             counted: None,
             refused: None,
+            page_turn: false,
         };
         let local = mine.id();
         self.sent.push(mine.clone());
@@ -1814,6 +1815,7 @@ mod tests {
             delivered: None,
             counted: None,
             refused: None,
+            page_turn: false,
         }
     }
 

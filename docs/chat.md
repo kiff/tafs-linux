@@ -104,6 +104,18 @@ sent with `error.sent_with_other_text`. The rules are `tafs-core/src/coach_send.
   before it stopped (`failedWords`, in tafs cloud's words when it gave some), each call with what
   it moved where the Record has it (", €150.00", by KIFF's key for the call), with Retry, which
   sends its message again. Stop stops the streamed message's own chat first.
+- **A link in an answer** (`PageLinks`, `ChatLinks`, `PageLinkGuard`; `tafs-core/chat_links.rs`,
+  `chat::follow`): its words are a link; nothing opens it but this. One that isn't a clean `https`
+  address, has a user or password in it, hides a code point in its host, or goes to tafs itself
+  (the `tafs` scheme, or kiff.dev, tafs cloud, its stream or planque, subdomains included, compared
+  as a browser resolves the host) says "This link won't open" with Cancel alone
+  (`chat.link_blocked_body`, `chat.link_blocked_self_body`). A clean one in a taf's answer always
+  asks "Open this link?", from a page the taf read (tafs cloud's `page_turn`) with
+  `chat.link_confirm_body_taf`, else `chat.link_confirm_body_plain`; in Coach's answer it asks
+  from a page Coach read or while the answer is still being written, and otherwise opens at once.
+  The dialog names the site the link really goes to on its own line first (its registrable part,
+  a label mixing scripts in punycode), then the whole address as it opens, both isolated left to
+  right. What opens is checked again just before. A bare address in the text isn't a link.
 - **A run picked back up** (`resumeChat`): when the chat opens, and at each read after, a run
   tafs cloud says is at work while nothing here follows it (the owner left the chat or the app and
   came back) is followed from its first step, `GET /v1/tafs/{id}/runs/{run}/stream?after=0` at the
