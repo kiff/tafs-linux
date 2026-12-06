@@ -935,7 +935,7 @@ mod tests {
 
     #[test]
     fn the_strip_opens_on_the_selected_week_from_its_start_edge() {
-        // Six weeks of 46-wide cells 6 apart, 400 of room to scroll: the third week, 2 x 7 cells in.
+        // Six weeks of 46-wide cells 6 apart, 2000 of room to scroll: the third week, 2 x 7 cells in.
         let x = f64::from(14 * (46 + 6));
         assert_eq!(strip_offset(x, 2000.0, false), x);
         // Right to left the first day is on the right: the same week, counted from the right.
