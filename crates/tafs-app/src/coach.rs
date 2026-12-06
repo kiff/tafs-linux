@@ -2488,11 +2488,13 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
             _ => {}
         }
         let row: gtk::Widget = match line {
-            Line::Gap(at) => crate::chat::gap(at),
+            Line::Day(said) => crate::chat::day(said),
+            Line::Kickoff(note) => crate::chat::kickoff(note),
             Line::Owner {
                 text: words,
                 answered,
                 files,
+                ..
             } => {
                 let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 // Files sent alone have no words: their chips stand for the message.
@@ -2516,6 +2518,7 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                 id,
                 at,
                 page_turn,
+                ..
             } => {
                 // A link in it asks when it came from a page Coach read; else it opens at once.
                 let from = if *page_turn {
@@ -2594,6 +2597,12 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                 p.append(&text(ended, 13, 400, &["tafs-soft"]));
                 p.upcast()
             }
+        };
+        // When it was sent, small, under it.
+        let row = match line {
+            Line::Owner { sent, .. } => crate::chat::with_sent_time(row, sent, true),
+            Line::Coach { sent, .. } => crate::chat::with_sent_time(row, sent, false),
+            _ => row,
         };
         // What the pin can hold: the owner's message, by its id.
         if let Some((_, c)) = lines.pins.iter().find(|(at, _)| *at == i) {

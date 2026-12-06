@@ -17,7 +17,7 @@ use crate::coach::{
     array_if, date, field, object, text, text_if, ChatMessage, From, MessageKind, Read, Refused,
     Steering, SteeringMessage, PENDING,
 };
-use crate::coach_lines::{gap, WorkLines};
+use crate::coach_lines::WorkLines;
 use crate::coach_send::{
     already_recorded, merge, stamp, steered_into, ChatTarget, Delivery, Ended, Loaded, Refusal,
     Sent, Steered, Submit, Then, Unsent, CHAT_LIMIT,
@@ -1466,8 +1466,8 @@ pub fn withheld_until_words(items: Vec<Item<'_>>, now: DateTime<Utc>) -> Vec<Ite
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
-    /// A time between parts of the thread that are far apart.
-    Gap(String),
+    /// The header where a day starts (`chat_time::day`): Today, Yesterday, or the date.
+    Day(String),
     /// A run's first message, its job's instruction, as a small note.
     Kickoff(String),
     /// The owner's words on the right. `menu`: its menu sends it again, puts it in the box, or
@@ -1480,6 +1480,8 @@ pub enum Line {
         pending: bool,
         /// The files sent with it (`MessageFiles`), each opened full size.
         files: Vec<crate::coach::Attachment>,
+        /// When it was sent, small, under it (`chat_time::time`).
+        sent: Option<String>,
     },
     /// The taf's words full width, with tafs cloud's lines around them: where the run's result
     /// went above, what it counted under, and a connection refused, never folded.
@@ -1499,6 +1501,8 @@ pub enum Line {
         /// From a turn that read a page in Chrome (`ChatMessage::page_turn`): a link in it asks
         /// with the page-turn line.
         page_turn: bool,
+        /// When it was sent, small, under it; none while it's still being written.
+        sent: Option<String>,
     },
     /// A call KIFF holds for the owner: its card, by its key.
     Held(String),
@@ -1784,14 +1788,18 @@ pub fn lines(
     let mut out = Vec::new();
     let mut live_at = None;
     let mut pins = Vec::new();
+    // A header where a day starts, in the account's zone; a card starts its day as a message does.
+    let days: Vec<_> = items
+        .iter()
+        .map(|item| crate::account_time::day(&item.at()))
+        .collect();
     for (i, item) in items.iter().enumerate() {
         // The answer streaming now starts at its first words: its work block goes just before.
         if live_at.is_none() && matches!(item, Item::Streaming { .. }) {
             live_at = Some(out.len());
         }
-        let at = item.at();
-        if i == 0 || (at - items[i - 1].at()).num_seconds() >= 3600 {
-            out.push(Line::Gap(gap(w.language(), at, now)));
+        if crate::chat_time::starts_day(&days, i) {
+            out.push(Line::Day(crate::chat_time::day(w, &item.at(), &now)?));
         }
         if let Item::Message(m) = item {
             if m.from == From::Owner && m.kind != MessageKind::Kickoff {
@@ -1817,6 +1825,7 @@ pub fn lines(
                 report: None,
                 streaming: true,
                 page_turn: false,
+                sent: None,
             },
             Item::Message(m) => message(w, m, &c.tool_titles)?,
             Item::Held { key, .. } => Line::Held(key.to_string()),
@@ -1942,12 +1951,14 @@ fn message(
         return Ok(Line::Kickoff(w.get(
             "chat.run_started_with",
             &[
-                ("time", &crate::account_time::short_time(&m.at)),
+                ("time", &crate::chat_time::time(w.language(), &m.at)),
                 ("text", &m.text),
             ],
         )?));
     }
     let door = m.door.as_ref();
+    // When it was sent, small, under it; a run's start keeps its own line.
+    let sent = Some(crate::chat_time::time(w.language(), &m.at));
     Ok(match m.from {
         From::Owner => Line::Owner {
             text: m.text.clone(),
@@ -1962,6 +1973,7 @@ fn message(
             menu: door.is_none(),
             pending: m.session == PENDING,
             files: m.attachments.clone(),
+            sent,
         },
         From::Taf => Line::Taf {
             // What it did before writing it, folded.
@@ -1978,6 +1990,7 @@ fn message(
             report: crate::report::reportable(m),
             streaming: false,
             page_turn: m.page_turn,
+            sent,
         },
     })
 }

@@ -182,8 +182,9 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   the owner's message sent from here gives its place to tafs cloud's copy (another id and time, the
   same words), so neither it nor a card moves when the copy lands. Another conversation, or a new
   one once its chat is known, starts in the thread's own order (`SetupThread.items`): a card that waits after what Coach
-  wrote with it, up to the owner's next message or its answer. A time where parts are an hour or
-  more apart, and at the top. The owner's words on the right, on the brand sweep, an answer to a
+  wrote with it, up to the owner's next message or its answer. A header where a day starts and the
+  time under each message, as in a taf's chat ([chat](chat.md#when-each-message-was-sent)); a
+  run's start keeps its own note. The owner's words on the right, on the brand sweep, an answer to a
   card in their own words ("Approve", "€50") and none at all when the card shows it, and
   "Answered the card above" under words that answered a card. Coach's words full width, its
   Markdown as formatting, under "Worked for 1 min 1 s ›", which opens its steps in Coach's words.

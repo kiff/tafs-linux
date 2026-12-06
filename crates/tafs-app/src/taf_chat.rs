@@ -1998,17 +1998,8 @@ impl Page {
                 column.append(&crate::chat::live_work(work));
             }
             let row: gtk::Widget = match line {
-                Line::Gap(at) => crate::chat::gap(at),
-                Line::Kickoff(note) => {
-                    let l = text(note, 12, 400, &["tafs-dim"]);
-                    l.set_xalign(0.5);
-                    l.set_justify(gtk::Justification::Center);
-                    l.set_lines(2);
-                    l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    l.set_margin_top(4);
-                    l.set_margin_bottom(4);
-                    l.upcast()
-                }
+                Line::Day(said) => crate::chat::day(said),
+                Line::Kickoff(note) => crate::chat::kickoff(note),
                 Line::Owner {
                     text: words,
                     answered,
@@ -2016,6 +2007,7 @@ impl Page {
                     menu,
                     pending,
                     files,
+                    ..
                 } => self.owner_line(
                     lines,
                     words,
@@ -2034,6 +2026,7 @@ impl Page {
                     report,
                     streaming,
                     page_turn,
+                    ..
                 } => {
                     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
                     // Its menu: Report this answer, where it can be reported.
@@ -2128,6 +2121,12 @@ impl Page {
                     }
                     p.upcast()
                 }
+            };
+            // When it was sent, small, under it; none while it's still being written.
+            let row = match line {
+                Line::Owner { sent: Some(at), .. } => crate::chat::with_sent_time(row, at, true),
+                Line::Taf { sent: Some(at), .. } => crate::chat::with_sent_time(row, at, false),
+                _ => row,
             };
             // What the pin can hold: the owner's message, by its id.
             if let Some((_, c)) = lines.pins.iter().find(|(at, _)| *at == i) {

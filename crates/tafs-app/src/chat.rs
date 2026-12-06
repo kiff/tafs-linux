@@ -675,13 +675,75 @@ pub fn dots(answering: &str) -> gtk::Box {
     dots
 }
 
-/// A time between parts of the thread, centred and dim.
-pub fn gap(at: &str) -> gtk::Widget {
-    let l = text(at, 12, 400, &["tafs-dim"]);
+/// A run's first message, its job's instruction with its time, as a small centred note.
+pub fn kickoff(note: &str) -> gtk::Widget {
+    let l = text(note, 12, 400, &["tafs-dim"]);
     l.set_xalign(0.5);
     l.set_justify(gtk::Justification::Center);
-    l.set_margin_top(6);
+    l.set_lines(2);
+    l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    l.set_margin_top(4);
+    l.set_margin_bottom(4);
     l.upcast()
+}
+
+/// The header where a day starts (`ChatDayHeader`): Today, Yesterday or the date, small, dim and
+/// centred, read out as a heading.
+pub fn day(said: &str) -> gtk::Widget {
+    let l = text(said, 12, 600, &["tafs-dim"]);
+    l.set_xalign(0.5);
+    l.set_justify(gtk::Justification::Center);
+    l.set_margin_top(8);
+    l.set_accessible_role(gtk::AccessibleRole::Heading);
+    l.upcast()
+}
+
+thread_local! {
+    /// GNOME's interface settings, kept while the app follows their clock.
+    static CLOCK: std::cell::RefCell<Option<gtk::gio::Settings>> = const { std::cell::RefCell::new(None) };
+}
+
+/// This computer's 12- or 24-hour clock for the chat's times, as GNOME's Date & Time sets it
+/// (`clock-format`), read now and each time it changes. A desktop without that setting keeps 24
+/// hours.
+pub fn follow_clock() {
+    const SCHEMA: &str = "org.gnome.desktop.interface";
+    let known = gtk::gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup(SCHEMA, true))
+        .is_some_and(|schema| schema.has_key("clock-format"));
+    if !known {
+        return;
+    }
+    let settings = gtk::gio::Settings::new(SCHEMA);
+    let read = |s: &gtk::gio::Settings| {
+        tafs_core::chat_time::use_clock(tafs_core::chat_time::twenty_four_from(
+            &s.string("clock-format"),
+        ))
+    };
+    read(&settings);
+    settings.connect_changed(Some("clock-format"), move |s, _| read(s));
+    CLOCK.with(|c| c.replace(Some(settings)));
+}
+
+/// A message's row with when it was sent under it.
+pub fn with_sent_time(row: gtk::Widget, at: &str, own: bool) -> gtk::Widget {
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    v.append(&row);
+    v.append(&sent_time(at, own));
+    v.upcast()
+}
+
+/// When a message was sent (`ChatSentTime`), small and dim under it: under the person's own words
+/// at their side, under the taf's or Coach's at theirs.
+pub fn sent_time(at: &str, own: bool) -> gtk::Label {
+    let l = text(at, 11, 400, &["tafs-dim"]);
+    l.set_wrap(false);
+    l.set_halign(if own {
+        gtk::Align::End
+    } else {
+        gtk::Align::Start
+    });
+    l
 }
 
 /// `WorkSummary`: "Worked for 12 s ›", which opens its steps (`StepList`).

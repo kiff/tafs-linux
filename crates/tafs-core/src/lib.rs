@@ -20,6 +20,7 @@ pub mod calendar;
 pub mod card;
 pub mod cards;
 pub mod chat_links;
+pub mod chat_time;
 pub mod chrome;
 pub mod chrome_shots;
 pub mod coach;
