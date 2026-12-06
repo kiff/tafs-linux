@@ -582,15 +582,22 @@ impl Act {
     /// the phone answers that one, with its release. Never for Coach's install of a version
     /// (`held::install_held`): approving it is installing it, from its card (kiff/tafs#206). That
     /// install, once its version went live here, is answered only as `ApproveInstalled`, which is
-    /// never signed for a call that isn't one.
+    /// never signed for a call that isn't one. Never for a call read only in part
+    /// (`held::read_in_part`): what it would let through can't be shown, so only Refuse goes.
     pub fn answer(&self) -> Option<(&str, &'static str, i64)> {
         if let Act::ApproveOnce { call, .. } | Act::ExtraRoom { call, .. } = self {
-            if crate::held::release_needed(call) || crate::held::install_held(call) {
+            if crate::held::release_needed(call)
+                || crate::held::install_held(call)
+                || crate::held::read_in_part(call)
+            {
                 return None;
             }
         }
         if let Act::ApproveInstalled { call, .. } = self {
-            if crate::held::release_needed(call) || !crate::held::read_as_install(call) {
+            if crate::held::release_needed(call)
+                || !crate::held::read_as_install(call)
+                || crate::held::read_in_part(call)
+            {
                 return None;
             }
         }

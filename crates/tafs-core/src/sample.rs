@@ -51,6 +51,8 @@ pub fn held(w: &WordBook, held_at: DateTime<Local>) -> Result<Vec<HeldCall>, Wor
         action: String::new(),
         breach_outcomes: vec![],
         install: None,
+        partly_read: false,
+        mail: None,
     };
     let always_asks = |rule: &str| -> Result<String, WordsError> {
         w.get("card.check.always_asks", &[("rule", &w.line(rule)?)])

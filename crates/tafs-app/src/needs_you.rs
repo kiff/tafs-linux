@@ -646,8 +646,51 @@ pub fn card_unit_panel(w: &Rc<WordBook>, ask: &tafs_core::needs_you::CardUnitLin
     p
 }
 
+/// A held mail send as it will leave, as the iPad's `HeldMailView` (kiff/tafs docs/approvals.md,
+/// the held mail card): To, and Cc, Bcc and From when sent, the subject, KIFF's flags as lines,
+/// the body with its breaks as plain text (HTML shown as written, never rendered), and each file
+/// as the taf's own label with the file it actually sends under it. Every line is KIFF's as sent,
+/// selectable, never markup or a link.
+fn held_mail(w: &WordBook, mail: &tafs_core::held_mail::HeldMail) -> gtk::Box {
+    let line = |words: &str, size: u32, weight: u16, class: &str| {
+        let l = text(words, size, weight, &[class]);
+        l.set_use_markup(false);
+        l.set_selectable(true);
+        l
+    };
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.set_widget_name("held.mail");
+    for (label, value, id) in mail.fields(w).unwrap_or_default() {
+        let field = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        field.set_widget_name(&format!("held.mail.{id}"));
+        field.append(&line(&label, 11, 600, "tafs-soft"));
+        field.append(&line(&value, 14, 400, "tafs-ink"));
+        b.append(&field);
+    }
+    for flag in mail.flags(w).unwrap_or_default() {
+        b.append(&line(&flag, 12, 400, "tafs-soft"));
+    }
+    // The body as it goes, the disclosure line included: plain text, never a link or markup.
+    let body = line(&mail.body, 14, 400, "tafs-ink");
+    body.set_widget_name("held.mail.body");
+    body.add_css_class("tafs-taf-says");
+    b.append(&body);
+    // Each file: the taf's own label, then the file it sends, whole. Never drawn as a checked file.
+    for file in &mail.attachments {
+        let Ok((label, sends)) = tafs_core::held_mail::file_lines(w, file) else {
+            continue;
+        };
+        let f = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        f.set_widget_name("held.mail.file");
+        f.append(&line(&label, 13, 400, "tafs-ink"));
+        f.append(&line(&sends, 12, 400, "tafs-soft"));
+        b.append(&f);
+    }
+    b
+}
+
 /// `HeldCallCard`: an amber-edged panel with the taf, its countdown, the amount, what it asks,
-/// why it's held, the taf's own words, its details, and what can be done.
+/// why it's held, the mail it would send, the taf's own words, its details, and what can be done.
 pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
     let p = panel(true);
     let face = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -693,6 +736,9 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
     // One sentence for a screen reader: the taf, what it asks, when it lapses.
     face.update_property(&[gtk::accessible::Property::Label(&c.sentence)]);
     p.append(&face);
+    if let Some(mail) = &c.mail {
+        p.append(&held_mail(w, mail));
+    }
 
     // The taf's own words, drawn verbatim under their own heading, never in place of KIFF's.
     if let Some((heading, lines)) = &c.taf_says {
@@ -885,6 +931,15 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
                     });
                     p.append(&b);
                 }
+            }
+            // Read only in part: it says so, and Refuse (in KIFF) is its only answer.
+            if c.partly_read {
+                p.append(&text(
+                    &w.line("needs_you.held_unreadable").unwrap_or_default(),
+                    13,
+                    400,
+                    &["tafs-soft"],
+                ));
             }
             // A fill in the person's Chrome: the phone answers it, with its release.
             if c.needs_release {
