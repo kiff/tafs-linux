@@ -741,8 +741,14 @@ fn the_chat_draws_the_ipad_s_lines() {
     assert_eq!(l.empty, None);
     assert_eq!(l.thinking, None);
     assert_eq!(l.menu.0, "Send again");
+    // A time under each message but a run's start, which has its own.
+    assert!(l.lines.iter().all(|x| match x {
+        Line::Owner { sent, .. } | Line::Taf { sent, .. } => sent.is_some(),
+        _ => true,
+    }));
     let mut kinds = l.lines.iter();
-    assert!(matches!(kinds.next(), Some(Line::Gap(_))));
+    // The day's header over the first message; the rest of the thread is the same day.
+    assert_eq!(kinds.next(), Some(&Line::Day("Today".into())));
     assert!(
         matches!(kinds.next(), Some(Line::Kickoff(k)) if k.ends_with("· Work the refund queue: every open refund request since your last run."))
     );
@@ -766,8 +772,7 @@ fn the_chat_draws_the_ipad_s_lines() {
         }
         other => panic!("{other:?}"),
     }
-    // An hour and more later: a time.
-    assert!(matches!(kinds.next(), Some(Line::Gap(_))));
+    // An hour and more later, the same day: no header.
     assert!(matches!(
         kinds.next(),
         Some(Line::Owner {
@@ -794,7 +799,8 @@ fn the_chat_draws_the_ipad_s_lines() {
             stamp: Some("BY EMAIL · ana@example.com".into()),
             menu: false,
             pending: false,
-            files: vec![]
+            files: vec![],
+            sent: Some(crate::chat_time::time("en", &at("2026-11-16T09:40:00Z"))),
         })
     );
     assert!(
@@ -2031,7 +2037,7 @@ fn a_loop_card_sits_at_its_time_and_is_answered_once() {
             .unwrap()
             .lines
             .into_iter()
-            .filter(|l| !matches!(l, Line::Gap(_)))
+            .filter(|l| !matches!(l, Line::Day(_)))
             .collect::<Vec<_>>()
     };
     let l = drawn(&c);

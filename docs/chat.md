@@ -159,8 +159,8 @@ sent with `error.sent_with_other_text`. The rules are `tafs-core/src/coach_send.
 In the iPad's order, in a column at most 720 wide:
 
 - **The empty chat:** "Ask Rae what it did, or tell it what to do differently…".
-- **The thread** by time, each item once (`chatItems`), with a time where parts are an hour or more
-  apart, and at the top:
+- **The thread** by time, each item once (`chatItems`), with a header where a day starts and the
+  time each message was sent under it ([When each message was sent](#when-each-message-was-sent)):
   - a run's kickoff as a small note, "Run started 08:00 · …", two lines at most;
   - the owner's words on the right, on the brand sweep, with "Answered the card above" under words
     that answered a card; a message by a door with its stamp above it ("BY EMAIL · ana@…"), and no
@@ -205,6 +205,31 @@ In the iPad's order, in a column at most 720 wide:
   Needs you pill names it ("Needs you · " and its summary) and shows it (`NeedsYouPill`).
 - **The box:** "Message Rae", or "Write the next message" while it works; Send on the brand sweep, its
   label "Send to Rae while it works" then; Stop in the ink. Ctrl+Enter sends.
+
+## When each message was sent
+
+As every other app draws it (kiff/tafs `docs/chat.md`, "When each message was sent"; the iPad's
+`ChatTime`, Windows' `ChatViews.DayHeader` and `SentTime`), in a taf's chat and Coach's alike
+(`tafs-core/chat_time.rs`, drawn by `chat::day` and `chat::with_sent_time`):
+
+- **A header where a day starts,** over the thread's first item and the first of each later day,
+  a card or a result as a message: **Today** (`calendar.today`), **Yesterday**
+  (`chat.day.yesterday`), else the date with its weekday in the language's own order (CLDR's
+  `MDE`, "Wed, Nov 18", "mer. 18 nov."), with the year (`YMDE`) when it isn't this one. Days are
+  the account's zone, so 23:50 then 00:10 starts a day, twenty minutes apart. It replaces the time
+  drawn where parts were an hour or more apart (the iPad's old `gapTime`).
+- **Under each message, its time, small:** the person's under their words at their side, the
+  taf's or Coach's under its own; none on an answer still being written, and a run's start keeps
+  its own note, whose time follows the same clock.
+- **This computer's clock:** 12 or 24 hours as GNOME's Date & Time sets it (`clock-format` in
+  `org.gnome.desktop.interface`), read when the app starts and each time it changes; a desktop
+  without that setting keeps 24 hours, and so does a screenshot. The time is in the app's
+  language, from CLDR ("2:05 PM", "下午2:05", "১৪:০৫").
+- **Not yet:** the app's other times of day ("next run at", "halted since") still read 24 hours;
+  they move to the same clock with the calendar's hours.
+
+`a_chat_s_days_and_times_read_in_every_language` checks every shipped language: Today,
+Yesterday, a date with and without its year, and the two clocks apart.
 
 ## No mic
 

@@ -594,6 +594,10 @@ fn activate(app: &adw::Application, o: &Options) {
             return;
         }
     };
+    // The chat's times on this computer's clock; a screenshot keeps 24 hours.
+    if o.screenshot.is_none() {
+        crate::chat::follow_clock();
+    }
     // Right to left for Arabic: GTK mirrors every box, list and arrow, as SwiftUI does on the iPad.
     // The dials and the drawn boards keep their screen angles (kiff/tafs `docs/languages.md`,
     // "Direction"): they're objects, not a leading or trailing edge.

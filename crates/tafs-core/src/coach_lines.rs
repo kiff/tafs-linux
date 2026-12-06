@@ -331,14 +331,18 @@ pub enum Card {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
-    /// A time between parts of the thread that are far apart.
-    Gap(String),
+    /// The header where a day starts (`chat_time::day`): Today, Yesterday, or the date.
+    Day(String),
+    /// A run's first message, its job's instruction, as a small note.
+    Kickoff(String),
     /// The owner's words, and that they answered the card above.
     Owner {
         text: String,
         answered: Option<String>,
         /// The files sent with it (`MessageFiles`), each opened full size.
         files: Vec<crate::coach::Attachment>,
+        /// When it was sent, small, under it (`chat_time::time`).
+        sent: String,
     },
     /// Coach's words (Markdown), under its work; tafs cloud's id for them and their chat when
     /// they can be reported.
@@ -351,6 +355,8 @@ pub enum Line {
         at: DateTime<Utc>,
         /// From a turn that read a page in Chrome (`ChatMessage::page_turn`): a link in it asks.
         page_turn: bool,
+        /// When it was sent, small, under it.
+        sent: String,
     },
     Card {
         card_ref: String,
@@ -1964,18 +1970,6 @@ fn drive_recap(w: &WordBook, d: &crate::coach::DriveRecap) -> Result<Line, Words
     })
 }
 
-/// `gapTime`: a time between parts of the thread an hour or more apart, and at its top: the time
-/// of day today, else the date and the time.
-pub fn gap(language: &str, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    let time = crate::account_time::short_time(&at);
-    let day = crate::account_time::day(&at);
-    if day == crate::account_time::day(&now) {
-        time
-    } else {
-        format!("{}, {time}", crate::home::long_date(language, day))
-    }
-}
-
 /// Coach's screen from its thread. `listed`: the account's tafs, to open the one a result set up.
 pub fn lines(
     w: &WordBook,
@@ -2139,13 +2133,17 @@ fn lines_while(
     let mut live_at = None;
     let mut out = Vec::new();
     let mut pins = Vec::new();
+    // A header where a day starts, in the account's zone, over a card as over a message.
+    let days: Vec<_> = items
+        .iter()
+        .map(|item| crate::account_time::day(&item.at()))
+        .collect();
     for (i, item) in items.iter().enumerate() {
         if Some(i) == first_of_run {
             live_at = Some(out.len());
         }
-        let at = item.at();
-        if i == 0 || (at - items[i - 1].at()).num_seconds() >= 3600 {
-            out.push(Line::Gap(gap(w.language(), at, now)));
+        if crate::chat_time::starts_day(&days, i) {
+            out.push(Line::Day(crate::chat_time::day(w, &item.at(), &now)?));
         }
         match item {
             Item::Message(m) => {
@@ -2249,11 +2247,13 @@ fn message(w: &WordBook, thread: &SetupThread, m: &ChatMessage) -> Result<Line, 
                 None
             },
             files: m.attachments.clone(),
+            sent: crate::chat_time::time(w.language(), &m.at),
         },
-        From::Taf if m.kind == MessageKind::Kickoff => Line::Gap(w.get(
+        // A run's start keeps its own line, with its time in it.
+        From::Taf if m.kind == MessageKind::Kickoff => Line::Kickoff(w.get(
             "chat.run_started_with",
             &[
-                ("time", &crate::account_time::short_time(&m.at)),
+                ("time", &crate::chat_time::time(w.language(), &m.at)),
                 ("text", &m.text),
             ],
         )?),
@@ -2268,6 +2268,7 @@ fn message(w: &WordBook, thread: &SetupThread, m: &ChatMessage) -> Result<Line, 
             id: m.id(),
             at: m.at,
             page_turn: m.page_turn,
+            sent: crate::chat_time::time(w.language(), &m.at),
         },
     })
 }
@@ -2966,13 +2967,16 @@ mod tests {
         assert_eq!(l.plan, None);
         assert_eq!(l.starts, None);
         assert_eq!(l.thinking.as_deref(), Some("Answering"));
-        assert_eq!(l.lines[0], Line::Gap("12:00".into()));
+        // The day's header over the first message, the time under each.
+        assert_eq!(l.lines[0], Line::Day("Today".into()));
+        let sent = |at: &str| crate::chat_time::time("en", &at.parse::<DateTime<Utc>>().unwrap());
         assert_eq!(
             l.lines[1],
             Line::Owner {
                 text: "Set up refunds for my shop".into(),
                 answered: None,
-                files: vec![]
+                files: vec![],
+                sent: sent("2026-10-16T12:00:00Z"),
             }
         );
         let Line::Coach { work, report, .. } = &l.lines[2] else {
@@ -3010,7 +3014,8 @@ mod tests {
             Line::Owner {
                 text: "Up to €5 each, €50 a day".into(),
                 answered: Some("You wrote instead".into()),
-                files: vec![]
+                files: vec![],
+                sent: sent("2026-10-16T12:00:20Z"),
             }
         );
         let Line::Card {

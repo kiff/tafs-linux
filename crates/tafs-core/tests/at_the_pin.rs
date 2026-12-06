@@ -1767,7 +1767,7 @@ fn coachs_thread_reads_in_every_language() {
             assert!(l
                 .lines
                 .iter()
-                .all(|x| !matches!(x, Line::Gap(g) if g.is_empty())));
+                .all(|x| !matches!(x, Line::Day(d) if d.is_empty())));
         }
     }
 }
@@ -2031,4 +2031,44 @@ fn every_right_to_left_line_takes_the_layout_s_direction() {
     }
     // The case the owner saw: Arabic's "taf ..." lines start with a Latin letter.
     assert!(started_left_to_right > 0);
+}
+
+/// Every shipped language names a chat's day and its time: Today, Yesterday, a date with its
+/// weekday (with its year when it isn't this one), and a time on either clock, none of them empty
+/// or with a hole, and the two clocks apart.
+#[test]
+fn a_chat_s_days_and_times_read_in_every_language() {
+    use chrono::{NaiveDate, NaiveTime};
+    use tafs_core::chat_time::{day_of, time_of};
+    let today = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+    let days = [
+        today,
+        NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+        NaiveDate::from_ymd_opt(2026, 11, 18).unwrap(),
+        NaiveDate::from_ymd_opt(2025, 11, 18).unwrap(),
+    ];
+    let afternoon = NaiveTime::from_hms_opt(14, 5, 0).unwrap();
+    for lang in SHIPPED {
+        let w = book(lang);
+        let said: Vec<String> = days
+            .iter()
+            .map(|d| day_of(&w, *d, today).unwrap())
+            .collect();
+        assert_eq!(said[0], w.line("calendar.today").unwrap(), "{lang}");
+        assert_eq!(said[1], w.line("chat.day.yesterday").unwrap(), "{lang}");
+        // A date this year, and the same date a year before: the year tells them apart.
+        assert_ne!(said[2], said[3], "{lang}");
+        for s in said.iter().chain([
+            &time_of(lang, afternoon, true),
+            &time_of(lang, afternoon, false),
+        ]) {
+            assert!(!s.trim().is_empty() && !s.contains('{'), "{lang}: {s:?}");
+        }
+        // 14:05 and 2:05 in the language's own digits: the two clocks never read alike.
+        assert_ne!(
+            time_of(lang, afternoon, true),
+            time_of(lang, afternoon, false),
+            "{lang}"
+        );
+    }
 }
