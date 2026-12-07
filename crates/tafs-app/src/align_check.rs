@@ -109,6 +109,14 @@ fn next(
                 cases.len(),
                 GAPS.len()
             );
+        } else {
+            // The log's last line is the summary either way: the step shows it, and the exit
+            // status decides.
+            println!(
+                "align-check FAILED: {} failed of {} lines' drawings, each above",
+                failed.len(),
+                cases.len()
+            );
         }
         std::process::exit(i32::from(!failed.is_empty()));
     };
