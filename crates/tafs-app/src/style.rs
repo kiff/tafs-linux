@@ -385,6 +385,19 @@ button.tafs-recipe-row { background: @tafs_panel; background-image: none; border
 .tafs-slot { border-radius: 6px; padding: 3px 6px; }
 .tafs-dot7 { min-width: 7px; min-height: 7px; border-radius: 999px; }
 .tafs-dot9 { min-width: 9px; min-height: 9px; border-radius: 999px; }
+/* A taf's item (`TafItemCardView`): its state as a pill in its tone, a step's dot, and someone else's words set apart by a bar. */
+.tafs-item-pill { border-radius: 999px; padding: 3px 8px; background-color: alpha(@tafs_dim, 0.14); }
+.tafs-item-pill.tafs-ok { background-color: alpha(@tafs_ok, 0.14); }
+.tafs-item-pill.tafs-amber-text { background-color: alpha(@tafs_amber, 0.14); }
+.tafs-item-pill.tafs-blue { background-color: alpha(@tafs_blue, 0.14); }
+.tafs-item-pill.tafs-no { background-color: alpha(@tafs_no, 0.14); }
+.tafs-dot7.dot-ok { background-color: @tafs_ok; }
+.tafs-dot7.dot-amber { background-color: @tafs_amber; }
+.tafs-dot7.dot-blue { background-color: @tafs_blue; }
+.tafs-dot7.dot-no { background-color: @tafs_no; }
+.tafs-dot7.dot-dim { background-color: @tafs_dim; }
+.tafs-quote-bar { min-width: 2px; border-radius: 1px; background-color: @tafs_line; }
+.tafs-quoted { font-style: italic; }
 .tafs-event { background-color: @tafs_panel; border-radius: 10px; padding: 10px; }
 
 button.tafs-share-button { background-color: @tafs_panel; background-image: none; border: 1px solid @tafs_line; border-radius: 999px; padding: 7px 12px; box-shadow: none; }

@@ -277,6 +277,31 @@ with four services) with `--page doors:<id>` is CI's `taf-dial`.
 `DoorsTests`), with `access-manage.json` and `me-manager.json`, whose email is the owner's key.
 CI's `doors` and `doors-door`.
 
+## What it made
+
+After its Card unit requests and before its work, a tafs cloud taf's items (`TafItemsPanel`,
+`crates/tafs-app/src/items_panel.rs`, `tafs-core/src/taf_items.rs`): what it made and keeps up to
+date, from `GET /v1/tafs/{id}/items` (`contracts/taf-item.json`) as the session. A 404 is no
+items, and nothing is drawn; any other failure keeps what's drawn.
+- **One generic card each,** the same for every kind: its icon and kind, its state as a pill in
+  its tone, the title, the note, the headline and the facts, the preview, the steps (a dot in the
+  step's tone, its time at the end), the links, and the source line last. No drawing is chosen
+  by an item's kind or look; `tests/taf_items.rs` reads the sources to keep it so.
+- **As served:** each value's `display` is drawn as tafs cloud sent it, marks and all, never
+  formatted here. Someone else's words the taf quoted (`by: them`) are set apart by a bar, in
+  italics. An icon or tone the contract doesn't name is `item` and `neutral`; a preview of a type
+  this app doesn't know is left out; an action it doesn't know draws no button (none yet).
+- **A link** opens only over https to the host the item names, with that host as its tip;
+  anything else is text.
+- **More** (`common.more`) reads tafs cloud's next page while there is one. An item missing its
+  id, title, state or source line is left out, never the page.
+- The icons are the app's own where it has one, else the desktop's; the train, car, bed,
+  ticket, truck, tag and cart have none there, and draw the generic one.
+
+With `--items shared/contracts/items-fixtures.json` (and `--home`), the page draws the first three
+scenarios as its items: CI's `taf-items`. Without it, a screenshot draws none, so the other taf
+screens keep what they show.
+
 ## Its work
 
 Above its Activity, after its held calls, a tafs cloud taf's work (`WorkPanel`,
