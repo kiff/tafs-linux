@@ -5,7 +5,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.4
 
-**The welcome once per person, a taf's items, results read when final, and one side for each line**
+**The welcome once per person, a taf's items, a result's ▶ once its run stops working, and one side for each line**
 - The welcome is decided by tafs cloud once per person (`/v1/me/welcome`, `tafs_core::first_welcome`),
   never by a mark on this computer, and the shared `welcome.json` runs here.
 - A taf's items from `GET /v1/tafs/{id}/items`, one generic card each (`taf_items`, `items_panel`),
