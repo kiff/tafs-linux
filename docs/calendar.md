@@ -25,9 +25,10 @@ screen is `crates/tafs-app/src/calendar.rs`.
     the calendar; Day and Week as time slots, Month as large day cells with how many; the agenda
     under them: the shown dates' work by day, or tafs cloud's words when nothing is to come.
   - **Compact:** Day, the strip of the month's weeks (opened on the selected day's week, at the
-    strip's start edge: the left, or the right in a right-to-left language) and the day's time
-    slots; Week, the strip of its seven days and the selected day's work; Month, the day
-    cells and the selected day's work.
+    strip's start edge: the left, or the right in a right-to-left language; `tools/strip-check.sh`
+    checks it in the window, in en, ar, he and ur, on a later week and on the month's first) and
+    the day's time slots; Week, the strip of its seven days and the selected day's work; Month,
+    the day cells and the selected day's work.
 - **Time slots:** the 24 hours in a view 520 high, scrolled to the first hour with work (8 with
   none), each hour's tafs once with how many times ("×3") in their colour at 16%; in Week a
   heading per day opens that day. "Nothing scheduled on this day." or "…this week." under them.

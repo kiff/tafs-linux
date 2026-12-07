@@ -152,11 +152,53 @@ mod tests {
     }
 
     #[test]
+    fn a_day_header_is_today_yesterday_or_the_date_with_its_year_only_when_another() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let today = d(2026, 1, 1);
+        assert_eq!(
+            day_of(&w, today, today).unwrap(),
+            w.line("calendar.today").unwrap()
+        );
+        // The day before, across a year's end, is still Yesterday, never a date with its year.
+        assert_eq!(
+            day_of(&w, d(2025, 12, 31), today).unwrap(),
+            w.line("chat.day.yesterday").unwrap()
+        );
+        // Two days back, in the year before: the date with that year.
+        assert_eq!(
+            day_of(&w, d(2025, 12, 30), today).unwrap(),
+            "Tue, Dec 30, 2025"
+        );
+        // This year: no year.
+        assert_eq!(
+            day_of(&w, d(2026, 11, 18), d(2026, 12, 6)).unwrap(),
+            "Wed, Nov 18"
+        );
+        // A day after today (a clock behind the server's) is a date, never Today or Yesterday.
+        assert_eq!(
+            day_of(&w, d(2026, 12, 7), d(2026, 12, 6)).unwrap(),
+            "Mon, Dec 7"
+        );
+    }
+
+    #[test]
+    fn a_12_hour_clock_reads_midnight_and_noon_as_12() {
+        assert_eq!(time_of("en", t(0, 5), false), "12:05\u{202f}AM");
+        assert_eq!(time_of("en", t(12, 5), false), "12:05\u{202f}PM");
+        assert_eq!(time_of("en", t(0, 5), true), "00:05");
+        assert_eq!(time_of("en", t(23, 59), true), "23:59");
+    }
+
+    #[test]
     fn a_day_starts_where_the_date_changes_however_close_the_messages() {
         let d = |m, day| NaiveDate::from_ymd_opt(2026, m, day).unwrap();
         // 23:50 and 00:10: a new day, though twenty minutes apart; two the same day, one header.
         let days = [d(12, 5), d(12, 6), d(12, 6), d(12, 8)];
         let starts: Vec<usize> = (0..days.len()).filter(|&i| starts_day(&days, i)).collect();
         assert_eq!(starts, [0, 1, 3]);
+        // None, or one: the first starts a day, and past the end nothing does.
+        assert!(!starts_day(&[], 1));
+        assert!(starts_day(&days[..1], 0));
     }
 }
