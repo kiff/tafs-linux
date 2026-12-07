@@ -123,6 +123,21 @@ fn the_same_item_with_its_kind_and_look_renamed_makes_the_same_card() {
             taf_items::card(&item(&served)),
             "{name}"
         );
+        // A look set on every item, of any length, or taken off every one, changes nothing: a read
+        // keyed on whether a look is there would show here, not only in the source scan.
+        let card = taf_items::card(&item(&served));
+        for look in [json!("x"), json!(format!("look-{i}-{}", "z".repeat(40)))] {
+            let mut with = served.clone();
+            with["look"] = look;
+            assert_eq!(taf_items::card(&item(&with)), card, "{name}: with a look");
+        }
+        let mut without = served.clone();
+        without.as_object_mut().unwrap().remove("look");
+        assert_eq!(
+            taf_items::card(&item(&without)),
+            card,
+            "{name}: with no look"
+        );
     }
 }
 
@@ -192,6 +207,34 @@ fn a_value_the_taf_quoted_stays_marked_as_quoted() {
     assert!(quoted.iter().all(|f| f.quoted()));
 }
 
+/// Someone else's words the taf quoted stay marked wherever the card draws them: the title, the
+/// note, a step and a text preview, as served.
+#[test]
+fn words_the_taf_quoted_stay_marked_in_every_part_the_card_draws() {
+    let by = |v: &Value| v["by"].as_str() == Some("them");
+    let mut titles = 0;
+    for (name, served, _) in served() {
+        let card = taf_items::card(&item(&served));
+        assert_eq!(card.title.quoted(), by(&served["title"]), "{name}: title");
+        titles += usize::from(card.title.quoted());
+        if let Some(note) = &card.note {
+            assert_eq!(note.quoted(), by(&served["state"]["note"]), "{name}: note");
+        }
+        for (s, step) in served["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .zip(&card.steps)
+        {
+            assert_eq!(step.by == "them", by(s), "{name}: step");
+        }
+        if let Some(Preview::Text(t)) = &card.preview {
+            assert_eq!(t.quoted(), by(&served["preview"]), "{name}: preview");
+        }
+    }
+    assert!(titles > 0, "a scenario whose title the taf quoted");
+}
+
 #[test]
 fn a_right_to_left_viewers_displays_keep_their_marks_as_served() {
     let mut checked = 0;
@@ -233,6 +276,13 @@ fn a_link_opens_only_over_https_to_the_host_the_item_names() {
     assert!(taf_items::opens(&link(
         "https://admin.shopify.com/store/x/orders/1"
     )));
+    // The host is compared as a host, whatever its case on either side.
+    assert!(taf_items::opens(&Link {
+        text: "Open".into(),
+        host: "Booking.example.com".into(),
+        url: "https://booking.example.com/x".into(),
+    }));
+    assert!(taf_items::opens(&link("https://ADMIN.Shopify.com/x")));
     for refused in [
         "http://admin.shopify.com/store",
         "https://evil.example/admin.shopify.com",

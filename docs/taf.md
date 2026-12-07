@@ -298,8 +298,9 @@ items, and nothing is drawn; any other failure keeps what's drawn.
 - The icons are the app's own where it has one, else the desktop's; the train, car, bed,
   ticket, truck, tag and cart have none there, and draw the generic one.
 
-With `--home shared/contracts/home.json`, the page reads the first three scenarios of
-`items-fixtures.json` beside it.
+With `--items shared/contracts/items-fixtures.json` (and `--home`), the page draws the first three
+scenarios as its items: CI's `taf-items`. Without it, a screenshot draws none, so the other taf
+screens keep what they show.
 
 ## Its work
 

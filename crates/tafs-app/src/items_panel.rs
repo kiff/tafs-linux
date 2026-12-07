@@ -21,8 +21,8 @@ pub enum ItemsSource {
         token: String,
         languages: Vec<&'static str>,
     },
-    /// A screenshot's (`--home`'s): the first scenarios of `items-fixtures.json` beside it, never
-    /// sent.
+    /// A screenshot's (`--items`): the first scenarios of tafs cloud's `items-fixtures.json`,
+    /// never sent.
     File(std::path::PathBuf),
     None,
 }
