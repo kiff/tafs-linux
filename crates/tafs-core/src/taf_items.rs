@@ -217,6 +217,18 @@ pub fn answer(status: u16, body: &[u8]) -> Option<Page> {
     }
 }
 
+/// What More draws: the items already drawn, then this page's others. Items come newest change
+/// first, so one that changed between two reads can come back on the next page though it's drawn;
+/// it stays where it was and is never drawn twice, as the Mac's More.
+pub fn after(drawn: &[Item], page: &Page) -> Vec<Item> {
+    let ids: std::collections::HashSet<&str> = drawn.iter().map(|i| i.id.as_str()).collect();
+    drawn
+        .iter()
+        .chain(page.items.iter().filter(|i| !ids.contains(i.id.as_str())))
+        .cloned()
+        .collect()
+}
+
 /// A page's items; one that doesn't read as an item is left out, never the page.
 pub fn page(answer: &Value) -> Page {
     Page {

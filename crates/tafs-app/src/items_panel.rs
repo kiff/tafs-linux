@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use tafs_core::taf_items::{self, Card, ItemValue, Link, Page, Preview, Said, Step};
+use tafs_core::taf_items::{self, Card, Item, ItemValue, Link, Page, Preview, Said, Step};
 use tafs_core::words::WordBook;
 
 use crate::widgets::{outline, panel, symbol, text, written};
@@ -35,7 +35,7 @@ struct Panel {
     id: String,
     source: ItemsSource,
     root: gtk::glib::WeakRef<gtk::Box>,
-    cards: RefCell<Vec<Card>>,
+    items: RefCell<Vec<Item>>,
     next: RefCell<Option<String>>,
     loading: RefCell<bool>,
 }
@@ -48,8 +48,8 @@ impl Panel {
         while let Some(c) = root.first_child() {
             root.remove(&c);
         }
-        for card in self.cards.borrow().iter() {
-            root.append(&card_view(card));
+        for item in self.items.borrow().iter() {
+            root.append(&card_view(&taf_items::card(item)));
         }
         // A short or empty page that still has a next keeps More: the cursor decides, never a
         // count.
@@ -109,11 +109,14 @@ impl Panel {
             .flatten();
             *me.loading.borrow_mut() = false;
             if let Some(page) = read {
-                let mut cards = me.cards.borrow_mut();
-                if !more {
-                    cards.clear();
-                }
-                cards.extend(page.items.iter().map(taf_items::card));
+                // More leaves out an item already drawn: one that changed between the reads
+                // comes back on the next page.
+                let now = if more {
+                    taf_items::after(&me.items.borrow(), &page)
+                } else {
+                    page.items
+                };
+                *me.items.borrow_mut() = now;
                 *me.next.borrow_mut() = page.next;
             }
             me.draw();
@@ -132,7 +135,7 @@ pub fn panel_for(w: Rc<WordBook>, id: String, source: ItemsSource) -> gtk::Box {
         id,
         source,
         root: root.downgrade(),
-        cards: RefCell::new(vec![]),
+        items: RefCell::new(vec![]),
         next: RefCell::new(None),
         loading: RefCell::new(false),
     });

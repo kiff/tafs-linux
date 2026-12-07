@@ -338,6 +338,31 @@ fn items_are_read_by_the_tafs_id_a_page_at_a_time_and_a_404_is_no_items() {
 }
 
 #[test]
+fn more_leaves_out_an_item_already_drawn() {
+    let all = served();
+    let first =
+        taf_items::page(&json!({"items": [all[0].1.clone(), all[1].1.clone()], "next": "x"}));
+    let mut changed = all[0].1.clone();
+    changed["title"]["text"] = json!("changed since");
+    let second = taf_items::page(&json!({"items": [changed, all[2].1.clone()]}));
+    let drawn = taf_items::after(&first.items, &second);
+    let ids: Vec<&str> = drawn.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            first.items[0].id.as_str(),
+            first.items[1].id.as_str(),
+            second.items[1].id.as_str()
+        ]
+    );
+    assert_eq!(
+        drawn[0], first.items[0],
+        "the drawn one stays as it was drawn"
+    );
+    assert_eq!(taf_items::after(&[], &first), first.items);
+}
+
+#[test]
 fn an_item_missing_what_every_card_needs_is_left_out_never_the_page() {
     let good = served()[0].1.clone();
     let mut no_title = good.clone();
