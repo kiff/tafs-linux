@@ -1,0 +1,205 @@
+//! `--align-check <rtl-lines.json>`: the shared file's `align` cases drawn as this app draws a
+//! line (`widgets::text`, wrapped, and `widgets::one_line`), each in the direction the screen's
+//! language gives the whole app (`main.rs` sets GTK's default direction from it), and the side
+//! each line's letters land on read from the drawn pixels. Prints what it saw and quits: 0 when
+//! every line sits on its case's side, 1 when one doesn't (`tools/align-check.sh`, under a display).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::prelude::*;
+use serde_json::Value;
+
+thread_local! {
+    /// The flow file to check, from `--align-check`.
+    pub static FILE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The cases this app doesn't draw on their side yet, each with why. Each must still fail here, so
+/// the change that closes one also takes it off this list.
+const GAPS: &[(&str, &str)] = &[(
+    "an-arabic-name-in-english",
+    "a left-to-right label gives a right-to-left paragraph its own direction (Pango's auto-dir), \
+     and Pango then swaps its alignment, so the line sits at the right; only a right-to-left \
+     screen marks its lines (widgets::in_layout_direction)",
+)];
+
+/// How wide each line's row is: room enough that a short line sits clearly at one side.
+const ROW: i32 = 640;
+
+struct Case {
+    id: String,
+    lang: String,
+    line: String,
+    right: bool,
+}
+
+fn cases(file: &str) -> Result<Vec<Case>, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|e| format!("{file}: {e}"))?;
+    let cases = v["align"]["cases"]
+        .as_array()
+        .ok_or_else(|| format!("{file}: no align cases"))?;
+    cases
+        .iter()
+        .map(|c| {
+            let text = |k: &str| {
+                c[k].as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("{file}: a case without {k}: {c}"))
+            };
+            Ok(Case {
+                id: text("id")?,
+                lang: text("lang")?,
+                line: text("line")?,
+                right: match text("side")?.as_str() {
+                    "right" => true,
+                    "left" => false,
+                    other => {
+                        return Err(format!("{file}: a side this check doesn't know: {other}"))
+                    }
+                },
+            })
+        })
+        .collect()
+}
+
+pub fn run(app: &adw::Application, file: &str) {
+    let cases = match cases(file) {
+        Ok(c) if !c.is_empty() => c,
+        Ok(_) => fail_now("align-check FAILED: the file has no align cases"),
+        Err(e) => fail_now(&format!("align-check FAILED: {e}")),
+    };
+    for (gap, _) in GAPS {
+        if !cases.iter().any(|c| c.id == *gap) {
+            fail_now(&format!(
+                "align-check FAILED: {gap} is listed as a gap but the file has no such case"
+            ));
+        }
+    }
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .default_width(ROW + 40)
+        .default_height(200)
+        .build();
+    window.present();
+    let failed = Rc::new(RefCell::new(Vec::<String>::new()));
+    next(window, Rc::new(cases), 0, failed);
+}
+
+fn fail_now(line: &str) -> ! {
+    println!("{line}");
+    std::process::exit(1)
+}
+
+/// Case `i`: the app's direction for its language, its line drawn both ways the app draws a line,
+/// then, once drawn, each one's side read from its pixels.
+fn next(
+    window: gtk::ApplicationWindow,
+    cases: Rc<Vec<Case>>,
+    i: usize,
+    failed: Rc<RefCell<Vec<String>>>,
+) {
+    let Some(case) = cases.get(i) else {
+        let failed = failed.borrow();
+        if failed.is_empty() {
+            println!(
+                "align-check ok: {} lines, each on the side its screen language says ({} a known gap)",
+                cases.len(),
+                GAPS.len()
+            );
+        }
+        std::process::exit(i32::from(!failed.is_empty()));
+    };
+    // As main.rs does for the app's language, before any widget is made.
+    crate::widgets::lay_out_for(&case.lang);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    column.set_width_request(ROW);
+    column.set_halign(gtk::Align::Start);
+    column.set_margin_start(20);
+    column.set_margin_end(20);
+    let wrapped = crate::widgets::text(&case.line, 16, 400, &["tafs-ink"]);
+    let single = crate::widgets::one_line(&case.line, 16, 400, &["tafs-ink"]);
+    for l in [&wrapped, &single] {
+        l.set_hexpand(true);
+        column.append(l);
+    }
+    window.set_child(Some(&column));
+    gtk::glib::timeout_add_local_once(Duration::from_millis(400), move || {
+        let case = &cases[i];
+        for (how, l) in [("wrapped", &wrapped), ("one line", &single)] {
+            let side = match ink(&window, l) {
+                Some((from, to)) => {
+                    let width = f64::from(l.width());
+                    // Nearer the right edge than the left: on the right.
+                    let right = width - to < from;
+                    let said = if right { "right" } else { "left" };
+                    println!(
+                        "align-check {}, {how} ({}): ink {from:.0}..{to:.0} of {width:.0}, {said}",
+                        case.id, case.lang
+                    );
+                    Some(right)
+                }
+                None => None,
+            };
+            let gap = GAPS
+                .iter()
+                .find(|(g, _)| *g == case.id)
+                .map(|(_, why)| *why);
+            match (side == Some(case.right), gap) {
+                (true, None) => {}
+                (false, Some(why)) => println!("align-check gap, {}, {how}: {why}", case.id),
+                (true, Some(_)) => {
+                    let line = format!(
+                        "align-check FAILED: {}, {how}: this gap is closed, take it off GAPS",
+                        case.id
+                    );
+                    println!("{line}");
+                    failed.borrow_mut().push(line);
+                }
+                (false, None) => {
+                    let want = if case.right { "right" } else { "left" };
+                    let line = format!(
+                        "align-check FAILED: {}, {how} ({}): the file says {want}, drawn {}",
+                        case.id,
+                        case.lang,
+                        match side {
+                            Some(true) => "right",
+                            Some(false) => "left",
+                            None => "with no ink",
+                        }
+                    );
+                    println!("{line}");
+                    failed.borrow_mut().push(line);
+                }
+            }
+        }
+        next(window, cases, i + 1, failed);
+    });
+}
+
+/// The first and last pixel columns with ink in the label as drawn, from its left edge.
+fn ink(window: &gtk::ApplicationWindow, l: &gtk::Label) -> Option<(f64, f64)> {
+    let (w, h) = (l.width(), l.height());
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let paintable = gtk::WidgetPaintable::new(Some(l));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(&snapshot, f64::from(w), f64::from(h));
+    let node = snapshot.to_node()?;
+    let renderer = window.renderer()?;
+    let bounds = gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    let texture = renderer.render_texture(&node, Some(&bounds));
+    let (tw, th) = (texture.width() as usize, texture.height() as usize);
+    let stride = tw * 4;
+    let mut pixels = vec![0u8; stride * th];
+    texture.download(&mut pixels, stride);
+    // The label draws no background, so a pixel with any opacity is a letter's.
+    let inked = |x: usize| (0..th).any(|y| pixels[y * stride + x * 4 + 3] > 40);
+    let from = (0..tw).find(|&x| inked(x))?;
+    let to = (0..tw).rev().find(|&x| inked(x))?;
+    let scale = f64::from(w) / tw as f64;
+    Some((from as f64 * scale, (to + 1) as f64 * scale))
+}

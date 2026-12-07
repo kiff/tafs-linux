@@ -15,6 +15,7 @@ It draws what KIFF and tafs cloud send. Nothing in this first version runs actio
 | `tools/screenshots.sh` | Every screen built so far in en, fr, ar (right to left) and ja, light and dark. |
 | `tools/pin-check.sh` | The chat pin in the window, in a taf's chat and in Coach (the iPad's `ChatPinUITests`), under a display. |
 | `tools/strip-check.sh` | The calendar's compact Day strip in the window, left to right and right to left: the selected day in view, its week at the start edge (`--calendar-on`, `--strip-check`), under a display. |
+| `tools/align-check.sh` | The shared file's `align` lines drawn as the app draws a line, in each one's screen language: each sits on the side the language says, read from the drawn pixels (`--align-check`), under a display. |
 | `shared-pin.json` | The commit of the shared repository the words and contracts are read at. |
 | `docs/` | One page per area. The [port checklist](docs/port-checklist.md) says where each iPad screen stands. |
 
