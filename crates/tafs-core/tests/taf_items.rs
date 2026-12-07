@@ -247,6 +247,28 @@ fn a_link_opens_only_over_https_to_the_host_the_item_names() {
             assert!(taf_items::opens(&l), "{name}: {}", l.url);
         }
     }
+    // What opens is the address as it was checked: a served string that another reader could
+    // take for another host either doesn't open or opens as admin.shopify.com's own address.
+    for odd in [
+        "https://admin.shopify.com\\@evil.example/",
+        "https://admin.shopify.com\\evil.example/",
+        "https:admin.shopify.com/x",
+        " https://admin.shopify.com/x",
+        "https://admin.shopify.com\t/x",
+    ] {
+        if let Some(u) = taf_items::opened(&link(odd)) {
+            let opened = u.as_str();
+            assert!(
+                opened.starts_with("https://admin.shopify.com/")
+                    && !opened.contains(['\\', '\t', ' ']),
+                "{odd:?} opens {opened:?}"
+            );
+            assert_eq!(
+                url::Url::parse(opened).unwrap().host_str(),
+                Some("admin.shopify.com")
+            );
+        }
+    }
 }
 
 #[test]

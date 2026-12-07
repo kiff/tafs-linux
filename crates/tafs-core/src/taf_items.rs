@@ -391,16 +391,21 @@ pub fn card(item: &Item) -> Card {
     }
 }
 
-/// Whether a link opens: https, to exactly the host the item names, with no user info or port.
-/// Anything else is drawn as text and never opens.
-pub fn opens(link: &Link) -> bool {
-    let Ok(u) = url::Url::parse(&link.url) else {
-        return false;
-    };
-    u.scheme() == "https"
+/// The address a link opens, as it was checked: https, to exactly the host the item names, with no
+/// user info or port. Anything else is `None`: drawn as text, never opened. What opens is this
+/// parsed address, never the served string, so the check and the launch read it the same way.
+pub fn opened(link: &Link) -> Option<url::Url> {
+    let u = url::Url::parse(&link.url).ok()?;
+    let fits = u.scheme() == "https"
         && u.port().is_none()
         && u.username().is_empty()
         && u.password().is_none()
         && u.host_str()
-            .is_some_and(|h| h.eq_ignore_ascii_case(&link.host))
+            .is_some_and(|h| h.eq_ignore_ascii_case(&link.host));
+    fits.then_some(u)
+}
+
+/// Whether a link opens (`opened`).
+pub fn opens(link: &Link) -> bool {
+    opened(link).is_some()
 }

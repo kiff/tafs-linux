@@ -297,15 +297,16 @@ fn preview_view(preview: &Preview) -> gtk::Widget {
 /// A link: https to the host the item names opens, with the host as its tip; anything else is
 /// text and never opens.
 fn link_view(link: &Link) -> gtk::Widget {
-    if !taf_items::opens(link) {
+    // What opens is the address as it was checked, never the served string.
+    let Some(url) = taf_items::opened(link) else {
         return text(&link.text, 13, 400, &["tafs-dim"]).upcast();
-    }
+    };
     let b = gtk::Button::new();
     b.set_child(Some(&text(&link.text, 13, 500, &["tafs-blue"])));
     b.add_css_class("tafs-plain");
     b.set_halign(gtk::Align::Start);
     b.set_tooltip_text(Some(&link.host));
-    let url = link.url.clone();
+    let url = url.to_string();
     b.connect_clicked(move |b| {
         let window = b.root().and_downcast::<gtk::Window>();
         gtk::UriLauncher::new(&url).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
