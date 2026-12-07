@@ -549,18 +549,15 @@ impl Connection {
 pub struct Signs {
     pub card: Option<bool>,
     pub words: Option<String>,
-    pub takes: Option<String>,
+    /// How a phone approves (`tap` or `fingerprint`), read for the phones' rule only: a computer
+    /// never taps (`contracts/flows/approval.json`), so the app can't read it.
+    pub(crate) takes: Option<String>,
 }
 
 impl Signs {
     /// The Card isn't signed by this approval: it comes next.
     pub fn card_next(&self) -> bool {
         self.card == Some(false)
-    }
-
-    /// Approve is a tap inside an open approval window.
-    pub fn tap(&self) -> bool {
-        self.takes.as_deref() == Some("tap")
     }
 }
 
@@ -1682,7 +1679,10 @@ mod tests {
             json!({"card": "no", "words": "  ", "takes": "tap"});
         let t = thread(&v).unwrap();
         let s = t.components[1].component.signs.as_ref().unwrap();
-        assert_eq!((s.card, s.words.as_deref(), s.tap()), (None, None, true));
+        assert_eq!(
+            (s.card, s.words.as_deref(), s.takes.as_deref()),
+            (None, None, Some("tap"))
+        );
         // Not an object: the card can't be read, and is left out.
         v["components"][1]["component"]["signs"] = json!("tap");
         assert_eq!(thread(&v).unwrap().components.len(), 2);
