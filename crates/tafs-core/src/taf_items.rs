@@ -1,0 +1,406 @@
+//! A taf's items (kiff/tafs `contracts/taf-item.json`, `served`): what a taf made and keeps up to
+//! date, as tafs cloud serves it to every app (`GET /v1/tafs/{id}/items`). Linux draws each with
+//! one generic card, as the Mac's `TafItemsPanel` does, and decides nothing: every word and every
+//! value's `display` comes in the viewer's language. An item's kind and look are kept as read and
+//! never used to pick a drawing (the contract's "no kind switch"; `tests/taf_items.rs` checks it
+//! on the sources).
+
+use serde_json::Value;
+
+/// A line and whose words it is: `taf` (the taf's own), `them` (someone else's, which the taf
+/// quoted) or `tafs` (tafs cloud's own word).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub text: String,
+    pub by: String,
+}
+
+impl Said {
+    /// Someone else's words the taf quoted: drawn as a quotation, never in a state's place.
+    pub fn quoted(&self) -> bool {
+        self.by == "them"
+    }
+}
+
+/// An item's state, or a step's: its code, its label in the viewer's language, its tone, and a
+/// note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct State {
+    pub code: String,
+    pub label: Option<String>,
+    pub tone: String,
+    pub note: Option<Said>,
+}
+
+/// A labelled value: tafs cloud's `display` is drawn exactly as served, never formatted here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemValue {
+    pub label: Said,
+    pub display: String,
+    pub by: Option<String>,
+}
+
+impl ItemValue {
+    pub fn quoted(&self) -> bool {
+        self.by.as_deref() == Some("them")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub text: String,
+    pub by: String,
+    pub state: State,
+    pub at_display: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub text: String,
+    pub host: String,
+    pub url: String,
+}
+
+/// A producer's action (a case's, a purchase's), from tafs cloud's own list. A taf's item never
+/// has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Action {
+    pub id: String,
+    pub label: String,
+}
+
+/// What an item shows under its facts: plain text, a small table, a picture the taf made, or a
+/// type this app doesn't know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Preview {
+    Text(Said),
+    Table {
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+        by: String,
+    },
+    Picture {
+        src: String,
+        alt: String,
+    },
+    Unknown,
+}
+
+/// One served item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub id: String,
+    pub kind: String,
+    pub kind_label: Said,
+    pub icon: String,
+    pub look: Option<String>,
+    pub taf: String,
+    pub title: Said,
+    pub state: State,
+    pub source_line: String,
+    pub headline: Option<ItemValue>,
+    pub facts: Vec<ItemValue>,
+    pub preview: Option<Preview>,
+    pub steps: Vec<Step>,
+    pub steps_line: Option<String>,
+    pub links: Vec<Link>,
+    pub actions: Vec<Action>,
+}
+
+/// One page of a taf's items, newest change first, and the cursor of the next page when there is
+/// one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Page {
+    pub items: Vec<Item>,
+    pub next: Option<String>,
+}
+
+/// What the generic card draws, in order, made from a served item and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Card {
+    pub icon: String,
+    pub tone: String,
+    pub kind_label: Said,
+    pub title: Said,
+    pub state_label: Option<String>,
+    pub note: Option<Said>,
+    pub source: String,
+    pub headline: Option<ItemValue>,
+    pub facts: Vec<ItemValue>,
+    pub preview: Option<Preview>,
+    pub steps: Vec<Step>,
+    pub steps_line: Option<String>,
+    pub links: Vec<Link>,
+    pub actions: Vec<Action>,
+}
+
+/// The icons the contract names (`icons`); any other is drawn as `item`, the generic card's
+/// fallback.
+pub const ICONS: [&str; 30] = [
+    "item",
+    "receipt",
+    "cart",
+    "plane",
+    "train",
+    "car",
+    "bed",
+    "calendar",
+    "clock",
+    "document",
+    "signature",
+    "person",
+    "people",
+    "chat",
+    "mail",
+    "phone",
+    "ticket",
+    "chart",
+    "image",
+    "money",
+    "box",
+    "truck",
+    "pin",
+    "star",
+    "bell",
+    "check",
+    "flag",
+    "tag",
+    "link",
+    "folder",
+];
+
+/// The tones the contract names (`tones`); any other is drawn as `neutral`.
+pub const TONES: [&str; 5] = ["done", "waiting_on_you", "in_progress", "failed", "neutral"];
+
+/// The action ids this app answers. None yet: a taf's item never carries one, and a producer's is
+/// answered on its own screen. An id outside this list draws no button.
+pub const KNOWN_ACTIONS: [&str; 0] = [];
+
+pub fn drawn_icon(icon: &str) -> &str {
+    if ICONS.contains(&icon) {
+        icon
+    } else {
+        "item"
+    }
+}
+
+pub fn drawn_tone(tone: &str) -> &str {
+    if TONES.contains(&tone) {
+        tone
+    } else {
+        "neutral"
+    }
+}
+
+fn escaped(v: &str) -> String {
+    url::form_urlencoded::byte_serialize(v.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
+}
+
+/// `GET /v1/tafs/{id}/items`, and with a cursor the page after it.
+pub fn path(taf: &str, cursor: Option<&str>) -> String {
+    match cursor {
+        Some(c) => format!("/v1/tafs/{}/items?cursor={}", escaped(taf), escaped(c)),
+        None => format!("/v1/tafs/{}/items", escaped(taf)),
+    }
+}
+
+/// What a read of the items comes to: a page; no items (a 404: none kept here, its switch off, an
+/// older tafs cloud), drawn as nothing so the taf's page draws as before; or a failure, which
+/// keeps what was drawn.
+pub fn answer(status: u16, body: &[u8]) -> Option<Page> {
+    match status {
+        200 => serde_json::from_slice::<Value>(body).ok().map(|v| page(&v)),
+        404 => Some(Page::default()),
+        _ => None,
+    }
+}
+
+/// A page's items; one that doesn't read as an item is left out, never the page.
+pub fn page(answer: &Value) -> Page {
+    Page {
+        items: answer["items"]
+            .as_array()
+            .map(|a| a.iter().filter_map(read).collect())
+            .unwrap_or_default(),
+        next: text(answer, "next"),
+    }
+}
+
+fn text(o: &Value, name: &str) -> Option<String> {
+    o.get(name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn list<'a>(o: &'a Value, name: &str) -> &'a [Value] {
+    o.get(name)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+fn said(o: &Value, name: &str) -> Option<Said> {
+    let s = o.get(name).filter(|s| s.is_object())?;
+    Some(Said {
+        text: text(s, "text")?,
+        by: text(s, "by").unwrap_or_else(|| "taf".into()),
+    })
+}
+
+fn state_of(o: &Value) -> Option<State> {
+    let s = o.get("state").filter(|s| s.is_object())?;
+    Some(State {
+        code: text(s, "code")?,
+        label: text(s, "label"),
+        tone: text(s, "tone")?,
+        note: said(s, "note"),
+    })
+}
+
+fn value(v: &Value) -> Option<ItemValue> {
+    Some(ItemValue {
+        label: said(v, "label")?,
+        display: text(v, "display")?,
+        by: text(v, "by"),
+    })
+}
+
+fn cells(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|c| c.as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn preview(o: &Value) -> Option<Preview> {
+    let p = o.get("preview").filter(|p| p.is_object())?;
+    let by = text(p, "by").unwrap_or_else(|| "taf".into());
+    Some(match p.get("type").and_then(Value::as_str) {
+        Some("text") => match text(p, "text") {
+            Some(t) => Preview::Text(Said { text: t, by }),
+            None => Preview::Unknown,
+        },
+        Some("table") => Preview::Table {
+            columns: cells(&p["columns"]),
+            rows: list(p, "rows")
+                .iter()
+                .filter(|r| r.is_array())
+                .map(cells)
+                .collect(),
+            by,
+        },
+        Some("image" | "chart") => match (text(p, "src"), text(p, "alt")) {
+            (Some(src), Some(alt)) => Preview::Picture { src, alt },
+            _ => Preview::Unknown,
+        },
+        _ => Preview::Unknown,
+    })
+}
+
+/// One served item, or `None` when what every card needs (its id, title, state, source line)
+/// isn't there.
+pub fn read(o: &Value) -> Option<Item> {
+    let id = text(o, "id")?;
+    let title = said(o, "title")?;
+    let state = state_of(o)?;
+    let source_line = text(&o["source"], "line")?;
+    Some(Item {
+        id,
+        kind: text(o, "kind").unwrap_or_default(),
+        kind_label: said(o, "kind_label").unwrap_or(Said {
+            text: String::new(),
+            by: "tafs".into(),
+        }),
+        icon: text(o, "icon").unwrap_or_default(),
+        look: text(o, "look"),
+        taf: text(o, "taf").unwrap_or_default(),
+        title,
+        state,
+        source_line,
+        headline: o.get("headline").filter(|h| h.is_object()).and_then(value),
+        facts: list(o, "facts").iter().filter_map(value).collect(),
+        preview: preview(o),
+        steps: list(o, "steps")
+            .iter()
+            .filter_map(|s| {
+                Some(Step {
+                    text: text(s, "text")?,
+                    by: text(s, "by").unwrap_or_else(|| "taf".into()),
+                    state: state_of(s)?,
+                    at_display: text(s, "at_display"),
+                })
+            })
+            .collect(),
+        steps_line: text(o, "steps_line"),
+        links: list(o, "links")
+            .iter()
+            .filter_map(|l| {
+                Some(Link {
+                    text: text(l, "text")?,
+                    host: text(l, "host")?,
+                    url: text(l, "url")?,
+                })
+            })
+            .collect(),
+        actions: list(o, "actions")
+            .iter()
+            .filter_map(|a| {
+                Some(Action {
+                    id: text(a, "id")?,
+                    label: text(a, "label")?,
+                })
+            })
+            .collect(),
+    })
+}
+
+/// The generic card an item makes: the one place an item becomes the card's parts. Its kind and
+/// look are never read here, so two items that differ only there make the same card. An icon or
+/// tone the contract doesn't name falls back, a preview of a type this app doesn't know is drawn
+/// as nothing, and an action id this app doesn't answer draws no button.
+pub fn card(item: &Item) -> Card {
+    Card {
+        icon: drawn_icon(&item.icon).to_string(),
+        tone: drawn_tone(&item.state.tone).to_string(),
+        kind_label: item.kind_label.clone(),
+        title: item.title.clone(),
+        state_label: item.state.label.clone(),
+        note: item.state.note.clone(),
+        source: item.source_line.clone(),
+        headline: item.headline.clone(),
+        facts: item.facts.clone(),
+        preview: item
+            .preview
+            .clone()
+            .filter(|p| !matches!(p, Preview::Unknown)),
+        steps: item.steps.clone(),
+        steps_line: item.steps_line.clone(),
+        links: item.links.clone(),
+        actions: item
+            .actions
+            .iter()
+            .filter(|a| KNOWN_ACTIONS.contains(&a.id.as_str()))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// Whether a link opens: https, to exactly the host the item names, with no user info or port.
+/// Anything else is drawn as text and never opens.
+pub fn opens(link: &Link) -> bool {
+    let Ok(u) = url::Url::parse(&link.url) else {
+        return false;
+    };
+    u.scheme() == "https"
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case(&link.host))
+}

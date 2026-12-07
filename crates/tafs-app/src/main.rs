@@ -29,6 +29,7 @@ mod files;
 mod fold;
 mod halt;
 mod illustrations;
+mod items_panel;
 mod key_approval;
 mod kiff;
 mod kiff_account;
@@ -1722,6 +1723,18 @@ impl App {
             },
             _ => work_panel::WorkSource::None,
         };
+        // Where a tafs cloud taf's items are read: tafs cloud as the session; a screenshot's from
+        // the fixtures beside `--home`, never sent.
+        let items = match (self.kept.borrow().as_ref(), &self.home_file) {
+            (Some(kept), _) => items_panel::ItemsSource::Cloud {
+                token: kept.token.clone(),
+                languages: self.languages.clone(),
+            },
+            (None, Some(home)) => {
+                items_panel::ItemsSource::File(home.with_file_name("items-fixtures.json"))
+            }
+            _ => items_panel::ItemsSource::None,
+        };
         // Where its Setup is read and a note forgotten: tafs cloud as the session; a screenshot's
         // from the contract beside `--home`, and `--memory`'s notes.
         let setup = match (self.kept.borrow().as_ref(), &self.home_file) {
@@ -1849,6 +1862,7 @@ impl App {
                         cloud_id: None,
                         source: taf::ActivitySource::None,
                         work: work_panel::WorkSource::None,
+                        items: items_panel::ItemsSource::None,
                         job: String::new(),
                         setup: setup_pane::SetupSource::None,
                         doors: knocks::DoorsSource::None,
@@ -1935,6 +1949,7 @@ impl App {
                         results: zones.3 .3,
                         setup: setup.clone(),
                         work: work.clone(),
+                        items: items.clone(),
                         // Its knocks, where tafs cloud offers doors (`doorsOffered`); a
                         // screenshot's `--doors` stands for the offer.
                         doors: if self.doors_file.is_some()
