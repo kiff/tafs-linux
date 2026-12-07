@@ -88,7 +88,7 @@ fn fail_now(line: &str) -> ! {
     std::process::exit(1)
 }
 
-/// Case `i`: the app's direction for its language, its line drawn both ways the app draws a line,
+/// Case `i`: the app's direction for its language, its line drawn each way the app draws a line,
 /// then, once drawn, each one's side read from its pixels.
 fn next(
     window: gtk::ApplicationWindow,
@@ -124,14 +124,25 @@ fn next(
     column.set_margin_end(20);
     let wrapped = crate::widgets::text(&case.line, 16, 400, &["tafs-ink"]);
     let single = crate::widgets::one_line(&case.line, 16, 400, &["tafs-ink"]);
-    for l in [&wrapped, &single] {
+    // A Coach answer, as `chat::answer_words` makes one: a label given markup, here bold from its
+    // first letter, so the side is read from the words and never from the markup.
+    let answer = crate::widgets::text("", 16, 400, &["tafs-ink"]);
+    answer.set_markup(&tafs_core::coach_lines::linked_markup(&format!(
+        "**{}**",
+        case.line
+    )));
+    for l in [&wrapped, &single, &answer] {
         l.set_hexpand(true);
         column.append(l);
     }
     window.set_child(Some(&column));
     gtk::glib::timeout_add_local_once(Duration::from_millis(400), move || {
         let case = &cases[i];
-        for (how, l) in [("wrapped", &wrapped), ("one line", &single)] {
+        for (how, l) in [
+            ("wrapped", &wrapped),
+            ("one line", &single),
+            ("a Coach answer in bold", &answer),
+        ] {
             let side = match ink(&window, l) {
                 Some((from, to)) => {
                     let width = f64::from(l.width());

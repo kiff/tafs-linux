@@ -38,11 +38,13 @@ fn marked_in_layout(l: &gtk::Label) {
 }
 
 /// A label laid out at its start sits on the layout's side, whatever its own letters, now and
-/// whenever its text changes: an Arabic name at the left of an English screen, as rtl-lines.json's
-/// `align` says. Pango gives each paragraph its own direction from its first strong letter and,
-/// when that's the layout's other direction, swaps the label's alignment; this swaps it back. A
-/// label centred or set at its end is left as it is. In a label of several paragraphs, the first
-/// one's direction decides for all.
+/// whenever its text or alignment changes: an Arabic name at the left of an English screen, as
+/// rtl-lines.json's `align` says. Pango gives each paragraph its own direction from its first
+/// strong letter and, when that's the layout's other direction, swaps the label's alignment; this
+/// swaps it back. The text read is the text as drawn (`text()`), never markup, so a Coach answer
+/// that opens with bold or a link is read by its words. A label centred or set at its end is left
+/// as it is. In a label of several paragraphs, the first paragraph's direction decides for all;
+/// one with no strong letter (figures alone) takes the layout's and isn't swapped.
 pub fn at_layout_start(l: &gtk::Label) {
     fn side(l: &gtk::Label) {
         use gtk::Justification::{Left, Right};
@@ -54,13 +56,20 @@ pub fn at_layout_start(l: &gtk::Label) {
         } else {
             gtk::pango::Direction::Ltr
         };
-        let own = gtk::pango::find_base_dir(&l.label());
+        let drawn = l.text();
+        let first = drawn
+            .split(tafs_core::locale::ends_paragraph)
+            .next()
+            .unwrap_or_default();
+        let own = gtk::pango::find_base_dir(first);
         let other =
             matches!(own, gtk::pango::Direction::Ltr | gtk::pango::Direction::Rtl) && own != layout;
         l.set_justify(if other { Right } else { Left });
     }
     side(l);
     l.connect_label_notify(side);
+    // And when it's set at its start after it's made, whatever the order the caller chose.
+    l.connect_xalign_notify(side);
 }
 
 /// A label in a size and weight, with style classes (`scaledFont`): the app's own words or tafs
@@ -113,8 +122,8 @@ fn weight_of(w: u16) -> gtk::pango::Weight {
 /// `Eyebrow`: in capitals, monospaced 12, tracked, in the dim colour or the amber.
 pub fn eyebrow(s: &str, amber: bool) -> gtk::Label {
     let l = gtk::Label::new(Some(&tafs_core::words::upper(s)));
-    in_layout_direction(&l);
     l.set_xalign(0.0);
+    in_layout_direction(&l);
     l.add_css_class("tafs-eyebrow");
     plain_if_ideographic(&l, s);
     if amber {
