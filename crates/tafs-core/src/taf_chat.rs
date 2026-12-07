@@ -201,13 +201,14 @@ impl TafThread {
         let ask_coach = components.iter().filter_map(AskCoachCard::read).collect();
         let loop_cards = components.iter().filter_map(LoopCard::read).collect();
         // Each leniently: one the app can't read is none, never the thread with it.
-        let results = array_if(r, "results", |x| Ok(x.clone()))
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(crate::taf_result::RunResult::read)
-            .collect();
+        let results = crate::taf_result::RunResult::unique(
+            array_if(r, "results", |x| Ok(x.clone()))
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(crate::taf_result::RunResult::read),
+        );
         Ok(TafThread {
             messages,
             working_run: working.as_ref().and_then(|w| w.1.clone()),
