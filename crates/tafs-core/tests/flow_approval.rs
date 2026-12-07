@@ -2,7 +2,8 @@
 //! on `takes: "tap"`, and a computer never taps. Every card in the file is put through what this
 //! app does with tafs cloud's ask: only the Card's step (`cards`) is ever signed here, always on
 //! the security key (`key_approval::approve` in the app), whatever `takes` says; every other step
-//! signs nothing on this computer.
+//! signs nothing on this computer. The card's `takes` is crate-private to tafs-core
+//! (`coach::Signs`), so the compiler keeps the app from choosing how to approve by it.
 
 use std::path::PathBuf;
 
@@ -56,31 +57,4 @@ fn no_card_in_the_shared_approval_flow_is_approved_with_a_tap() {
             "{id}: only the Card's step is signed here, on the security key"
         );
     }
-}
-
-/// `Signs::tap` reads tafs cloud's mark for the phones; nothing in this app chooses how to approve
-/// by it, so a card marked as a tap still goes to the security key.
-#[test]
-fn the_app_never_chooses_a_tap_by_the_card_s_mark() {
-    let mut found = Vec::new();
-    let mut dirs = vec![root().join("crates/tafs-app/src")];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("the app's sources") {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                let text = std::fs::read_to_string(&path).unwrap();
-                for (n, line) in text.lines().enumerate() {
-                    if line.contains(".tap()") || line.contains("Signs::tap") {
-                        found.push(format!("{}:{}", path.display(), n + 1));
-                    }
-                }
-            }
-        }
-    }
-    assert!(
-        found.is_empty(),
-        "the card's tap mark chooses a path at {found:?}"
-    );
 }
