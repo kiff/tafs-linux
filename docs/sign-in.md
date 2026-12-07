@@ -105,10 +105,28 @@ tafs cloud's own empty line when it sends one, else "No tafs yet" and what Coach
 Coach**, a new conversation (`startNewTaf`); and **How tafs works**, the cards and the legal pages
 (`overview::with_first_home`, `overview.rs` › `first_home`).
 
+## The welcome, once per person (`first_welcome`)
+
+"You're connected" and the three cards after it are the first-run welcome. tafs cloud keeps
+whether this person has seen it (kiff/tafs `GET`/`POST /v1/me/welcome`, the shared flow
+`contracts/flows/welcome.json`), so it shows right after a person's first sign-in, on this
+computer or any other device, and never again. No mark on this computer decides it.
+
+- **Asked first:** as soon as either way of signing in has the session, before the account's own
+  reads, so they never hold it (main.rs `connected`). The app waits at most 4 seconds
+  (`first_welcome::WAIT`, as Windows): later than that, no welcome.
+- **Shown only on a 200 with `welcome.show: true`,** for the session still signed in. A refusal
+  (whatever its body says), an older tafs cloud (404), no answer, a late one, or an answer without
+  `show` draws none: missing it once is better than showing it again. An answer for a session
+  that has ended or been replaced since is dropped (`first_welcome::decide`).
+- **Let's go** sends `POST /v1/me/welcome` with `{}` and goes on to the three cards whatever tafs
+  cloud answers. A `POST` that fails only means the welcome may show once more.
+- `tests/flows.rs` › `the_welcome_follows_the_file` runs the shared file at the pin: each read
+  through `decide`, what Let's go sends, and any key in the file it doesn't read fails it.
+
 ## The three cards
 
-After the celebration, once on this computer (kept in the user's config), and again from
-Account › How tafs works (`onboarding.rs`, the iPad's `OnboardingCards`, `HowTafsWorksView`):
+After the celebration (the welcome above), and again from Account › How tafs works (`onboarding.rs`, the iPad's `OnboardingCards`, `HowTafsWorksView`):
 Your tafs (the sample's three tafs that move no money, as Home lists them), A Card is your
 permission (the sample's Support replies Card, 12 of 40 used today, issued by you, drawn by the
 Card tab's own face), You stay in control (Needs you's card over the sample's Deploys). Skip, Next

@@ -96,12 +96,6 @@ impl ConsentTick {
     }
 }
 
-/// Whether the three cards follow the celebration after signing in: once per computer, until
-/// Get started or Skip (`Onboarding.showsCards`).
-pub fn shows_cards(seen: bool) -> bool {
-    !seen
-}
-
 /// The first Home's words, for someone who may use Coach: tafs cloud's own empty line when it
 /// sends one, else the app's "No tafs yet" and what Coach does (`firstHomeLines`).
 pub fn first_home_lines(
@@ -223,8 +217,6 @@ mod tests {
         let (title, lead) = first_home_lines(&en, None).unwrap();
         assert_eq!(title, en.line("home.no_tafs").unwrap());
         assert!(lead.unwrap().starts_with("Tell Coach"));
-        assert!(shows_cards(false));
-        assert!(!shows_cards(true));
     }
 
     #[test]

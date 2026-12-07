@@ -48,28 +48,9 @@ impl Page {
     }
 }
 
-/// Whether the cards were seen on this computer (Get started or Skip): kept in the user's config.
-fn seen_path() -> std::path::PathBuf {
-    gtk::glib::user_config_dir()
-        .join("tafs")
-        .join("onboarding-cards-seen")
-}
-
-pub fn seen() -> bool {
-    seen_path().exists()
-}
-
-fn mark_seen() {
-    let p = seen_path();
-    if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(p, "1");
-}
-
-/// The cards over the window from `start`. `first`: after signing in, so finishing marks them
-/// seen; from How tafs works, they only close.
-pub fn present(window: &impl IsA<gtk::Widget>, w: Rc<WordBook>, start: Page, first: bool) {
+/// The cards over the window from `start`: after the celebration (the first-run welcome, kept by
+/// tafs cloud), or from How tafs works. Either way they only close.
+pub fn present(window: &impl IsA<gtk::Widget>, w: Rc<WordBook>, start: Page) {
     let dialog = adw::Dialog::new();
     dialog.set_content_width(520);
     dialog.set_content_height(720);
@@ -167,9 +148,6 @@ pub fn present(window: &impl IsA<gtk::Widget>, w: Rc<WordBook>, start: Page, fir
     let finish: Rc<dyn Fn()> = {
         let dialog = dialog.clone();
         Rc::new(move || {
-            if first {
-                mark_seen();
-            }
             dialog.close();
         })
     };
@@ -186,10 +164,6 @@ pub fn present(window: &impl IsA<gtk::Widget>, w: Rc<WordBook>, start: Page, fir
             }
             None => finish(),
         });
-    }
-    // Closing it any other way (Escape) is Skip.
-    if first {
-        dialog.connect_closed(|_| mark_seen());
     }
     dialog.set_child(Some(&frame));
     dialog.present(Some(window));
@@ -333,7 +307,7 @@ pub fn how_it_works(window: &impl IsA<gtk::Widget>, w: Rc<WordBook>) {
             .build();
         row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
         let (w, window) = (w.clone(), window.clone().upcast::<gtk::Widget>());
-        row.connect_activated(move |_| present(&window, w.clone(), page, false));
+        row.connect_activated(move |_| present(&window, w.clone(), page));
         cards.append(&row);
     }
     root.append(&cards);

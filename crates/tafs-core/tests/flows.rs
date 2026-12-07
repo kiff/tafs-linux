@@ -137,3 +137,138 @@ fn sign_out_follows_the_file_where_there_are_no_alerts_to_take_back() {
     }
     assert!(ran >= 5, "the file's cases without alerts: {ran}");
 }
+
+/// A case's keys, and its `given` and `expect` keys, must be ones the runner reads, so a new key
+/// in a case fails here instead of being skipped.
+fn reads_all(case: &Value, given: &[&str], expect: &[&str]) {
+    let id = case["id"].as_str().unwrap_or("?");
+    let unread = |v: &Value, known: &[&str]| -> Vec<String> {
+        v.as_object()
+            .map(|o| {
+                o.keys()
+                    .filter(|k| !known.contains(&k.as_str()))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        unread(case, &["id", "given", "expect"]),
+        Vec::<String>::new(),
+        "{id}: a key this runner doesn't read"
+    );
+    assert_eq!(
+        unread(&case["given"], given),
+        Vec::<String>::new(),
+        "{id}: given keys this runner doesn't read"
+    );
+    assert_eq!(
+        unread(&case["expect"], expect),
+        Vec::<String>::new(),
+        "{id}: expect keys this runner doesn't read"
+    );
+}
+
+/// tafs cloud's answer to the welcome's read as the app gets it: a status and body, "offline"
+/// when it wasn't reached, and "late" as no read at all, once `first_welcome::WAIT` has passed.
+fn welcome_read(
+    answer: &Value,
+) -> Option<Result<tafs_core::signin::Answer, tafs_core::signin::KiffError>> {
+    match answer {
+        Value::Object(a) => Some(Ok(tafs_core::signin::Answer {
+            status: a["status"].as_u64().expect("status") as u16,
+            body: serde_json::to_vec(&a["body"]).unwrap(),
+        })),
+        Value::String(s) if s == "offline" => Some(Err(tafs_core::signin::KiffError::Offline)),
+        Value::String(s) if s == "late" => None,
+        other => panic!("welcome.json: an answer this runner doesn't know: {other}"),
+    }
+}
+
+#[test]
+fn the_welcome_follows_the_file() {
+    use tafs_core::first_welcome::{decide, Next, PATH, SEEN_BODY};
+    let file = flow("welcome.json");
+    assert_eq!(file["flow"], "welcome");
+    let parts: Vec<&String> = file
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|k| {
+            ![
+                "flow", "about", "rule", "reads", "lets_go", "starts", "open",
+            ]
+            .contains(&k.as_str())
+        })
+        .collect();
+    assert!(
+        parts.is_empty(),
+        "parts this runner doesn't read: {parts:?}"
+    );
+
+    let mut reads = 0;
+    for c in file["reads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(file["starts"].as_array().unwrap())
+    {
+        let id = c["id"].as_str().unwrap();
+        reads_all(
+            c,
+            &["answer", "same_session", "account_load"],
+            &["next", "decided_before_account_load"],
+        );
+        // A start this app knows: the account's own load held while the read answers. The read
+        // starts before `open_account` (main.rs `connected`), so it never waits on that load.
+        if let Some(load) = c["given"].get("account_load") {
+            assert_eq!(load, "held", "{id}");
+        }
+        if let Some(first) = c["expect"].get("decided_before_account_load") {
+            assert_eq!(first, true, "{id}");
+        }
+        let read = welcome_read(&c["given"]["answer"]);
+        let same = c["given"]["same_session"].as_bool().expect("same_session");
+        let want = match c["expect"]["next"].as_str().unwrap() {
+            "celebrate" => Next::Celebrate,
+            "app" => Next::App,
+            "nothing" => Next::Nothing,
+            other => panic!("{id}: a next this runner doesn't know: {other}"),
+        };
+        assert_eq!(decide(read.as_ref(), same), want, "{id}");
+        reads += 1;
+    }
+    assert!(reads >= 11, "the file's reads and starts: {reads}");
+
+    let mut lets_go = 0;
+    for c in file["lets_go"].as_array().unwrap() {
+        let id = c["id"].as_str().unwrap();
+        // `given.answer` is listed but not read on purpose: Let's go closes the sheet whatever
+        // tafs cloud answers (main.rs `connected` never reads the POST's answer).
+        reads_all(c, &["answer"], &["sends", "sheet_closes"]);
+        let sends = &c["expect"]["sends"];
+        assert_eq!(
+            sends.as_object().unwrap().len(),
+            3,
+            "{id}: sends is method, path and body"
+        );
+        assert_eq!(sends["method"], "POST", "{id}");
+        assert_eq!(sends["path"], PATH, "{id}");
+        assert_eq!(
+            sends["body"],
+            serde_json::from_slice::<Value>(SEEN_BODY).unwrap(),
+            "{id}"
+        );
+        assert_eq!(c["expect"]["sheet_closes"], true, "{id}");
+        lets_go += 1;
+    }
+    assert!(lets_go >= 3, "the file's Let's go cases: {lets_go}");
+
+    for q in file["open"].as_array().unwrap() {
+        assert_eq!(q.as_object().unwrap().len(), 2, "{q}: id and question");
+        assert!(
+            q["question"].as_str().is_some_and(|s| !s.trim().is_empty()),
+            "{q}"
+        );
+    }
+}

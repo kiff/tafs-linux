@@ -723,6 +723,23 @@ pub fn cloud(token: &str, languages: &[&str], path: &str) -> Result<Answer, Kiff
     cloud_with(token, languages, path, &[])
 }
 
+/// The first-run welcome as tafs cloud keeps it, once per person (`GET /v1/me/welcome`).
+pub fn welcome(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
+    cloud(token, languages, tafs_core::first_welcome::PATH)
+}
+
+/// Let's go (`POST /v1/me/welcome` with `{}`): no later sign-in, here or on another device, shows
+/// the welcome again. One that fails only means it may show once more.
+pub fn welcome_seen(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
+    cloud_send(
+        token,
+        languages,
+        "POST",
+        tafs_core::first_welcome::PATH,
+        Some(tafs_core::first_welcome::SEEN_BODY),
+    )
+}
+
 /// A read on tafs cloud as the session with headers of its own: Coach's conversation with this
 /// device's proof (`Planque-Device-Signature`), which tafs cloud only forwards. Neither the token
 /// nor a header's value is ever logged.
