@@ -48,10 +48,11 @@ pub const RIGHT_TO_LEFT_MARK: char = '\u{200f}';
 /// \u{648}\u{627}\u{62d}\u{62f} ..." or tafs cloud's "1 taf ..." would read left to right, a
 /// second paragraph after a newline too. A paragraph with no right-to-left letter (an English
 /// message someone wrote, a name, "Coach") is left as written, as are a left-to-right layout, an
-/// empty line. A mark a paragraph already opens with (`is_direction_mark`) never decides it: it's
-/// taken out, and the paragraph opens with U+200F only if it holds a right-to-left letter without
-/// it, so "\u{200f}Refunds!" is drawn "Refunds!". The mark is the app's, added after tafs cloud's
-/// own marks are taken out, so a value still can't turn a line.
+/// empty line. A mark a paragraph already opens with (`is_direction_mark`) never decides it: a
+/// paragraph that holds a right-to-left letter without them loses them for its own U+200F, and one
+/// that doesn't loses only U+200F and U+061C, keeping a U+200E, so "\u{200f}Refunds!" is drawn
+/// "Refunds!" and "\u{200e}10:30" stays as written. The mark is the app's, added after tafs
+/// cloud's own marks are taken out, so a value still can't turn a line.
 pub fn in_layout(text: &str, right_to_left: bool) -> std::borrow::Cow<'_, str> {
     if !right_to_left {
         return text.into();
@@ -61,6 +62,11 @@ pub fn in_layout(text: &str, right_to_left: bool) -> std::borrow::Cow<'_, str> {
         let rest = paragraph.trim_start_matches(is_direction_mark);
         if has_right_to_left_letter(rest) {
             drawn.push(RIGHT_TO_LEFT_MARK);
+        } else {
+            // Not marked: the leading marks that would turn it right to left go, and a U+200E
+            // stays, since in figures alone ("10:30 \u{2013} 11:00") it keeps the order as written.
+            let lead = &paragraph[..paragraph.len() - rest.len()];
+            drawn.extend(lead.chars().filter(|c| *c == '\u{200e}'));
         }
         drawn.push_str(rest);
     }
@@ -311,6 +317,24 @@ mod tests {
                 "{line:?}"
             );
         }
+        // A paragraph left unmarked keeps a leading U+200E, the one mark that holds figures in the
+        // order written; U+200F and U+061C before it go.
+        for (line, kept) in [
+            (
+                "\u{200e}10:30 \u{2013} 11:00",
+                "\u{200e}10:30 \u{2013} 11:00",
+            ),
+            ("\u{200f}\u{200e}Refunds!", "\u{200e}Refunds!"),
+            ("\u{61c}\u{200f}10:30", "10:30"),
+        ] {
+            assert_eq!(in_layout(line, true), kept, "{line:?}");
+            assert_eq!(in_layout(kept, true), kept, "{kept:?} is drawn as it is");
+        }
+        // A paragraph marked loses them all for its own U+200F, never doubled.
+        assert_eq!(
+            in_layout("\u{200e}\u{200f}taf \u{634}", true),
+            "\u{200f}taf \u{634}"
+        );
         // The question mark and the tatweel aren't marks: they still count.
         assert!(has_right_to_left_letter("Refunds \u{61f}"));
         assert!(has_right_to_left_letter("\u{640}"));

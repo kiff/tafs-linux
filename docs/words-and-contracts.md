@@ -91,9 +91,11 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   `one_line` and `eyebrow` start each paragraph that holds a character of bidi class R or AL with
   U+200F (`locale::in_layout`), now and whenever its text changes. The Arabic question mark and
   the tatweel count; Arabic-Indic digits don't. A direction mark (U+200E, U+200F, U+061C) never
-  decides: the rule reads the paragraph without them, and the marks a paragraph already opens with
-  are taken out before its own goes in, so "\u{200F}Refunds!" is drawn "Refunds!"
-  (kiff/tafs `rtl-lines.json`, its `why` for each such case). A newline starts a paragraph (bidi
+  decides: the rule reads the paragraph without them. A paragraph it marks loses the marks it
+  already opens with for its own U+200F; one it doesn't mark loses only U+200F and U+061C and keeps
+  a U+200E, which holds figures alone ("10:30 – 11:00") in the order written. So
+  "\u{200F}Refunds!" is drawn "Refunds!" (kiff/tafs `rtl-lines.json`, its `why` for each such
+  case). A newline starts a paragraph (bidi
   class B, `locale::ends_paragraph`), and Pango reads each one's direction on its own, so a second
   Arabic paragraph that starts with "taf" is marked too. A paragraph with none (an English line, a
   name, "Coach") keeps its own direction. The mark is the app's own, added after tafs cloud's
