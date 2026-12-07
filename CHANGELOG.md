@@ -3,6 +3,21 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.4
+
+**The welcome once per person, a taf's items, results read when final, and one side for each line**
+- The welcome is decided by tafs cloud once per person (`/v1/me/welcome`, `tafs_core::first_welcome`),
+  never by a mark on this computer, and the shared `welcome.json` runs here.
+- A taf's items from `GET /v1/tafs/{id}/items`, one generic card each (`taf_items`, `items_panel`),
+  after the Card unit requests and before the work, as `contracts/taf-item.json` says.
+- A taf's result offers ▶ and “Want more?” only once its run isn't working, and a run id keeps one
+  card (`RunResult::unique`).
+- A line laid out at its start sits on the screen's side whatever its letters
+  (`widgets::at_layout_start`), and a direction mark never decides a paragraph's direction
+  (`locale::is_direction_mark`), as the shared `rtl-lines.json` says.
+- Every shared flow runner fails on a key it doesn't read, CI checks that the version, the changelog
+  and the release notes agree (`tools/release-check.sh`), and the shared pin is at tafs main.
+
 ## v1.2.3
 
 **A day header and each message's time, right to left by paragraph, and this computer kept as one device**
