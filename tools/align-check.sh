@@ -9,10 +9,11 @@ app=${TAFS:-target/release/tafs}
 log=$(mktemp)
 status=0
 timeout 120 "$app" --align-check shared/contracts/flows/rtl-lines.json > "$log" 2>&1 || status=$?
+# The app's exit status decides; its log is shown whole, and its last line is the summary.
 echo "::group::Where each line sits"
-grep "align-check" "$log" || cat "$log"
+cat "$log"
 echo "::endgroup::"
-grep -E "align-check (ok|FAILED)" "$log" || true
+tail -n 1 "$log"
 rm -f "$log"
 if [ "$status" -ne 0 ]; then
   echo "A shared line sits on the other side." >&2
