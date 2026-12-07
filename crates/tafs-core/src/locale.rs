@@ -48,24 +48,35 @@ pub const RIGHT_TO_LEFT_MARK: char = '\u{200f}';
 /// \u{648}\u{627}\u{62d}\u{62f} ..." or tafs cloud's "1 taf ..." would read left to right, a
 /// second paragraph after a newline too. A paragraph with no right-to-left letter (an English
 /// message someone wrote, a name, "Coach") is left as written, as are a left-to-right layout, an
-/// empty line and a paragraph that starts with the mark already. The mark is the app's, added
-/// after tafs cloud's own marks are taken out, so a value still can't turn a line.
+/// empty line. A mark a paragraph already opens with (`is_direction_mark`) never decides it: it's
+/// taken out, and the paragraph opens with U+200F only if it holds a right-to-left letter without
+/// it, so "\u{200f}Refunds!" is drawn "Refunds!". The mark is the app's, added after tafs cloud's
+/// own marks are taken out, so a value still can't turn a line.
 pub fn in_layout(text: &str, right_to_left: bool) -> std::borrow::Cow<'_, str> {
-    if !right_to_left || !has_right_to_left_letter(text) {
+    if !right_to_left {
         return text.into();
     }
     let mut drawn = String::with_capacity(text.len() + RIGHT_TO_LEFT_MARK.len_utf8());
     for paragraph in text.split_inclusive(ends_paragraph) {
-        if !paragraph.starts_with(RIGHT_TO_LEFT_MARK) && has_right_to_left_letter(paragraph) {
+        let rest = paragraph.trim_start_matches(is_direction_mark);
+        if has_right_to_left_letter(rest) {
             drawn.push(RIGHT_TO_LEFT_MARK);
         }
-        drawn.push_str(paragraph);
+        drawn.push_str(rest);
     }
-    if drawn.len() == text.len() {
+    if drawn == text {
         text.into()
     } else {
         drawn.into()
     }
+}
+
+/// Whether a character is a direction mark: U+200E, U+200F or U+061C. U+200F is bidi class R and
+/// U+061C AL, but a mark never decides a paragraph's direction (rtl-lines.json): the rule reads the
+/// paragraph without them. An isolate or an embedding isn't one: it stays whole, with its closing
+/// character.
+pub fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{61c}')
 }
 
 /// Whether a character ends a paragraph (Unicode's bidi class B, rule P1): a newline, a carriage
@@ -74,15 +85,18 @@ pub fn ends_paragraph(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2029}')
 }
 
-/// Whether any letter in the text is written right to left (Unicode's bidi class R or AL).
+/// Whether any character in the text is written right to left (Unicode's bidi class R or AL),
+/// whatever its script, letter or not: the Arabic question mark and the tatweel count, Arabic-Indic
+/// digits (class AN) don't. A direction mark (`is_direction_mark`) never counts.
 pub fn has_right_to_left_letter(text: &str) -> bool {
     use icu::properties::{props::BidiClass, CodePointMapData};
     let bidi = CodePointMapData::<BidiClass>::new();
     text.chars().any(|c| {
-        matches!(
-            bidi.get(c),
-            BidiClass::RightToLeft | BidiClass::ArabicLetter
-        )
+        !is_direction_mark(c)
+            && matches!(
+                bidi.get(c),
+                BidiClass::RightToLeft | BidiClass::ArabicLetter
+            )
     })
 }
 
@@ -281,6 +295,26 @@ pub fn number(minor: i64, decimals: u32, language: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direction_mark_never_counts_as_a_right_to_left_letter() {
+        // U+200F is bidi class R and U+061C AL, wherever they sit in the line.
+        for line in ["Refunds\u{200f}!", "a\u{61c}b", "\u{200e}\u{200f}\u{61c}"] {
+            assert!(!has_right_to_left_letter(line), "{line:?}");
+            assert_eq!(
+                in_layout(line, true).trim_start_matches(is_direction_mark),
+                line.trim_start_matches(is_direction_mark),
+                "{line:?}"
+            );
+            assert!(
+                !in_layout(line, true).starts_with(RIGHT_TO_LEFT_MARK),
+                "{line:?}"
+            );
+        }
+        // The question mark and the tatweel aren't marks: they still count.
+        assert!(has_right_to_left_letter("Refunds \u{61f}"));
+        assert!(has_right_to_left_letter("\u{640}"));
+    }
 
     #[test]
     fn a_date_and_time_is_abbreviated_with_the_language_s_clock() {
