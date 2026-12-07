@@ -2,8 +2,11 @@
 //! tests, so two apps that draw a line differently fail CI instead of waiting for someone to read
 //! both. A case the file adds fails here until this app does as it says.
 
+mod common;
+
 use std::path::PathBuf;
 
+use common::{reads_all, reads_only};
 use serde_json::Value;
 use tafs_core::locale::{ends_paragraph, in_layout, right_to_left, RIGHT_TO_LEFT_MARK};
 
@@ -36,6 +39,11 @@ const GAPS: &[(&str, &str)] = &[];
 fn right_to_left_lines_are_marked_per_paragraph_as_the_file_says() {
     let file = flow("rtl-lines.json");
     assert_eq!(file["flow"], "rtl-lines");
+    reads_only(
+        &file,
+        &["flow", "about", "rule", "cases", "open", "align"],
+        "rtl-lines.json",
+    );
     let cases = file["cases"].as_array().expect("cases");
     let mut ids: Vec<&str> = cases
         .iter()
@@ -56,6 +64,8 @@ fn right_to_left_lines_are_marked_per_paragraph_as_the_file_says() {
     let mut failed = Vec::new();
     for case in cases {
         let id = case["id"].as_str().unwrap();
+        // `found` is where the line was seen drawn wrong: for the person reading a failure.
+        reads_only(case, &["id", "lang", "line", "marks", "found"], id);
         let line = case["line"].as_str().expect("line");
         let rtl = right_to_left(case["lang"].as_str().expect("lang"));
         let want: Vec<bool> = case["marks"]
@@ -87,12 +97,53 @@ fn right_to_left_lines_are_marked_per_paragraph_as_the_file_says() {
 fn the_open_right_to_left_cases_each_name_their_question() {
     let file = flow("rtl-lines.json");
     for case in file["open"].as_array().expect("open") {
+        reads_only(
+            case,
+            &["id", "lang", "line", "question"],
+            "rtl-lines.json open",
+        );
         assert!(
             !case["question"].as_str().unwrap_or_default().is_empty(),
             "{}",
             case["id"]
         );
     }
+}
+
+/// Which side a line sits on (`align`): the screen's language alone decides it. The app makes
+/// every widget's direction `locale::right_to_left` of that language (main.rs, before the first
+/// window), so a line laid out at its start sits at the right in a right-to-left language whatever
+/// its own letters. The line is read here only to be sure each case has one.
+#[test]
+fn a_line_sits_on_the_side_the_screen_language_says() {
+    let file = flow("rtl-lines.json");
+    let align = &file["align"];
+    reads_only(align, &["about", "rule", "cases"], "rtl-lines.json align");
+    let mut sides = (0, 0);
+    for case in align["cases"].as_array().expect("align cases") {
+        let id = case["id"].as_str().expect("id");
+        reads_only(case, &["id", "lang", "line", "side", "found"], id);
+        assert!(case["line"].as_str().is_some_and(|l| !l.is_empty()), "{id}");
+        let right = match case["side"].as_str() {
+            Some("right") => true,
+            Some("left") => false,
+            other => panic!("{id}: a side this runner doesn't know: {other:?}"),
+        };
+        if right {
+            sides.0 += 1;
+        } else {
+            sides.1 += 1;
+        }
+        assert_eq!(
+            right_to_left(case["lang"].as_str().expect("lang")),
+            right,
+            "{id}: the screen's language puts the line on the other side"
+        );
+    }
+    assert!(
+        sides.0 > 0 && sides.1 > 0,
+        "the file puts lines on both sides: {sides:?}"
+    );
 }
 
 /// KIFF's answer to a sign-out as this app's client reads it: 2xx is done, 401 is `Unauthorized`,
@@ -115,17 +166,43 @@ fn kiff_answer(kiff: &Value) -> Result<(), tafs_core::signin::KiffError> {
 }
 
 /// Linux registers no alerts with tafs cloud, so it runs the cases with `alerts: none`: KIFF is
-/// asked, and its answer alone says whether the device is signed out.
+/// asked, and its answer alone says whether the device is signed out, and says why when it isn't.
+/// The other cases take alerts back first; they're read only to be sure that what they add
+/// (`anyway`, `asks`, `alerts_registered_again`) belongs to a device with alerts.
 #[test]
 fn sign_out_follows_the_file_where_there_are_no_alerts_to_take_back() {
     let file = flow("sign-out.json");
     assert_eq!(file["flow"], "sign-out");
+    reads_only(&file, &["flow", "about", "rule", "cases"], "sign-out.json");
+    let words = tafs_core::words::WordBook::load(&tafs_core::words::WordBook::default_root(), "en")
+        .expect("the words at the pin");
     let mut ran = 0;
     for case in file["cases"].as_array().expect("cases") {
-        if case["given"]["alerts"] != "none" {
-            continue;
-        }
         let id = case["id"].as_str().unwrap();
+        reads_all(
+            case,
+            &["id", "given", "kiff", "expect"],
+            &["alerts", "anyway"],
+            &[
+                "signed_out",
+                "kiff_asked",
+                "says_why",
+                "asks",
+                "alerts_registered_again",
+            ],
+        );
+        match case["given"]["alerts"].as_str() {
+            Some("none") => {}
+            Some("taken_back" | "not_taken_back") => continue,
+            other => panic!("{id}: alerts this runner doesn't know: {other:?}"),
+        }
+        for alerts_only in [
+            &case["given"]["anyway"],
+            &case["expect"]["asks"],
+            &case["expect"]["alerts_registered_again"],
+        ] {
+            assert!(alerts_only.is_null(), "{id}: a case with no alerts");
+        }
         assert_eq!(case["expect"]["kiff_asked"], true, "{id}");
         let out = tafs_core::account::signed_out(kiff_answer(&case["kiff"]));
         assert_eq!(
@@ -133,40 +210,19 @@ fn sign_out_follows_the_file_where_there_are_no_alerts_to_take_back() {
             case["expect"]["signed_out"],
             "{id}: {out:?}"
         );
+        // A device left signed in says why, in the line the app shows (main.rs, `not_signed_out`).
+        let why = out
+            .as_ref()
+            .err()
+            .map(|e| tafs_core::account::not_signed_out(&words, e).expect("the why line"));
+        assert_eq!(
+            why.as_ref().is_some_and(|l| !l.trim().is_empty()),
+            case["expect"]["says_why"].as_bool().unwrap_or(false),
+            "{id}: says why: {why:?}"
+        );
         ran += 1;
     }
     assert!(ran >= 5, "the file's cases without alerts: {ran}");
-}
-
-/// A case's keys, and its `given` and `expect` keys, must be ones the runner reads, so a new key
-/// in a case fails here instead of being skipped.
-fn reads_all(case: &Value, given: &[&str], expect: &[&str]) {
-    let id = case["id"].as_str().unwrap_or("?");
-    let unread = |v: &Value, known: &[&str]| -> Vec<String> {
-        v.as_object()
-            .map(|o| {
-                o.keys()
-                    .filter(|k| !known.contains(&k.as_str()))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    assert_eq!(
-        unread(case, &["id", "given", "expect"]),
-        Vec::<String>::new(),
-        "{id}: a key this runner doesn't read"
-    );
-    assert_eq!(
-        unread(&case["given"], given),
-        Vec::<String>::new(),
-        "{id}: given keys this runner doesn't read"
-    );
-    assert_eq!(
-        unread(&case["expect"], expect),
-        Vec::<String>::new(),
-        "{id}: expect keys this runner doesn't read"
-    );
 }
 
 /// tafs cloud's answer to the welcome's read as the app gets it: a status and body, "offline"
@@ -190,20 +246,12 @@ fn the_welcome_follows_the_file() {
     use tafs_core::first_welcome::{decide, Next, PATH, SEEN_BODY};
     let file = flow("welcome.json");
     assert_eq!(file["flow"], "welcome");
-    let parts: Vec<&String> = file
-        .as_object()
-        .unwrap()
-        .keys()
-        .filter(|k| {
-            ![
-                "flow", "about", "rule", "reads", "lets_go", "starts", "open",
-            ]
-            .contains(&k.as_str())
-        })
-        .collect();
-    assert!(
-        parts.is_empty(),
-        "parts this runner doesn't read: {parts:?}"
+    reads_only(
+        &file,
+        &[
+            "flow", "about", "rule", "reads", "lets_go", "starts", "open",
+        ],
+        "welcome.json",
     );
 
     let mut reads = 0;
@@ -216,6 +264,7 @@ fn the_welcome_follows_the_file() {
         let id = c["id"].as_str().unwrap();
         reads_all(
             c,
+            &["id", "given", "expect"],
             &["answer", "same_session", "account_load"],
             &["next", "decided_before_account_load"],
         );
@@ -245,7 +294,12 @@ fn the_welcome_follows_the_file() {
         let id = c["id"].as_str().unwrap();
         // `given.answer` is listed but not read on purpose: Let's go closes the sheet whatever
         // tafs cloud answers (main.rs `connected` never reads the POST's answer).
-        reads_all(c, &["answer"], &["sends", "sheet_closes"]);
+        reads_all(
+            c,
+            &["id", "given", "expect"],
+            &["answer"],
+            &["sends", "sheet_closes"],
+        );
         let sends = &c["expect"]["sends"];
         assert_eq!(
             sends.as_object().unwrap().len(),
@@ -265,7 +319,7 @@ fn the_welcome_follows_the_file() {
     assert!(lets_go >= 3, "the file's Let's go cases: {lets_go}");
 
     for q in file["open"].as_array().unwrap() {
-        assert_eq!(q.as_object().unwrap().len(), 2, "{q}: id and question");
+        reads_only(q, &["id", "question"], "welcome.json open");
         assert!(
             q["question"].as_str().is_some_and(|s| !s.trim().is_empty()),
             "{q}"

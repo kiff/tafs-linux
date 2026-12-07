@@ -92,6 +92,7 @@ time), so does Linux, when the account's clock isn't this computer's at that mom
 | `--receipts answer.json` | with `--home`: a receipts export as tafs cloud answers it; nothing is sent or saved |
 | `--activity answer.json` | with `--home`: KIFF's activity (`{"calls": […]}`) for the Record |
 | `--work answer.json` | with `--home`: a taf's work as tafs cloud answers `GET /v1/tafs/{id}/work`; nothing is sent |
+| `--items items-fixtures.json` | with `--home`: tafs cloud's items fixtures, whose first three scenarios stand for a taf's items (`GET /v1/tafs/{id}/items`); nothing is sent |
 | `--balance answer.json` | with `--home`: the balance as tafs cloud answers `GET /v1/usage/balance`, for the sidebar's plan line |
 | `--runs answer.json` | with `--home`: a page of a taf's runs as tafs cloud answers `GET /v1/tafs/{id}/work/runs`; every page reads it, and Run now sends nothing |
 | `--request answer.json` | with `--runs`: a run's own page as tafs cloud answers `GET /v1/tafs/{id}/requests/{run}`; Try the reply now sends nothing |

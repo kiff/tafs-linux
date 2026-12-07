@@ -91,6 +91,8 @@ pub struct TafPage {
     pub may_use_coach: bool,
     /// Where its work is read (`WorkPanel`), and its health as Home read it.
     pub work: crate::work_panel::WorkSource,
+    /// Where what it made is read (`TafItemsPanel`).
+    pub items: crate::items_panel::ItemsSource,
     pub health: Option<tafs_core::home::Health>,
     /// Where its runs are read and Run now sent, and `RunsPanel`'s line (`runs::next_line`).
     pub runs: crate::runs_panel::RunsSource,
@@ -320,8 +322,8 @@ pub fn page(
     body.append(&held_here);
     if !t.sample {
         if let Some(id) = &t.cloud_id {
-            // `TafActivityList.parts`: its held calls, its Card unit requests, its work, then the
-            // list. The requests are its Activity's last page's, once read.
+            // `TafActivityList.parts`: its held calls, its Card unit requests, its items, its work,
+            // then the list. The requests are its Activity's last page's, once read.
             let units = gtk::Box::new(gtk::Orientation::Vertical, 14);
             let units_of = Units {
                 w: w.clone(),
@@ -331,6 +333,13 @@ pub fn page(
             };
             units_of.draw(None, None);
             body.append(&units);
+            // What the taf made and keeps up to date, one generic card each, as the Mac's
+            // `TafItemsPanel`: after its requests, before its work.
+            body.append(&crate::items_panel::panel_for(
+                w.clone(),
+                id.clone(),
+                t.items.clone(),
+            ));
             body.append(&crate::work_panel::panel_for(
                 w.clone(),
                 id.clone(),
