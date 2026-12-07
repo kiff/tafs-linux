@@ -1020,7 +1020,7 @@ fn activate(app: &adw::Application, o: &Options) {
                     "3" => onboarding::Page::Control,
                     _ => onboarding::Page::Tafs,
                 };
-                onboarding::present(&app_state.window, app_state.words.clone(), page, false);
+                onboarding::present(&app_state.window, app_state.words.clone(), page);
             }
             // `--page how-it-works`: How tafs works, from Account.
             if o.page.as_deref() == Some("how-it-works") {
@@ -1472,18 +1472,39 @@ impl App {
         );
     }
 
-    /// Signed in just now, by KIFF or by pairing: the account opens, and the celebration shows
-    /// over it, once (`justConnected`, `ConnectedView`).
+    /// Signed in just now, by KIFF or by pairing: the account opens, and the first-run welcome
+    /// (the celebration, then the three cards) shows over it only when tafs cloud says this person
+    /// hasn't seen it, on any device (`contracts/flows/welcome.json`, `first_welcome`).
     fn connected(self: &Rc<Self>, kept: KeptSession) {
+        use tafs_core::first_welcome::{decide, Next, WAIT};
         // Signed in, whichever way: a link back from another attempt is never used.
         app_sign_in::forget();
+        // Asked as the session is taken, before the account's own reads, so they never hold it.
+        let (token, languages) = (kept.token.clone(), self.languages.clone());
+        let asked = gio::spawn_blocking(move || kiff::welcome(&token, &languages));
+        let taken = kept.token.clone();
         self.open_account(kept);
-        // The three cards follow the celebration, once on this computer.
-        let (window, words) = (self.window.clone(), self.words.clone());
-        connected::present_then(&self.window, &self.words, move || {
-            if tafs_core::onboarding::shows_cards(onboarding::seen()) {
-                onboarding::present(&window, words.clone(), onboarding::Page::Tafs, true);
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            // At most WAIT: a read that came later, or none, draws no welcome.
+            let read = glib::future_with_timeout(WAIT, asked)
+                .await
+                .ok()
+                .and_then(Result::ok);
+            let same_session = me.kept.borrow().as_ref().is_some_and(|k| k.token == taken);
+            if decide(read.as_ref(), same_session) != Next::Celebrate {
+                return;
             }
+            let (window, words, languages) =
+                (me.window.clone(), me.words.clone(), me.languages.clone());
+            connected::present_then(&me.window, &me.words, move || {
+                // Let's go: tafs cloud records it, whatever it answers, then the three cards.
+                let (token, languages) = (taken.clone(), languages.clone());
+                drop(gio::spawn_blocking(move || {
+                    kiff::welcome_seen(&token, &languages)
+                }));
+                onboarding::present(&window, words.clone(), onboarding::Page::Tafs);
+            });
         });
     }
 
