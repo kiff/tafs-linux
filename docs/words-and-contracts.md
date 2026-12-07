@@ -98,6 +98,15 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   Arabic paragraph that starts with "taf" is marked too. A paragraph with none (an English line, a
   name, "Coach") keeps its own direction. The mark is the app's own, added after tafs cloud's
   marks are taken out (`every_right_to_left_line_takes_the_layout_s_direction`, per paragraph).
+- **Which side a line sits on** is the screen's language's, never the line's own letters
+  (kiff/tafs `contracts/flows/rtl-lines.json`, `align`): `widgets::lay_out_for` sets the
+  direction before any widget is made, and a line laid out at its start sits at the right in
+  Arabic, Hebrew and Urdu, a site or a Latin name included. `tools/align-check.sh` draws each of
+  the file's `align` lines with `widgets::text` and `one_line` in the window, under a display, and
+  reads its side from the drawn pixels (`--align-check`). One case is a known gap, listed in
+  `align_check::GAPS` with why: an Arabic line on an English screen sits at the right, because
+  Pango gives that paragraph its own direction and then swaps its alignment, and only a
+  right-to-left screen marks its lines.
 - **What a person wrote or will send** is drawn with `widgets::written`, in its own direction and
   never marked, so it reads as it will go: a knock's sender, subject and body, a case's messages,
   a held draft, and the held mail above Approve once (each field's value, the body, a file's

@@ -419,6 +419,23 @@ fn body(kind: Kind, v: Option<&Value>) -> Option<Body> {
 }
 
 impl RunResult {
+    /// One item per run id, as the Mac and the iPhone keep them: a later item with an id already
+    /// read replaces the earlier one in its place, so a run goes on in one card.
+    pub fn unique(items: impl IntoIterator<Item = RunResult>) -> Vec<RunResult> {
+        let mut at = std::collections::HashMap::new();
+        let mut out: Vec<RunResult> = Vec::new();
+        for item in items {
+            match at.get(&item.id) {
+                Some(&i) => out[i] = item,
+                None => {
+                    at.insert(item.id.clone(), out.len());
+                    out.push(item);
+                }
+            }
+        }
+        out
+    }
+
     /// One of the thread's `results`, leniently: one the app can't read is none, never the thread
     /// with it. A result that doesn't check is none, and the item stands with its answer.
     pub fn read(v: &Value) -> Option<RunResult> {
@@ -600,7 +617,9 @@ pub fn lines(w: &WordBook, r: &RunResult) -> Result<Option<ResultLines>, WordsEr
             None => return Ok(None),
         },
     };
-    let (read_aloud, more) = match &r.result {
+    // Neither ▶ nor "Want more?" while the run is working, even with a result in: it may still change.
+    let speaks = r.state != State::Working;
+    let (read_aloud, more) = match r.result.as_ref().filter(|_| speaks) {
         Some(res) => (
             Some((spoken(w, res)?, w.line("result.read_aloud")?)),
             match self::more(res) {
@@ -848,6 +867,39 @@ mod tests {
             spoken(&w, &file).expect("words"),
             ["21 refunds.", "It's in the taf's chat as a file."]
         );
+    }
+
+    #[test]
+    fn nothing_is_read_aloud_while_the_run_is_working() {
+        let w = WordBook::load(&WordBook::default_root(), "en").expect("words");
+        let result = json!({"result": {"kind": "list", "title": "t",
+            "spoken": {"short": "Two emails.", "more": "Both answered."}, "body": {"items": ["a", "b"]}}});
+        let working = RunResult::read(&item("working", result.clone())).expect("reads");
+        let l = lines(&w, &working).expect("words").expect("a card");
+        assert_eq!(l.body, CardBody::List(vec!["a".into(), "b".into()]));
+        assert_eq!((l.read_aloud, l.more), (None, None));
+        for state in ["waiting", "done", "stopped"] {
+            let r = RunResult::read(&item(state, result.clone())).expect("reads");
+            let l = lines(&w, &r).expect("words").expect("a card");
+            assert!(l.read_aloud.is_some(), "{state}");
+            assert!(l.more.is_some(), "{state}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_run_id_gives_one_card_in_its_first_place() {
+        let first = RunResult::read(&item("working", json!({}))).expect("reads");
+        let other = RunResult::read(&item(
+            "done",
+            json!({"id": "result.run_2", "answer": "Other"}),
+        ))
+        .expect("reads");
+        let later = RunResult::read(&item("done", json!({"answer": "Later"}))).expect("reads");
+        let kept = RunResult::unique([first, other, later]);
+        let ids: Vec<&str> = kept.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["result.run_1", "result.run_2"]);
+        assert_eq!(kept[0].state, State::Done);
+        assert_eq!(kept[0].answer.as_deref(), Some("Later"));
     }
 
     #[test]

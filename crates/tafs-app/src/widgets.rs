@@ -2,6 +2,17 @@
 
 use gtk::prelude::*;
 
+/// Every widget's direction for the screen's language, before any is made: right to left when the
+/// language is written so (`locale::right_to_left`), else left to right. GTK then mirrors each box,
+/// and a line laid out at its start sits at the right, whatever its own letters.
+pub fn lay_out_for(language: &str) {
+    gtk::Widget::set_default_direction(if tafs_core::locale::right_to_left(language) {
+        gtk::TextDirection::Rtl
+    } else {
+        gtk::TextDirection::Ltr
+    });
+}
+
 /// A label in the layout's direction: right to left, it starts with U+200F
 /// (`locale::in_layout`), now and whenever its text changes, so a line whose first letter is Latin
 /// or a figure ("taf ...", "1 taf ...") still reads right to left. Pango otherwise takes a
