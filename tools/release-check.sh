@@ -6,7 +6,7 @@
 #   - CHANGELOG.md's newest entry is that version, and packaging/release-notes' newest file too;
 #   - every notes file has the eight languages, in order, each with words, and names no other version;
 #   - every notes file has its CHANGELOG.md entry.
-# First it plants a fault of each kind in a copy and fails unless every one is caught.
+# First it plants a fault of each kind in a copy and fails unless each is caught by its own rule.
 #   tools/release-check.sh        plants, then checks this checkout
 #   tools/release-check.sh DIR    checks the checkout at DIR, nothing planted
 set -euo pipefail
@@ -51,26 +51,30 @@ if (( failed )); then
 fi
 [[ -n "${1:-}" ]] && exit 0
 
-# The plants: each is one way a release's files drift apart, applied to a copy of this checkout.
+# The plants: each is one way a release's files drift apart, the message its rule gives, and how it's made in a copy
+# of this checkout.
 plants=(
-  'notes and changelog for the next version, no bump|n=${v%.*}.$((${v##*.}+1)); sed "s/$v/$n/g" packaging/release-notes/$v.md > packaging/release-notes/$n.md; sed -i "0,/^## $v\$/s//## $n\n\n## $v/" CHANGELOG.md'
-  'notes for the next version, its changelog entry not on top|n=${v%.*}.$((${v##*.}+1)); sed "s/$v/$n/g" packaging/release-notes/$v.md > packaging/release-notes/$n.md; printf "\\n## %s\\n" "$n" >> CHANGELOG.md'
-  'a bump with no notes or changelog|sed -i "/^\[workspace.package\]/,/^\[/s/^version = .*/version = \"9.9.9\"/" Cargo.toml; sed -i "/^name = \"tafs\(-core\)\?\"\$/{n;s/.*/version = \"9.9.9\"/}" Cargo.lock'
-  'Cargo.lock left behind|sed -i "/^name = \"tafs-core\"\$/{n;s/.*/version = \"0.0.1\"/}" Cargo.lock'
-  'a language left out|sed -i "s/^### Polski\$/### Polska/" packaging/release-notes/$v.md'
-  'a language with no words|awk '"'"'/^### /{skip=($0=="### Italiano")} skip&&!/^### /{next} {print}'"'"' packaging/release-notes/$v.md > n && mv n packaging/release-notes/$v.md'
-  'the last version left in the copy|sed -i "0,/$v/s//v0.0.1/" packaging/release-notes/$v.md'
-  'two languages swapped|sed -i "s/^### Deutsch\$/### x/;s/^### Español\$/### Deutsch/;s/^### x\$/### Español/" packaging/release-notes/$v.md'
-  'a notes file with no changelog entry|sed -i "s/^## $v\$/## $v-rc/" CHANGELOG.md'
-  'a notes file misnamed|cp packaging/release-notes/$v.md packaging/release-notes/${v#v}.md'
+  'notes and changelog for the next version, no bump|newest entry is|n=${v%.*}.$((${v##*.}+1)); sed "s/$v/$n/g" packaging/release-notes/$v.md > packaging/release-notes/$n.md; sed -i "0,/^## $v\$/s//## $n\n\n## $v/" CHANGELOG.md'
+  'notes for the next version, its changelog entry not on top|newest file is|n=${v%.*}.$((${v##*.}+1)); sed "s/$v/$n/g" packaging/release-notes/$v.md > packaging/release-notes/$n.md; printf "\\n## %s\\n" "$n" >> CHANGELOG.md'
+  'a bump with no notes or changelog|newest file is|sed -i "/^\[workspace.package\]/,/^\[/s/^version = .*/version = \"9.9.9\"/" Cargo.toml; sed -i "/^name = \"tafs\(-core\)\?\"\$/{n;s/.*/version = \"9.9.9\"/}" Cargo.lock'
+  'Cargo.lock left behind|Cargo.lock has tafs-core|sed -i "/^name = \"tafs-core\"\$/{n;s/.*/version = \"0.0.1\"/}" Cargo.lock'
+  'a language left out|its languages are|sed -i "s/^### Polski\$/### Polska/" packaging/release-notes/$v.md'
+  'a language with no words|no words under Italiano|awk '"'"'/^### /{skip=($0=="### Italiano")} skip&&!/^### /{next} {print}'"'"' packaging/release-notes/$v.md > n && mv n packaging/release-notes/$v.md'
+  'the last version left in the copy|names another version: v0.0.1|sed -i "0,/$v/s//v0.0.1/" packaging/release-notes/$v.md'
+  'two languages swapped|its languages are|sed -i "s/^### Deutsch\$/### x/;s/^### Español\$/### Deutsch/;s/^### x\$/### Español/" packaging/release-notes/$v.md'
+  'a notes file with no changelog entry|entry in CHANGELOG.md|sed -i "s/^## $v\$/## $v-rc/" CHANGELOG.md'
+  'a notes file misnamed|not named vX.Y.Z.md|cp packaging/release-notes/$v.md packaging/release-notes/${v#v}.md'
 )
 for plant in "${plants[@]}"; do
   copy=$(mktemp -d)
   cp Cargo.toml Cargo.lock CHANGELOG.md "$copy/" && mkdir -p "$copy/packaging" && cp -r packaging/release-notes "$copy/packaging/"
-  (cd "$copy" && v="$v" bash -c "${plant#*|}")
-  if "$self" "$copy" >/dev/null 2>&1; then
+  label=${plant%%|*} rest=${plant#*|}
+  expect=${rest%%|*}
+  (cd "$copy" && v="$v" bash -c "${rest#*|}")
+  # Caught means failed, and by the rule the plant is for: its message, not only another rule's.
+  if said=$("$self" "$copy" 2>&1) || [[ "$said" != *"$expect"* ]]; then
     rm -rf "$copy"
-    echo "release-check: the plant '${plant%%|*}' was not caught" >&2
+    echo "release-check: the plant '$label' was not caught by its rule ('$expect')" >&2
     exit 1
   fi
   rm -rf "$copy"
