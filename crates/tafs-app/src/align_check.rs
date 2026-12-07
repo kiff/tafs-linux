@@ -18,12 +18,7 @@ thread_local! {
 
 /// The cases this app doesn't draw on their side yet, each with why. Each must still fail here, so
 /// the change that closes one also takes it off this list.
-const GAPS: &[(&str, &str)] = &[(
-    "an-arabic-name-in-english",
-    "a left-to-right label gives a right-to-left paragraph its own direction (Pango's auto-dir), \
-     and Pango then swaps its alignment, so the line sits at the right; only a right-to-left \
-     screen marks its lines (widgets::in_layout_direction)",
-)];
+const GAPS: &[(&str, &str)] = &[];
 
 /// How wide each line's row is: room enough that a short line sits clearly at one side.
 const ROW: i32 = 640;
@@ -105,7 +100,7 @@ fn next(
         let failed = failed.borrow();
         if failed.is_empty() {
             println!(
-                "align-check ok: {} lines, each on the side its screen language says ({} a known gap)",
+                "align-check ok: {} lines, each on the side its screen language says, {} of them a known gap",
                 cases.len(),
                 GAPS.len()
             );

@@ -16,8 +16,14 @@ pub fn lay_out_for(language: &str) {
 /// A label in the layout's direction: right to left, it starts with U+200F
 /// (`locale::in_layout`), now and whenever its text changes, so a line whose first letter is Latin
 /// or a figure ("taf ...", "1 taf ...") still reads right to left. Pango otherwise takes a
-/// paragraph's direction from its first strong letter.
+/// paragraph's direction from its first strong letter. Either way it sits at the layout's start
+/// (`at_layout_start`).
 pub fn in_layout_direction(l: &gtk::Label) {
+    marked_in_layout(l);
+    at_layout_start(l);
+}
+
+fn marked_in_layout(l: &gtk::Label) {
     if gtk::Widget::default_direction() != gtk::TextDirection::Rtl {
         return;
     }
@@ -31,11 +37,37 @@ pub fn in_layout_direction(l: &gtk::Label) {
     l.connect_label_notify(mark);
 }
 
+/// A label laid out at its start sits on the layout's side, whatever its own letters, now and
+/// whenever its text changes: an Arabic name at the left of an English screen, as rtl-lines.json's
+/// `align` says. Pango gives each paragraph its own direction from its first strong letter and,
+/// when that's the layout's other direction, swaps the label's alignment; this swaps it back. A
+/// label centred or set at its end is left as it is. In a label of several paragraphs, the first
+/// one's direction decides for all.
+pub fn at_layout_start(l: &gtk::Label) {
+    fn side(l: &gtk::Label) {
+        use gtk::Justification::{Left, Right};
+        if l.xalign() != 0.0 || !matches!(l.justify(), Left | Right) {
+            return;
+        }
+        let layout = if l.direction() == gtk::TextDirection::Rtl {
+            gtk::pango::Direction::Rtl
+        } else {
+            gtk::pango::Direction::Ltr
+        };
+        let own = gtk::pango::find_base_dir(&l.label());
+        let other =
+            matches!(own, gtk::pango::Direction::Ltr | gtk::pango::Direction::Rtl) && own != layout;
+        l.set_justify(if other { Right } else { Left });
+    }
+    side(l);
+    l.connect_label_notify(side);
+}
+
 /// A label in a size and weight, with style classes (`scaledFont`): the app's own words or tafs
 /// cloud's, in the layout's direction (`in_layout_direction`).
 pub fn text(s: &str, size: u32, weight: u16, classes: &[&str]) -> gtk::Label {
     let l = written(s, size, weight, classes);
-    in_layout_direction(&l);
+    marked_in_layout(&l);
     l
 }
 
@@ -56,6 +88,7 @@ pub fn written(s: &str, size: u32, weight: u16, classes: &[&str]) -> gtk::Label 
     for c in classes {
         l.add_css_class(c);
     }
+    at_layout_start(&l);
     l
 }
 
