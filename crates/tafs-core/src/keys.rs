@@ -134,6 +134,23 @@ mod tests {
         assert!(DeviceKey::from_pkcs8(b"not a key").is_none());
     }
 
+    // Planted: `from_kept` without its trim. A key kept with a line break or spaces around it, as a
+    // secret stored from a terminal is, must still come back as this computer's device key, or
+    // signing in again would make a new device.
+    #[test]
+    fn a_kept_key_comes_back_with_space_around_it() {
+        let key = DeviceKey::generate();
+        for kept in [
+            format!("{}\n", key.to_kept()),
+            format!("  {}\r\n", key.to_kept()),
+            format!("\t{} ", key.to_kept()),
+        ] {
+            let back = DeviceKey::from_kept(&kept).unwrap();
+            assert_eq!(back.public_spki_der(), key.public_spki_der());
+        }
+        assert!(DeviceKey::from_kept(" \n").is_none());
+    }
+
     #[test]
     fn fingerprints_are_four_groups_of_four() {
         let f = DeviceKey::generate().fingerprint();
