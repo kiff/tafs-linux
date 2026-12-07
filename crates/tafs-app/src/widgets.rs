@@ -17,19 +17,23 @@ pub fn lay_out_for(language: &str) {
 /// (`locale::in_layout`), now and whenever its text changes, so a line whose first letter is Latin
 /// or a figure ("taf ...", "1 taf ...") still reads right to left. Pango otherwise takes a
 /// paragraph's direction from its first strong letter. Either way it sits at the layout's start
-/// (`at_layout_start`).
+/// (`at_layout_start`), every paragraph of it (`locale::on_one_side`).
 pub fn in_layout_direction(l: &gtk::Label) {
     marked_in_layout(l);
     at_layout_start(l);
 }
 
+/// The label's text as `locale::on_one_side` draws it, now and whenever it changes: each paragraph
+/// marked as `locale::in_layout` marks it in a right-to-left layout, and in a label of several
+/// paragraphs, in either layout, each one turned to the layout's side. A label given markup is
+/// read by its words, never its tags.
 fn marked_in_layout(l: &gtk::Label) {
-    if gtk::Widget::default_direction() != gtk::TextDirection::Rtl {
-        return;
-    }
     fn mark(l: &gtk::Label) {
+        let right_to_left = gtk::Widget::default_direction() == gtk::TextDirection::Rtl;
         let s = l.label();
-        if let std::borrow::Cow::Owned(marked) = tafs_core::locale::in_layout(&s, true) {
+        if let std::borrow::Cow::Owned(marked) =
+            tafs_core::locale::on_one_side(&s, right_to_left, l.uses_markup())
+        {
             l.set_label(&marked);
         }
     }
@@ -43,8 +47,9 @@ fn marked_in_layout(l: &gtk::Label) {
 /// strong letter and, when that's the layout's other direction, swaps the label's alignment; this
 /// swaps it back. The text read is the text as drawn (`text()`), never markup, so a Coach answer
 /// that opens with bold or a link is read by its words. A label centred or set at its end is left
-/// as it is. In a label of several paragraphs, the first paragraph's direction decides for all;
-/// one with no strong letter (figures alone) takes the layout's and isn't swapped.
+/// as it is. In a label of several paragraphs, the first paragraph's direction decides, and
+/// `locale::on_one_side` has turned every other one to the layout's; one with no strong letter
+/// (figures alone) takes the layout's and isn't swapped.
 pub fn at_layout_start(l: &gtk::Label) {
     fn side(l: &gtk::Label) {
         use gtk::Justification::{Left, Right};

@@ -20,6 +20,9 @@ thread_local! {
 /// the change that closes one also takes it off this list.
 const GAPS: &[(&str, &str)] = &[];
 
+/// The fewest empty pixel rows between two drawn lines of one label.
+const BETWEEN: usize = 3;
+
 /// How wide each line's row is: room enough that a short line sits clearly at one side.
 const ROW: i32 = 640;
 
@@ -143,19 +146,30 @@ fn next(
             ("one line", &single),
             ("a Coach answer in bold", &answer),
         ] {
-            let side = match ink(&window, l) {
-                Some((from, to)) => {
-                    let width = f64::from(l.width());
+            // Each drawn line on its own: a label of several paragraphs is read paragraph by paragraph.
+            let width = f64::from(l.width());
+            let lines = ink(&window, l).unwrap_or_default();
+            let sides: Vec<bool> = lines
+                .iter()
+                .enumerate()
+                .map(|(n, (from, to))| {
                     // Nearer the right edge than the left: on the right.
-                    let right = width - to < from;
+                    let right = width - to < *from;
                     let said = if right { "right" } else { "left" };
                     println!(
-                        "align-check {}, {how} ({}): ink {from:.0}..{to:.0} of {width:.0}, {said}",
-                        case.id, case.lang
+                        "align-check {}, {how} ({}), line {}: ink {from:.0}..{to:.0} of {width:.0}, {said}",
+                        case.id,
+                        case.lang,
+                        n + 1
                     );
-                    Some(right)
-                }
-                None => None,
+                    right
+                })
+                .collect();
+            let side = match sides.as_slice() {
+                [] => None,
+                [first, rest @ ..] if rest.iter().all(|s| s == first) => Some(*first),
+                // Lines on both sides: never the case's side, whichever it is.
+                _ => Some(!case.right),
             };
             let gap = GAPS
                 .iter()
@@ -193,8 +207,9 @@ fn next(
     });
 }
 
-/// The first and last pixel columns with ink in the label as drawn, from its left edge.
-fn ink(window: &gtk::ApplicationWindow, l: &gtk::Label) -> Option<(f64, f64)> {
+/// Each drawn line of the label, top to bottom: the first and last pixel columns with ink, from its
+/// left edge. Lines are told apart by a few rows with no ink between them.
+fn ink(window: &gtk::ApplicationWindow, l: &gtk::Label) -> Option<Vec<(f64, f64)>> {
     let (w, h) = (l.width(), l.height());
     if w <= 0 || h <= 0 {
         return None;
@@ -211,9 +226,29 @@ fn ink(window: &gtk::ApplicationWindow, l: &gtk::Label) -> Option<(f64, f64)> {
     let mut pixels = vec![0u8; stride * th];
     texture.download(&mut pixels, stride);
     // The label draws no background, so a pixel with any opacity is a letter's.
-    let inked = |x: usize| (0..th).any(|y| pixels[y * stride + x * 4 + 3] > 40);
-    let from = (0..tw).find(|&x| inked(x))?;
-    let to = (0..tw).rev().find(|&x| inked(x))?;
+    let inked = |x: usize, y: usize| pixels[y * stride + x * 4 + 3] > 40;
+    let row_inked = |y: usize| (0..tw).any(|x| inked(x, y));
     let scale = f64::from(w) / tw as f64;
-    Some((from as f64 * scale, (to + 1) as f64 * scale))
+    let mut lines = Vec::new();
+    let mut y = 0;
+    while y < th {
+        while y < th && !row_inked(y) {
+            y += 1;
+        }
+        if y >= th {
+            break;
+        }
+        let top = y;
+        let mut empty = 0;
+        while y < th && empty < BETWEEN {
+            empty = if row_inked(y) { 0 } else { empty + 1 };
+            y += 1;
+        }
+        let bottom = y - empty;
+        let column = |x: usize| (top..bottom).any(|y| inked(x, y));
+        let from = (0..tw).find(|&x| column(x))?;
+        let to = (0..tw).rev().find(|&x| column(x))?;
+        lines.push((from as f64 * scale, (to + 1) as f64 * scale));
+    }
+    Some(lines)
 }

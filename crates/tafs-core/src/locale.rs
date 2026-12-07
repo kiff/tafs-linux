@@ -77,6 +77,98 @@ pub fn in_layout(text: &str, right_to_left: bool) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// A line of several paragraphs as one label draws it: every paragraph on the layout's side, each
+/// read in its own direction (rtl-lines.json's `align`). A label has one alignment, and Pango swaps it
+/// for each paragraph whose direction is the layout's other one, so "Refunds!" then an Arabic
+/// paragraph would sit on two sides. Each paragraph is first drawn as `in_layout` draws it; one whose
+/// direction (its first strong character, marks included, as Pango reads it) is then the layout's
+/// other one is turned to the layout's: the layout's mark, then an isolate in the paragraph's own
+/// direction around its words (U+200F U+2066 ... U+2069 in a right-to-left layout, U+200E U+2067 ...
+/// U+2069 in a left-to-right one), so its words keep their order and its "!" its end. A line of one
+/// paragraph is left to the label's own alignment (`widgets::at_layout_start`). The app's own
+/// wrapping is taken off before a paragraph is read again, so drawing a drawn line changes nothing.
+/// With `markup`, a tag or an entity is never read as a letter.
+pub fn on_one_side(text: &str, right_to_left: bool, markup: bool) -> std::borrow::Cow<'_, str> {
+    let paragraphs: Vec<&str> = text.split_inclusive(ends_paragraph).collect();
+    let several = paragraphs
+        .iter()
+        .filter(|p| !p.trim_end_matches(ends_paragraph).is_empty())
+        .count()
+        > 1;
+    let mut drawn = String::with_capacity(text.len() + 9);
+    for paragraph in paragraphs {
+        let words = paragraph.trim_end_matches(ends_paragraph);
+        let end = &paragraph[words.len()..];
+        let marked = in_layout(unwrapped(words), right_to_left);
+        if several && reads_right_to_left(&marked, markup) == Some(!right_to_left) {
+            let (mark, isolate) = if right_to_left {
+                (RIGHT_TO_LEFT_MARK, LEFT_TO_RIGHT_ISOLATE)
+            } else {
+                ('\u{200e}', RIGHT_TO_LEFT_ISOLATE)
+            };
+            drawn.push(mark);
+            drawn.push(isolate);
+            drawn.push_str(&marked);
+            drawn.push(POP_DIRECTIONAL_ISOLATE);
+        } else {
+            drawn.push_str(&marked);
+        }
+        drawn.push_str(end);
+    }
+    if drawn == text {
+        text.into()
+    } else {
+        drawn.into()
+    }
+}
+
+/// U+2066 and U+2067, the isolates `on_one_side` puts around a paragraph's words, and U+2069, which
+/// closes one.
+const LEFT_TO_RIGHT_ISOLATE: char = '\u{2066}';
+const RIGHT_TO_LEFT_ISOLATE: char = '\u{2067}';
+const POP_DIRECTIONAL_ISOLATE: char = '\u{2069}';
+
+/// A paragraph without the wrapping `on_one_side` gave it: its leading marks, then an isolate that
+/// closes at its end. Anything else is returned as it is.
+fn unwrapped(words: &str) -> &str {
+    let rest = words.trim_start_matches(is_direction_mark);
+    match (rest.chars().next(), rest.chars().last()) {
+        (Some(LEFT_TO_RIGHT_ISOLATE | RIGHT_TO_LEFT_ISOLATE), Some(POP_DIRECTIONAL_ISOLATE))
+            if rest.chars().count() > 1 =>
+        {
+            &rest[LEFT_TO_RIGHT_ISOLATE.len_utf8()..rest.len() - POP_DIRECTIONAL_ISOLATE.len_utf8()]
+        }
+        _ => words,
+    }
+}
+
+/// The direction a paragraph's first strong character gives it, as Pango reads it: a mark counts
+/// (U+200F and U+061C right to left, U+200E left to right). `None` with no strong character. With
+/// `markup`, what's inside a tag or an entity is skipped.
+fn reads_right_to_left(paragraph: &str, markup: bool) -> Option<bool> {
+    use icu::properties::{props::BidiClass, CodePointMapData};
+    let bidi = CodePointMapData::<BidiClass>::new();
+    let mut skipping: Option<char> = None;
+    for c in paragraph.chars() {
+        if let Some(close) = skipping {
+            if c == close {
+                skipping = None;
+            }
+            continue;
+        }
+        if markup && (c == '<' || c == '&') {
+            skipping = Some(if c == '<' { '>' } else { ';' });
+            continue;
+        }
+        match bidi.get(c) {
+            BidiClass::LeftToRight => return Some(false),
+            BidiClass::RightToLeft | BidiClass::ArabicLetter => return Some(true),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Whether a character is a direction mark: U+200E, U+200F or U+061C. U+200F is bidi class R and
 /// U+061C AL, but a mark never decides a paragraph's direction (rtl-lines.json): the rule reads the
 /// paragraph without them. An isolate or an embedding isn't one: it stays whole, with its closing
@@ -338,6 +430,55 @@ mod tests {
         // The question mark and the tatweel aren't marks: they still count.
         assert!(has_right_to_left_letter("Refunds \u{61f}"));
         assert!(has_right_to_left_letter("\u{640}"));
+    }
+
+    #[test]
+    fn every_paragraph_of_a_line_sits_on_the_layout_s_side() {
+        let arabic =
+            "\u{62a}\u{645} \u{627}\u{644}\u{627}\u{633}\u{62a}\u{631}\u{62f}\u{627}\u{62f}";
+        let line = format!("Refunds!\u{2029}{arabic}");
+        // Right to left: the Latin paragraph turned to the layout's direction, its words kept in an
+        // isolate; the Arabic one marked as `in_layout` marks it.
+        assert_eq!(
+            on_one_side(&line, true, false),
+            format!("\u{200f}\u{2066}Refunds!\u{2069}\u{2029}\u{200f}{arabic}")
+        );
+        // Left to right: the Arabic paragraph turned to it, the Latin one left as written.
+        assert_eq!(
+            on_one_side(&line, false, false),
+            format!("Refunds!\u{2029}\u{200e}\u{2067}{arabic}\u{2069}")
+        );
+        // Arabic first, in a right-to-left layout: only the Latin second paragraph changes.
+        let first = format!("{arabic}\nRefunds!");
+        assert_eq!(
+            on_one_side(&first, true, false),
+            format!("\u{200f}{arabic}\n\u{200f}\u{2066}Refunds!\u{2069}")
+        );
+        // Drawing a drawn line changes nothing, in either layout.
+        for (text, rtl) in [(&line, true), (&line, false), (&first, true)] {
+            let drawn = on_one_side(text, rtl, false).into_owned();
+            assert_eq!(on_one_side(&drawn, rtl, false), drawn, "{drawn:?}");
+        }
+        // One paragraph is the label's own alignment's to place; figures alone have no direction.
+        assert_eq!(on_one_side("Refunds!", true, false), "Refunds!");
+        assert_eq!(on_one_side(arabic, false, false), arabic);
+        assert_eq!(
+            on_one_side(&format!("{arabic}\n10:30"), true, false),
+            format!("\u{200f}{arabic}\n10:30")
+        );
+        // Markup: a tag's letters never decide, and the isolate holds the tags inside it.
+        let bold = format!("<b>Refunds!\u{2029}{arabic}</b>");
+        let drawn = on_one_side(&bold, true, true).into_owned();
+        assert_eq!(
+            drawn,
+            format!("\u{200f}\u{2066}<b>Refunds!\u{2069}\u{2029}\u{200f}{arabic}</b>")
+        );
+        assert_eq!(on_one_side(&drawn, true, true), drawn);
+        let bold_arabic = format!("<b>{arabic}\u{2029}Refunds!</b>");
+        assert_eq!(
+            on_one_side(&bold_arabic, false, true),
+            format!("\u{200e}\u{2067}<b>{arabic}\u{2069}\u{2029}Refunds!</b>")
+        );
     }
 
     #[test]
