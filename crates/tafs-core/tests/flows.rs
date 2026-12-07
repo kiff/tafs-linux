@@ -98,14 +98,17 @@ fn the_open_right_to_left_cases_each_name_their_question() {
 /// KIFF's answer to a sign-out as this app's client reads it: 2xx is done, 401 is `Unauthorized`,
 /// another status a refusal, and `offline` one that didn't reach KIFF.
 fn kiff_answer(kiff: &Value) -> Result<(), tafs_core::signin::KiffError> {
-    use tafs_core::signin::KiffError;
+    use tafs_core::signin::{refusal, Answer, KiffError};
+    // A status KIFF refuses with becomes a `KiffError` the way the app's sign-out makes it, through `refusal`.
     match (kiff.as_u64(), kiff.as_str()) {
         (Some(s), _) if (200..300).contains(&s) => Ok(()),
-        (Some(401), _) => Err(KiffError::Unauthorized),
-        (Some(s), _) => Err(KiffError::Server {
-            status: u16::try_from(s).expect("an HTTP status"),
-            message: String::new(),
-        }),
+        (Some(s), _) => Err(refusal(
+            &Answer {
+                status: u16::try_from(s).expect("an HTTP status"),
+                body: Vec::new(),
+            },
+            None,
+        )),
         (_, Some("offline")) => Err(KiffError::Offline),
         _ => panic!("KIFF's answer is a status or \"offline\": {kiff}"),
     }
