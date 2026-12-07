@@ -36,6 +36,8 @@ jobs:
         run: tools/public-text.sh
       - name: Direction marks in code are escapes
         run: tools/direction-marks.sh
+      - name: The version, the changelog and the release notes agree
+        run: tools/release-check.sh
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
