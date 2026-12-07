@@ -1,0 +1,20 @@
+{
+  "align": {
+    "about": "The two align cases the shared file is taking next (contracts/flows/rtl-lines.json), a line of two paragraphs, drawn by the align check until the pin takes them; remove this file then.",
+    "rule": "side = right when the screen's language is written right to left (its CLDR character order), else left; the line itself never changes it",
+    "cases": [
+      {
+        "id": "a-latin-paragraph-then-an-arabic-one-in-arabic",
+        "lang": "ar",
+        "line": "Refunds!\u2029\u062a\u0645 \u0627\u0644\u0627\u0633\u062a\u0631\u062f\u0627\u062f",
+        "side": "right"
+      },
+      {
+        "id": "a-latin-paragraph-then-an-arabic-one-in-english",
+        "lang": "en",
+        "line": "Refunds!\u2029\u062a\u0645 \u0627\u0644\u0627\u0633\u062a\u0631\u062f\u0627\u062f",
+        "side": "left"
+      }
+    ]
+  }
+}

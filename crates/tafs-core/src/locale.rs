@@ -48,24 +48,133 @@ pub const RIGHT_TO_LEFT_MARK: char = '\u{200f}';
 /// \u{648}\u{627}\u{62d}\u{62f} ..." or tafs cloud's "1 taf ..." would read left to right, a
 /// second paragraph after a newline too. A paragraph with no right-to-left letter (an English
 /// message someone wrote, a name, "Coach") is left as written, as are a left-to-right layout, an
-/// empty line and a paragraph that starts with the mark already. The mark is the app's, added
-/// after tafs cloud's own marks are taken out, so a value still can't turn a line.
+/// empty line. A mark a paragraph already opens with (`is_direction_mark`) never decides it: a
+/// paragraph that holds a right-to-left letter without them loses them for its own U+200F, and one
+/// that doesn't loses only U+200F and U+061C, keeping a U+200E, so "\u{200f}Refunds!" is drawn
+/// "Refunds!" and "\u{200e}10:30" stays as written. The mark is the app's, added after tafs
+/// cloud's own marks are taken out, so a value still can't turn a line.
 pub fn in_layout(text: &str, right_to_left: bool) -> std::borrow::Cow<'_, str> {
-    if !right_to_left || !has_right_to_left_letter(text) {
+    if !right_to_left {
         return text.into();
     }
     let mut drawn = String::with_capacity(text.len() + RIGHT_TO_LEFT_MARK.len_utf8());
     for paragraph in text.split_inclusive(ends_paragraph) {
-        if !paragraph.starts_with(RIGHT_TO_LEFT_MARK) && has_right_to_left_letter(paragraph) {
+        let rest = paragraph.trim_start_matches(is_direction_mark);
+        if has_right_to_left_letter(rest) {
             drawn.push(RIGHT_TO_LEFT_MARK);
+        } else {
+            // Not marked: the leading marks that would turn it right to left go, and a U+200E
+            // stays, since in figures alone ("10:30 \u{2013} 11:00") it keeps the order as written.
+            let lead = &paragraph[..paragraph.len() - rest.len()];
+            drawn.extend(lead.chars().filter(|c| *c == '\u{200e}'));
         }
-        drawn.push_str(paragraph);
+        drawn.push_str(rest);
     }
-    if drawn.len() == text.len() {
+    if drawn == text {
         text.into()
     } else {
         drawn.into()
     }
+}
+
+/// A line of several paragraphs as one label draws it: every paragraph on the layout's side, each
+/// read in its own direction (rtl-lines.json's `align`). A label has one alignment, and Pango swaps it
+/// for each paragraph whose direction is the layout's other one, so "Refunds!" then an Arabic
+/// paragraph would sit on two sides. Each paragraph is first drawn as `in_layout` draws it; one whose
+/// direction (its first strong character, marks included, as Pango reads it) is then the layout's
+/// other one is turned to the layout's: the layout's mark, then an isolate in the paragraph's own
+/// direction around its words (U+200F U+2066 ... U+2069 in a right-to-left layout, U+200E U+2067 ...
+/// U+2069 in a left-to-right one), so its words keep their order and its "!" its end. A line of one
+/// paragraph is left to the label's own alignment (`widgets::at_layout_start`). The app's own
+/// wrapping is taken off before a paragraph is read again, so drawing a drawn line changes nothing.
+/// With `markup`, a tag or an entity is never read as a letter.
+pub fn on_one_side(text: &str, right_to_left: bool, markup: bool) -> std::borrow::Cow<'_, str> {
+    let paragraphs: Vec<&str> = text.split_inclusive(ends_paragraph).collect();
+    let several = paragraphs
+        .iter()
+        .filter(|p| !p.trim_end_matches(ends_paragraph).is_empty())
+        .count()
+        > 1;
+    let mut drawn = String::with_capacity(text.len() + 9);
+    for paragraph in paragraphs {
+        let words = paragraph.trim_end_matches(ends_paragraph);
+        let end = &paragraph[words.len()..];
+        let marked = in_layout(unwrapped(words), right_to_left);
+        if several && reads_right_to_left(&marked, markup) == Some(!right_to_left) {
+            let (mark, isolate) = if right_to_left {
+                (RIGHT_TO_LEFT_MARK, LEFT_TO_RIGHT_ISOLATE)
+            } else {
+                ('\u{200e}', RIGHT_TO_LEFT_ISOLATE)
+            };
+            drawn.push(mark);
+            drawn.push(isolate);
+            drawn.push_str(&marked);
+            drawn.push(POP_DIRECTIONAL_ISOLATE);
+        } else {
+            drawn.push_str(&marked);
+        }
+        drawn.push_str(end);
+    }
+    if drawn == text {
+        text.into()
+    } else {
+        drawn.into()
+    }
+}
+
+/// U+2066 and U+2067, the isolates `on_one_side` puts around a paragraph's words, and U+2069, which
+/// closes one.
+const LEFT_TO_RIGHT_ISOLATE: char = '\u{2066}';
+const RIGHT_TO_LEFT_ISOLATE: char = '\u{2067}';
+const POP_DIRECTIONAL_ISOLATE: char = '\u{2069}';
+
+/// A paragraph without the wrapping `on_one_side` gave it: its leading marks, then an isolate that
+/// closes at its end. Anything else is returned as it is.
+fn unwrapped(words: &str) -> &str {
+    let rest = words.trim_start_matches(is_direction_mark);
+    match (rest.chars().next(), rest.chars().last()) {
+        (Some(LEFT_TO_RIGHT_ISOLATE | RIGHT_TO_LEFT_ISOLATE), Some(POP_DIRECTIONAL_ISOLATE))
+            if rest.chars().count() > 1 =>
+        {
+            &rest[LEFT_TO_RIGHT_ISOLATE.len_utf8()..rest.len() - POP_DIRECTIONAL_ISOLATE.len_utf8()]
+        }
+        _ => words,
+    }
+}
+
+/// The direction a paragraph's first strong character gives it, as Pango reads it: a mark counts
+/// (U+200F and U+061C right to left, U+200E left to right). `None` with no strong character. With
+/// `markup`, what's inside a tag or an entity is skipped.
+fn reads_right_to_left(paragraph: &str, markup: bool) -> Option<bool> {
+    use icu::properties::{props::BidiClass, CodePointMapData};
+    let bidi = CodePointMapData::<BidiClass>::new();
+    let mut skipping: Option<char> = None;
+    for c in paragraph.chars() {
+        if let Some(close) = skipping {
+            if c == close {
+                skipping = None;
+            }
+            continue;
+        }
+        if markup && (c == '<' || c == '&') {
+            skipping = Some(if c == '<' { '>' } else { ';' });
+            continue;
+        }
+        match bidi.get(c) {
+            BidiClass::LeftToRight => return Some(false),
+            BidiClass::RightToLeft | BidiClass::ArabicLetter => return Some(true),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a character is a direction mark: U+200E, U+200F or U+061C. U+200F is bidi class R and
+/// U+061C AL, but a mark never decides a paragraph's direction (rtl-lines.json): the rule reads the
+/// paragraph without them. An isolate or an embedding isn't one: it stays whole, with its closing
+/// character.
+pub fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{61c}')
 }
 
 /// Whether a character ends a paragraph (Unicode's bidi class B, rule P1): a newline, a carriage
@@ -74,16 +183,41 @@ pub fn ends_paragraph(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2029}')
 }
 
-/// Whether any letter in the text is written right to left (Unicode's bidi class R or AL).
+/// Whether any character in the text is written right to left (Unicode's bidi class R or AL),
+/// whatever its script, letter or not: the Arabic question mark and the tatweel count, Arabic-Indic
+/// digits (class AN) don't. A direction mark (`is_direction_mark`) never counts. The classes are the
+/// shared table's (`right_to_left`), as every app reads them, not the platform's own data.
 pub fn has_right_to_left_letter(text: &str) -> bool {
-    use icu::properties::{props::BidiClass, CodePointMapData};
-    let bidi = CodePointMapData::<BidiClass>::new();
-    text.chars().any(|c| {
-        matches!(
-            bidi.get(c),
-            BidiClass::RightToLeft | BidiClass::ArabicLetter
-        )
+    text.chars()
+        .any(|c| !is_direction_mark(c) && written_right_to_left(c))
+}
+
+/// The shared table of bidi classes R and AL (`contracts/unicode/bidi-r-al.json`), at the pin: one
+/// answer on every app, whatever Unicode version a platform's own data has.
+const BIDI_R_AL: &str = include_str!("../../../shared/contracts/unicode/bidi-r-al.json");
+
+/// The shared table's ranges, inclusive and in order.
+fn right_to_left_ranges() -> &'static [(u32, u32)] {
+    static RANGES: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
+    RANGES.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Table {
+            ranges: Vec<(u32, u32)>,
+        }
+        serde_json::from_str::<Table>(BIDI_R_AL)
+            .map(|t| t.ranges)
+            .unwrap_or_default()
     })
+}
+
+/// Whether the shared table gives a character bidi class R or AL. A mark is a character like any
+/// other here: U+200F and U+061C are in the table.
+pub fn written_right_to_left(c: char) -> bool {
+    let c = c as u32;
+    let ranges = right_to_left_ranges();
+    // The first range that ends at or after the character.
+    let at = ranges.partition_point(|&(_, last)| last < c);
+    ranges.get(at).is_some_and(|&(first, _)| first <= c)
 }
 
 /// The language without its region or script: "pt-BR" is "pt", "zh-Hant" is "zh".
@@ -281,6 +415,122 @@ pub fn number(minor: i64, decimals: u32, language: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direction_mark_never_counts_as_a_right_to_left_letter() {
+        // U+200F is bidi class R and U+061C AL, wherever they sit in the line.
+        for line in ["Refunds\u{200f}!", "a\u{61c}b", "\u{200e}\u{200f}\u{61c}"] {
+            assert!(!has_right_to_left_letter(line), "{line:?}");
+            assert_eq!(
+                in_layout(line, true).trim_start_matches(is_direction_mark),
+                line.trim_start_matches(is_direction_mark),
+                "{line:?}"
+            );
+            assert!(
+                !in_layout(line, true).starts_with(RIGHT_TO_LEFT_MARK),
+                "{line:?}"
+            );
+        }
+        // A paragraph left unmarked keeps a leading U+200E, the one mark that holds figures in the
+        // order written; U+200F and U+061C before it go.
+        for (line, kept) in [
+            (
+                "\u{200e}10:30 \u{2013} 11:00",
+                "\u{200e}10:30 \u{2013} 11:00",
+            ),
+            ("\u{200f}\u{200e}Refunds!", "\u{200e}Refunds!"),
+            ("\u{61c}\u{200f}10:30", "10:30"),
+        ] {
+            assert_eq!(in_layout(line, true), kept, "{line:?}");
+            assert_eq!(in_layout(kept, true), kept, "{kept:?} is drawn as it is");
+        }
+        // A paragraph marked loses them all for its own U+200F, never doubled.
+        assert_eq!(
+            in_layout("\u{200e}\u{200f}taf \u{634}", true),
+            "\u{200f}taf \u{634}"
+        );
+        // The question mark and the tatweel aren't marks: they still count.
+        assert!(has_right_to_left_letter("Refunds \u{61f}"));
+        assert!(has_right_to_left_letter("\u{640}"));
+    }
+
+    #[test]
+    fn every_code_point_is_right_to_left_as_the_shared_table_says() {
+        // The table read as a plain list, against the lookup, over every code point: a range's
+        // first and last code point and their neighbours are all in it.
+        let ranges = right_to_left_ranges();
+        assert!(ranges.len() > 100, "the table is read");
+        assert!(ranges.windows(2).all(|w| w[0].1 < w[1].0), "in order");
+        for c in (0..=0x10ffffu32).filter_map(char::from_u32) {
+            let listed = ranges
+                .iter()
+                .any(|&(first, last)| first <= c as u32 && c as u32 <= last);
+            assert_eq!(written_right_to_left(c), listed, "U+{:04X}", c as u32);
+            assert_eq!(
+                has_right_to_left_letter(&c.to_string()),
+                listed && !is_direction_mark(c),
+                "U+{:04X}",
+                c as u32
+            );
+        }
+        // Code points unassigned in the table's Unicode: as the table says, not as a platform's
+        // newer data does (U+0590, and U+10D4A in Unicode 16).
+        for c in ['\u{590}', '\u{10d4a}'] {
+            let listed = ranges
+                .iter()
+                .any(|&(first, last)| first <= c as u32 && c as u32 <= last);
+            assert_eq!(has_right_to_left_letter(&c.to_string()), listed);
+        }
+    }
+
+    #[test]
+    fn every_paragraph_of_a_line_sits_on_the_layout_s_side() {
+        let arabic =
+            "\u{62a}\u{645} \u{627}\u{644}\u{627}\u{633}\u{62a}\u{631}\u{62f}\u{627}\u{62f}";
+        let line = format!("Refunds!\u{2029}{arabic}");
+        // Right to left: the Latin paragraph turned to the layout's direction, its words kept in an
+        // isolate; the Arabic one marked as `in_layout` marks it.
+        assert_eq!(
+            on_one_side(&line, true, false),
+            format!("\u{200f}\u{2066}Refunds!\u{2069}\u{2029}\u{200f}{arabic}")
+        );
+        // Left to right: the Arabic paragraph turned to it, the Latin one left as written.
+        assert_eq!(
+            on_one_side(&line, false, false),
+            format!("Refunds!\u{2029}\u{200e}\u{2067}{arabic}\u{2069}")
+        );
+        // Arabic first, in a right-to-left layout: only the Latin second paragraph changes.
+        let first = format!("{arabic}\nRefunds!");
+        assert_eq!(
+            on_one_side(&first, true, false),
+            format!("\u{200f}{arabic}\n\u{200f}\u{2066}Refunds!\u{2069}")
+        );
+        // Drawing a drawn line changes nothing, in either layout.
+        for (text, rtl) in [(&line, true), (&line, false), (&first, true)] {
+            let drawn = on_one_side(text, rtl, false).into_owned();
+            assert_eq!(on_one_side(&drawn, rtl, false), drawn, "{drawn:?}");
+        }
+        // One paragraph is the label's own alignment's to place; figures alone have no direction.
+        assert_eq!(on_one_side("Refunds!", true, false), "Refunds!");
+        assert_eq!(on_one_side(arabic, false, false), arabic);
+        assert_eq!(
+            on_one_side(&format!("{arabic}\n10:30"), true, false),
+            format!("\u{200f}{arabic}\n10:30")
+        );
+        // Markup: a tag's letters never decide, and the isolate holds the tags inside it.
+        let bold = format!("<b>Refunds!\u{2029}{arabic}</b>");
+        let drawn = on_one_side(&bold, true, true).into_owned();
+        assert_eq!(
+            drawn,
+            format!("\u{200f}\u{2066}<b>Refunds!\u{2069}\u{2029}\u{200f}{arabic}</b>")
+        );
+        assert_eq!(on_one_side(&drawn, true, true), drawn);
+        let bold_arabic = format!("<b>{arabic}\u{2029}Refunds!</b>");
+        assert_eq!(
+            on_one_side(&bold_arabic, false, true),
+            format!("\u{200e}\u{2067}<b>{arabic}\u{2069}\u{2029}Refunds!</b>")
+        );
+    }
 
     #[test]
     fn a_date_and_time_is_abbreviated_with_the_language_s_clock() {

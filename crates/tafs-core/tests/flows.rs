@@ -65,7 +65,7 @@ fn right_to_left_lines_are_marked_per_paragraph_as_the_file_says() {
     for case in cases {
         let id = case["id"].as_str().unwrap();
         // `found` is where the line was seen drawn wrong: for the person reading a failure.
-        reads_only(case, &["id", "lang", "line", "marks", "found"], id);
+        reads_only(case, &["id", "lang", "line", "marks", "found", "why"], id);
         let line = case["line"].as_str().expect("line");
         let rtl = right_to_left(case["lang"].as_str().expect("lang"));
         let want: Vec<bool> = case["marks"]

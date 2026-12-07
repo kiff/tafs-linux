@@ -88,8 +88,18 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
 - **Each label's paragraph** takes the layout's direction, not its first letter's. Pango reads a
   paragraph's direction from its first strong letter, so under Arabic a line starting with "taf",
   "Card", a figure or tafs cloud's "1 taf ..." read left to right. Right to left, `widgets::text`,
-  `one_line` and `eyebrow` start each paragraph that has a right-to-left letter in it with U+200F
-  (`locale::in_layout`), now and whenever its text changes. A newline starts a paragraph (bidi
+  `one_line` and `eyebrow` start each paragraph that holds a character of bidi class R or AL with
+  U+200F (`locale::in_layout`), now and whenever its text changes. The classes R and AL are kiff/tafs'
+  `contracts/unicode/bidi-r-al.json` at the pin, compiled in (`locale::written_right_to_left`), so
+  Linux answers as every app does, not as its ICU4X data's newer Unicode would; a test checks every
+  code point against the table. Which way Pango will turn a paragraph is still read with ICU4X,
+  as Pango reads its own data. The Arabic question mark and
+  the tatweel count; Arabic-Indic digits don't. A direction mark (U+200E, U+200F, U+061C) never
+  decides: the rule reads the paragraph without them. A paragraph it marks loses the marks it
+  already opens with for its own U+200F; one it doesn't mark loses only U+200F and U+061C and keeps
+  a U+200E, which holds figures alone ("10:30 – 11:00") in the order written. So
+  "\u{200F}Refunds!" is drawn "Refunds!" (kiff/tafs `rtl-lines.json`, its `why` for each such
+  case). A newline starts a paragraph (bidi
   class B, `locale::ends_paragraph`), and Pango reads each one's direction on its own, so a second
   Arabic paragraph that starts with "taf" is marked too. A paragraph with none (an English line, a
   name, "Coach") keeps its own direction. The mark is the app's own, added after tafs cloud's
@@ -99,14 +109,22 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   direction before any widget is made, and a line laid out at its start sits at the right in
   Arabic, Hebrew and Urdu, a site or a Latin name included. `tools/align-check.sh` draws each of
   the file's `align` lines with `widgets::text`, `one_line` and as a Coach answer in bold markup
-  in the window, under a display, and reads its side from the drawn pixels (`--align-check`). Pango gives each paragraph its own
+  in the window, under a display, and reads the side of each drawn line from the pixels
+  (`--align-check`), so a label of several paragraphs is read paragraph by paragraph. It also
+  draws `tests/fixtures/align-paragraphs/rtl-lines.json`, a Latin paragraph then an Arabic one in
+  `ar` and in `en`, until the pin takes those cases. Pango gives each paragraph its own
   direction from its first strong letter, and when that's the screen's other direction it swaps
   the label's alignment, so an Arabic line on an English screen would sit at the right:
   `widgets::at_layout_start` swaps it back, now and whenever the text changes, for every label
   `widgets::text`, `written` and `in_layout_direction` make. It reads the text as drawn, never
   markup, so a Coach answer opening with bold or a link is read by its words. A label centred or
-  set at its end keeps its own alignment. In a label of several paragraphs, the first
-  paragraph's direction decides, and one with no strong letter (figures alone) isn't swapped.
+  set at its end keeps its own alignment. A label has one alignment, so in a label of several
+  paragraphs, `locale::on_one_side` turns each paragraph whose direction is the screen's other one
+  to the screen's: the screen's mark, then an isolate in its own direction around its words
+  (U+200F U+2066 ... U+2069 in Arabic, U+200E U+2067 ... U+2069 in English), so every paragraph
+  sits on the screen's side and "Refunds!" keeps its "!" at its end. The first paragraph then
+  decides for all, and one with no strong letter (figures alone) isn't swapped. Drawing a drawn
+  line changes nothing, and a label given markup is read by its words.
   A case this app can't draw on its side yet would go in `align_check::GAPS`, with why; it's
   empty.
 - **What a person wrote or will send** is drawn with `widgets::written`, in its own direction and

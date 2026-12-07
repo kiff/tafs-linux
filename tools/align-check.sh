@@ -9,6 +9,11 @@ app=${TAFS:-target/release/tafs}
 log=$(mktemp)
 status=0
 timeout 120 "$app" --align-check shared/contracts/flows/rtl-lines.json > "$log" 2>&1 || status=$?
+# A line of two paragraphs, the two cases the shared file is taking next, until the pin takes them.
+paragraphs=tests/fixtures/align-paragraphs/rtl-lines.json
+if [ -f "$paragraphs" ]; then
+  timeout 120 "$app" --align-check "$paragraphs" >> "$log" 2>&1 || status=$?
+fi
 # The app's exit status decides; its log is shown whole, and its last line is the summary.
 echo "::group::Where each line sits"
 cat "$log"
