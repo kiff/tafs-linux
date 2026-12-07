@@ -369,6 +369,25 @@ mod tests {
         assert_eq!(base("pt-BR"), "pt");
     }
 
+    // Planted: '\r' not a paragraph end. A lone carriage return (bidi class B) starts a paragraph of
+    // its own, as a newline does, so an English paragraph before it stays as written and the
+    // Arabic one after it is marked; with "\r\n" the newline alone would hide the miss.
+    #[test]
+    fn a_lone_carriage_return_starts_a_paragraph() {
+        let arabic = "\u{645}\u{631}\u{62d}\u{628}\u{627}";
+        assert_eq!(
+            in_layout(&format!("See you at 5.\r{arabic}"), true),
+            format!("See you at 5.\r\u{200f}{arabic}")
+        );
+        for end in ['\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2029}'] {
+            assert_eq!(
+                in_layout(&format!("See you at 5.{end}{arabic}"), true),
+                format!("See you at 5.{end}\u{200f}{arabic}"),
+                "{end:?} ends a paragraph"
+            );
+        }
+    }
+
     #[test]
     fn a_line_takes_the_layout_s_direction() {
         let home = "taf \u{648}\u{627}\u{62d}\u{62f} \u{64a}\u{639}\u{645}\u{644}.";
