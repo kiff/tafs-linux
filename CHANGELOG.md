@@ -3,6 +3,26 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.3
+
+**A day header and each message's time, right to left by paragraph, and this computer kept as one device**
+- Every chat draws a header where a day starts (Today, Yesterday, else the date with its weekday, and
+  the year when it isn't this one) and the time under each message, on this computer's 12- or 24-hour
+  clock, from CLDR (`chat_time`). Coach's run-start note is drawn as a taf's chat draws it.
+- A language's direction comes from CLDR (ICU4X `LocaleDirectionality`), not a list. Right to left,
+  each paragraph with a right-to-left letter starts with U+200F (`locale::in_layout`), so a line that
+  starts with "taf", a name or a figure reads right to left. What a person wrote or will send is drawn
+  as written (`widgets::written`).
+- The compact calendar's strip opens on the selected day's week once its width is known, measured from
+  the start edge in either direction.
+- The device key has its own keyring item (`kiff-device-key`) and outlives a sign-out or an ended
+  session, so signing in again is the same device to KIFF. A paired session's key still goes with it.
+- Where tafs cloud keeps cases (off today), a knock a drawn case covers is left to its thread, and a
+  held draft's thread says why it was held above Send (`door.held_reason_unread` for a reason this app
+  can't read).
+- The shared pin moves to tafs `8409e56`, and the shared approval, right-to-left and sign-out flow files
+  run here: no approval card is a tap on this computer.
+
 ## v1.2.2
 
 **A taf's result in its chat, links that ask first, and the held mail card**
