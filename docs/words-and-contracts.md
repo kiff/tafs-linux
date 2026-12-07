@@ -98,11 +98,17 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   (kiff/tafs `contracts/flows/rtl-lines.json`, `align`): `widgets::lay_out_for` sets the
   direction before any widget is made, and a line laid out at its start sits at the right in
   Arabic, Hebrew and Urdu, a site or a Latin name included. `tools/align-check.sh` draws each of
-  the file's `align` lines with `widgets::text` and `one_line` in the window, under a display, and
-  reads its side from the drawn pixels (`--align-check`). One case is a known gap, listed in
-  `align_check::GAPS` with why: an Arabic line on an English screen sits at the right, because
-  Pango gives that paragraph its own direction and then swaps its alignment, and only a
-  right-to-left screen marks its lines.
+  the file's `align` lines with `widgets::text`, `one_line` and as a Coach answer in bold markup
+  in the window, under a display, and reads its side from the drawn pixels (`--align-check`). Pango gives each paragraph its own
+  direction from its first strong letter, and when that's the screen's other direction it swaps
+  the label's alignment, so an Arabic line on an English screen would sit at the right:
+  `widgets::at_layout_start` swaps it back, now and whenever the text changes, for every label
+  `widgets::text`, `written` and `in_layout_direction` make. It reads the text as drawn, never
+  markup, so a Coach answer opening with bold or a link is read by its words. A label centred or
+  set at its end keeps its own alignment. In a label of several paragraphs, the first
+  paragraph's direction decides, and one with no strong letter (figures alone) isn't swapped.
+  A case this app can't draw on its side yet would go in `align_check::GAPS`, with why; it's
+  empty.
 - **What a person wrote or will send** is drawn with `widgets::written`, in its own direction and
   never marked, so it reads as it will go: a knock's sender, subject and body, a case's messages,
   a held draft, and the held mail above Approve once (each field's value, the body, a file's
