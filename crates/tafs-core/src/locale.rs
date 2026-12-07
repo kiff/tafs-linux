@@ -185,17 +185,39 @@ pub fn ends_paragraph(c: char) -> bool {
 
 /// Whether any character in the text is written right to left (Unicode's bidi class R or AL),
 /// whatever its script, letter or not: the Arabic question mark and the tatweel count, Arabic-Indic
-/// digits (class AN) don't. A direction mark (`is_direction_mark`) never counts.
+/// digits (class AN) don't. A direction mark (`is_direction_mark`) never counts. The classes are the
+/// shared table's (`right_to_left`), as every app reads them, not the platform's own data.
 pub fn has_right_to_left_letter(text: &str) -> bool {
-    use icu::properties::{props::BidiClass, CodePointMapData};
-    let bidi = CodePointMapData::<BidiClass>::new();
-    text.chars().any(|c| {
-        !is_direction_mark(c)
-            && matches!(
-                bidi.get(c),
-                BidiClass::RightToLeft | BidiClass::ArabicLetter
-            )
+    text.chars()
+        .any(|c| !is_direction_mark(c) && written_right_to_left(c))
+}
+
+/// The shared table of bidi classes R and AL (`contracts/unicode/bidi-r-al.json`), at the pin: one
+/// answer on every app, whatever Unicode version a platform's own data has.
+const BIDI_R_AL: &str = include_str!("../../../shared/contracts/unicode/bidi-r-al.json");
+
+/// The shared table's ranges, inclusive and in order.
+fn right_to_left_ranges() -> &'static [(u32, u32)] {
+    static RANGES: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
+    RANGES.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Table {
+            ranges: Vec<(u32, u32)>,
+        }
+        serde_json::from_str::<Table>(BIDI_R_AL)
+            .map(|t| t.ranges)
+            .unwrap_or_default()
     })
+}
+
+/// Whether the shared table gives a character bidi class R or AL. A mark is a character like any
+/// other here: U+200F and U+061C are in the table.
+pub fn written_right_to_left(c: char) -> bool {
+    let c = c as u32;
+    let ranges = right_to_left_ranges();
+    // The first range that ends at or after the character.
+    let at = ranges.partition_point(|&(_, last)| last < c);
+    ranges.get(at).is_some_and(|&(first, _)| first <= c)
 }
 
 /// The language without its region or script: "pt-BR" is "pt", "zh-Hant" is "zh".
@@ -430,6 +452,35 @@ mod tests {
         // The question mark and the tatweel aren't marks: they still count.
         assert!(has_right_to_left_letter("Refunds \u{61f}"));
         assert!(has_right_to_left_letter("\u{640}"));
+    }
+
+    #[test]
+    fn every_code_point_is_right_to_left_as_the_shared_table_says() {
+        // The table read as a plain list, against the lookup, over every code point: a range's
+        // first and last code point and their neighbours are all in it.
+        let ranges = right_to_left_ranges();
+        assert!(ranges.len() > 100, "the table is read");
+        assert!(ranges.windows(2).all(|w| w[0].1 < w[1].0), "in order");
+        for c in (0..=0x10ffffu32).filter_map(char::from_u32) {
+            let listed = ranges
+                .iter()
+                .any(|&(first, last)| first <= c as u32 && c as u32 <= last);
+            assert_eq!(written_right_to_left(c), listed, "U+{:04X}", c as u32);
+            assert_eq!(
+                has_right_to_left_letter(&c.to_string()),
+                listed && !is_direction_mark(c),
+                "U+{:04X}",
+                c as u32
+            );
+        }
+        // Code points unassigned in the table's Unicode: as the table says, not as a platform's
+        // newer data does (U+0590, and U+10D4A in Unicode 16).
+        for c in ['\u{590}', '\u{10d4a}'] {
+            let listed = ranges
+                .iter()
+                .any(|&(first, last)| first <= c as u32 && c as u32 <= last);
+            assert_eq!(has_right_to_left_letter(&c.to_string()), listed);
+        }
     }
 
     #[test]

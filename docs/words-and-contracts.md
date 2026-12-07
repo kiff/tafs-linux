@@ -89,7 +89,11 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   paragraph's direction from its first strong letter, so under Arabic a line starting with "taf",
   "Card", a figure or tafs cloud's "1 taf ..." read left to right. Right to left, `widgets::text`,
   `one_line` and `eyebrow` start each paragraph that holds a character of bidi class R or AL with
-  U+200F (`locale::in_layout`), now and whenever its text changes. The Arabic question mark and
+  U+200F (`locale::in_layout`), now and whenever its text changes. The classes R and AL are kiff/tafs'
+  `contracts/unicode/bidi-r-al.json` at the pin, compiled in (`locale::written_right_to_left`), so
+  Linux answers as every app does, not as its ICU4X data's newer Unicode would; a test checks every
+  code point against the table. Which way Pango will turn a paragraph is still read with ICU4X,
+  as Pango reads its own data. The Arabic question mark and
   the tatweel count; Arabic-Indic digits don't. A direction mark (U+200E, U+200F, U+061C) never
   decides: the rule reads the paragraph without them. A paragraph it marks loses the marks it
   already opens with for its own U+200F; one it doesn't mark loses only U+200F and U+061C and keeps
