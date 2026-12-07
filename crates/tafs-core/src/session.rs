@@ -87,7 +87,6 @@ impl std::fmt::Debug for KeptSession {
 impl KeptSession {
     /// The session KIFF handed over, bound to the key that signed in.
     pub fn from_token(token: &DeviceToken, key: &DeviceKey, now: i64) -> KeptSession {
-        use base64::Engine;
         // KIFF's sessions last 90 days (contract §1) when the answer says nothing.
         let lasts = if token.expires_in > 0 {
             token.expires_in
@@ -101,7 +100,7 @@ impl KeptSession {
             subject: token.subject.clone(),
             approval_mode: ApprovalMode::from_kiff(token.approval_mode.as_deref()),
             expires_at: now + lasts,
-            device_key: base64::engine::general_purpose::STANDARD.encode(key.to_pkcs8()),
+            device_key: key.to_kept(),
             paired: false,
             security_key: None,
             security_key_public: None,
@@ -124,11 +123,18 @@ impl KeptSession {
     }
 
     pub fn key(&self) -> Option<DeviceKey> {
-        use base64::Engine;
-        let der = base64::engine::general_purpose::STANDARD
-            .decode(&self.device_key)
-            .ok()?;
-        DeviceKey::from_pkcs8(&der)
+        DeviceKey::from_kept(&self.device_key)
+    }
+
+    /// The key this computer keeps as its device key once the session is forgotten: a sign-in's
+    /// own key, so the next sign-in here is the same device to KIFF. None for a pairing's key:
+    /// KIFF won't pair a key its live device holds again, and the next pairing makes its own.
+    pub fn device_key_to_keep(&self) -> Option<DeviceKey> {
+        if self.paired {
+            None
+        } else {
+            self.key()
+        }
     }
 }
 
@@ -186,6 +192,21 @@ mod tests {
         other.host = "api.kiff.dev.evil.com".into();
         assert!(KeptSession::read(&other.to_json(), 0).is_none());
         assert!(!format!("{kept:?}").contains("secret-token"));
+    }
+
+    #[test]
+    fn a_sign_in_s_key_stays_as_this_computer_s_device_key_and_a_pairing_s_goes() {
+        let key = DeviceKey::generate();
+        let signed_in = KeptSession::from_token(&token(Some("view")), &key, 1_000);
+        let kept = signed_in.device_key_to_keep().unwrap();
+        assert_eq!(kept.public_spki_der(), key.public_spki_der());
+        // As the keyring keeps it, and back.
+        let back = DeviceKey::from_kept(&key.to_kept()).unwrap();
+        assert_eq!(back.public_spki_der(), key.public_spki_der());
+        assert!(DeviceKey::from_kept("not a key").is_none());
+        let mut paired = signed_in.clone();
+        paired.paired = true;
+        assert!(paired.device_key_to_keep().is_none());
     }
 
     #[test]
