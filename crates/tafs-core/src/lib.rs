@@ -100,6 +100,7 @@ pub mod update;
 pub mod usage;
 pub mod versions;
 pub mod voice;
+pub mod voice_socket;
 pub mod waits;
 pub mod watch_days;
 pub mod whatsapp_signup;

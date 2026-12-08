@@ -6,7 +6,7 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::coach::{field, object, text, Read};
+use crate::coach::{field, int_if, object, text, text_if, Read};
 
 /// `GET /v1/me/voice`: whether calls are on for the account, the person's consent, the words in force.
 pub const ME_VOICE: &str = "/v1/me/voice";
@@ -162,6 +162,135 @@ pub fn consent_changed(body: &[u8]) -> Option<ConsentWords> {
         .filter(ConsentWords::drawable)
 }
 
+/// `POST /v1/tafs/{id}/voice/session`: a call's start, at tafs cloud's id for the taf.
+pub fn session_path(taf: &str) -> String {
+    format!("/v1/tafs/{}/voice/session", crate::work::segment(taf))
+}
+
+/// The start's body: the app's language, as the call is spoken in it.
+pub fn start_body(lang: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({ "lang": lang })).unwrap_or_default()
+}
+
+/// A call tafs cloud started: where the relay is, and the ticket and session the hello sends.
+/// Neither the ticket nor the session is ever printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct VoiceStart {
+    pub call: String,
+    pub url: String,
+    pub ticket: String,
+    pub voice_session: String,
+    pub max_seconds: i64,
+    pub included_seconds_left: Option<i64>,
+    pub credits_per_minute: Option<i64>,
+    /// A call in the app's language may go badly: tafs cloud's sentence saying so, as written.
+    pub language_line: Option<String>,
+}
+
+impl std::fmt::Debug for VoiceStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceStart")
+            .field("call", &self.call)
+            .field("url", &self.url)
+            .field("max_seconds", &self.max_seconds)
+            .finish_non_exhaustive()
+    }
+}
+
+impl VoiceStart {
+    /// Opened only on a `wss://` address with a ticket and a session.
+    pub fn read(body: &[u8]) -> Option<VoiceStart> {
+        let v: Value = serde_json::from_slice(body).ok()?;
+        let r = object(&v).ok()?;
+        let start = VoiceStart {
+            call: text(r, "call").ok()?,
+            url: text(r, "url").ok()?,
+            ticket: text(r, "ticket").ok()?,
+            voice_session: text(r, "voice_session").ok()?,
+            max_seconds: int_if(r, "max_seconds").ok()??,
+            included_seconds_left: int_if(r, "included_seconds_left").ok().flatten(),
+            credits_per_minute: int_if(r, "credits_per_minute").ok().flatten(),
+            language_line: text_if(r, "language_line")
+                .ok()
+                .flatten()
+                .filter(|l| !l.trim().is_empty()),
+        };
+        start.openable().then_some(start)
+    }
+
+    fn openable(&self) -> bool {
+        self.url.starts_with("wss://")
+            && self.url.len() > "wss://".len()
+            && !self.ticket.trim().is_empty()
+            && !self.voice_session.trim().is_empty()
+            && self.max_seconds > 0
+    }
+
+    /// The minutes line under the line on where the voice goes: the plan's whole minutes left,
+    /// rounded down, while one is left, else the credits a minute; none without either. The
+    /// day's safety cap is never shown as minutes left.
+    pub fn minutes_line(&self, w: &crate::words::WordBook) -> Option<String> {
+        match (self.included_seconds_left, self.credits_per_minute) {
+            (Some(s), _) if s >= 60 => w
+                .get(
+                    "voice.call.minutes_left",
+                    &[("minutes", &(s / 60).to_string())],
+                )
+                .ok(),
+            (_, Some(c)) => w
+                .get("voice.call.uses_credits", &[("credits", &c.to_string())])
+                .ok(),
+            _ => None,
+        }
+    }
+}
+
+/// A start tafs cloud refused: its code, and its words for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// Consent A first (403 `consent_a`): the words in force, where they can be drawn whole.
+    Consent(Option<ConsentWords>),
+    /// tafs cloud's own sentence (`line`), as written, else its message; the app keeps no line of
+    /// its own for any code.
+    Said(String),
+}
+
+/// A refused start's answer: `consent_a` asks again; any other says tafs cloud's words, or
+/// the app's "Voice isn't available right now" where it gave none.
+pub fn refused(body: &[u8], w: &crate::words::WordBook) -> Refused {
+    let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let said = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    if said("code").as_deref() == Some("consent_a") {
+        return Refused::Consent(
+            v.get("words")
+                .and_then(|x| ConsentWords::read(x).ok())
+                .filter(ConsentWords::drawable),
+        );
+    }
+    Refused::Said(
+        said("line")
+            .or_else(|| said("message"))
+            .unwrap_or_else(|| w.line("voice.call.unavailable").unwrap_or_default()),
+    )
+}
+
+/// Why a call ended, as the relay says, in the app's words.
+pub fn ended_line(reason: &str, w: &crate::words::WordBook) -> String {
+    let key = match reason {
+        "credits" => "voice.call.ended_credits",
+        "time" => "voice.call.ended_limit",
+        "day" => "voice.minutes_out",
+        _ => "voice.call.ended",
+    };
+    w.line(key).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +398,126 @@ mod tests {
         assert_eq!(consent_changed(br#"{"code":"consent_changed"}"#), None);
         let other = serde_json::json!({"code": "consent_a", "words": words});
         assert_eq!(consent_changed(&serde_json::to_vec(&other).unwrap()), None);
+    }
+
+    fn en() -> crate::words::WordBook {
+        crate::words::WordBook::load(&crate::words::WordBook::default_root(), "en").unwrap()
+    }
+
+    fn start(v: &Value) -> Option<VoiceStart> {
+        VoiceStart::read(&serde_json::to_vec(v).unwrap())
+    }
+
+    #[test]
+    fn a_start_opens_only_on_wss_with_its_ticket_and_session_never_printed() {
+        let a = contract();
+        let s = start(&a["start"]["answer"]).expect("the contract's start");
+        assert_eq!(s.max_seconds, 600);
+        assert!(s.language_line.is_none());
+        let shown = format!("{s:?}");
+        assert!(
+            !shown.contains(&s.ticket) && !shown.contains(&s.voice_session),
+            "{shown}"
+        );
+        assert_eq!(
+            session_path("taf/1 x"),
+            "/v1/tafs/taf%2F1%20x/voice/session"
+        );
+        let body: Value = serde_json::from_slice(&start_body("en-GB")).unwrap();
+        assert_eq!(body, a["start"]["request"]);
+        for (key, to) in [
+            ("url", Value::from("ws://voice.example.test")),
+            ("url", Value::from("https://voice.example.test")),
+            ("url", Value::from("wss://")),
+            ("ticket", Value::from(" ")),
+            ("voice_session", Value::Null),
+            ("max_seconds", Value::from(0)),
+            ("call", Value::from(3)),
+        ] {
+            let mut v = a["start"]["answer"].clone();
+            v[key] = to;
+            assert_eq!(start(&v), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn the_minutes_line_is_whole_minutes_else_credits_else_none() {
+        let w = en();
+        let mut v = contract()["start"]["answer"].clone();
+        assert_eq!(
+            start(&v).unwrap().minutes_line(&w).unwrap(),
+            "Included minutes left this month: 10"
+        );
+        v["included_seconds_left"] = Value::from(119);
+        assert!(start(&v)
+            .unwrap()
+            .minutes_line(&w)
+            .unwrap()
+            .ends_with(": 1"));
+        v["included_seconds_left"] = Value::from(59);
+        assert_eq!(
+            start(&v).unwrap().minutes_line(&w).unwrap(),
+            "This call uses credits: 20 a minute."
+        );
+        v["credits_per_minute"] = Value::Null;
+        assert_eq!(start(&v).unwrap().minutes_line(&w), None);
+        // The day's cap is never the minutes left.
+        let mut d = contract()["start"]["answer"].clone();
+        d["included_seconds_left"] = Value::Null;
+        d["credits_per_minute"] = Value::Null;
+        assert_eq!(start(&d).unwrap().minutes_line(&w), None);
+    }
+
+    #[test]
+    fn a_language_line_is_kept_as_written_and_a_blank_one_is_none() {
+        let a = contract();
+        let mut v = a["start"]["answer"].clone();
+        v["language_line"] = a["start_language_line"]["language_line"].clone();
+        assert_eq!(
+            start(&v).unwrap().language_line.as_ref(),
+            a["start_language_line"]["language_line"]
+                .as_str()
+                .map(String::from)
+                .as_ref()
+        );
+        v["language_line"] = Value::from("  ");
+        assert_eq!(start(&v).unwrap().language_line, None);
+    }
+
+    #[test]
+    fn a_refusal_says_tafs_clouds_words_and_consent_a_asks_again() {
+        let w = en();
+        for r in contract()["refused"].as_array().unwrap() {
+            let got = refused(&serde_json::to_vec(r).unwrap(), &w);
+            match r["code"].as_str().unwrap() {
+                "consent_a" => assert_eq!(got, Refused::Consent(None)),
+                _ => assert_eq!(got, Refused::Said(r["line"].as_str().unwrap().into())),
+            }
+        }
+        let words = contract()["consent_read"]["words"].clone();
+        let with = serde_json::json!({"code": "consent_a", "words": words});
+        assert!(matches!(
+            refused(&serde_json::to_vec(&with).unwrap(), &w),
+            Refused::Consent(Some(_))
+        ));
+        // An older tafs cloud's message, then the app's own line for none.
+        let old = br#"{"code":"voice_open","message":"A call is already open."}"#;
+        assert_eq!(
+            refused(old, &w),
+            Refused::Said("A call is already open.".into())
+        );
+        assert_eq!(
+            refused(b"<html>", &w),
+            Refused::Said("Voice isn't available right now. Try again in a moment.".into())
+        );
+    }
+
+    #[test]
+    fn an_ended_call_says_why() {
+        let w = en();
+        assert!(ended_line("credits", &w).contains("ran out"));
+        assert_eq!(ended_line("time", &w), "The call reached its time limit.");
+        assert_eq!(ended_line("day", &w), "No voice minutes left today.");
+        assert_eq!(ended_line("hangup", &w), "The call ended.");
     }
 }
