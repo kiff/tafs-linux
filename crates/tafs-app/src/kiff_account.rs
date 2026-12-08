@@ -12,7 +12,7 @@ use tafs_core::words::WordBook;
 
 use crate::widgets::{one_line, symbol, text};
 
-fn group() -> gtk::Box {
+pub(crate) fn group() -> gtk::Box {
     let g = gtk::Box::new(gtk::Orientation::Vertical, 0);
     g.add_css_class("tafs-group");
     g
@@ -41,7 +41,7 @@ fn labeled(label: &str, value: &str) -> gtk::Box {
 const AFTER_GROUP: i32 = 26;
 const AFTER_FOOTER: i32 = 12;
 
-fn footer(words: &str) -> gtk::Label {
+pub(crate) fn footer(words: &str) -> gtk::Label {
     let f = text(words, 13, 400, &["tafs-dim"]);
     f.set_margin_start(20);
     f.set_margin_end(20);
@@ -49,7 +49,7 @@ fn footer(words: &str) -> gtk::Label {
 }
 
 /// A button as a list row, in the amber or in red; dimmed while it can't act.
-fn row_button(words: &str, class: &str) -> gtk::Button {
+pub(crate) fn row_button(words: &str, class: &str) -> gtk::Button {
     let b = gtk::Button::with_label(words);
     b.add_css_class("tafs-row-button");
     b.add_css_class(class);
@@ -66,6 +66,8 @@ fn row_button(words: &str, class: &str) -> gtk::Button {
 pub struct ExportSource {
     pub token: String,
     pub languages: Vec<&'static str>,
+    /// Download my data, in Export my chats' place once tafs cloud offers it.
+    pub data: Option<crate::data_export::Source>,
 }
 
 /// The export, split into its two files, or why not (`exportChats`).
@@ -261,6 +263,23 @@ fn delete_sheet(w: &WordBook, parent: &impl IsA<gtk::Widget>) {
     t.set_margin_bottom(12);
     warning.append(&t);
     column.append(&warning);
+    // Download my data first, as the mockup's: its line here, and its row in the account above.
+    // With no download offered, Export my chats' own line, as the phones'.
+    let first = text(
+        &w.line(if crate::data_export::offered() {
+            "settings.delete_account.download_first"
+        } else {
+            "settings.delete_account.export_first"
+        })
+        .unwrap_or_default(),
+        13,
+        400,
+        &["tafs-soft"],
+    );
+    first.set_widget_name("delete-account.first");
+    first.set_margin_start(16);
+    first.set_margin_end(16);
+    column.append(&first);
     let heading = text(&d.what_goes.to_uppercase(), 13, 400, &["tafs-dim"]);
     heading.set_margin_start(16);
     column.append(&heading);
@@ -390,11 +409,14 @@ pub fn page(
             }
             column.append(&g);
             column.append(&footer(&l("settings.time_zone.uses_this")));
-            // Their own copy, for their rights of access and portability.
-            let export = export_section(&w, export.clone());
+            // Their own copy, for their rights of access and portability: Export my chats, or
+            // Download my data in its place once tafs cloud offers it.
+            let chats = gtk::Box::new(gtk::Orientation::Vertical, 10);
+            chats.append(&export_section(&w, export.clone()));
+            chats.append(&footer(&l("export.own_chats_each_taf_coach")));
+            let export = crate::data_export::section(&w, export.clone(), chats.upcast());
             export.set_margin_top(AFTER_FOOTER);
             column.append(&export);
-            column.append(&footer(&l("export.own_chats_each_taf_coach")));
             if account.allows("account.delete") {
                 let g = group();
                 g.set_margin_top(AFTER_FOOTER);

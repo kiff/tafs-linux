@@ -1,0 +1,7 @@
+{
+    "status": "ready",
+    "at": "2026-12-08T17:40:00Z",
+    "size": 48234496,
+    "url": "https://storage.example/tafs-data.zip?sig=sample",
+    "expires": "2026-12-08T17:42:00Z"
+}

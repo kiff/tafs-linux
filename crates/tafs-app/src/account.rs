@@ -50,7 +50,8 @@ pub fn page(a: &AccountLines, actions: &Actions) -> gtk::Widget {
         list.add_css_class("tafs-group");
         // Export my chats (`ExportChatsSection`): its row, and what it exports under it.
         if section.slot == Some(Slot::Export) {
-            column.append(&crate::kiff_account::export_section(
+            let chats = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            chats.append(&crate::kiff_account::export_section(
                 &actions.words,
                 actions.export.clone(),
             ));
@@ -66,7 +67,13 @@ pub fn page(a: &AccountLines, actions: &Actions) -> gtk::Widget {
             footer.set_margin_start(20);
             footer.set_margin_end(20);
             footer.set_margin_top(8);
-            column.append(&footer);
+            chats.append(&footer);
+            // Download my data in Export my chats' place, once tafs cloud offers it.
+            column.append(&crate::data_export::section(
+                &actions.words,
+                actions.export.clone(),
+                chats.upcast(),
+            ));
             continue;
         }
         // A part read when Account opens: hidden, header and all, until it's read; never drawn
