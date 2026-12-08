@@ -64,12 +64,16 @@ fn why(w: &WordBook, e: &KiffError) -> String {
     e.words(w).unwrap_or_default()
 }
 
-/// Where it stands (`GET /v1/me/data-export`).
-fn read_now(w: &WordBook, token: &str, languages: &[&'static str]) -> Read {
-    match crate::kiff::cloud(token, languages, de::PATH) {
+/// Where it stands (`GET /v1/me/data-export`), for the session `session` only: none once it has
+/// ended, and nothing sent.
+fn read_now(w: &WordBook, token: &str, languages: &[&'static str], session: u64) -> Option<Read> {
+    if self::session() != session {
+        return None;
+    }
+    Some(match crate::kiff::cloud(token, languages, de::PATH) {
         Ok(a) => de::read(w, &a),
         Err(e) => Read::Why(why(w, &e)),
-    }
+    })
 }
 
 /// planque's part, signed by this computer at the tap: the person's own, and the account's for
@@ -96,14 +100,30 @@ fn signatures(source: &Source, languages: &[&'static str]) -> (Option<String>, O
     (Some(mine), account)
 }
 
-/// The tap (`POST /v1/me/data-export`), with planque's signatures.
-fn start_now(w: &WordBook, token: &str, languages: &[&'static str], source: &Source) -> Read {
-    let (mine, account) = signatures(source, languages);
-    let body = de::body(mine.as_deref(), account.as_deref());
-    match crate::kiff::cloud_send(token, languages, "POST", de::PATH, Some(&body)) {
-        Ok(a) => de::read(w, &a),
-        Err(e) => Read::Why(why(w, &e)),
+/// The tap (`POST /v1/me/data-export`), with planque's signatures, for the session `session`
+/// only: it's checked before anything is signed and again before the POST, so a sign-out in
+/// between sends neither the last account's token nor its proofs. None once it has ended.
+fn start_now(
+    w: &WordBook,
+    token: &str,
+    languages: &[&'static str],
+    source: &Source,
+    session: u64,
+) -> Option<Read> {
+    if self::session() != session {
+        return None;
     }
+    let (mine, account) = signatures(source, languages);
+    if self::session() != session {
+        return None;
+    }
+    let body = de::body(mine.as_deref(), account.as_deref());
+    Some(
+        match crate::kiff::cloud_send(token, languages, "POST", de::PATH, Some(&body)) {
+            Ok(a) => de::read(w, &a),
+            Err(e) => Read::Why(why(w, &e)),
+        },
+    )
 }
 
 /// The .zip streamed into `path` (0600), stopping when the session ends. One that didn't finish
@@ -187,11 +207,13 @@ impl Row {
             self.token.clone(),
             self.languages.clone(),
         );
+        let session = self.session;
         glib::spawn_future_local(async move {
-            let read = gio::spawn_blocking(move || read_now(&w, &token, &languages))
+            let read = gio::spawn_blocking(move || read_now(&w, &token, &languages, session))
                 .await
-                .unwrap_or(Read::Off);
-            if me.current() {
+                .ok()
+                .flatten();
+            if let Some(read) = read.filter(|_| me.current()) {
                 me.took(read);
             }
         });
@@ -235,13 +257,20 @@ impl Row {
             self.languages.clone(),
             self.source.clone(),
         );
+        let session = self.session;
         glib::spawn_future_local(async move {
-            let read = gio::spawn_blocking(move || start_now(&w, &token, &languages, &source))
-                .await
-                .unwrap_or_else(|_| Read::Why(String::new()));
+            let read =
+                gio::spawn_blocking(move || start_now(&w, &token, &languages, &source, session))
+                    .await
+                    .ok()
+                    .flatten();
             me.busy.set(false);
-            if me.current() {
-                me.took(read);
+            if !me.current() {
+                return;
+            }
+            match read {
+                Some(read) => me.took(read),
+                None => me.draw(),
             }
         });
     }
@@ -278,12 +307,14 @@ impl Row {
             }
             // The link lasts a minute: read now, after the pick.
             let (words, token, languages) = ((*w).clone(), me.token.clone(), me.languages.clone());
-            let read = gio::spawn_blocking(move || read_now(&words, &token, &languages))
+            let session = me.session;
+            let read = gio::spawn_blocking(move || read_now(&words, &token, &languages, session))
                 .await
-                .unwrap_or(Read::Off);
-            if !me.current() {
+                .ok()
+                .flatten();
+            let Some(read) = read.filter(|_| me.current()) else {
                 return;
-            }
+            };
             let link = match read {
                 Read::State(State {
                     status: Status::Ready,
@@ -466,6 +497,23 @@ pub fn section(w: &Rc<WordBook>, export: Option<Rc<ExportSource>>, chats: gtk::W
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A session that ended before the tap, or between its signing and its POST, sends nothing:
+    /// neither the last account's token nor its proofs.
+    #[test]
+    fn an_ended_session_sends_nothing() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let source = Source {
+            signer: None,
+            exports_account: false,
+            canned: None,
+        };
+        let ended = session().wrapping_sub(1);
+        assert_eq!(start_now(&w, "t", &["en"], &source, ended), None);
+        assert_eq!(read_now(&w, "t", &["en"], ended), None);
+    }
+
     /// What the app keeps to, read from its source: a view-only session signs nothing, the tap
     /// signs only planque's two export routes, a save stops when the session ends, and its link
     /// is read bare with no redirect followed.
@@ -486,6 +534,16 @@ mod tests {
         assert!(this.contains("Safe::ExportMine"));
         assert!(this.contains(".then(|| sign(tafs_core::planque::Safe::ExportAccount))"));
         assert!(this.contains("SESSION.load(Ordering::SeqCst) == session"));
+        // The tap checks its session before signing and again before the POST.
+        let start = &this[this.find("fn start_now(").unwrap()..];
+        let start = &start[..start.find("\n}\n").unwrap()];
+        let check = "if self::session() != session {\n        return None;\n    }";
+        let signed = start.find("signatures(source, languages)").unwrap();
+        let posted = start.find("cloud_send(").unwrap();
+        assert!(start[..signed].contains(check));
+        assert!(start[signed..posted].contains(check));
+        let read = &this[this.find("fn read_now(").unwrap()..];
+        assert!(read[..read.find("crate::kiff::cloud(").unwrap()].contains(check));
         assert!(this.contains("let _ = std::fs::remove_file(path);"));
         let download = &kiff[kiff.find("pub fn download_to(").unwrap()..];
         let download = &download[..download.find("\n}\n").unwrap()];
