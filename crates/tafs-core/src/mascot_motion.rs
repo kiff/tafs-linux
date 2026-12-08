@@ -355,17 +355,15 @@ pub fn when_seen_again(missed: State) -> State {
     }
 }
 
-/// Talk's face for a taf in `state`, as tafs cloud names it (the page's chip): Working while it
-/// runs, Needs you while it waits (or a held call of its waits), else Idle, as the phones draw it.
-/// Success is apart: `result_arrived`.
-pub fn talk_face(state: Option<crate::taf_page::TafState>, waiting: bool) -> State {
+/// Talk's face for a taf in `state`, as tafs cloud names it (the page's chip), and only that:
+/// Working while it runs, Needs you while it waits, else Idle, as the phones draw it. A held call
+/// changes nothing here. Success is apart: `result_arrived`.
+pub fn talk_face(state: Option<crate::taf_page::TafState>) -> State {
     use crate::taf_page::TafState;
-    if waiting || state == Some(TafState::Waiting) {
-        State::NeedsYou
-    } else if state == Some(TafState::Working) {
-        State::Working
-    } else {
-        State::Idle
+    match state {
+        Some(TafState::Waiting) => State::NeedsYou,
+        Some(TafState::Working) => State::Working,
+        _ => State::Idle,
     }
 }
 
@@ -392,12 +390,10 @@ mod tests {
     #[test]
     fn talks_face_is_the_tafs_state_as_tafs_cloud_names_it() {
         use crate::taf_page::TafState;
-        assert_eq!(talk_face(Some(TafState::Working), false), State::Working);
-        assert_eq!(talk_face(Some(TafState::Waiting), false), State::NeedsYou);
-        assert_eq!(talk_face(Some(TafState::Paused), false), State::Idle);
-        assert_eq!(talk_face(None, false), State::Idle);
-        // Waiting for the person comes first, whatever else is true.
-        assert_eq!(talk_face(Some(TafState::Working), true), State::NeedsYou);
+        assert_eq!(talk_face(Some(TafState::Working)), State::Working);
+        assert_eq!(talk_face(Some(TafState::Waiting)), State::NeedsYou);
+        assert_eq!(talk_face(Some(TafState::Paused)), State::Idle);
+        assert_eq!(talk_face(None), State::Idle);
     }
 
     #[test]
