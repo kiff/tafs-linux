@@ -68,6 +68,7 @@ mod taf_chat;
 mod update;
 mod usage;
 mod versions;
+mod voice_consent;
 mod welcome;
 mod widgets;
 mod work_panel;
@@ -273,7 +274,7 @@ struct Options {
 }
 
 const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]]
-     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
+     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
     let mut o = Options::default();
@@ -326,6 +327,7 @@ fn options() -> Result<Options, String> {
             "--coach-setup" => o.coach_setup = Some(value()?),
             "--coach-stream" => o.coach_stream = Some(value()?),
             "--chat" => o.chat = Some(value()?),
+            "--voice" => voice_consent::use_file(&value()?),
             "--chat-stream" => o.chat_stream = Some(value()?),
             "--pin-check" => crate::chat::PIN_CHECK.with(|c| c.set(true)),
             "--strip-check" => crate::calendar::STRIP_CHECK.with(|c| c.set(true)),
@@ -526,6 +528,11 @@ fn selection_of(page: Option<&str>) -> Selection {
         Some(other) if other.starts_with("taf-folded:") => {
             fold::OPEN_FOLDED.with(|f| f.set(true));
             Selection::Taf(other["taf-folded:".len()..].into())
+        }
+        // Talk tapped in the taf's chat once it's drawn: consent A over it, from `--voice`.
+        Some(other) if other.starts_with("taf-talk:") => {
+            voice_consent::tap_on_draw();
+            Selection::Taf(other["taf-talk:".len()..].into())
         }
         Some(other) if other.starts_with("run:") => Selection::Taf(other["run:".len()..].into()),
         Some(other) if other.starts_with("share:") => {
@@ -1363,6 +1370,7 @@ impl App {
         self.unreachable.set(None);
         // And nothing written to a taf.
         taf_chat::forget();
+        voice_consent::forget();
         crate::doors::forget();
         // Signed out: no account, so this computer's zone.
         tafs_core::account_time::use_zone(None);
@@ -1548,6 +1556,7 @@ impl App {
     fn open_account(self: &Rc<Self>, kept: KeptSession) {
         // A new account's consent is its own: Not now from the last one doesn't carry over.
         ai_consent::forget();
+        voice_consent::forget();
         // Nor does a Buy the last one pressed: it opens nothing.
         usage::forget();
         let view_only = kept.approval_mode.is_view_only();

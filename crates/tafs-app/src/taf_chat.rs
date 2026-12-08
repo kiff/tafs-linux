@@ -240,6 +240,10 @@ struct Page {
     /// `design/voice-f-mockup`): drawn only where tafs cloud's `voice` says it's available.
     talk: gtk::Button,
     talk_face: crate::mascot::Mascot,
+    /// Where the account's voice is read (`GET /v1/me/voice`), and what it said: Talk is drawn
+    /// only where a tap does something.
+    voice_source: Option<crate::ai_consent::Source>,
+    voice: RefCell<Option<tafs_core::voice::VoiceAccount>>,
     /// The files picked for the next message (`chatFiles[taf]`).
     attach: Rc<crate::attach::Attach>,
     /// Its doors (`doors(for:)`), shared with its Activity and its doors sheet, and how many
@@ -262,6 +266,50 @@ fn hash(s: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
+}
+
+/// Talk follows the account's voice, read once as the chat opens, and a tap asks consent A first
+/// where the person's yes isn't the version in force.
+fn talk_follows(page: &Rc<Page>) {
+    let Some(source) = page.voice_source.clone() else {
+        return;
+    };
+    {
+        let (p, source) = (Rc::downgrade(page), source.clone());
+        glib::spawn_future_local(async move {
+            let read = crate::voice_consent::account(&source).await;
+            if let Some(p) = p.upgrade() {
+                *p.voice.borrow_mut() = read;
+                p.talk_state();
+            }
+        });
+    }
+    let p = Rc::downgrade(page);
+    page.talk.connect_clicked(move |button| {
+        let Some(p) = p.upgrade() else { return };
+        let tap = p.voice.borrow().as_ref().map(|a| a.tap());
+        match tap {
+            Some(tafs_core::voice::Tap::Consent(words)) => {
+                let weak = Rc::downgrade(&p);
+                crate::voice_consent::ask(
+                    button.upcast_ref(),
+                    p.w.clone(),
+                    source.clone(),
+                    words,
+                    move |given| {
+                        let Some(p) = weak.upgrade() else { return };
+                        if let Some(account) = given {
+                            *p.voice.borrow_mut() = Some(account);
+                            p.talk_state();
+                            // The call starts here once it's built (voice F's call screen).
+                        }
+                    },
+                );
+            }
+            // The yes stands: the call starts here once it's built.
+            Some(tafs_core::voice::Tap::Start) | Some(tafs_core::voice::Tap::Nothing) | None => {}
+        }
+    });
 }
 
 /// Tab reaches Talk after the box and before Send or Stop (voice F §6.1), though it's drawn over
@@ -403,6 +451,16 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
     if !taf.trial {
         chat.borrow_mut().record = taf.record.clone();
     }
+    // The account's voice, read as the session; a chat from a file reads `--voice`'s, if any.
+    let (source_voice, trial_chat) = (
+        match &source {
+            ChatSource::Cloud {
+                token, languages, ..
+            } => Some((token.clone(), languages.clone())),
+            _ => None,
+        },
+        taf.trial || matches!(source, ChatSource::Sample { .. } | ChatSource::None),
+    );
     let doors = match (&taf.doors, taf.trial) {
         (crate::doors::DoorsSource::None, _) | (_, true) => None,
         (source, false) => Some((
@@ -433,8 +491,15 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         composer,
         talk,
         talk_face,
+        voice_source: match (&source_voice, trial_chat) {
+            (_, true) => None,
+            (Some(tl), false) => crate::voice_consent::source(Some(tl.clone())),
+            (None, false) => crate::voice_consent::source(None),
+        },
+        voice: RefCell::new(None),
         attach,
     });
+    talk_follows(&page);
     wire_composer(&page);
     OPEN.with(|o| {
         let mut o = o.borrow_mut();
@@ -1908,7 +1973,11 @@ impl Page {
         use tafs_core::mascot_motion::chat_face;
         use tafs_core::taf_chat::Voice;
         let c = self.chat.borrow();
-        let drawn = !self.taf.trial && Voice::talk_drawn(c.thread.voice.as_ref());
+        let drawn = !self.taf.trial
+            && tafs_core::voice::talkable(
+                Voice::talk_drawn(c.thread.voice.as_ref()),
+                self.voice.borrow().as_ref(),
+            );
         let face = chat_face(
             self.talk_face.state(),
             !self.held.borrow().is_empty(),
@@ -1931,6 +2000,10 @@ impl Page {
         // Set only as it changes: Success bounces once, however often the chat is drawn.
         if face != self.talk_face.state() {
             self.talk_face.set_state(face);
+        }
+        if drawn && crate::voice_consent::take_tap_on_draw() {
+            let talk = self.talk.clone();
+            glib::idle_add_local_once(move || talk.emit_clicked());
         }
     }
 

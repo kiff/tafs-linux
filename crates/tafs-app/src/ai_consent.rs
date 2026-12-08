@@ -58,7 +58,7 @@ pub fn forget() {
 
 /// tafs cloud's words when it sent them (`CloudError.words`), else its error, else the app's line
 /// for the status.
-fn why(w: &WordBook, a: &tafs_core::signin::Answer) -> String {
+pub(crate) fn why(w: &WordBook, a: &tafs_core::signin::Answer) -> String {
     serde_json::from_slice::<serde_json::Value>(&a.body)
         .ok()
         .and_then(|v| v.get("words").and_then(|w| w.as_str()).map(String::from))
@@ -76,7 +76,7 @@ pub fn file_part(path: &std::path::Path, key: &str) -> Option<Vec<u8>> {
 }
 
 /// A read: the answer's body when tafs cloud answered 200; none otherwise, and the part isn't drawn.
-async fn get(source: &Source, path: &'static str, key: &'static str) -> Option<Vec<u8>> {
+pub(crate) async fn get(source: &Source, path: &'static str, key: &'static str) -> Option<Vec<u8>> {
     let source = source.clone();
     gio::spawn_blocking(move || match &source {
         Source::Cloud { token, languages } => crate::kiff::cloud(token, languages, path)
@@ -91,7 +91,7 @@ async fn get(source: &Source, path: &'static str, key: &'static str) -> Option<V
 }
 
 /// A change: the answer, or why it didn't go. A screenshot's sends nothing (`Ok(None)`).
-async fn send(
+pub(crate) async fn send(
     w: &WordBook,
     source: &Source,
     method: &'static str,
