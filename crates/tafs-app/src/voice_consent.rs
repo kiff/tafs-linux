@@ -228,6 +228,7 @@ type Fill = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 const CSS: &str = "
 button.voice-allow { background: @window_fg_color; color: @window_bg_color; border-radius: 23px; min-height: 46px; font-weight: 600; }
 button.voice-allow:hover { background: alpha(@window_fg_color, 0.85); }
+button.voice-allow:disabled { background: alpha(@window_fg_color, 0.4); color: alpha(@window_bg_color, 0.8); }
 button.voice-not-now { color: alpha(@window_fg_color, 0.65); min-height: 44px; }
 ";
 
@@ -281,16 +282,23 @@ fn give(a: &Rc<Ask>, dialog: &adw::Dialog, fill: &Fill) {
                 }
             },
             Ok(Some(r)) if r.status == 409 => {
-                *a.error.borrow_mut() = Some(crate::ai_consent::why(&a.w, &r));
+                // The session's account holds the old words either way: the next tap reads them
+                // afresh, so Not now here never leads to the same 409.
+                ACCOUNT.with(|s| s.borrow_mut().take());
                 let newer = match voice::consent_changed(&r.body) {
                     Some(n) => Some(n),
-                    None => {
-                        ACCOUNT.with(|s| s.borrow_mut().take());
-                        account(&a.source).await.and_then(|acc| acc.words)
-                    }
+                    None => account(&a.source).await.and_then(|acc| acc.words),
                 };
-                if let Some(n) = newer {
-                    *a.words.borrow_mut() = n;
+                match newer {
+                    Some(n) => {
+                        *a.error.borrow_mut() = Some(crate::ai_consent::why(&a.w, &r));
+                        *a.words.borrow_mut() = n;
+                    }
+                    // No words in force to draw: closed, as a tap with none to draw does.
+                    None => {
+                        dialog.close();
+                        return;
+                    }
                 }
             }
             Ok(Some(r)) => *a.error.borrow_mut() = Some(crate::ai_consent::why(&a.w, &r)),

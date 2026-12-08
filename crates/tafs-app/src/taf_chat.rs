@@ -81,6 +81,8 @@ pub struct ChatTaf {
     /// Where its doors are read, where tafs cloud offers doors (`doorsOffered`): their knocks sit
     /// among the messages. None for a trial's chat.
     pub doors: crate::doors::DoorsSource,
+    /// Its state as tafs cloud names it (the page's chip), for Talk's face. None for a trial's chat.
+    pub state: Option<tafs_core::taf_page::TafState>,
 }
 
 /// What reading a taf's held calls again takes (`refresh`'s, for this taf): its KIFF agent, and
@@ -240,6 +242,9 @@ struct Page {
     /// `design/voice-f-mockup`): drawn only where tafs cloud's `voice` says it's available.
     talk: gtk::Button,
     talk_face: crate::mascot::Mascot,
+    /// The chat's results as last drawn, by id: a run seen working or waiting that comes back done
+    /// is a Success.
+    runs_seen: RefCell<std::collections::HashMap<String, tafs_core::taf_result::State>>,
     /// Where the account's voice is read (`GET /v1/me/voice`), and what it said: Talk is drawn
     /// only where a tap does something.
     voice_source: Option<crate::ai_consent::Source>,
@@ -734,6 +739,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         composer,
         talk,
         talk_face,
+        runs_seen: RefCell::new(std::collections::HashMap::new()),
         voice_source: match (&source_voice, trial_chat) {
             (_, true) => None,
             (Some(tl), false) => crate::voice_consent::source(Some(tl.clone())),
@@ -2226,7 +2232,7 @@ impl Page {
     /// Talk: drawn only where tafs cloud's `voice` says it's available, never in a trial's chat
     /// (nor Coach's, which has a panel of its own), its face the taf's state.
     fn talk_state(&self) {
-        use tafs_core::mascot_motion::chat_face;
+        use tafs_core::mascot_motion::{result_arrived, talk_face, State};
         use tafs_core::taf_chat::Voice;
         let c = self.chat.borrow();
         let drawn = !self.taf.trial
@@ -2234,12 +2240,16 @@ impl Page {
                 Voice::talk_drawn(c.thread.voice.as_ref()),
                 self.voice.borrow().as_ref(),
             );
-        let face = chat_face(
-            self.talk_face.state(),
-            !self.held.borrow().is_empty(),
-            c.thinking(),
-            c.ended.is_some() || c.capped.is_some(),
-        );
+        // The taf's state, and Success, one bounce, when a result arrives while the chat is on
+        // screen (the phones' rule); one that came while it was unseen shows none.
+        let face = talk_face(self.taf.state, !self.held.borrow().is_empty());
+        let arrived = result_arrived(&self.runs_seen.borrow(), &c.thread.results);
+        *self.runs_seen.borrow_mut() = c
+            .thread
+            .results
+            .iter()
+            .map(|r| (r.id.clone(), r.state))
+            .collect();
         drop(c);
         self.talk.set_visible(drawn);
         // Room under the thread's last line for Talk, so it never covers the taf's words: its
@@ -2253,8 +2263,12 @@ impl Page {
         if self.column.margin_bottom() != room {
             self.column.set_margin_bottom(room);
         }
-        // Set only as it changes: Success bounces once, however often the chat is drawn.
-        if face != self.talk_face.state() {
+        // Set only as it changes: Success bounces once, however often the chat is drawn, and then
+        // shows the taf's state again itself.
+        self.talk_face.set_after_success(face);
+        if arrived && drawn && self.talk.is_mapped() {
+            self.talk_face.set_state(State::Success);
+        } else if self.talk_face.state() != State::Success && face != self.talk_face.state() {
             self.talk_face.set_state(face);
         }
         if drawn && crate::voice_consent::take_tap_on_draw() {

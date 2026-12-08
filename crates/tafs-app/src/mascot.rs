@@ -53,6 +53,8 @@ mod imp {
         /// The chat's Talk button: Success goes back to Idle after its bounce, and what changed
         /// while it was unseen shows its still (`chat_button.while_unseen`).
         pub chat: Cell<bool>,
+        /// What the chat's Talk shows once Success has bounced, or was missed: the taf's state.
+        pub after_success: Cell<State>,
     }
 
     impl Default for Mascot {
@@ -70,6 +72,7 @@ mod imp {
                 tick: RefCell::new(None),
                 animations: RefCell::new(None),
                 chat: Cell::new(false),
+                after_success: Cell::new(State::Idle),
             }
         }
     }
@@ -249,7 +252,10 @@ impl Mascot {
     fn rest(&self) {
         let imp = self.imp();
         let t = mascot_motion::timing();
-        let state = mascot_motion::when_seen_again(imp.state.get());
+        let state = match imp.state.get() {
+            State::Success if imp.chat.get() => imp.after_success.get(),
+            missed => mascot_motion::when_seen_again(missed),
+        };
         imp.state.set(state);
         imp.start.set(None);
         imp.elapsed.set(match state {
@@ -258,6 +264,11 @@ impl Mascot {
             // Calling, Working and Needs you move for as long as they last.
             _ => 0.0,
         });
+    }
+
+    /// What the chat's Talk shows after Success: the taf's state as it is now.
+    pub fn set_after_success(&self, state: State) {
+        self.imp().after_success.set(state);
     }
 
     pub fn state(&self) -> State {
@@ -335,9 +346,9 @@ impl Mascot {
                     m.queue_draw();
                     if m.settled() {
                         imp.tick.take();
-                        // The chat's Success bounces once, then it's back to Idle.
+                        // The chat's Success bounces once, then it shows the taf's state again.
                         if imp.chat.get() && imp.state.get() == State::Success {
-                            m.set_state(State::Idle);
+                            m.set_state(imp.after_success.get());
                         }
                         return glib::ControlFlow::Break;
                     }
