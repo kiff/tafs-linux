@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use tafs_core::taf_items::{self, Card, Item, ItemValue, Link, Page, Preview, Said, Step};
+use tafs_core::taf_items::{self, Card, Item, ItemValue, Link, Page, Preview, Product, Said, Step};
 use tafs_core::words::WordBook;
 
 use crate::widgets::{outline, panel, symbol, text, written};
@@ -49,7 +49,7 @@ impl Panel {
             root.remove(&c);
         }
         for item in self.items.borrow().iter() {
-            root.append(&card_view(&taf_items::card(item)));
+            root.append(&card_view(&taf_items::card(item), &self.w, &self.source));
         }
         // A short or empty page that still has a next keeps More: the cursor decides, never a
         // count.
@@ -93,6 +93,12 @@ impl Panel {
                     ItemsSource::File(file) => {
                         let f: serde_json::Value =
                             serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+                        // tafs cloud's products example (`items-products.json`): its one item.
+                        if f["served"].is_object() {
+                            return Some(taf_items::page(
+                                &serde_json::json!({ "items": [f["served"].clone()] }),
+                            ));
+                        }
                         let served: Vec<serde_json::Value> = f["scenarios"]
                             .as_array()?
                             .iter()
@@ -145,7 +151,7 @@ pub fn panel_for(w: Rc<WordBook>, id: String, source: ItemsSource) -> gtk::Box {
 
 /// The generic card, in the Mac's order: the head (icon, kind, state pill), the title, the note,
 /// the headline, the facts, the preview, the steps, the links, and the source line last.
-fn card_view(card: &Card) -> gtk::Box {
+fn card_view(card: &Card, w: &WordBook, source: &ItemsSource) -> gtk::Box {
     let p = panel(false);
     p.set_spacing(8);
     let tone = tone_class(&card.tone);
@@ -177,7 +183,7 @@ fn card_view(card: &Card) -> gtk::Box {
         p.append(&value_row(f, 13, 400));
     }
     if let Some(preview) = &card.preview {
-        p.append(&preview_view(preview));
+        p.append(&preview_view(preview, w, source));
     }
     if !card.steps.is_empty() {
         let steps = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -255,7 +261,7 @@ fn step_row(s: &Step) -> gtk::Box {
     row
 }
 
-fn preview_view(preview: &Preview) -> gtk::Widget {
+fn preview_view(preview: &Preview, w: &WordBook, source: &ItemsSource) -> gtk::Widget {
     match preview {
         Preview::Text(line) => said(line, 13, 400, "tafs-dim"),
         Preview::Table { columns, rows, by } => {
@@ -293,8 +299,87 @@ fn preview_view(preview: &Preview) -> gtk::Widget {
             row.append(&text(alt, 13, 400, &["tafs-dim"]));
             row.upcast()
         }
+        Preview::Products { how, items } => {
+            let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            for product in items {
+                list.append(&product_view(product, w, source));
+            }
+            // How the picks were made: tafs cloud's one line, always there, under the cards.
+            list.append(&text(&how.text, 12, 400, &["tafs-dim"]));
+            list.upcast()
+        }
         Preview::Unknown => gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(),
     }
+}
+
+/// One product, as the mockup's frame 2 draws it: its picture, its rank, the shop's
+/// title, the price as served ("from" when a choice changes it), the shop's earlier price as the
+/// shop's words, and the shop. No Buy button: buying is the taf's offer in the chat.
+fn product_view(product: &Product, w: &WordBook, source: &ItemsSource) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row.add_css_class("tafs-product");
+    if let Some((src, alt)) = &product.thumb {
+        row.append(&thumb(src.clone(), alt, source));
+    }
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    words.set_hexpand(true);
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    if let Some(rank) = product.rank {
+        let r = text(&format!("#{rank}"), 13, 700, &["tafs-blue"]);
+        r.set_valign(gtk::Align::Start);
+        head.append(&r);
+    }
+    let title = text(&product.title.text, 13, 600, &["tafs-ink"]);
+    title.set_hexpand(true);
+    title.set_xalign(0.0);
+    head.append(&title);
+    words.append(&head);
+    let (price, was) = product.price_lines(|k, v| w.get(k, v).ok());
+    words.append(&text(&price, 14, 700, &["tafs-ink"]));
+    if let Some(was) = was {
+        words.append(&text(&was, 12, 400, &["tafs-dim"]));
+    }
+    words.append(&text(&product.shop, 12, 400, &["tafs-dim"]));
+    row.append(&words);
+    row
+}
+
+/// A product's picture, read through tafs cloud as the session (`/v1/thumbs/`, never a shop's
+/// address): nothing while it loads or when it doesn't, so no grey square stands in for it. Its
+/// words name it to a screen reader.
+fn thumb(src: String, alt: &str, source: &ItemsSource) -> gtk::Picture {
+    let picture = gtk::Picture::new();
+    picture.set_size_request(64, 64);
+    picture.set_can_shrink(true);
+    picture.set_content_fit(gtk::ContentFit::Contain);
+    picture.set_valign(gtk::Align::Start);
+    picture.set_alternative_text(Some(alt));
+    picture.set_visible(false);
+    let ItemsSource::Cloud { token, languages } = source.clone() else {
+        return picture;
+    };
+    if !taf_items::thumb_path(&src) {
+        return picture;
+    }
+    let p = picture.clone();
+    gtk::glib::spawn_future_local(async move {
+        let bytes = gtk::gio::spawn_blocking(move || {
+            crate::kiff::cloud(&token, &languages, &src)
+                .ok()
+                .filter(|a| a.status == 200)
+                .map(|a| a.body)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(t) =
+            bytes.and_then(|b| gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)).ok())
+        {
+            p.set_paintable(Some(&t));
+            p.set_visible(true);
+        }
+    });
+    picture
 }
 
 /// A link: https to the host the item names opens, with the host as its tip; anything else is

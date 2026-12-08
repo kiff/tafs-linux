@@ -402,3 +402,189 @@ fn no_source_reads_an_items_kind_or_look() {
     }
     assert!(found.is_empty(), "{found:?}");
 }
+
+/// tafs cloud's products example (`contracts/items-products.json`), as served.
+fn products_served() -> Value {
+    shared("contracts/items-products.json")["served"].clone()
+}
+
+fn products_of(served: &Value) -> (taf_items::Said, Vec<taf_items::Product>) {
+    match taf_items::card(&item(served)).preview {
+        Some(Preview::Products { how, items }) => (how, items),
+        other => panic!("not drawn as products: {other:?}"),
+    }
+}
+
+/// The words a viewer reads, from the English catalog at the pin.
+fn english(key: &str, values: &[(&str, &str)]) -> Option<String> {
+    let mut line = shared("app/strings/en/commerce.json")[key]
+        .as_str()?
+        .to_string();
+    for (k, v) in values {
+        line = line.replace(&format!("{{{k}}}"), v);
+    }
+    Some(line)
+}
+
+#[test]
+fn tafs_clouds_products_draw_as_cards_in_rank_order_with_the_shops_words_and_no_buy_button() {
+    let served = products_served();
+    let (how, items) = products_of(&served);
+    assert_eq!(how.text, served["preview"]["how"]["text"].as_str().unwrap());
+    assert_eq!(how.by, "tafs");
+    let picks: Vec<&Value> = served["preview"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!(items.len(), picks.len());
+    let ranks: Vec<Option<u8>> = items.iter().map(|p| p.rank).collect();
+    let mut sorted = ranks.clone();
+    sorted.sort();
+    assert_eq!(ranks, sorted, "picks by rank");
+    for p in &items {
+        let s = picks
+            .iter()
+            .find(|x| x["product"] == p.id.as_str())
+            .unwrap();
+        assert_eq!(p.title.text, s["title"]["text"].as_str().unwrap());
+        assert!(p.title.quoted(), "a product's title is the shop's words");
+        assert_eq!(
+            p.price,
+            s["price"]["display"].as_str().unwrap(),
+            "the display as served"
+        );
+        assert_eq!(p.shop, s["shop_domain"].as_str().unwrap());
+        assert_eq!(p.from, s["price"]["from"] == json!(true));
+        assert_eq!(p.was.as_deref(), s["was"]["display"].as_str());
+        let thumb = p.thumb.as_ref().expect("every example has its picture");
+        assert_eq!(thumb.0, s["thumb"]["src"].as_str().unwrap());
+        assert!(taf_items::thumb_path(&thumb.0));
+    }
+    // No Buy button: a products item answers no action here.
+    assert!(taf_items::card(&item(&served)).actions.is_empty());
+}
+
+#[test]
+fn a_price_that_depends_on_a_choice_says_from_and_an_earlier_price_is_the_shops_claim() {
+    let (_, items) = products_of(&products_served());
+    let a = items
+        .iter()
+        .find(|p| p.was.is_some())
+        .expect("the example's earlier price");
+    let (price, was) = a.price_lines(english);
+    assert_eq!(price, a.price);
+    let was = was.unwrap();
+    assert!(was.contains(a.was.as_deref().unwrap()));
+    // Never a saving, a percentage or "sale" made from it.
+    for word in ["%", "save", "sale", "deal", "off"] {
+        assert!(
+            !was.to_lowercase()
+                .split_whitespace()
+                .any(|w| w == word || w.contains('%')),
+            "{word} in {was}"
+        );
+    }
+    let b = items
+        .iter()
+        .find(|p| p.from)
+        .expect("the example's price from");
+    assert_eq!(
+        b.price_lines(english).0,
+        english("commerce.price_from", &[("price", &b.price)]).unwrap()
+    );
+    // An unread line falls back to the display, never to nothing.
+    assert_eq!(b.price_lines(|_, _| None), (b.price.clone(), None));
+}
+
+#[test]
+fn a_product_that_breaks_the_contract_is_left_out_never_the_preview() {
+    let mut served = products_served();
+    let good = served["preview"]["items"][0].clone();
+    let mut bad = vec![];
+    // A picture from a shop's address, or a path the contract doesn't allow: the product stays,
+    // without its picture.
+    for src in [
+        "https://tv-shop-a.example/a.jpg",
+        "/v1/thumbs/../me",
+        "/v1/thumbs/",
+        "//v1/thumbs/x",
+    ] {
+        let mut p = good.clone();
+        p["product"] = json!(format!("thumb {src}"));
+        p["rank"] = json!(7);
+        p["thumb"]["src"] = json!(src);
+        served["preview"]["items"] = json!([p]);
+        let (_, items) = products_of(&served);
+        assert_eq!(items[0].thumb, None, "{src}");
+    }
+    // An earlier price in another currency isn't drawn.
+    let mut p = good.clone();
+    p["was"] = json!({"value": {"type": "money", "amount_minor": 1, "currency": "USD"}, "display": "$0.01", "by": "them"});
+    served["preview"]["items"] = json!([p]);
+    assert_eq!(products_of(&served).1[0].was, None);
+    // Both a rank and late, neither, a rank out of 1 to 8, no price display, no shop.
+    let mut both = good.clone();
+    both["late"] = json!(true);
+    both["rank"] = json!(3);
+    both["product"] = json!("rank and late");
+    bad.push(both);
+    let mut neither = good.clone();
+    neither.as_object_mut().unwrap().remove("rank");
+    bad.push(neither);
+    for r in [0, 9, -1] {
+        let mut p = good.clone();
+        p["rank"] = json!(r);
+        bad.push(p);
+    }
+    let mut nodisplay = good.clone();
+    nodisplay["price"]
+        .as_object_mut()
+        .unwrap()
+        .remove("display");
+    bad.push(nodisplay);
+    let mut noshop = good.clone();
+    noshop.as_object_mut().unwrap().remove("shop_domain");
+    bad.push(noshop);
+    let mut late = good.clone();
+    late.as_object_mut().unwrap().remove("rank");
+    late["late"] = json!(true);
+    late["product"] = json!("late find");
+    let mut second = good.clone();
+    second["rank"] = json!(2);
+    second["product"] = json!("second");
+    let mut items = vec![late, second.clone(), good.clone()];
+    items.extend(bad);
+    // A second product with a rank already drawn is left out.
+    let mut again = good.clone();
+    again["product"] = json!("rank 1 again");
+    items.push(again);
+    served["preview"]["items"] = json!(items);
+    let (_, drawn) = products_of(&served);
+    let ids: Vec<&str> = drawn.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [good["product"].as_str().unwrap(), "second", "late find"],
+        "picks by rank, then late finds"
+    );
+    // Nothing that reads: the preview is drawn as nothing, and the item still reads.
+    served["preview"]["items"] = json!([{"product": "x"}]);
+    assert!(taf_items::card(&item(&served)).preview.is_none());
+}
+
+#[test]
+fn at_most_twelve_products_are_read() {
+    let mut served = products_served();
+    let good = served["preview"]["items"][0].clone();
+    let many: Vec<Value> = (0..20)
+        .map(|i| {
+            let mut p = good.clone();
+            p["product"] = json!(format!("p{i}"));
+            p.as_object_mut().unwrap().remove("rank");
+            p["late"] = json!(true);
+            p
+        })
+        .collect();
+    served["preview"]["items"] = json!(many);
+    assert_eq!(products_of(&served).1.len(), taf_items::MOST_PRODUCTS);
+}
