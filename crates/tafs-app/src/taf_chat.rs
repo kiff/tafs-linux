@@ -236,6 +236,10 @@ struct Page {
     jump: Rc<crate::chat::Jump>,
     error: gtk::Label,
     composer: Composer,
+    /// Talk, just above the box at its end side, with the taf's state on its face (voice F,
+    /// `design/voice-f-mockup`): drawn only where tafs cloud's `voice` says it's available.
+    talk: gtk::Button,
+    talk_face: crate::mascot::Mascot,
     /// The files picked for the next message (`chatFiles[taf]`).
     attach: Rc<crate::attach::Attach>,
     /// Its doors (`doors(for:)`), shared with its Activity and its doors sheet, and how many
@@ -258,6 +262,53 @@ fn hash(s: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
+}
+
+/// Tab reaches Talk after the box and before Send or Stop (voice F §6.1), though it's drawn over
+/// the thread: GTK's own order would put it before the box.
+fn talk_tab_order(composer: &Composer, talk: &gtk::Button) {
+    fn on_tab(
+        widget: &impl IsA<gtk::Widget>,
+        next: impl Fn() -> Option<gtk::Widget> + 'static,
+        back: impl Fn() -> Option<gtk::Widget> + 'static,
+    ) {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            let to = match key {
+                gtk::gdk::Key::Tab if mods.is_empty() => next(),
+                gtk::gdk::Key::ISO_Left_Tab | gtk::gdk::Key::Tab
+                    if mods.contains(gtk::gdk::ModifierType::SHIFT_MASK) =>
+                {
+                    back()
+                }
+                _ => None,
+            };
+            match to {
+                Some(to) if to.grab_focus() => glib::Propagation::Stop,
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        widget.add_controller(keys);
+    }
+    let shown = |w: &gtk::Widget| w.is_visible().then(|| w.clone());
+    let (send, stop) = (composer.send.clone(), composer.stop.clone());
+    let end = move || {
+        [send.upcast_ref::<gtk::Widget>(), stop.upcast_ref()]
+            .into_iter()
+            .find(|b| b.is_visible() && b.is_sensitive())
+            .cloned()
+    };
+    let end = Rc::new(end);
+    let t = talk.clone().upcast::<gtk::Widget>();
+    on_tab(&composer.view, move || shown(&t), || None);
+    let (view, e) = (composer.view.clone().upcast::<gtk::Widget>(), end.clone());
+    on_tab(talk, move || e(), move || Some(view.clone()));
+    let t = talk.clone().upcast::<gtk::Widget>();
+    for b in [&composer.send, &composer.stop] {
+        let t = t.clone();
+        on_tab(b, || None, move || shown(&t));
+    }
 }
 
 pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
@@ -294,6 +345,28 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
     bar_clamp.set_child(Some(&field));
     composer.bar.append(&bar_clamp);
     root.append(&composer.bar);
+    let talk_face = crate::mascot::Mascot::new(
+        tafs_core::mascot_motion::timing().button_face_pt,
+        tafs_core::mascot_motion::timing().button_pt,
+        tafs_core::mascot_motion::State::Idle,
+    );
+    talk_face.in_chat();
+    let talk =
+        crate::mascot::talk_button(&talk_face, &w.line("voice.bubble.talk").unwrap_or_default());
+    talk.set_widget_name("chat.talk");
+    talk.update_property(&[gtk::accessible::Property::Label(
+        &w.get("voice.bubble.label", &[("taf", &taf.name)])
+            .unwrap_or_default(),
+    )]);
+    // Over the thread's foot, at the end side (the start in a right-to-left language: GTK flips
+    // `End`), clear of ↓ in the middle.
+    talk.set_halign(gtk::Align::End);
+    talk.set_valign(gtk::Align::End);
+    talk.set_margin_end(14);
+    talk.set_margin_bottom(8);
+    talk.set_visible(false);
+    jump.overlay.add_overlay(&talk);
+    talk_tab_order(&composer, &talk);
     // The taf's files go to it at tafs cloud (`filesTarget`); a screenshot's go nowhere.
     let attach = crate::attach::Attach::new(
         w.clone(),
@@ -358,6 +431,8 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         jump,
         error,
         composer,
+        talk,
+        talk_face,
         attach,
     });
     wire_composer(&page);
@@ -1827,6 +1902,38 @@ impl Page {
     }
 
     /// The box's placeholder and button: Stop while the taf works and nothing is written.
+    /// Talk: drawn only where tafs cloud's `voice` says it's available, never in a trial's chat
+    /// (nor Coach's, which has a panel of its own), its face the taf's state.
+    fn talk_state(&self) {
+        use tafs_core::mascot_motion::chat_face;
+        use tafs_core::taf_chat::Voice;
+        let c = self.chat.borrow();
+        let drawn = !self.taf.trial && Voice::talk_drawn(c.thread.voice.as_ref());
+        let face = chat_face(
+            self.talk_face.state(),
+            !self.held.borrow().is_empty(),
+            c.thinking(),
+            c.ended.is_some() || c.capped.is_some(),
+        );
+        drop(c);
+        self.talk.set_visible(drawn);
+        // Room under the thread's last line for Talk, so it never covers the taf's words: its
+        // height and its gap above the box.
+        let room = if drawn {
+            let (_, natural, _, _) = self.talk.measure(gtk::Orientation::Vertical, -1);
+            natural + self.talk.margin_bottom() + 8
+        } else {
+            12
+        };
+        if self.column.margin_bottom() != room {
+            self.column.set_margin_bottom(room);
+        }
+        // Set only as it changes: Success bounces once, however often the chat is drawn.
+        if face != self.talk_face.state() {
+            self.talk_face.set_state(face);
+        }
+    }
+
     fn composer_state(&self) {
         // The sample's taf is never at work on its chat: no Stop, no steering.
         let thinking =
@@ -1846,6 +1953,7 @@ impl Page {
     /// Draws what the chat holds now, unless it's what's drawn already.
     fn draw(self: &Rc<Self>) {
         self.composer_state();
+        self.talk_state();
         let told = self.on_drawn.borrow().clone();
         if let Some(told) = told {
             let c = self.chat.borrow();

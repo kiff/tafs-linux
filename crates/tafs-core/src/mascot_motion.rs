@@ -355,9 +355,51 @@ pub fn when_seen_again(missed: State) -> State {
     }
 }
 
+/// What the chat's Talk button's face shows (the file's `chat_button`), from what it showed
+/// (`was`) and the chat as it is now: Needs you while a call waits for the person, Working while
+/// the taf runs, Success once as a run ends well (kept while it bounces: the button goes back to
+/// Idle itself), and Idle otherwise.
+pub fn chat_face(was: State, waiting: bool, working: bool, ended_badly: bool) -> State {
+    if waiting {
+        State::NeedsYou
+    } else if working {
+        State::Working
+    } else if (was == State::Working && !ended_badly) || was == State::Success {
+        State::Success
+    } else {
+        State::Idle
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chat_face_follows_the_taf() {
+        use State::*;
+        // At rest, a run, then its end.
+        assert_eq!(chat_face(Idle, false, false, false), Idle);
+        assert_eq!(chat_face(Idle, false, true, false), Working);
+        assert_eq!(chat_face(Working, false, true, false), Working);
+        assert_eq!(chat_face(Working, false, false, false), Success);
+        // Success is kept while it bounces; the button itself goes back to Idle.
+        assert_eq!(chat_face(Success, false, false, false), Success);
+        assert_eq!(chat_face(Idle, false, false, false), Idle);
+        // A run that failed, stopped or hit a cap ends at Idle, with no bounce.
+        assert_eq!(chat_face(Working, false, false, true), Idle);
+        // A call waiting for the person comes first, whatever else is true.
+        for was in State::ALL {
+            for (working, badly) in [(false, false), (true, false), (false, true), (true, true)] {
+                assert_eq!(chat_face(was, true, working, badly), NeedsYou);
+            }
+        }
+        // Approved, the run goes on, then ends well.
+        assert_eq!(chat_face(NeedsYou, false, true, false), Working);
+        assert_eq!(chat_face(NeedsYou, false, false, false), Idle);
+        // A new run during the bounce shows Working at once.
+        assert_eq!(chat_face(Success, false, true, false), Working);
+    }
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6

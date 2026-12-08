@@ -50,6 +50,9 @@ mod imp {
         pub ring_wanted: Cell<f64>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
         pub animations: RefCell<Option<glib::SignalHandlerId>>,
+        /// The chat's Talk button: Success goes back to Idle after its bounce, and what changed
+        /// while it was unseen shows its still (`chat_button.while_unseen`).
+        pub chat: Cell<bool>,
     }
 
     impl Default for Mascot {
@@ -66,6 +69,7 @@ mod imp {
                 ring_wanted: Cell::new(period),
                 tick: RefCell::new(None),
                 animations: RefCell::new(None),
+                chat: Cell::new(false),
             }
         }
     }
@@ -99,6 +103,10 @@ mod imp {
         fn unmap(&self) {
             if let Some(tick) = self.tick.take() {
                 tick.remove();
+            }
+            // Unseen, the chat's button rests: its motion isn't replayed when it's seen again.
+            if self.chat.get() {
+                self.obj().rest();
             }
             self.parent_unmap();
         }
@@ -232,6 +240,26 @@ impl Mascot {
         m
     }
 
+    /// As the chat's Talk button: see `imp::Mascot::chat`.
+    pub fn in_chat(&self) {
+        self.imp().chat.set(true);
+    }
+
+    /// The still of the state it would show when seen again, with no motion left to play.
+    fn rest(&self) {
+        let imp = self.imp();
+        let t = mascot_motion::timing();
+        let state = mascot_motion::when_seen_again(imp.state.get());
+        imp.state.set(state);
+        imp.start.set(None);
+        imp.elapsed.set(match state {
+            State::Idle => t.idle_settle_loops * t.float_period_ms,
+            State::Success => t.bounce_ms,
+            // Calling, Working and Needs you move for as long as they last.
+            _ => 0.0,
+        });
+    }
+
     pub fn state(&self) -> State {
         self.imp().state.get()
     }
@@ -246,6 +274,9 @@ impl Mascot {
         imp.state.set(state);
         imp.elapsed.set(0.0);
         imp.start.set(None);
+        if imp.chat.get() && !self.is_mapped() {
+            self.rest();
+        }
         self.follow();
     }
 
@@ -304,6 +335,10 @@ impl Mascot {
                     m.queue_draw();
                     if m.settled() {
                         imp.tick.take();
+                        // The chat's Success bounces once, then it's back to Idle.
+                        if imp.chat.get() && imp.state.get() == State::Success {
+                            m.set_state(State::Idle);
+                        }
                         return glib::ControlFlow::Break;
                     }
                     glib::ControlFlow::Continue
