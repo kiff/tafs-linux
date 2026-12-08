@@ -21,6 +21,9 @@ thread_local! {
     static FILE: RefCell<Option<(PathBuf, String)>> = const { RefCell::new(None) };
     /// `--page taf-talk:<id>`: Talk is tapped once it's drawn, for a screenshot.
     static TAP_ON_DRAW: Cell<bool> = const { Cell::new(false) };
+    /// `--voice-call voice-call-socket.json[:<n>]`: a call played from the relay's messages in a
+    /// file, the first n (all but the last unless named), for a screenshot. Nothing is sent.
+    static CALL_FILE: RefCell<Option<(PathBuf, Option<usize>)>> = const { RefCell::new(None) };
     /// The account's voice as last read this session: a yes given here stands at once.
     static ACCOUNT: RefCell<Option<VoiceAccount>> = const { RefCell::new(None) };
 }
@@ -32,6 +35,34 @@ pub fn use_file(arg: &str) {
         _ => (arg, "consent_read"),
     };
     FILE.with(|f| *f.borrow_mut() = Some((PathBuf::from(path), case.to_string())));
+}
+
+pub fn use_call_file(arg: &str) {
+    let (path, n) = match arg.rsplit_once(':') {
+        Some((p, n)) if n.parse::<usize>().is_ok() => (p, n.parse().ok()),
+        _ => (arg, None),
+    };
+    CALL_FILE.with(|f| *f.borrow_mut() = Some((PathBuf::from(path), n)));
+}
+
+/// A call from files: `--voice`'s start (`voice-call.json`'s), and `--voice-call`'s messages.
+pub fn call_from_files() -> Option<(Option<tafs_core::voice::VoiceStart>, Vec<String>)> {
+    let (path, n) = CALL_FILE.with(|f| f.borrow().clone())?;
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let all = v
+        .get("answer")
+        .unwrap_or(&v)
+        .get("from_relay")?
+        .as_array()?
+        .clone();
+    let take = n.unwrap_or(all.len().saturating_sub(1)).min(all.len());
+    let messages = all[..take].iter().map(|m| m.to_string()).collect();
+    let start = FILE.with(|f| f.borrow().clone()).and_then(|(p, _)| {
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
+        let s = v.get("answer").unwrap_or(&v).get("start")?.get("answer")?;
+        tafs_core::voice::VoiceStart::read(&serde_json::to_vec(s).ok()?)
+    });
+    Some((start, messages))
 }
 
 pub fn tap_on_draw() {
@@ -240,4 +271,30 @@ fn give(a: &Rc<Ask>, dialog: &adw::Dialog, fill: &Fill) {
         }
         refill(&fill);
     });
+}
+
+/// About voice: consent A's full text, as served, with nothing to answer.
+pub fn about(parent: &gtk::Widget, _w: &WordBook, words: &ConsentWords) {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    column.set_margin_start(24);
+    column.set_margin_end(24);
+    column.set_margin_top(12);
+    column.set_margin_bottom(24);
+    let title = text(&words.title, 24, 700, &["tafs-ink"]);
+    title.set_accessible_role(gtk::AccessibleRole::Heading);
+    column.append(&title);
+    column.append(&text(&words.body, 16, 400, &["tafs-ink"]));
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+    scroller.set_propagate_natural_height(true);
+    scroller.set_child(Some(&column));
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&scroller));
+    crate::widgets::ground(&toolbar);
+    let dialog = adw::Dialog::new();
+    dialog.set_child(Some(&toolbar));
+    dialog.set_content_width(560);
+    dialog.set_widget_name("voice.about");
+    dialog.present(Some(parent));
 }

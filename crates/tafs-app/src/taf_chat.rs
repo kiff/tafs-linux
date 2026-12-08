@@ -244,6 +244,9 @@ struct Page {
     /// only where a tap does something.
     voice_source: Option<crate::ai_consent::Source>,
     voice: RefCell<Option<tafs_core::voice::VoiceAccount>>,
+    /// Over the whole chat: the call screen while a call is open.
+    call_layer: gtk::Overlay,
+    call: RefCell<Option<Rc<crate::voice_call::CallScreen>>>,
     /// The files picked for the next message (`chatFiles[taf]`).
     attach: Rc<crate::attach::Attach>,
     /// Its doors (`doors(for:)`), shared with its Activity and its doors sheet, and how many
@@ -301,15 +304,57 @@ fn talk_follows(page: &Rc<Page>) {
                         if let Some(account) = given {
                             *p.voice.borrow_mut() = Some(account);
                             p.talk_state();
-                            // The call starts here once it's built (voice F's call screen).
+                            start_call(&p);
                         }
                     },
                 );
             }
-            // The yes stands: the call starts here once it's built.
-            Some(tafs_core::voice::Tap::Start) | Some(tafs_core::voice::Tap::Nothing) | None => {}
+            Some(tafs_core::voice::Tap::Start) => start_call(&p),
+            Some(tafs_core::voice::Tap::Nothing) | None => {}
         }
     });
+}
+
+/// The call over the chat. From files (`--voice-call`), its messages play at once; at tafs cloud
+/// a call starts only once this app can carry its audio, which it can't yet: nothing is started.
+fn start_call(p: &Rc<Page>) {
+    if p.call.borrow().is_some() {
+        return;
+    }
+    let Some((start, messages)) = crate::voice_consent::call_from_files() else {
+        return;
+    };
+    let about = p.voice.borrow().as_ref().and_then(|a| a.words.clone());
+    let weak = Rc::downgrade(p);
+    let screen = crate::voice_call::CallScreen::new(
+        p.w.clone(),
+        &p.taf.name,
+        start.as_ref(),
+        about,
+        Rc::new(move || {
+            if let Some(p) = weak.upgrade() {
+                end_call(&p);
+            }
+        }),
+    );
+    let mut call = tafs_core::voice_socket::Call::default();
+    for m in &messages {
+        if call.take_text(m) == tafs_core::voice_socket::Then::End {
+            break;
+        }
+    }
+    screen.show(&call);
+    p.call_layer.add_overlay(&screen.root);
+    screen.focus_end();
+    *p.call.borrow_mut() = Some(screen);
+}
+
+/// End call, or Esc: the screen goes, and the chat is where the results are.
+fn end_call(p: &Rc<Page>) {
+    if let Some(screen) = p.call.borrow_mut().take() {
+        p.call_layer.remove_overlay(&screen.root);
+        p.talk.grab_focus();
+    }
 }
 
 /// Tab reaches Talk after the box and before Send or Stop (voice F §6.1), though it's drawn over
@@ -468,6 +513,8 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
             Cell::new(None),
         )),
     };
+    let call_layer = gtk::Overlay::new();
+    call_layer.set_child(Some(&root));
     let page = Rc::new(Page {
         live_shown: crate::chat::Shown::default(),
         w,
@@ -497,6 +544,8 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
             (None, false) => crate::voice_consent::source(None),
         },
         voice: RefCell::new(None),
+        call_layer: call_layer.clone(),
+        call: RefCell::new(None),
         attach,
     });
     talk_follows(&page);
@@ -649,8 +698,8 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         ChatSource::None => page.draw(),
     }
     // SAFETY: only ever read back as the type it's stored as, by `on_drawn`.
-    unsafe { root.set_data("taf-chat", page.clone()) };
-    root.upcast()
+    unsafe { call_layer.set_data("taf-chat", page.clone()) };
+    call_layer.upcast()
 }
 
 /// `told` hears, at once and each time the chat `pane` is drawn, whether it holds anything yet.
