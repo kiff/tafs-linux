@@ -441,6 +441,25 @@ mod tests {
             !result_arrived(&was(Run::Working), &[run(Run::Working, None)]),
             "still working"
         );
+        assert!(
+            !result_arrived(&was(Run::Working), &[run(Run::Done, Some(""))]),
+            "an empty answer is nothing to show"
+        );
+        let carded = RunResult {
+            result: Some(crate::taf_result::TafResult {
+                title: "Mail".into(),
+                spoken: crate::taf_result::Spoken {
+                    short: "Three new mails.".into(),
+                    more: None,
+                },
+                body: crate::taf_result::Body::Other,
+            }),
+            ..run(Run::Done, None)
+        };
+        assert!(
+            result_arrived(&was(Run::Working), &[carded]),
+            "done with a result card and no answer"
+        );
     }
 
     fn close(a: f64, b: f64) -> bool {
