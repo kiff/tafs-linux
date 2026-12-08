@@ -51,6 +51,7 @@ pub mod keys;
 pub mod knob;
 pub mod language;
 pub mod locale;
+pub mod mascot_motion;
 pub mod money;
 pub mod needs_you;
 pub mod offering;
