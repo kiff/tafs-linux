@@ -228,6 +228,7 @@ type Fill = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 const CSS: &str = "
 button.voice-allow { background: @window_fg_color; color: @window_bg_color; border-radius: 23px; min-height: 46px; font-weight: 600; }
 button.voice-allow:hover { background: alpha(@window_fg_color, 0.85); }
+button.voice-allow:disabled { background: alpha(@window_fg_color, 0.4); color: alpha(@window_bg_color, 0.8); }
 button.voice-not-now { color: alpha(@window_fg_color, 0.65); min-height: 44px; }
 ";
 
