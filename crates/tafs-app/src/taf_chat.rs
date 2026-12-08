@@ -2054,7 +2054,7 @@ impl Page {
             );
         // The taf's state, and Success, one bounce, when a result arrives while the chat is on
         // screen (the phones' rule); one that came while it was unseen shows none.
-        let face = talk_face(self.taf.state, !self.held.borrow().is_empty());
+        let face = talk_face(self.taf.state);
         let arrived = result_arrived(&self.runs_seen.borrow(), &c.thread.results);
         *self.runs_seen.borrow_mut() = c
             .thread
