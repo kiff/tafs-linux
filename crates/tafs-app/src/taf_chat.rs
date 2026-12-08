@@ -342,9 +342,6 @@ fn start_call(p: &Rc<Page>) {
         screen.show(&call);
         return;
     }
-    if !crate::voice_call::CARRIES_AUDIO {
-        return;
-    }
     let Some(source) = p.voice_source.clone() else {
         return;
     };
@@ -447,12 +444,18 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
         .await;
         let Some(p) = weak.upgrade() else { return };
         // Ended before the audio was open: nothing is connected.
-        if !p.call.borrow().as_ref().is_some_and(|s| Rc::ptr_eq(s, &screen)) {
+        if !p
+            .call
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| Rc::ptr_eq(s, &screen))
+        {
             return;
         }
         let Ok((Some(mic), speaker)) = audio else {
             end_call(&p);
-            p.chat.borrow_mut().error = Some(p.w.line("voice.call.mic_refused").unwrap_or_default());
+            p.chat.borrow_mut().error =
+                Some(p.w.line("voice.call.mic_refused").unwrap_or_default());
             p.draw();
             return;
         };
@@ -463,7 +466,12 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
         while let Ok(h) = heard.recv().await {
             let Some(p) = weak.upgrade() else { return };
             // End call took the screen away: nothing more is drawn.
-            if !p.call.borrow().as_ref().is_some_and(|s| Rc::ptr_eq(s, &screen)) {
+            if !p
+                .call
+                .borrow()
+                .as_ref()
+                .is_some_and(|s| Rc::ptr_eq(s, &screen))
+            {
                 return;
             }
             match h {
@@ -495,7 +503,11 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
         }
         glib::timeout_future(std::time::Duration::from_secs(3)).await;
         if let Some(p) = weak.upgrade() {
-            if p.call.borrow().as_ref().is_some_and(|c| Rc::ptr_eq(c, &screen)) {
+            if p.call
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| Rc::ptr_eq(c, &screen))
+            {
                 end_call(&p);
             }
         }
@@ -2193,11 +2205,7 @@ impl Page {
         use tafs_core::mascot_motion::chat_face;
         use tafs_core::taf_chat::Voice;
         let c = self.chat.borrow();
-        // A chat from files (`--voice`) draws it for screenshots; a live one once calls carry audio.
-        let callable = crate::voice_call::CARRIES_AUDIO
-            || matches!(self.voice_source, Some(crate::ai_consent::Source::File(_)));
         let drawn = !self.taf.trial
-            && callable
             && tafs_core::voice::talkable(
                 Voice::talk_drawn(c.thread.voice.as_ref()),
                 self.voice.borrow().as_ref(),

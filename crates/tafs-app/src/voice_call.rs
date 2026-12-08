@@ -17,10 +17,6 @@ use tafs_core::words::WordBook;
 use crate::mascot::Mascot;
 use crate::widgets::text;
 
-/// This app carries a call's audio (the relay's socket, the microphone and the speaker). Until it
-/// does, a live chat never draws Talk: a tap there would ask consent A and then start nothing.
-pub const CARRIES_AUDIO: bool = false;
-
 const CSS: &str = "
 .tafs-call { background: #11131A; color: #e9ecf3; }
 .tafs-call .call-name { color: #e9ecf3; }

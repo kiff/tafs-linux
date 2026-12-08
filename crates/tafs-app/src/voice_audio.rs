@@ -121,14 +121,7 @@ impl Audio {
         let mut frame = vec![0u8; FRAME_BYTES];
         let mut error = 0;
         // SAFETY: `frame` is FRAME_BYTES long, and `s` is this stream's, open until dropped.
-        let r = unsafe {
-            (self.read)(
-                self.s,
-                frame.as_mut_ptr().cast(),
-                frame.len(),
-                &mut error,
-            )
-        };
+        let r = unsafe { (self.read)(self.s, frame.as_mut_ptr().cast(), frame.len(), &mut error) };
         (r == 0).then_some(frame)
     }
 

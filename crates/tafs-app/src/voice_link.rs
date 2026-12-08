@@ -28,20 +28,15 @@ pub enum Heard {
 }
 
 enum Ask {
-    Stop,
     Hangup,
 }
 
-/// The open call: Stop (the tap) and End call.
+/// The open call: End call. (The socket's `stop`, the tap, waits for the design to draw it.)
 pub struct Link {
     asks: mpsc::Sender<Ask>,
 }
 
 impl Link {
-    pub fn stop(&self) {
-        let _ = self.asks.send(Ask::Stop);
-    }
-
     pub fn hangup(&self) {
         let _ = self.asks.send(Ask::Hangup);
     }
@@ -173,22 +168,12 @@ fn run<S: Read + Write>(
         return Some("error");
     }
     loop {
-        // End call, or the tap.
-        loop {
-            match asked.try_recv() {
-                Ok(Ask::Stop) => {
-                    if ws.send(Message::text(voice_socket::stop())).is_err() {
-                        return Some("error");
-                    }
-                }
-                Ok(Ask::Hangup) | Err(mpsc::TryRecvError::Disconnected) => {
-                    let _ = ws.send(Message::text(voice_socket::hangup()));
-                    let _ = ws.close(None);
-                    let _ = ws.flush();
-                    return Some("hangup");
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-            }
+        // End call, or the screen gone.
+        if let Ok(Ask::Hangup) | Err(mpsc::TryRecvError::Disconnected) = asked.try_recv() {
+            let _ = ws.send(Message::text(voice_socket::hangup()));
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            return Some("hangup");
         }
         // What the microphone heard.
         while let Ok(frame) = mic.try_recv() {
@@ -299,7 +284,8 @@ mod tests {
     }
 
     fn client(url: &str) -> WebSocket<TcpStream> {
-        let tcp = TcpStream::connect(url.trim_start_matches("ws://").split('/').next().unwrap()).unwrap();
+        let tcp =
+            TcpStream::connect(url.trim_start_matches("ws://").split('/').next().unwrap()).unwrap();
         let (ws, _) = tungstenite::client(url, tcp).unwrap();
         ws.get_ref()
             .set_read_timeout(Some(Duration::from_millis(20)))
@@ -375,8 +361,10 @@ mod tests {
     #[test]
     fn a_message_the_contract_doesnt_name_ends_the_call() {
         let (url, relay) = relay(|ws| {
-            ws.send(Message::text(r#"{"type":"open_url","url":"https://example.test"}"#))
-                .unwrap();
+            ws.send(Message::text(
+                r#"{"type":"open_url","url":"https://example.test"}"#,
+            ))
+            .unwrap();
             ws.send(Message::text(r#"{"type":"state","state":"listening"}"#))
                 .unwrap();
         });
