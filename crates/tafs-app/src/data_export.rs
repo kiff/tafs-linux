@@ -1,0 +1,635 @@
+//! Download my data (`design/download-my-data-mockup`), in Export my chats' place once tafs cloud
+//! offers it: the row starts one .zip with everything tafs, KIFF and planque keep about the
+//! person; Preparing while tafs cloud builds it, read again every 5 s while it shows; Ready with
+//! its size and Save; or that it couldn't be prepared, to start again. The lines are
+//! `tafs-core/src/data_export.rs`.
+//!
+//! The tap signs planque's part for tafs cloud to read: the person's own, and the account's only
+//! for whoever KIFF lets export it. A view-only session signs nothing. This computer never reads
+//! planque's export itself. Save asks where first, then reads a fresh link and streams the file
+//! there; one that doesn't finish, or whose session ends, is removed.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use tafs_core::data_export::{self as de, Read, State, Status};
+use tafs_core::session::KeptSession;
+use tafs_core::signin::KiffError;
+use tafs_core::words::WordBook;
+
+use crate::kiff_account::ExportSource;
+use crate::widgets::{one_line, text};
+
+/// Where Download my data reads and signs: a kept session, with its key to sign planque's part
+/// unless it's view-only; or, for a screenshot, the state it shows, with nothing sent.
+#[derive(Clone)]
+pub struct Source {
+    /// The session that signs planque's part; none for a view-only session.
+    pub signer: Option<KeptSession>,
+    /// KIFF lets this person export the account (`account.export`).
+    pub exports_account: bool,
+    /// `--data-export`: the state a screenshot shows; its taps send nothing.
+    pub canned: Option<State>,
+}
+
+/// Bumped when the session ends: an answer for the last one is dropped, and a save on its way
+/// stops and is removed.
+static SESSION: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// tafs cloud offers the download to this session: Delete account's sheet says to download
+    /// first, else to export the chats first.
+    static OFFERED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Signed out: nothing read for the last session stays, and its save stops.
+pub fn forget() {
+    SESSION.fetch_add(1, Ordering::SeqCst);
+    OFFERED.with(|o| o.set(false));
+}
+
+/// tafs cloud offers Download my data to this session.
+pub fn offered() -> bool {
+    OFFERED.with(Cell::get)
+}
+
+fn session() -> u64 {
+    SESSION.load(Ordering::SeqCst)
+}
+
+fn why(w: &WordBook, e: &KiffError) -> String {
+    e.words(w).unwrap_or_default()
+}
+
+/// Where it stands (`GET /v1/me/data-export`), for the session `session` only: none once it has
+/// ended, and nothing sent.
+fn read_now(w: &WordBook, token: &str, languages: &[&'static str], session: u64) -> Option<Read> {
+    if self::session() != session {
+        return None;
+    }
+    Some(match crate::kiff::cloud(token, languages, de::PATH) {
+        Ok(a) => de::read(w, &a),
+        Err(e) => Read::Why(why(w, &e)),
+    })
+}
+
+/// planque's part, signed by this computer at the tap: the person's own, and the account's for
+/// whoever may export it. None for a view-only session, or one KIFF doesn't name this computer
+/// for: tafs cloud then leaves planque's part out, and README.txt says so.
+fn signatures(source: &Source, languages: &[&'static str]) -> (Option<String>, Option<String>) {
+    let Some(kept) = &source.signer else {
+        return (None, None);
+    };
+    let (Some(tenant), Some(key)) = (kept.tenant.as_deref().filter(|t| !t.is_empty()), kept.key())
+    else {
+        return (None, None);
+    };
+    let Some(device) = crate::coach::this_device(kept, languages) else {
+        return (None, None);
+    };
+    let sign = |route| {
+        tafs_core::planque::safe_proof(&key, &device, tenant, tafs_core::planque::PLANQUE, route)
+    };
+    let mine = sign(tafs_core::planque::Safe::ExportMine);
+    let account = source
+        .exports_account
+        .then(|| sign(tafs_core::planque::Safe::ExportAccount));
+    (Some(mine), account)
+}
+
+/// The tap (`POST /v1/me/data-export`), with planque's signatures, for the session `session`
+/// only. None once it has ended.
+fn start_now(
+    w: &WordBook,
+    token: &str,
+    languages: &[&'static str],
+    source: &Source,
+    session: u64,
+) -> Option<Read> {
+    let current = move || self::session() == session;
+    start_with(w, token, languages, &current, || {
+        signatures(source, languages)
+    })
+}
+
+/// The tap, its session checked by `current` before anything is signed and again before the
+/// POST, so a session that ends in between sends neither the last account's token nor its proofs.
+fn start_with(
+    w: &WordBook,
+    token: &str,
+    languages: &[&'static str],
+    current: &dyn Fn() -> bool,
+    sign: impl FnOnce() -> (Option<String>, Option<String>),
+) -> Option<Read> {
+    if !current() {
+        return None;
+    }
+    let (mine, account) = sign();
+    if !current() {
+        return None;
+    }
+    let body = de::body(mine.as_deref(), account.as_deref());
+    Some(
+        match crate::kiff::cloud_send(token, languages, "POST", de::PATH, Some(&body)) {
+            Ok(a) => de::read(w, &a),
+            Err(e) => Read::Why(why(w, &e)),
+        },
+    )
+}
+
+/// The .zip streamed into `path` (0600), stopping when the session ends. One that didn't finish
+/// is removed.
+fn save_now(link: &str, path: &std::path::Path, session: u64) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+    else {
+        return false;
+    };
+    let saved = {
+        let mut to = std::io::BufWriter::new(&mut file);
+        let keep_going = move || SESSION.load(Ordering::SeqCst) == session;
+        crate::kiff::download_to(link, &mut to, &keep_going) && to.into_inner().is_ok()
+    } && file.sync_all().is_ok();
+    if !saved {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+    }
+    saved
+}
+
+struct Row {
+    w: Rc<WordBook>,
+    token: String,
+    languages: Vec<&'static str>,
+    source: Source,
+    session: u64,
+    /// Export my chats, shown until tafs cloud offers the download.
+    chats: gtk::Widget,
+    /// Download my data's section and its footers, drawn again as it moves.
+    data: gtk::Box,
+    state: RefCell<Option<State>>,
+    why: RefCell<Option<String>>,
+    busy: Cell<bool>,
+    polling: Cell<bool>,
+}
+
+impl Row {
+    fn current(&self) -> bool {
+        session() == self.session
+    }
+
+    /// What a read or the tap said: off keeps Export my chats; a state is drawn, and read again
+    /// while it's preparing; why it didn't go is said under the row. Until tafs cloud has said
+    /// where the download stands, a read that didn't go keeps Export my chats too, and Delete
+    /// account keeps its line.
+    fn took(self: &Rc<Self>, read: Read) {
+        if matches!(read, Read::Why(_)) && self.state.borrow().is_none() {
+            return;
+        }
+        match read {
+            Read::Off => {
+                OFFERED.with(|o| o.set(false));
+                self.data.set_visible(false);
+                self.chats.set_visible(true);
+                return;
+            }
+            Read::State(s) => {
+                *self.state.borrow_mut() = Some(s);
+                *self.why.borrow_mut() = None;
+            }
+            Read::Why(why) => *self.why.borrow_mut() = Some(why),
+        }
+        OFFERED.with(|o| o.set(true));
+        self.draw();
+        self.poll();
+    }
+
+    fn status(&self) -> Option<Status> {
+        self.state.borrow().as_ref().map(|s| s.status)
+    }
+
+    fn read(self: &Rc<Self>) {
+        if self.source.canned.is_some() {
+            return;
+        }
+        let me = self.clone();
+        let (w, token, languages) = (
+            (*self.w).clone(),
+            self.token.clone(),
+            self.languages.clone(),
+        );
+        let session = self.session;
+        glib::spawn_future_local(async move {
+            let read = gio::spawn_blocking(move || read_now(&w, &token, &languages, session))
+                .await
+                .ok()
+                .flatten();
+            if let Some(read) = read.filter(|_| me.current()) {
+                me.took(read);
+            }
+        });
+    }
+
+    /// Read every 5 s while it's preparing, while the row is on screen.
+    fn poll(self: &Rc<Self>) {
+        if self.polling.get() || self.status() != Some(Status::Preparing) {
+            return;
+        }
+        self.polling.set(true);
+        let me = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(de::POLL_SECONDS, move || {
+            let Some(me) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !me.current() || me.data.root().is_none() || me.status() != Some(Status::Preparing) {
+                me.polling.set(false);
+                return glib::ControlFlow::Break;
+            }
+            me.read();
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// The tap: one download at a time; while one is preparing, it shows that one.
+    fn start(self: &Rc<Self>) {
+        if self.source.canned.is_some()
+            || self.busy.get()
+            || self.status() == Some(Status::Preparing)
+        {
+            return;
+        }
+        self.busy.set(true);
+        *self.why.borrow_mut() = None;
+        self.draw();
+        let me = self.clone();
+        let (w, token, languages, source) = (
+            (*self.w).clone(),
+            self.token.clone(),
+            self.languages.clone(),
+            self.source.clone(),
+        );
+        let session = self.session;
+        glib::spawn_future_local(async move {
+            let read =
+                gio::spawn_blocking(move || start_now(&w, &token, &languages, &source, session))
+                    .await
+                    .ok()
+                    .flatten();
+            me.busy.set(false);
+            if !me.current() {
+                return;
+            }
+            match read {
+                Some(read) => me.took(read),
+                None => me.draw(),
+            }
+        });
+    }
+
+    /// Save: where the person picks first, then a fresh minute's link, then the .zip streamed
+    /// there, never anywhere else first.
+    fn save(self: &Rc<Self>, from: gtk::Widget) {
+        if self.source.canned.is_some() || self.busy.get() {
+            return;
+        }
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            let w = me.w.clone();
+            let name = me
+                .state
+                .borrow()
+                .as_ref()
+                .map(de::file_name)
+                .unwrap_or_else(|| "tafs-data.zip".into());
+            let dialog = gtk::FileDialog::new();
+            dialog.set_title(&w.line("export.download_row").unwrap_or_default());
+            dialog.set_initial_name(Some(&name));
+            let window = from.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+            let Some(path) = dialog
+                .save_future(window.as_ref())
+                .await
+                .ok()
+                .and_then(|f| f.path())
+            else {
+                return;
+            };
+            if !me.current() {
+                return;
+            }
+            // The link lasts a minute: read now, after the pick.
+            let (words, token, languages) = ((*w).clone(), me.token.clone(), me.languages.clone());
+            let session = me.session;
+            let read = gio::spawn_blocking(move || read_now(&words, &token, &languages, session))
+                .await
+                .ok()
+                .flatten();
+            let Some(read) = read.filter(|_| me.current()) else {
+                return;
+            };
+            let link = match read {
+                Read::State(State {
+                    status: Status::Ready,
+                    url: Some(ref link),
+                    ..
+                }) => link.clone(),
+                other => {
+                    if matches!(other, Read::State(_)) {
+                        me.took(other);
+                    } else {
+                        let said = match other {
+                            Read::Why(why) => why,
+                            _ => w.line("error.ours").unwrap_or_default(),
+                        };
+                        *me.why.borrow_mut() = Some(said);
+                        me.draw();
+                    }
+                    return;
+                }
+            };
+            me.busy.set(true);
+            *me.why.borrow_mut() = None;
+            me.draw();
+            let session = me.session;
+            let saved = gio::spawn_blocking(move || save_now(&link, &path, session))
+                .await
+                .unwrap_or(false);
+            me.busy.set(false);
+            if !me.current() {
+                return;
+            }
+            if !saved {
+                *me.why.borrow_mut() = Some(w.line("error.ours").unwrap_or_default());
+            }
+            me.draw();
+        });
+    }
+
+    /// The design's row: Download my data (Try again once it failed); then Preparing, with "You
+    /// can leave this screen"; Ready with its size, Save, and how long it's kept; or that it
+    /// couldn't be prepared; and why a read or a save didn't go.
+    fn draw(self: &Rc<Self>) {
+        let w = &self.w;
+        let l = |k: &str| w.line(k).unwrap_or_default();
+        while let Some(child) = self.data.first_child() {
+            self.data.remove(&child);
+        }
+        self.chats.set_visible(false);
+        self.data.set_visible(true);
+        let state = self.state.borrow().clone();
+        let status = state.as_ref().map(|s| s.status);
+        let g = crate::kiff_account::group();
+        let row = crate::kiff_account::row_button(
+            &l(if status == Some(Status::Failed) {
+                "common.try_again"
+            } else {
+                "export.download_row"
+            }),
+            "tafs-amber",
+        );
+        row.set_widget_name("download-my-data");
+        row.set_sensitive(!self.busy.get() && status != Some(Status::Preparing));
+        {
+            let me = Rc::downgrade(self);
+            row.connect_clicked(move |_| {
+                if let Some(me) = me.upgrade() {
+                    me.start();
+                }
+            });
+        }
+        g.append(&row);
+        let line = de::line(w, state.as_ref()).ok().flatten();
+        let under = |words: &str, class: &str| {
+            let t = text(words, 13, 400, &[class]);
+            t.set_margin_bottom(10);
+            t
+        };
+        match status {
+            Some(Status::Preparing) => {
+                let r = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                r.set_margin_bottom(10);
+                let spinner = gtk::Spinner::new();
+                spinner.start();
+                r.append(&spinner);
+                r.append(&one_line(&line.unwrap_or_default(), 15, 400, &["tafs-dim"]));
+                g.append(&r);
+            }
+            Some(Status::Ready) => {
+                let r = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                r.set_margin_bottom(8);
+                let done = one_line(
+                    &format!("✓ {}", line.unwrap_or_default()),
+                    15,
+                    400,
+                    &["tafs-ok"],
+                );
+                done.set_valign(gtk::Align::Center);
+                r.append(&done);
+                if self.busy.get() {
+                    let spinner = gtk::Spinner::new();
+                    spinner.start();
+                    r.append(&spinner);
+                } else {
+                    // Save only: the .zip goes where the person picks, and nowhere before.
+                    let save = gtk::Button::with_label(&l("common.save"));
+                    save.set_widget_name("download-my-data-save");
+                    let me = Rc::downgrade(self);
+                    save.connect_clicked(move |b| {
+                        if let Some(me) = me.upgrade() {
+                            me.save(b.clone().upcast());
+                        }
+                    });
+                    r.append(&save);
+                }
+                g.append(&r);
+                // How long it's kept, and that a new one replaces it: only once it's ready.
+                if let Some(kept) = de::kept_line(w, state.as_ref()).ok().flatten() {
+                    g.append(&under(&kept, "tafs-soft"));
+                }
+            }
+            Some(Status::Failed) => {
+                if let Some(line) = line {
+                    g.append(&under(&line, "tafs-no"));
+                }
+            }
+            _ => {}
+        }
+        if let Some(why) = self.why.borrow().as_deref().filter(|w| !w.is_empty()) {
+            let t = under(why, "tafs-no");
+            t.set_widget_name("download-my-data-failed");
+            g.append(&t);
+        }
+        self.data.append(&g);
+        self.data
+            .append(&crate::kiff_account::footer(&l("export.download_about")));
+        if status == Some(Status::Preparing) {
+            self.data
+                .append(&crate::kiff_account::footer(&l("export.download_leave")));
+        }
+    }
+}
+
+/// Export my chats (`chats`, with its footer) until tafs cloud says where the person's download
+/// stands; then Download my data in its place. A 404 keeps Export my chats.
+pub fn section(w: &Rc<WordBook>, export: Option<Rc<ExportSource>>, chats: gtk::Widget) -> gtk::Box {
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    outer.append(&chats);
+    let Some(export) = export else {
+        return outer;
+    };
+    let Some(source) = export.data.clone() else {
+        return outer;
+    };
+    let data = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    data.set_visible(false);
+    outer.append(&data);
+    let row = Rc::new(Row {
+        w: w.clone(),
+        token: export.token.clone(),
+        languages: export.languages.clone(),
+        session: session(),
+        chats,
+        data,
+        state: RefCell::new(None),
+        why: RefCell::new(None),
+        busy: Cell::new(false),
+        polling: Cell::new(false),
+        source,
+    });
+    match row.source.canned.clone() {
+        Some(state) => row.took(Read::State(state)),
+        None => row.read(),
+    }
+    // The row lives as long as its widgets.
+    outer.connect_destroy(move |_| {
+        let _ = &row;
+    });
+    outer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session that ended before the tap, or between its signing and its POST, sends nothing:
+    /// neither the last account's token nor its proofs.
+    #[test]
+    fn an_ended_session_sends_nothing() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let source = Source {
+            signer: None,
+            exports_account: false,
+            canned: None,
+        };
+        let ended = session().wrapping_sub(1);
+        assert_eq!(start_now(&w, "t", &["en"], &source, ended), None);
+        assert_eq!(read_now(&w, "t", &["en"], ended), None);
+    }
+
+    /// The session moves while the tap signs: what was signed is never sent, nor the token.
+    #[test]
+    fn a_session_that_moves_while_signing_sends_nothing() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let live = Cell::new(true);
+        let signed = Cell::new(false);
+        let current = || live.get();
+        let read = start_with(&w, "t", &["en"], &current, || {
+            signed.set(true);
+            live.set(false);
+            (Some("t=1,v1=a,d=dev".into()), None)
+        });
+        assert!(signed.get());
+        assert_eq!(read, None);
+        // Ended before the tap: nothing is even signed.
+        signed.set(false);
+        let read = start_with(&w, "t", &["en"], &current, || {
+            signed.set(true);
+            (None, None)
+        });
+        assert_eq!((read, signed.get()), (None, false));
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tafs-data-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    /// A link Save mustn't read: nothing saved, and no file left where it was to go, even over
+    /// one that was there.
+    #[test]
+    fn a_save_from_a_link_that_isnt_plain_https_leaves_no_file() {
+        for (n, link) in [
+            "http://storage.example/x.zip",
+            "https://a:b@storage.example/x.zip",
+            "file:///etc/passwd",
+            "",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let path = scratch(&format!("bad-{n}.zip"));
+            std::fs::write(&path, b"bytes").unwrap();
+            assert!(!save_now(link, &path, session()), "{link}");
+            assert!(!path.exists(), "{link}");
+        }
+    }
+
+    /// A save for a session that has ended stops before reading anything, and leaves no file.
+    #[test]
+    fn a_save_for_an_ended_session_leaves_no_file() {
+        let path = scratch("ended.zip");
+        std::fs::write(&path, b"bytes").unwrap();
+        let ended = session().wrapping_sub(1);
+        assert!(!save_now("https://storage.example/x.zip", &path, ended));
+        assert!(!path.exists());
+    }
+
+    /// What the app keeps to, read from its source: a view-only session signs nothing, the tap
+    /// signs only planque's two export routes, a save stops when the session ends, and its link
+    /// is read bare with no redirect followed.
+    #[test]
+    fn signs_nothing_view_only_and_a_save_stops_when_the_session_ends() {
+        let main = include_str!("main.rs");
+        let this = include_str!("data_export.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        let kiff = include_str!("kiff.rs");
+        assert!(main.contains("signer: (!view_only).then(|| kept.clone())"));
+        assert!(main.contains("data_export::forget();"));
+        // The screenshot's source signs nothing and sends nothing.
+        assert!(main.contains("signer: None,\n"));
+        assert!(
+            this.contains("let Some(kept) = &source.signer else {\n        return (None, None);")
+        );
+        assert_eq!(this.matches("safe_proof(").count(), 1);
+        assert!(this.contains("Safe::ExportMine"));
+        assert!(this.contains(".then(|| sign(tafs_core::planque::Safe::ExportAccount))"));
+        assert!(this.contains("SESSION.load(Ordering::SeqCst) == session"));
+        // The tap checks its session before signing and again before the POST.
+        let start = &this[this.find("fn start_with(").unwrap()..];
+        let start = &start[..start.find("\n}\n").unwrap()];
+        let check = "if !current() {\n        return None;\n    }";
+        let signed = start.find("sign();").unwrap();
+        let posted = start.find("cloud_send(").unwrap();
+        assert!(start[..signed].contains(check));
+        assert!(start[signed..posted].contains(check));
+        assert!(this.contains("let current = move || self::session() == session;"));
+        let read = &this[this.find("fn read_now(").unwrap()..];
+        let check = "if self::session() != session {\n        return None;\n    }";
+        assert!(read[..read.find("crate::kiff::cloud(").unwrap()].contains(check));
+        assert!(this.contains("let _ = std::fs::remove_file(path);"));
+        let download = &kiff[kiff.find("pub fn download_to(").unwrap()..];
+        let download = &download[..download.find("\n}\n").unwrap()];
+        assert!(download.contains(".redirects(0)"));
+        assert!(download.contains("data_export::safe_link(url)"));
+        assert!(!download.contains("Authorization"));
+        assert!(download.contains("if !keep_going() {"));
+    }
+}

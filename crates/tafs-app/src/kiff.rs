@@ -628,6 +628,53 @@ pub fn download(url: &str) -> Result<Answer, KiffError> {
     Ok(Answer { status, body })
 }
 
+/// Download my data's Save: the .zip at tafs cloud's minute's link, streamed straight into `file`
+/// as it comes, never held whole. The link is read bare: https with a host and no user or
+/// password, no session or other header, no redirect followed. `keep_going` is asked before each
+/// part, so a session that ends stops it. True only when every byte of a 200 is in the file.
+pub fn download_to(
+    url: &str,
+    file: &mut impl std::io::Write,
+    keep_going: &dyn Fn() -> bool,
+) -> bool {
+    if !tafs_core::data_export::safe_link(url) || !keep_going() {
+        return false;
+    }
+    let Ok(response) = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        // A big download takes as long as it takes; a stall doesn't.
+        .timeout_read(Duration::from_secs(60))
+        .redirects(0)
+        .user_agent("tafs-linux")
+        .try_proxy_from_env(true)
+        .build()
+        .get(url)
+        .call()
+    else {
+        return false;
+    };
+    if response.status() != 200 {
+        return false;
+    }
+    let mut from = response.into_reader();
+    let mut part = vec![0u8; 64 * 1024];
+    loop {
+        if !keep_going() {
+            return false;
+        }
+        match from.read(&mut part) {
+            Ok(0) => return file.flush().is_ok(),
+            Ok(n) => {
+                if file.write_all(&part[..n]).is_err() {
+                    return false;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+}
+
 /// `GET /v1/me/devices` at KIFF as the session (`devices()`).
 pub fn devices(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
     get(
@@ -792,6 +839,13 @@ pub fn planque_safe(
     languages: &[&str],
     route: tafs_core::planque::Safe,
 ) -> Result<Answer, KiffError> {
+    // Download my data's reads are signed for tafs cloud to make, never fetched from here.
+    if matches!(
+        route,
+        tafs_core::planque::Safe::ExportMine | tafs_core::planque::Safe::ExportAccount
+    ) {
+        return Err(KiffError::Unreadable);
+    }
     let tenant = kept
         .tenant
         .as_deref()

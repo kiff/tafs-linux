@@ -31,6 +31,7 @@ pub mod coach_tools;
 pub mod code_sign_in;
 pub mod connect;
 pub mod connections;
+pub mod data_export;
 pub mod device_signed;
 pub mod devices;
 pub mod disconnect_check;

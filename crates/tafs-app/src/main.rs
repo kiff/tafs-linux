@@ -22,6 +22,7 @@ mod code_sign_in;
 mod connect;
 mod connected;
 mod connections;
+mod data_export;
 mod devices;
 mod dial;
 mod doors;
@@ -176,6 +177,8 @@ struct Options {
     gallery: Option<String>,
     /// With `--home`: a halt as tafs cloud answers it, for the halt screens' screenshots.
     halt: Option<String>,
+    /// With `--home`: where Download my data stands, as tafs cloud answers it, for its screenshots.
+    data_export: Option<String>,
     /// With `--home`: a Record search page (and a case) as tafs cloud answers them.
     record_search: Option<String>,
     /// With `--home`: what this person may do with each taf, as tafs cloud answers
@@ -277,7 +280,7 @@ struct Options {
 }
 
 const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]]
-     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
+     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
     let mut o = Options::default();
@@ -299,6 +302,7 @@ fn options() -> Result<Options, String> {
             "--recipes" => o.recipes = Some(value()?),
             "--gallery" => o.gallery = Some(value()?),
             "--halt" => o.halt = Some(value()?),
+            "--data-export" => o.data_export = Some(value()?),
             "--record-search" => o.record_search = Some(value()?),
             "--access" => o.access = Some(value()?),
             "--receipts" => o.receipts = Some(value()?),
@@ -738,6 +742,7 @@ fn activate(app: &adw::Application, o: &Options) {
         chromes_file: o.chromes.as_ref().map(std::path::PathBuf::from),
         connect_file: o.connect.as_ref().map(std::path::PathBuf::from),
         halt_file: halt_file(o.halt.as_deref()),
+        data_export_file: data_export_file(o.data_export.as_deref()),
         record_search_file: record_search_file(o.record_search.as_deref()),
         receipts_file: o.receipts.as_deref().map(|p| match std::fs::read(p) {
             Ok(b) => b,
@@ -1304,6 +1309,8 @@ struct App {
     usage_file: Option<std::path::PathBuf>,
     /// `--halt`'s answer: the screenshots' halt, never sent to tafs cloud.
     halt_file: Option<tafs_core::halt::Halt>,
+    /// `--data-export`'s answer: the screenshots' Download my data, never sent to tafs cloud.
+    data_export_file: Option<tafs_core::data_export::State>,
     /// `--page record-search:<q>`: what's typed in the Record's box, for a screenshot.
     record_query: Option<String>,
     /// `--record-search`'s answers: the screenshots' search page and case, never sent.
@@ -1369,6 +1376,8 @@ impl App {
         coach_start::forget();
         // Signed out: a Buy on its way opens nothing.
         usage::forget();
+        // And a download of the account's data on its way stops.
+        data_export::forget();
         // And the app's tries at reading the last account.
         self.account_reads.set(self.account_reads.get() + 1);
         self.unreachable.set(None);
@@ -2935,12 +2944,32 @@ impl App {
                 })),
                 _ => None,
             },
-            // Export my chats, as the session: a kept one only, never a screenshot's.
+            // Export my chats and Download my data, as the session: a kept one only, never a
+            // screenshot's, which shows `--data-export`'s state and sends nothing.
             export: match (mode, self.kept.borrow().as_ref(), self.screenshot) {
                 (Mode::Kiff, Some(kept), false) => Some(Rc::new(kiff_account::ExportSource {
                     token: kept.token.clone(),
                     languages: self.languages.clone(),
+                    data: Some(data_export::Source {
+                        // A view-only session signs nothing.
+                        signer: (!view_only).then(|| kept.clone()),
+                        exports_account: account
+                            .as_ref()
+                            .is_some_and(|a| a.allows(tafs_core::data_export::ACCOUNT_EXPORT)),
+                        canned: None,
+                    }),
                 })),
+                (Mode::Kiff, _, true) => self.data_export_file.clone().map(|state| {
+                    Rc::new(kiff_account::ExportSource {
+                        token: String::new(),
+                        languages: vec![],
+                        data: Some(data_export::Source {
+                            signer: None,
+                            exports_account: false,
+                            canned: Some(state),
+                        }),
+                    })
+                }),
                 _ => None,
             },
             // The gallery, signed in with KIFF once read: Explore jobs, and with tafs the strip.
@@ -3710,6 +3739,21 @@ fn record_search_file(
 
 /// `--halt`'s file, as tafs cloud answers a halt (`{ "halt": … }`, a contract file's `answer`, or
 /// the answer itself). None given, none; a file that can't be read stops the app.
+/// `--data-export`: where the download stands, as tafs cloud answers `GET /v1/me/data-export`.
+fn data_export_file(path: Option<&str>) -> Option<tafs_core::data_export::State> {
+    let path = path?;
+    match std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    {
+        Some(v @ serde_json::Value::Object(_)) => Some(tafs_core::data_export::state(&v)),
+        _ => {
+            eprintln!("{path} isn't Download my data as tafs cloud answers it");
+            std::process::exit(2);
+        }
+    }
+}
+
 fn halt_file(path: Option<&str>) -> Option<tafs_core::halt::Halt> {
     let path = path?;
     let answer = std::fs::read(path).ok().and_then(|b| {

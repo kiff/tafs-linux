@@ -190,7 +190,8 @@ button, then the account's name, its id when it isn't its name, and who is signe
 `AccountLines`); its time zone (`time_zone` from `GET /v1/me`, UTC when KIFF sends none) with,
 when this computer is in another zone, "Use this computer's: {identifier}" (this computer's zone
 by `TZ`, else `/etc/localtime`), and "Holds' deadlines, Activity, the Record and what your tafs
-write use this time zone."; Export my chats with what it exports; and Delete account with what it
+write use this time zone."; Export my chats with what it exports, or Download my data in its
+place; and Delete account with what it
 deletes, for whoever may (`account.delete`). The time zone row opens its picker. Using
 this computer's zone is signed: with the security key it's approved with the key's touch and
 PIN; without one, its tap says this computer can't approve, under it, and sends nothing.
@@ -214,8 +215,55 @@ with a spinner.
   saved in the same folder replaces the last one there.
 - **A screenshot's account sends nothing**, so its row stays dimmed.
 
+### Download my data
+
+Download my data (`design/download-my-data-mockup`, `crates/tafs-core/src/data_export.rs`,
+`crates/tafs-app/src/data_export.rs`) takes Export my chats' place, here and in Account, once
+tafs cloud offers it. Account reads `GET /v1/me/data-export` as the session when it opens. A 404
+(`data_export_off`, or a tafs cloud from before it) keeps Export my chats, and so does a first
+read that didn't go (offline, a 500): until tafs cloud says where the download stands, Export my
+chats stays, and Delete account keeps its `export_first` line.
+- **The row** says "Download my data", or "Try again" once one has failed. Tapping it sends
+  `POST /v1/me/data-export`. One download at a time: while one is preparing, the row is dimmed
+  and shows that one.
+- **planque's part** is signed by this computer at the tap, for tafs cloud to read: the body is
+  `{"planque_signatures":{"mine":…}}`, which is this device's signature over
+  `GET /v1/accounts/{tenant}/export/mine` (`planque::Safe::ExportMine`). `account` is added, over
+  `GET /v1/accounts/{tenant}/export`, only when KIFF gives the person `account.export`.
+  - A view-only session signs nothing, and neither does one with no key, no tenant, or that
+    KIFF doesn't name this computer for. The body is then `{}`, and tafs cloud leaves planque's
+    part out.
+  - This computer never reads either route itself: `kiff::planque_safe` refuses both.
+  - The tap checks its session before anything is signed and again before the POST, so a
+    sign-out in between sends neither the last account's token nor its proofs. Each read checks
+    it before its GET.
+- **Preparing** shows "Preparing your data…" with a spinner, and "You can leave this screen.
+  It'll be here when it's ready." under the section. It's read again every 5 s while the row is
+  on screen.
+- **Ready** shows "✓ Ready · {size}" and Save, then "The download is kept for 24 hours. A new
+  one replaces it." The size is KB, MB or GB, with its number written in the app language's
+  format ("5,5 MB" in French). A ready answer with no plain https link (a host, and no user or
+  password) is read as failed.
+- **Save** first asks where, in a save dialog named `tafs-data-{day it was asked}.zip`. It then
+  reads a fresh link, because the link lasts a minute, and streams the .zip into the file as it
+  comes, never holding it whole.
+  - The file is written with mode 0600.
+  - The link is read bare: no session or other header, and no redirect followed.
+  - A save that doesn't finish is removed, and so is one whose session ends (sign-out stops it
+    between parts).
+- **Failed** shows "Your data couldn't be prepared." in red, and the row says Try again. Why a
+  read, a tap or a save didn't go shows under the section in red.
+- **Under it:** "Your chats and notes, your approvals and devices, and what your role lets you
+  see of the account's tafs, Cards and connections, in one download."
+- **A screenshot's** `--data-export <answer.json>` shows that state and sends nothing. CI's
+  `account-data-none|preparing|ready|failed` show the four states, and `delete-account-data`
+  shows the sheet with a download offered.
+
 Delete account opens its sheet (`DeleteAccountView`), with Cancel at the top:
 - the warning ("This deletes your KIFF account. It can't be undone.", 15 semibold);
+- with Download my data offered, "Your data can't be downloaded once the account is deleted…"
+  (`settings.delete_account.download_first`); else "Your chats and notes can't be exported once
+  the account is deleted." (`settings.delete_account.export_first`), as the phones';
 - What goes, each line with its symbol: tafs, runs, chats and notes; app sign-ins; Cards and
   keys; KIFF records, after 30 days.
 

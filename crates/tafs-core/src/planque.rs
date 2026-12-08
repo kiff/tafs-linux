@@ -117,14 +117,24 @@ pub enum Safe<'a> {
     /// `GET …/grants/{grant}/channels`: the channels a Slack bot connection can see, setup
     /// metadata, never a message.
     Channels(&'a str),
+    /// `GET …/export/mine`: the person's own part of Download my data. Only signed here, for
+    /// tafs cloud to read with (`planque_signatures.mine`); never fetched from this computer.
+    ExportMine,
+    /// `GET …/export`: the account's part, signed only for someone KIFF gives `account.export`;
+    /// planque checks that right itself. Never fetched from this computer either.
+    ExportAccount,
 }
 
 impl Safe<'_> {
     pub fn method(self) -> &'static str {
         match self {
-            Safe::Grants | Safe::Chromes | Safe::Shots(_) | Safe::Shot(_) | Safe::Channels(_) => {
-                "GET"
-            }
+            Safe::Grants
+            | Safe::Chromes
+            | Safe::Shots(_)
+            | Safe::Shot(_)
+            | Safe::Channels(_)
+            | Safe::ExportMine
+            | Safe::ExportAccount => "GET",
             Safe::Unpair(_) | Safe::Disconnect(_) => "DELETE",
         }
     }
@@ -154,6 +164,8 @@ impl Safe<'_> {
                 segment(step)
             ),
             Safe::Channels(grant) => format!("{}/{}/channels", grants_path(tenant), segment(grant)),
+            Safe::ExportMine => format!("/v1/accounts/{}/export/mine", segment(tenant)),
+            Safe::ExportAccount => format!("/v1/accounts/{}/export", segment(tenant)),
         }
     }
 }
@@ -288,6 +300,14 @@ mod tests {
             "/v1/accounts/t/chromes/c%2F1"
         );
         assert!(is_planque(&format!("{PLANQUE}{}", Safe::Chromes.path("t"))));
+        // Download my data's two reads, signed for tafs cloud to make.
+        assert_eq!(Safe::ExportMine.method(), "GET");
+        assert_eq!(Safe::ExportAccount.method(), "GET");
+        assert_eq!(
+            Safe::ExportMine.path("t 1"),
+            "/v1/accounts/t%201/export/mine"
+        );
+        assert_eq!(Safe::ExportAccount.path("t/1"), "/v1/accounts/t%2F1/export");
         // A Chrome step's pictures: reads, the operation in the signed query, escaped.
         assert_eq!(Safe::Shots("op 1").method(), "GET");
         assert_eq!(
