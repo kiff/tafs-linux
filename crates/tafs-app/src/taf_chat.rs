@@ -569,7 +569,7 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
 }
 
 /// End call, Esc, or the chat going away: the relay is told, the screen goes, and the chat is
-/// where the results are.
+/// where the results are, at its latest (`Jump::call_ended`), as Android and the iPhone land.
 fn end_call(p: &Rc<Page>) {
     if let Some(link) = p.link.borrow_mut().take() {
         link.hangup();
@@ -577,6 +577,7 @@ fn end_call(p: &Rc<Page>) {
     let screen = p.call.borrow_mut().take();
     if let Some(screen) = screen {
         p.call_layer.remove_overlay(&screen.root);
+        p.jump.call_ended();
         if p.talk.is_mapped() {
             p.talk.grab_focus();
         }
