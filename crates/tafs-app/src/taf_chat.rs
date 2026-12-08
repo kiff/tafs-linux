@@ -2022,7 +2022,11 @@ impl Page {
         use tafs_core::mascot_motion::chat_face;
         use tafs_core::taf_chat::Voice;
         let c = self.chat.borrow();
+        // A chat from files (`--voice`) draws it for screenshots; a live one once calls carry audio.
+        let callable = crate::voice_call::CARRIES_AUDIO
+            || matches!(self.voice_source, Some(crate::ai_consent::Source::File(_)));
         let drawn = !self.taf.trial
+            && callable
             && tafs_core::voice::talkable(
                 Voice::talk_drawn(c.thread.voice.as_ref()),
                 self.voice.borrow().as_ref(),
