@@ -69,8 +69,8 @@ pub struct Action {
     pub label: String,
 }
 
-/// What an item shows under its facts: plain text, a small table, a picture the taf made, or a
-/// type this app doesn't know.
+/// What an item shows under its facts: plain text, a small table, a picture the taf made, tafs
+/// cloud's products, or a type this app doesn't know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
     Text(Said),
@@ -83,7 +83,129 @@ pub enum Preview {
         src: String,
         alt: String,
     },
+    /// tafs cloud's products (a search it ran for the taf): the picks in rank order, then the late
+    /// finds, and its one line on how they were picked. No Buy button: buying is the taf's offer
+    /// in the chat.
+    Products {
+        how: Said,
+        items: Vec<Product>,
+    },
     Unknown,
+}
+
+/// One product of a `products` preview, as the shop gave it: its words quoted (`them`), its price's
+/// `display` as served, and its picture only through tafs cloud (`/v1/thumbs/`), never a shop's
+/// address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Product {
+    pub id: String,
+    /// 1 to 8, fixed once shown; `None` for a late find, drawn after the picks.
+    pub rank: Option<u8>,
+    pub title: Said,
+    /// The picture's path on tafs cloud and its words, which stand for it while it loads or when
+    /// it doesn't.
+    pub thumb: Option<(String, String)>,
+    pub price: String,
+    /// The price depends on a choice: drawn "from {price}".
+    pub from: bool,
+    /// The shop's own earlier price, in the price's currency: drawn as the shop's words, never as a
+    /// saving.
+    pub was: Option<String>,
+    pub shop: String,
+}
+
+impl Product {
+    /// The words under its title, in the viewer's language: the price ("from" when a choice
+    /// changes it), then the shop's earlier price as its claim. `words` is `WordBook::get`.
+    pub fn price_lines(
+        &self,
+        words: impl Fn(&str, &[(&str, &str)]) -> Option<String>,
+    ) -> (String, Option<String>) {
+        let price = if self.from {
+            words("commerce.price_from", &[("price", &self.price)])
+                .unwrap_or_else(|| self.price.clone())
+        } else {
+            self.price.clone()
+        };
+        let was = self
+            .was
+            .as_ref()
+            .and_then(|w| words("commerce.price_was", &[("price", w)]));
+        (price, was)
+    }
+}
+
+/// At most 8 picks and the late finds after them (`maxItems`).
+pub const MOST_PRODUCTS: usize = 12;
+
+/// A thumbnail's path, as the contract allows it: `/v1/thumbs/` and a reference of 1 to 128 letters,
+/// digits, `_` or `-`. Anything else is never read.
+pub fn thumb_path(src: &str) -> bool {
+    src.strip_prefix("/v1/thumbs/").is_some_and(|r| {
+        (1..=128).contains(&r.len())
+            && r.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+
+fn money(v: &Value) -> Option<(i64, String)> {
+    if v.get("type").and_then(Value::as_str) != Some("money") {
+        return None;
+    }
+    Some((v.get("amount_minor")?.as_i64()?, text(v, "currency")?))
+}
+
+fn product(o: &Value) -> Option<Product> {
+    let rank = match (o.get("rank"), o.get("late").and_then(Value::as_bool)) {
+        (Some(r), None) => Some(
+            u8::try_from(r.as_u64()?)
+                .ok()
+                .filter(|r| (1..=8).contains(r))?,
+        ),
+        (None, Some(true)) => None,
+        _ => return None,
+    };
+    let title = said(o, "title")?;
+    let price = o.get("price").filter(|p| p.is_object())?;
+    let (_, currency) = money(&price["value"])?;
+    // The shop's earlier price is drawn only in the price's own currency, as tafs cloud serves it.
+    let was = o.get("was").filter(|w| w.is_object()).and_then(|w| {
+        let (_, c) = money(&w["value"])?;
+        (c == currency).then(|| text(w, "display")).flatten()
+    });
+    let thumb = o.get("thumb").filter(|t| t.is_object()).and_then(|t| {
+        let src = text(t, "src").filter(|s| thumb_path(s))?;
+        Some((src, text(t, "alt")?))
+    });
+    Some(Product {
+        id: text(o, "product")?,
+        rank,
+        title,
+        thumb,
+        price: text(price, "display")?,
+        from: price.get("from").and_then(Value::as_bool) == Some(true),
+        was,
+        shop: text(o, "shop_domain")?,
+    })
+}
+
+/// The products in the order they're drawn: the picks by rank, then the late finds as served. One
+/// that doesn't read, or a second with a rank already drawn, is left out, never the preview.
+fn products(p: &Value) -> Vec<Product> {
+    let read: Vec<Product> = list(p, "items")
+        .iter()
+        .take(MOST_PRODUCTS)
+        .filter_map(product)
+        .collect();
+    let mut picks: Vec<Product> = vec![];
+    for r in read.iter().filter(|p| p.rank.is_some()) {
+        if !picks.iter().any(|d| d.rank == r.rank) {
+            picks.push(r.clone());
+        }
+    }
+    picks.sort_by_key(|p| p.rank);
+    picks.extend(read.into_iter().filter(|p| p.rank.is_none()));
+    picks
 }
 
 /// One served item.
@@ -309,6 +431,10 @@ fn preview(o: &Value) -> Option<Preview> {
         },
         Some("image" | "chart") => match (text(p, "src"), text(p, "alt")) {
             (Some(src), Some(alt)) => Preview::Picture { src, alt },
+            _ => Preview::Unknown,
+        },
+        Some("products") => match (said(p, "how"), products(p)) {
+            (Some(how), items) if !items.is_empty() => Preview::Products { how, items },
             _ => Preview::Unknown,
         },
         _ => Preview::Unknown,

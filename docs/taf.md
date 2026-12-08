@@ -297,13 +297,25 @@ items, and nothing is drawn; any other failure keeps what's drawn.
   this app doesn't know is left out; an action it doesn't know draws no button (none yet).
 - **A link** opens only over https to the host the item names, with that host as its tip;
   anything else is text.
+- **Products** (`preview.type: "products"`, tafs cloud's own search for the taf; the mockup's
+  frames 2 and 9, `design/product-cards-mockup`): each product a light card of its own, the picks by
+  rank (`#1`…`#8`) and the late finds after them, at most 12. A card draws the shop's title, the
+  price's `display` (`commerce.price_from` when a choice changes it), the shop's earlier price only
+  in the price's currency and as the shop's words (`commerce.price_was`: "€399.00 before, says the
+  shop", never a saving), and the shop. Its picture is read through tafs cloud as the session, and
+  only from a `/v1/thumbs/` path the contract allows; nothing stands in for it while it loads or
+  when it fails, and its words name it to a screen reader. tafs cloud's `how` line follows the
+  cards. There's no Buy button: buying is the taf's offer in the chat. A product that breaks the
+  contract (a rank and `late`, neither, a rank out of 1 to 8, a rank already drawn, no price or
+  shop) is left out, never the preview.
 - **More** (`common.more`) reads tafs cloud's next page while there is one. An item missing its
   id, title, state or source line is left out, never the page.
 - The icons are the app's own where it has one, else the desktop's; the train, car, bed,
   ticket, truck, tag and cart have none there, and draw the generic one.
 
 With `--items shared/contracts/items-fixtures.json` (and `--home`), the page draws the first three
-scenarios as its items: CI's `taf-items`. Without it, a screenshot draws none, so the other taf
+scenarios as its items: CI's `taf-items`. With `--items shared/contracts/items-products.json`, it draws tafs
+cloud's products example: CI's `taf-products` (no picture: a screenshot reads nothing). Without it, a screenshot draws none, so the other taf
 screens keep what they show.
 
 ## Its work

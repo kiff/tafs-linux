@@ -166,6 +166,9 @@ button.tafs-outcome-button { background: none; border: none; box-shadow: none; p
 button.tafs-outcome-button:hover .tafs-outcome { background-color: @tafs_raised; }
 .tafs-notice { border-radius: 14px; padding: 12px; background-color: alpha(@tafs_soft, 0.10); }
 .tafs-notice.no { background-color: alpha(@tafs_no, 0.10); }
+/* A product of a products item (the product-cards mockup, frame 2): a light card of its own, its picture rounded. */
+.tafs-product { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 14px; padding: 10px 12px; }
+.tafs-product picture { border-radius: 8px; }
 .tafs-notice.amber { background-color: alpha(@tafs_amber, 0.10); }
 .tafs-notice.ok { background-color: alpha(@tafs_ok, 0.10); }
 .tafs-away { background-color: @tafs_raised; border-radius: 14px; padding: 12px; }
