@@ -500,6 +500,30 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
         }
         if let Some(p) = weak.upgrade() {
             p.link.borrow_mut().take();
+            match call.after() {
+                tafs_core::voice_socket::After::SignOut => {
+                    end_call(&p);
+                    p.signed_out();
+                    return;
+                }
+                // Consent A is read again, so the next tap asks it with the words in force.
+                tafs_core::voice_socket::After::AskConsent => {
+                    crate::voice_consent::forget();
+                    if let Some(a) = p.voice.borrow_mut().as_mut() {
+                        a.consent = None;
+                    }
+                    if let Some(source) = p.voice_source.clone() {
+                        let p = p.clone();
+                        glib::spawn_future_local(async move {
+                            if let Some(a) = crate::voice_consent::account(&source).await {
+                                *p.voice.borrow_mut() = Some(a);
+                            }
+                            p.talk_state();
+                        });
+                    }
+                }
+                tafs_core::voice_socket::After::Nothing => {}
+            }
         }
         glib::timeout_future(std::time::Duration::from_secs(3)).await;
         if let Some(p) = weak.upgrade() {
