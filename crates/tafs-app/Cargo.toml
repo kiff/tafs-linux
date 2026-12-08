@@ -17,6 +17,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 futures-lite = "2"
 async-channel = "2"
 libloading = "0.8"
+# A voice call's socket with the relay: the WebSocket handshake and frames only, over the
+# rustls (with ring) and system roots the HTTP client already uses.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.7"
 
 [build-dependencies]
 glib-build-tools = "0.20"

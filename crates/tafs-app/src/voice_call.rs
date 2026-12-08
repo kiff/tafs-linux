@@ -223,6 +223,11 @@ impl CallScreen {
         }
     }
 
+    /// How loud the voice or the person is, 0 to 1: Calling's rings follow it.
+    pub fn set_level(&self, level: f64) {
+        self.face.set_voice_level(level);
+    }
+
     pub fn focus_end(&self) {
         self.end.grab_focus();
     }

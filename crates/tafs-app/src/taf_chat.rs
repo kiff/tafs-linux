@@ -247,6 +247,9 @@ struct Page {
     /// Over the whole chat: the call screen while a call is open.
     call_layer: gtk::Overlay,
     call: RefCell<Option<Rc<crate::voice_call::CallScreen>>>,
+    /// The open call's socket, and whether a start is on its way to tafs cloud.
+    link: RefCell<Option<crate::voice_link::Link>>,
+    starting: Cell<bool>,
     /// The files picked for the next message (`chatFiles[taf]`).
     attach: Rc<crate::attach::Attach>,
     /// Its doors (`doors(for:)`), shared with its Activity and its doors sheet, and how many
@@ -288,48 +291,133 @@ fn talk_follows(page: &Rc<Page>) {
         });
     }
     let p = Rc::downgrade(page);
-    page.talk.connect_clicked(move |button| {
+    page.talk.connect_clicked(move |_| {
         let Some(p) = p.upgrade() else { return };
         let tap = p.voice.borrow().as_ref().map(|a| a.tap());
         match tap {
-            Some(tafs_core::voice::Tap::Consent(words)) => {
-                let weak = Rc::downgrade(&p);
-                crate::voice_consent::ask(
-                    button.upcast_ref(),
-                    p.w.clone(),
-                    source.clone(),
-                    words,
-                    move |given| {
-                        let Some(p) = weak.upgrade() else { return };
-                        if let Some(account) = given {
-                            *p.voice.borrow_mut() = Some(account);
-                            p.talk_state();
-                            start_call(&p);
-                        }
-                    },
-                );
-            }
+            Some(tafs_core::voice::Tap::Consent(words)) => ask_consent(&p, words),
             Some(tafs_core::voice::Tap::Start) => start_call(&p),
             Some(tafs_core::voice::Tap::Nothing) | None => {}
         }
     });
 }
 
-/// The call over the chat. From files (`--voice-call`), its messages play at once; at tafs cloud
-/// a call starts only once this app can carry its audio, which it can't yet: nothing is started.
-fn start_call(p: &Rc<Page>) {
-    if p.call.borrow().is_some() {
-        return;
-    }
-    let Some((start, messages)) = crate::voice_consent::call_from_files() else {
+/// Consent A over the chat; a yes starts the call.
+fn ask_consent(p: &Rc<Page>, words: tafs_core::voice::ConsentWords) {
+    let Some(source) = p.voice_source.clone() else {
         return;
     };
+    let weak = Rc::downgrade(p);
+    crate::voice_consent::ask(
+        p.talk.upcast_ref(),
+        p.w.clone(),
+        source,
+        words,
+        move |given| {
+            let Some(p) = weak.upgrade() else { return };
+            if let Some(account) = given {
+                *p.voice.borrow_mut() = Some(account);
+                p.talk_state();
+                start_call(&p);
+            }
+        },
+    );
+}
+
+/// The call over the chat. From files (`--voice-call`), its messages play at once. At tafs cloud:
+/// the microphone first (nothing is asked of tafs cloud without it), then the start, then the
+/// socket with the microphone and the speaker.
+fn start_call(p: &Rc<Page>) {
+    if p.call.borrow().is_some() || p.starting.get() {
+        return;
+    }
+    if let Some((start, messages)) = crate::voice_consent::call_from_files() {
+        let screen = call_screen(p, start.as_ref());
+        let mut call = tafs_core::voice_socket::Call::default();
+        for m in &messages {
+            if call.take_text(m) == tafs_core::voice_socket::Then::End {
+                break;
+            }
+        }
+        screen.show(&call);
+        return;
+    }
+    if !crate::voice_call::CARRIES_AUDIO {
+        return;
+    }
+    let Some(source) = p.voice_source.clone() else {
+        return;
+    };
+    p.starting.set(true);
+    let weak = Rc::downgrade(p);
+    let path = tafs_core::voice::session_path(&p.taf.id);
+    let body = tafs_core::voice::start_body(p.w.language());
+    let w = p.w.clone();
+    glib::spawn_future_local(async move {
+        let mic_ok = gtk::gio::spawn_blocking(|| crate::voice_audio::Audio::microphone().is_some())
+            .await
+            .unwrap_or(false);
+        let sent = if mic_ok {
+            Some(crate::ai_consent::send(&w, &source, "POST", path, Some(body)).await)
+        } else {
+            None
+        };
+        let Some(p) = weak.upgrade() else { return };
+        p.starting.set(false);
+        let said = |line: String| {
+            p.chat.borrow_mut().error = Some(line);
+            p.draw();
+        };
+        let unavailable = || w.line("voice.call.unavailable").unwrap_or_default();
+        let Some(sent) = sent else {
+            return said(w.line("voice.call.mic_refused").unwrap_or_default());
+        };
+        match sent {
+            Ok(Some(r)) if r.status == 401 => p.signed_out(),
+            Ok(Some(r)) if (200..300).contains(&r.status) => {
+                match tafs_core::voice::VoiceStart::read(&r.body) {
+                    Some(start) => open_call(&p, start),
+                    None => said(unavailable()),
+                }
+            }
+            Ok(Some(r)) => match tafs_core::voice::refused(&r.body, &w) {
+                // The yes isn't the version in force any more: consent A again, then the call.
+                tafs_core::voice::Refused::Consent(words) => {
+                    crate::voice_consent::forget();
+                    let words = match words {
+                        Some(words) => Some(words),
+                        None => crate::voice_consent::account(&source)
+                            .await
+                            .and_then(|a| a.words),
+                    };
+                    if let Some(a) = p.voice.borrow_mut().as_mut() {
+                        a.consent = None;
+                    }
+                    p.talk_state();
+                    match words {
+                        Some(words) => ask_consent(&p, words),
+                        None => said(unavailable()),
+                    }
+                }
+                tafs_core::voice::Refused::Said(line) => said(line),
+            },
+            Ok(None) => {}
+            Err(why) => said(if why.is_empty() { unavailable() } else { why }),
+        }
+    });
+}
+
+/// The call screen over the chat, End focused.
+fn call_screen(
+    p: &Rc<Page>,
+    start: Option<&tafs_core::voice::VoiceStart>,
+) -> Rc<crate::voice_call::CallScreen> {
     let about = p.voice.borrow().as_ref().and_then(|a| a.words.clone());
     let weak = Rc::downgrade(p);
     let screen = crate::voice_call::CallScreen::new(
         p.w.clone(),
         &p.taf.name,
-        start.as_ref(),
+        start,
         about,
         Rc::new(move || {
             if let Some(p) = weak.upgrade() {
@@ -337,23 +425,95 @@ fn start_call(p: &Rc<Page>) {
             }
         }),
     );
-    let mut call = tafs_core::voice_socket::Call::default();
-    for m in &messages {
-        if call.take_text(m) == tafs_core::voice_socket::Then::End {
-            break;
-        }
-    }
-    screen.show(&call);
     p.call_layer.add_overlay(&screen.root);
     screen.focus_end();
-    *p.call.borrow_mut() = Some(screen);
+    *p.call.borrow_mut() = Some(screen.clone());
+    screen
 }
 
-/// End call, or Esc: the screen goes, and the chat is where the results are.
+/// The live call: the screen, then the socket; what the relay says is drawn as it comes. Once it
+/// has ended, the screen says why for a moment and the chat comes back.
+fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
+    let screen = call_screen(p, Some(&start));
+    let (tell, heard) = async_channel::unbounded();
+    let weak = Rc::downgrade(p);
+    glib::spawn_future_local(async move {
+        let audio = gtk::gio::spawn_blocking(|| {
+            (
+                crate::voice_audio::Audio::microphone(),
+                crate::voice_audio::Audio::speaker(),
+            )
+        })
+        .await;
+        let Some(p) = weak.upgrade() else { return };
+        // Ended before the audio was open: nothing is connected.
+        if !p.call.borrow().as_ref().is_some_and(|s| Rc::ptr_eq(s, &screen)) {
+            return;
+        }
+        let Ok((Some(mic), speaker)) = audio else {
+            end_call(&p);
+            p.chat.borrow_mut().error = Some(p.w.line("voice.call.mic_refused").unwrap_or_default());
+            p.draw();
+            return;
+        };
+        *p.link.borrow_mut() = Some(crate::voice_link::open(start, mic, speaker, tell));
+        drop(p);
+        let mut call = tafs_core::voice_socket::Call::default();
+        let mut in_thread = 0;
+        while let Ok(h) = heard.recv().await {
+            let Some(p) = weak.upgrade() else { return };
+            // End call took the screen away: nothing more is drawn.
+            if !p.call.borrow().as_ref().is_some_and(|s| Rc::ptr_eq(s, &screen)) {
+                return;
+            }
+            match h {
+                crate::voice_link::Heard::Level(level) => screen.set_level(level),
+                crate::voice_link::Heard::Text(text) => {
+                    let then = call.take_text(&text);
+                    screen.show(&call);
+                    // What the call sent or held is in the thread: it's read again.
+                    if call.sent.len() + call.held.len() > in_thread {
+                        in_thread = call.sent.len() + call.held.len();
+                        let p = p.clone();
+                        glib::spawn_future_local(async move { p.load().await });
+                    }
+                    if then == tafs_core::voice_socket::Then::End {
+                        break;
+                    }
+                }
+                crate::voice_link::Heard::Closed(why) => {
+                    if call.ended.is_none() {
+                        call.ended = Some(why.unwrap_or("error").to_string());
+                    }
+                    screen.show(&call);
+                    break;
+                }
+            }
+        }
+        if let Some(p) = weak.upgrade() {
+            p.link.borrow_mut().take();
+        }
+        glib::timeout_future(std::time::Duration::from_secs(3)).await;
+        if let Some(p) = weak.upgrade() {
+            if p.call.borrow().as_ref().is_some_and(|c| Rc::ptr_eq(c, &screen)) {
+                end_call(&p);
+            }
+        }
+    });
+}
+
+/// End call, Esc, or the chat going away: the relay is told, the screen goes, and the chat is
+/// where the results are.
 fn end_call(p: &Rc<Page>) {
-    if let Some(screen) = p.call.borrow_mut().take() {
+    if let Some(link) = p.link.borrow_mut().take() {
+        link.hangup();
+    }
+    let screen = p.call.borrow_mut().take();
+    if let Some(screen) = screen {
         p.call_layer.remove_overlay(&screen.root);
-        p.talk.grab_focus();
+        if p.talk.is_mapped() {
+            p.talk.grab_focus();
+        }
     }
 }
 
@@ -546,9 +706,20 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         voice: RefCell::new(None),
         call_layer: call_layer.clone(),
         call: RefCell::new(None),
+        link: RefCell::new(None),
+        starting: Cell::new(false),
         attach,
     });
     talk_follows(&page);
+    {
+        // Closed, minimised or put away: the call ends with it.
+        let p = Rc::downgrade(&page);
+        call_layer.connect_unmap(move |_| {
+            if let Some(p) = p.upgrade() {
+                end_call(&p);
+            }
+        });
+    }
     wire_composer(&page);
     OPEN.with(|o| {
         let mut o = o.borrow_mut();

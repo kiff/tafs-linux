@@ -95,13 +95,13 @@ pub(crate) async fn send(
     w: &WordBook,
     source: &Source,
     method: &'static str,
-    path: &'static str,
+    path: impl Into<String>,
     body: Option<Vec<u8>>,
 ) -> Result<Option<tafs_core::signin::Answer>, String> {
-    let (source, words) = (source.clone(), w.clone());
+    let (source, words, path) = (source.clone(), w.clone(), path.into());
     gio::spawn_blocking(move || match &source {
         Source::Cloud { token, languages } => {
-            crate::kiff::cloud_send(token, languages, method, path, body.as_deref())
+            crate::kiff::cloud_send(token, languages, method, &path, body.as_deref())
                 .map(Some)
                 .map_err(|e| e.words(&words).unwrap_or_default())
         }
