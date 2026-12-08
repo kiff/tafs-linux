@@ -378,7 +378,7 @@ pub fn result_arrived(
     use crate::taf_result::State as Run;
     now.iter().any(|r| {
         r.state == Run::Done
-            && (r.result.is_some() || r.answer.as_deref().is_some_and(|a| !a.is_empty()))
+            && (r.result.is_some() || r.answer.as_deref().is_some_and(|a| !a.trim().is_empty()))
             && matches!(before.get(&r.id), Some(Run::Working | Run::Waiting { .. }))
     })
 }
@@ -444,6 +444,10 @@ mod tests {
         assert!(
             !result_arrived(&was(Run::Working), &[run(Run::Done, Some(""))]),
             "an empty answer is nothing to show"
+        );
+        assert!(
+            !result_arrived(&was(Run::Working), &[run(Run::Done, Some("  \n"))]),
+            "nor is a blank one"
         );
         let carded = RunResult {
             result: Some(crate::taf_result::TafResult {
