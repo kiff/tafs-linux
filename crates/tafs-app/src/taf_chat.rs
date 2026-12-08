@@ -313,6 +313,7 @@ fn ask_consent(p: &Rc<Page>, words: tafs_core::voice::ConsentWords) {
         return;
     };
     let weak = Rc::downgrade(p);
+    let again = source.clone();
     crate::voice_consent::ask(
         p.talk.upcast_ref(),
         p.w.clone(),
@@ -320,10 +321,24 @@ fn ask_consent(p: &Rc<Page>, words: tafs_core::voice::ConsentWords) {
         words,
         move |given| {
             let Some(p) = weak.upgrade() else { return };
-            if let Some(account) = given {
-                *p.voice.borrow_mut() = Some(account);
-                p.talk_state();
-                start_call(&p);
+            match given {
+                Some(account) => {
+                    *p.voice.borrow_mut() = Some(account);
+                    p.talk_state();
+                    start_call(&p);
+                }
+                // Not now, or closed: the page's account is read again, so after a 409 the next
+                // tap asks the words now in force, never the old ones.
+                None => {
+                    let weak = Rc::downgrade(&p);
+                    glib::spawn_future_local(async move {
+                        let read = crate::voice_consent::account(&again).await;
+                        if let Some(p) = weak.upgrade() {
+                            *p.voice.borrow_mut() = read;
+                            p.talk_state();
+                        }
+                    });
+                }
             }
         },
     );
