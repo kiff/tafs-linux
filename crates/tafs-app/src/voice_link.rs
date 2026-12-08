@@ -57,6 +57,23 @@ trait Sink {
     fn stop_playing(&mut self);
 }
 
+/// Where the call's voice comes from: the microphone, or a test's.
+trait Source {
+    /// The next frame heard; none once it fails.
+    fn record(&mut self) -> Option<Vec<u8>>;
+    /// Drops what was heard and not yet read.
+    fn forget_heard(&mut self);
+}
+
+impl Source for Audio {
+    fn record(&mut self) -> Option<Vec<u8>> {
+        Audio::record(self)
+    }
+    fn forget_heard(&mut self) {
+        Audio::forget_heard(self)
+    }
+}
+
 impl Sink for Audio {
     fn play(&mut self, frame: &[u8]) -> bool {
         Audio::play(self, frame)
@@ -176,7 +193,11 @@ fn connect(url: &str) -> Result<WebSocket<Tls>, ()> {
 }
 
 /// The microphone, 100 ms at a time, until the call ends or it fails.
-fn record(mut mic: Audio, frames: mpsc::SyncSender<Vec<u8>>, listening: Arc<AtomicBool>) {
+fn record(
+    mut mic: impl Source + Send + 'static,
+    frames: mpsc::SyncSender<Vec<u8>>,
+    listening: Arc<AtomicBool>,
+) {
     std::thread::spawn(move || {
         // The microphone was opened before the call was asked for: what it heard until the socket
         // opened isn't the call's, so what goes out starts here.
@@ -664,9 +685,154 @@ mod tests {
         assert_eq!(texts, [r#"{"type":"state","state":"listening"}"#]);
     }
 
+    /// A listener on a local port that really accepts: an address that isn't `wss://` is
+    /// refused before anything is dialled, so it never sees a connection.
     #[test]
     fn only_wss_is_ever_opened() {
-        assert!(connect("ws://127.0.0.1:9/v1/call").is_err());
-        assert!(connect("https://127.0.0.1:9/v1/call").is_err());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        for scheme in ["ws", "https", "http"] {
+            assert!(connect(&format!("{scheme}://{addr}/v1/call")).is_err());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        match listener.accept() {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            other => panic!("an address that isn't wss:// was dialled: {other:?}"),
+        }
+    }
+
+    /// A microphone that had heard frames before the call began, and hears new ones after, then
+    /// fails.
+    struct Mic {
+        before: std::collections::VecDeque<Vec<u8>>,
+        after: std::collections::VecDeque<Vec<u8>>,
+    }
+
+    impl Source for Mic {
+        fn record(&mut self) -> Option<Vec<u8>> {
+            match self.before.pop_front() {
+                Some(f) => Some(f),
+                None => self.after.pop_front(),
+            }
+        }
+        fn forget_heard(&mut self) {
+            self.before.clear();
+        }
+    }
+
+    /// What the microphone heard before the socket opened never reaches the relay; what it hears
+    /// after does.
+    #[test]
+    fn what_the_microphone_heard_before_the_call_stays_out() {
+        let (url, relay) = relay(|_| {});
+        let mic = Mic {
+            before: vec![vec![9u8; 4800], vec![9u8; 4800]].into(),
+            after: vec![vec![1u8; 4800], vec![2u8; 4800]].into(),
+        };
+        let (frames, heard_frames) = mpsc::sync_channel(8);
+        let listening = Arc::new(AtomicBool::new(true));
+        let (ask_tx, ask_rx) = mpsc::channel();
+        let ask = Mutex::new(Some(ask_tx));
+        record(mic, frames, listening.clone());
+        let levels = std::cell::Cell::new(0);
+        // End call once both frames heard during the call have gone.
+        let why = run(client(&url), &start(), heard_frames, None, ask_rx, &|h| {
+            if matches!(h, Heard::Level(_)) {
+                levels.set(levels.get() + 1);
+                if levels.get() == 2 {
+                    if let Some(a) = ask.lock().unwrap().take() {
+                        let _ = a.send(Ask::Hangup);
+                    }
+                }
+            }
+            true
+        });
+        listening.store(false, Ordering::Relaxed);
+        let sent = relay.join().unwrap();
+        assert_eq!(why, Some("hangup"));
+        assert_eq!(levels.get(), 2);
+        let audio: Vec<u8> = sent
+            .iter()
+            .filter(|m| m.is_binary())
+            .map(|m| m.clone().into_data()[0])
+            .collect();
+        assert_eq!(
+            audio,
+            [1, 2],
+            "the frames that reached the relay, by their first byte"
+        );
+    }
+
+    /// The relay's `flush` while the call stays open: through the socket, the frames it had
+    /// queued before it never play, a `Flush` is written right then, and the voice after it plays.
+    #[test]
+    fn the_relays_flush_drops_the_queued_voice_while_the_call_goes_on() {
+        let (speaker, held) = held_speaker();
+        let Held {
+            log,
+            entered,
+            go,
+            done,
+        } = held;
+        let ended = relay_messages()
+            .into_iter()
+            .find(|m| m.contains(r#""ended""#))
+            .expect("the contract's ended");
+        let (url, relay) = relay(move |ws| {
+            ws.send(Message::binary(vec![1u8; 4])).unwrap();
+            // The first frame is being played: what follows queues behind it.
+            entered.recv_timeout(WITHIN).unwrap();
+            ws.send(Message::binary(vec![2u8; 4])).unwrap();
+            ws.send(Message::binary(vec![3u8; 4])).unwrap();
+            ws.send(Message::text(r#"{"type":"flush"}"#)).unwrap();
+            ws.send(Message::binary(vec![4u8; 4])).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            ws.send(Message::text(ended)).unwrap();
+        });
+        let (_mic_tx, mic_rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        let (_ask_tx, ask_rx) = mpsc::channel();
+        let before_end = Mutex::new(None);
+        let why = run(
+            client(&url),
+            &start(),
+            mic_rx,
+            Some(speaker),
+            ask_rx,
+            &|h| {
+                match &h {
+                    // The flush has been handed on: the frame being played may finish now.
+                    Heard::Text(t) if t == r#"{"type":"flush"}"# => {
+                        let _ = go.send(());
+                    }
+                    // The call is about to end: what the speaker was given until now.
+                    Heard::Text(t) if t.contains(r#""ended""#) => {
+                        *before_end.lock().unwrap() = Some(log.lock().unwrap().clone());
+                    }
+                    _ => {}
+                }
+                true
+            },
+        );
+        relay.join().unwrap();
+        assert_eq!(why, None);
+        done.recv_timeout(WITHIN).unwrap();
+        assert_eq!(
+            before_end.into_inner().unwrap().expect("the relay's ended"),
+            [
+                Wrote::Frame(vec![1; 4]),
+                Wrote::Flush,
+                Wrote::Frame(vec![4; 4])
+            ]
+        );
+        assert_eq!(
+            log.lock().unwrap().clone(),
+            [
+                Wrote::Frame(vec![1; 4]),
+                Wrote::Flush,
+                Wrote::Frame(vec![4; 4]),
+                Wrote::Flush
+            ]
+        );
     }
 }
