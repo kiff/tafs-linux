@@ -43,8 +43,10 @@ pub fn level(frame: &[u8]) -> f64 {
     }
     let n = frame.len() / 2;
     let sum: f64 = frame
-        .chunks_exact(2)
-        .map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| f64::from(i16::from_le_bytes(*b)) / 32768.0)
         .map(|x| x * x)
         .sum();
     ((sum / n as f64).sqrt() * 2.0).min(1.0)
