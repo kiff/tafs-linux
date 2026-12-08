@@ -28,6 +28,12 @@ fn sign_ins<'de, D: Deserializer<'de>>(
     Ok(crate::sign_in_needs::read_list(&Value::deserialize(d)?))
 }
 
+/// Home's `refusals`, each read on its own: any shape, and one that doesn't read is left out,
+/// never Home.
+fn refusals<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::refusals::Refusal>, D::Error> {
+    Ok(crate::refusals::read_list(&Value::deserialize(d)?))
+}
+
 /// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
 /// fails the read, as the iPad's date decoding does.
 fn time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
@@ -627,6 +633,10 @@ pub struct Home {
     /// doesn't read is left out, never Home.
     #[serde(default, deserialize_with = "sign_ins")]
     pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
+    /// A taf's fill and click refused because it's closed on its Card (`refusals`), each read on
+    /// its own: one that doesn't read is left out, never Home.
+    #[serde(default, deserialize_with = "refusals")]
+    pub refusals: Vec<crate::refusals::Refusal>,
     /// The account's labels, in the order to show them (docs/labels.md); absent with no labelled
     /// taf, and no chips are drawn. Read leniently (`LabelList`): never fails Home.
     #[serde(default)]

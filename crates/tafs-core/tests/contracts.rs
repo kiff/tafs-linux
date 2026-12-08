@@ -442,6 +442,7 @@ fn home_with_steps_and_coachs_waits() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        refusals: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -471,6 +472,7 @@ fn did_this_happen_beside_the_rest() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        refusals: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -509,6 +511,7 @@ fn card_unit_requests_from_home() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        refusals: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -586,6 +589,7 @@ fn knocks_at_a_tafs_doors() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        refusals: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -1733,4 +1737,65 @@ fn a_taf_that_never_had_a_card_is_not_drawn_as_revoked() {
     let rae = home::taf(&w, &h.tafs[0]).unwrap();
     assert!(!rae.revoked);
     assert!(rae.card.is_some());
+}
+
+/// Needs you's refusal cards from Home: tafs cloud's `contracts/home-refusals.json` (copied byte
+/// for byte from tafs main at 05d2a46 into tests/fixtures/refusals/ until the pin holds it), on the
+/// pinned Home. Only for someone who may use Coach, as its button opens Coach; the taf's name from
+/// Home when the item doesn't give it; "Nothing is waiting." goes.
+#[test]
+fn needs_you_draws_refusals_for_someone_who_may_use_coach() {
+    use tafs_core::needs_you::{with_waits, NeedsYouLines};
+    let fixture: Value = serde_json::from_slice(
+        &std::fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/refusals/home-refusals.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    answer["refusals"] = fixture["answer"]["refusals"].clone();
+    let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
+    assert_eq!(home.refusals.len(), 1);
+    let empty = || NeedsYouLines {
+        title: String::new(),
+        cards: vec![],
+        steps: vec![],
+        coach: vec![],
+        set_all_aside: None,
+        opens_coach: false,
+        sign_ins: vec![],
+        refusals: vec![],
+        happened: vec![],
+        card_units: vec![],
+        knocks: vec![],
+        empty: Some(("Nothing is waiting.".into(), String::new())),
+    };
+    let lines = with_waits(empty(), &home, true, &|_| false);
+    assert_eq!(lines.refusals, home.refusals);
+    assert_eq!(lines.refusals[0].taf_name.as_deref(), Some("Rae"));
+    assert_eq!(lines.empty, None);
+
+    // Never a button that does nothing: none for who may not use Coach.
+    let lines = with_waits(empty(), &home, false, &|_| false);
+    assert!(lines.refusals.is_empty());
+
+    // With no name on the item, Home's taf of that id names it.
+    let taf = home
+        .tafs
+        .iter()
+        .find_map(|t| t.id.clone().map(|id| (id, t.name.clone())));
+    if let Some((id, name)) = taf {
+        let mut item = fixture["answer"]["refusals"][0].clone();
+        item["ask"]["taf"] = Value::String(id.clone());
+        item.as_object_mut().unwrap().remove("taf");
+        answer["refusals"] = Value::Array(vec![item]);
+        let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
+        let lines = with_waits(empty(), &home, true, &|_| false);
+        assert_eq!(lines.refusals[0].ask_taf, id);
+        assert_eq!(lines.refusals[0].taf_name.as_deref(), Some(name.as_str()));
+    } else {
+        panic!("the pinned Home names no taf by id");
+    }
 }
