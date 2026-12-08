@@ -132,6 +132,13 @@ impl Audio {
         unsafe { (self.write)(self.s, frame.as_ptr().cast(), frame.len(), &mut error) == 0 }
     }
 
+    /// Drops what the microphone heard and hasn't been read yet: the call's audio starts after it.
+    pub fn forget_heard(&mut self) {
+        let mut error = 0;
+        // SAFETY: as `record`; flushing a record stream drops its buffered audio.
+        unsafe { (self.flush)(self.s, &mut error) };
+    }
+
     /// Stops playing now (the relay's `flush`): what was queued is dropped.
     pub fn stop_playing(&mut self) {
         let mut error = 0;

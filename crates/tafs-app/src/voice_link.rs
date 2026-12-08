@@ -78,6 +78,9 @@ pub fn open(
 
 type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
+/// The longest text message read: anything longer isn't one the contract names, and ends the call.
+const MAX_TEXT: usize = 64 * 1024;
+
 /// TLS with the system's roots, then the WebSocket handshake, within the hello's 5 s.
 fn connect(url: &str) -> Result<WebSocket<Tls>, ()> {
     use tungstenite::client::IntoClientRequest;
@@ -111,7 +114,12 @@ fn connect(url: &str) -> Result<WebSocket<Tls>, ()> {
     let name = rustls::pki_types::ServerName::try_from(host).map_err(|_| ())?;
     let conn = rustls::ClientConnection::new(Arc::new(config), name).map_err(|_| ())?;
     let tls = rustls::StreamOwned::new(conn, tcp);
-    let (ws, _) = tungstenite::client(request, tls).map_err(|_| ())?;
+    // Nothing the relay sends is longer than a text of 64 KB: a longer message fails the read.
+    let limits = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MAX_TEXT))
+        .max_frame_size(Some(MAX_TEXT));
+    let (ws, _) =
+        tungstenite::client::client_with_config(request, tls, Some(limits)).map_err(|_| ())?;
     // From here the socket is read in short turns, between the microphone's frames.
     ws.get_ref()
         .sock
@@ -123,6 +131,9 @@ fn connect(url: &str) -> Result<WebSocket<Tls>, ()> {
 /// The microphone, 100 ms at a time, until the call ends or it fails.
 fn record(mut mic: Audio, frames: mpsc::SyncSender<Vec<u8>>, listening: Arc<AtomicBool>) {
     std::thread::spawn(move || {
+        // The microphone was opened before the call was asked for: what it heard until the socket
+        // opened isn't the call's, so what goes out starts here.
+        mic.forget_heard();
         while listening.load(Ordering::Relaxed) {
             match mic.record() {
                 Some(f) => {
@@ -167,16 +178,29 @@ fn run<S: Read + Write>(
     if ws.send(Message::text(voice_socket::hello(start))).is_err() {
         return Some("error");
     }
+    // End call, or the screen gone: the hangup, then the close.
+    let hung_up = || {
+        matches!(
+            asked.try_recv(),
+            Ok(Ask::Hangup) | Err(mpsc::TryRecvError::Disconnected)
+        )
+    };
+    let hang_up = |ws: &mut WebSocket<S>| {
+        let _ = ws.send(Message::text(voice_socket::hangup()));
+        let _ = ws.close(None);
+        let _ = ws.flush();
+        Some("hangup")
+    };
     loop {
-        // End call, or the screen gone.
-        if let Ok(Ask::Hangup) | Err(mpsc::TryRecvError::Disconnected) = asked.try_recv() {
-            let _ = ws.send(Message::text(voice_socket::hangup()));
-            let _ = ws.close(None);
-            let _ = ws.flush();
-            return Some("hangup");
+        if hung_up() {
+            return hang_up(&mut ws);
         }
-        // What the microphone heard.
+        // What the microphone heard. Once End call has asked, none of it goes, not even a frame
+        // already queued.
         while let Ok(frame) = mic.try_recv() {
+            if hung_up() {
+                return hang_up(&mut ws);
+            }
             if voice_socket::audio_ok(&frame) {
                 let level = voice_socket::level(&frame);
                 if ws.send(Message::binary(frame)).is_err() {
@@ -186,6 +210,11 @@ fn run<S: Read + Write>(
             }
         }
         match ws.read() {
+            Ok(Message::Text(t)) if t.len() > MAX_TEXT => {
+                let _ = ws.close(None);
+                let _ = ws.flush();
+                return Some("error");
+            }
             Ok(Message::Text(t)) => {
                 let text = t.as_str().to_string();
                 let read = FromRelay::read(&text);
@@ -392,6 +421,65 @@ mod tests {
         assert!(sent
             .iter()
             .any(|m| m.to_text().ok() == Some(r#"{"type":"hangup"}"#)));
+    }
+
+    /// End call asked while the microphone's frames wait: the frame already sent stays sent, and
+    /// none after it goes; the hangup follows.
+    #[test]
+    fn no_audio_goes_out_once_end_call_has_asked() {
+        let (url, relay) = relay(|_| {});
+        let (mic_tx, mic_rx) = mpsc::sync_channel(16);
+        for _ in 0..5 {
+            mic_tx.send(vec![1u8; 4800]).unwrap();
+        }
+        let (ask_tx, ask_rx) = mpsc::channel();
+        // The first frame's level is told after it was sent: End call is asked right then.
+        let why = run(client(&url), &start(), mic_rx, None, ask_rx, &|h| {
+            if matches!(h, Heard::Level(_)) {
+                let _ = ask_tx.send(Ask::Hangup);
+            }
+            true
+        });
+        drop(mic_tx);
+        let sent = relay.join().unwrap();
+        assert_eq!(why, Some("hangup"));
+        let frames = sent.iter().filter(|m| m.is_binary()).count();
+        let kinds: Vec<&str> = sent
+            .iter()
+            .map(|m| if m.is_binary() { "audio" } else { "text" })
+            .collect();
+        assert_eq!(frames, 1, "{kinds:?}");
+        let hangup = sent
+            .iter()
+            .position(|m| m.to_text().ok() == Some(r#"{"type":"hangup"}"#))
+            .expect("the hangup");
+        assert!(sent[hangup..].iter().all(|m| !m.is_binary()));
+    }
+
+    /// A text longer than 64 KB isn't one the contract names: it ends the call, and isn't handed
+    /// on.
+    #[test]
+    fn a_text_over_64_kb_ends_the_call_and_isnt_handed_on() {
+        let (url, relay) = relay(|ws| {
+            ws.send(Message::text(r#"{"type":"state","state":"listening"}"#))
+                .unwrap();
+            let head = r#"{"type":"state","state":"listening","pad":""#;
+            let tail = r#""}"#;
+            let pad = "a".repeat(MAX_TEXT + 1 - head.len() - tail.len());
+            ws.send(Message::text(format!("{head}{pad}{tail}")))
+                .unwrap();
+        });
+        let (why, heard, _) = call(&url, vec![], None);
+        relay.join().unwrap();
+        assert_eq!(why, Some("error"));
+        let texts: Vec<&String> = heard
+            .iter()
+            .filter_map(|h| match h {
+                Heard::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, [r#"{"type":"state","state":"listening"}"#]);
     }
 
     #[test]
