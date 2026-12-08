@@ -203,6 +203,10 @@ In the iPad's order, in a column at most 720 wide:
   It follows what arrives while its newest is in view. Read back, ↓ over its foot goes to the
   newest, with the amber dot when something arrived below. While the held call is out of view, the
   Needs you pill names it ("Needs you · " and its summary) and shows it (`NeedsYouPill`).
+- **After a call:** End call, Esc, or a call that ends by itself brings back the chat at its newest,
+  following, even if it was read back before Talk, as Android and the iPhone land. A message pinned
+  before the call lets go, and one sent just before it doesn't take the top when it comes
+  (`Pin::call_ended`).
 - **The box:** "Message Rae", or "Write the next message" while it works; Send on the brand sweep, its
   label "Send to Rae while it works" then; Stop in the ink. Ctrl+Enter sends.
 

@@ -1076,6 +1076,13 @@ impl Jump {
         adj.value() + adj.page_size() >= adj.upper() - room - 24.0
     }
 
+    /// A call ended: the chat at its latest, following, and nothing sent before it takes the top
+    /// (`Pin::call_ended`), as Android and the iPhone land after End call.
+    pub fn call_ended(&self) {
+        self.pin.borrow_mut().call_ended();
+        self.to_latest();
+    }
+
     /// ↓: to the latest, following again; a pinned message is let go.
     pub fn to_latest(&self) {
         self.pin.borrow_mut().release();

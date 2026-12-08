@@ -74,6 +74,14 @@ impl Pin {
         self.words = None;
     }
 
+    /// A call ended (End call, or it ended by itself): the chat goes to its latest and follows, as
+    /// Android and the iPhone land after a call. Nothing pinned stays, and a message sent before
+    /// the call that the thread doesn't hold yet won't take the top when it comes.
+    pub fn call_ended(&mut self) {
+        self.next = None;
+        self.release();
+    }
+
     /// The owner scrolled: the pin stays, but the view is theirs.
     pub fn touch(&mut self) {
         if self.pinned.is_some() {
@@ -219,6 +227,29 @@ mod tests {
         assert_eq!(pin.pinned(), Some("m|a"));
         pin.release();
         assert_eq!(pin.drawn(&shown), Move::None);
+        assert_eq!(pin.pinned(), None);
+    }
+
+    #[test]
+    fn after_a_call_nothing_holds_the_top() {
+        // Pinned before Talk: the call's end lets it go.
+        let mut pin = Pin::default();
+        pin.sent("Hi", Vec::new());
+        assert_eq!(
+            pin.drawn(&[m("m|a", "Hi")]),
+            Move::Pin {
+                id: "m|a".into(),
+                animated: true
+            }
+        );
+        pin.call_ended();
+        assert_eq!(pin.pinned(), None);
+        assert_eq!(pin.drawn(&[m("m|a", "Hi"), m("r|1", "Answer")]), Move::None);
+        // Sent just before Talk, not in the thread yet: when it comes, it doesn't take the top.
+        let mut pin = Pin::default();
+        pin.sent("Later", vec!["m|a".to_string()]);
+        pin.call_ended();
+        assert_eq!(pin.drawn(&[m("m|a", "Hi"), m("m|b", "Later")]), Move::None);
         assert_eq!(pin.pinned(), None);
     }
 
