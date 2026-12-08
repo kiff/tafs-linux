@@ -149,6 +149,15 @@ pub struct CardSummary {
     pub usage_unknown: Vec<String>,
     #[serde(default)]
     pub cards: Option<Vec<CardView>>,
+    /// tafs cloud's `card.issued`: whether KIFF lists any Card for the taf at all, revoked or
+    /// ended included. `false` is a taf that never had one, which draws no Card and is never
+    /// revoked; left out (an older tafs cloud), it's `true`, as before.
+    #[serde(default = "issued")]
+    pub issued: bool,
+}
+
+fn issued() -> bool {
+    true
 }
 
 /// A taf's health (`Health`): never fails the read it's on.
@@ -779,7 +788,8 @@ pub fn taf(w: &WordBook, h: &HomeTaf) -> Result<Taf, WordsError> {
             .as_ref()
             .filter(|c| !c.is_empty())
             .map_or(1, Vec::len),
-        revoked: !h.card.active,
+        // Revoked is an issued Card that isn't active: a taf that never had one isn't.
+        revoked: h.card.issued && !h.card.active,
         card_ids: h.card.ids.clone(),
         // Only a tafs cloud taf carries labels (`cloudTaf(for:)?.labels`).
         labels: if h.id.is_some() {
@@ -822,6 +832,10 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
             None => None,
         };
         return Ok(Some(Card { total, calls }));
+    }
+    // A taf that never had a Card has none to draw.
+    if !c.issued {
+        return Ok(None);
     }
     // Merged: the first rule with a money total, else the first with a count.
     if let Some(rule) = c.rules.iter().find(|r| r.per_window.is_some()) {
@@ -1045,6 +1059,10 @@ pub fn full_cards(
                 })
             })
             .collect();
+    }
+    // A taf that never had a Card (tafs cloud's `issued`) has none to draw.
+    if !h.card.issued {
+        return Ok(vec![]);
     }
     Ok(vec![FullCard {
         extra: Default::default(),

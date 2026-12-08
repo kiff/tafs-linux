@@ -1690,3 +1690,47 @@ fn a_held_drafts_concerns_are_drawn_above_send_in_each_language() {
         assert!(drawn.buttons.iter().any(|a| a.id == "send"), "{lang}");
     }
 }
+
+/// Home's `card.issued`: a taf that never had a Card (no ids, `active: false`, `issued: false`)
+/// draws no Card and isn't revoked; an issued one that isn't active is revoked; and one from an
+/// older tafs cloud, which leaves `issued` out, reads as issued, as before.
+#[test]
+fn a_taf_that_never_had_a_card_is_not_drawn_as_revoked() {
+    let w = en();
+    let base: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    assert_eq!(base["tafs"][0]["card"]["issued"], Value::Bool(true));
+    let with = |issued: Option<bool>| {
+        let mut answer = base.clone();
+        let card = answer["tafs"][0]["card"].as_object_mut().unwrap();
+        card.insert("ids".into(), serde_json::json!([]));
+        card.insert("active".into(), Value::Bool(false));
+        card.insert("cards".into(), serde_json::json!([]));
+        match issued {
+            Some(b) => card.insert("issued".into(), Value::Bool(b)),
+            None => card.remove("issued"),
+        };
+        Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap()
+    };
+
+    let never = with(Some(false));
+    let taf = home::taf(&w, &never.tafs[0]).unwrap();
+    assert!(!taf.revoked, "a taf that never had a Card isn't revoked");
+    assert!(taf.card.is_none(), "nor has a Card in front");
+    assert!(home::full_cards(&w, &never.tafs[0], "en")
+        .unwrap()
+        .is_empty());
+
+    for h in [with(Some(true)), with(None)] {
+        let taf = home::taf(&w, &h.tafs[0]).unwrap();
+        assert!(taf.revoked, "an issued Card that isn't active is revoked");
+        let cards = home::full_cards(&w, &h.tafs[0], "en").unwrap();
+        assert_eq!(cards.len(), 1);
+        assert!(!cards[0].active);
+    }
+
+    // The contract's own taf has an issued, active Card: drawn, and not revoked.
+    let h = Home::read(&contract("home.json")).unwrap();
+    let rae = home::taf(&w, &h.tafs[0]).unwrap();
+    assert!(!rae.revoked);
+    assert!(rae.card.is_some());
+}

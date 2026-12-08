@@ -16,6 +16,10 @@ the page is `crates/tafs-app/src/taf.rs`.
   live, faded when revoked or not active) with the Card's mark, the Card's figure and words ("€1,960
   left today of €2,000", else its title), and under it its name, its environment when it isn't
   production, and how many Cards ("Refunds · Test · 3 Cards"); a chevron at its end.
+- **A taf that never had a Card** (Home's `card.issued: false`: KIFF lists none for it, revoked
+  or ended included) has no Card bar and no Card in its stack, and is never drawn as revoked. An
+  issued Card that isn't active is the revoked one. A Home without `issued` (an older tafs cloud)
+  reads as issued, as before.
 - **Folding** (`folded`): while the person scrolls the chat, the Card, Setup or the sample's
   Activity down, the line under the name (its Files and versions) and the Card bar fold away, and
   they come back on the way up (0.2 s; none with the desktop's animations off). Only the person's
