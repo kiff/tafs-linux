@@ -1,0 +1,367 @@
+//! A voice call's socket with the relay (`contracts/voice-call-socket.json`): the hello first,
+//! then 16-bit PCM at 24 kHz mono both ways, and the relay's messages, read strictly. A text the
+//! contract doesn't name ends the call; audio that isn't whole 16-bit PCM of at most 16 KB is
+//! dropped. The app decides nothing, masks nothing and holds no key: it shows what the relay says.
+
+use serde_json::Value;
+
+use crate::voice::VoiceStart;
+use crate::words::WordBook;
+
+/// 24 kHz, mono, 16-bit little-endian, both ways.
+pub const SAMPLE_RATE: u32 = 24_000;
+/// The largest audio frame either side sends.
+pub const MAX_FRAME: usize = 16 * 1024;
+/// The hello goes first, within this, or the relay ends the call.
+pub const HELLO_WITHIN_MS: u64 = 5_000;
+
+/// The first message: the start's ticket and session, never printed.
+pub fn hello(start: &VoiceStart) -> String {
+    serde_json::json!({"type": "hello", "ticket": start.ticket, "voice_session": start.voice_session})
+        .to_string()
+}
+
+/// The tap during a call: cancels the send in its window, or stops the run.
+pub fn stop() -> String {
+    r#"{"type":"stop"}"#.into()
+}
+
+pub fn hangup() -> String {
+    r#"{"type":"hangup"}"#.into()
+}
+
+/// An audio frame either way: whole 16-bit samples, not empty, at most 16 KB.
+pub fn audio_ok(frame: &[u8]) -> bool {
+    !frame.is_empty() && frame.len().is_multiple_of(2) && frame.len() <= MAX_FRAME
+}
+
+/// How loud a frame is, 0 to 1 (its RMS against full scale, doubled and capped): the call's
+/// rings follow it.
+pub fn level(frame: &[u8]) -> f64 {
+    if !audio_ok(frame) {
+        return 0.0;
+    }
+    let n = frame.len() / 2;
+    let sum: f64 = frame
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| f64::from(i16::from_le_bytes(*b)) / 32768.0)
+        .map(|x| x * x)
+        .sum();
+    ((sum / n as f64).sqrt() * 2.0).min(1.0)
+}
+
+/// What the relay says doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doing {
+    Listening,
+    Heard,
+    Holding,
+    /// The request goes to the taf after this window, unless the tap cancels it.
+    Sending {
+        window_ms: u64,
+    },
+    Working,
+    Speaking,
+}
+
+/// A message from the relay, read strictly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromRelay {
+    State(Doing),
+    /// Stop playing now.
+    Flush,
+    /// The person's words as heard.
+    Words {
+        turn: String,
+        text: String,
+    },
+    /// The voice's own note: shown labelled, never sent.
+    Note(String),
+    /// What went to the taf, as a message in its chat.
+    Sent {
+        message: String,
+        text: String,
+    },
+    Cancelled,
+    /// A call held for the person: its card's id.
+    Held(String),
+    Ended(String),
+}
+
+impl FromRelay {
+    /// None for anything the contract doesn't name: the call ends.
+    pub fn read(text: &str) -> Option<FromRelay> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
+        Some(match s("type")?.as_str() {
+            "state" => FromRelay::State(match s("state")?.as_str() {
+                "listening" => Doing::Listening,
+                "heard" => Doing::Heard,
+                "holding" => Doing::Holding,
+                "sending" => Doing::Sending {
+                    window_ms: v.get("window_ms").and_then(Value::as_u64)?,
+                },
+                "working" => Doing::Working,
+                "speaking" => Doing::Speaking,
+                _ => return None,
+            }),
+            "flush" => FromRelay::Flush,
+            "words" => FromRelay::Words {
+                turn: s("turn")?,
+                text: s("text")?,
+            },
+            "note" => FromRelay::Note(s("text")?),
+            "sent" => FromRelay::Sent {
+                message: s("message")?,
+                text: s("text")?,
+            },
+            "cancelled" => FromRelay::Cancelled,
+            "held" => FromRelay::Held(s("card")?),
+            "ended" => FromRelay::Ended(s("reason")?),
+            _ => return None,
+        })
+    }
+}
+
+/// What the call screen shows, as the relay's messages come.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Call {
+    pub doing: Option<Doing>,
+    /// The latest words as heard, with no "You:" before them.
+    pub words: Option<String>,
+    pub note: Option<String>,
+    /// Why it ended, once the relay says, or the app ends it.
+    pub ended: Option<String>,
+    /// What went to the taf, by message id.
+    pub sent: Vec<String>,
+    pub held: Vec<String>,
+}
+
+/// What the app does with a message, besides showing it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    Show,
+    /// Stop playing at once, then show.
+    StopPlaying,
+    /// Close the socket, the microphone and the speaker.
+    End,
+}
+
+impl Call {
+    /// A message's text from the relay. One the contract doesn't name ends the call (`error`).
+    pub fn take_text(&mut self, text: &str) -> Then {
+        match FromRelay::read(text) {
+            Some(m) => self.take(m),
+            None => {
+                self.ended.get_or_insert_with(|| "error".into());
+                Then::End
+            }
+        }
+    }
+
+    pub fn take(&mut self, m: FromRelay) -> Then {
+        if self.ended.is_some() {
+            return Then::End;
+        }
+        match m {
+            FromRelay::State(d) => self.doing = Some(d),
+            FromRelay::Flush => return Then::StopPlaying,
+            FromRelay::Words { text, .. } => {
+                let t = text.trim();
+                if !t.is_empty() {
+                    self.words = Some(t.to_string());
+                    self.note = None;
+                }
+            }
+            FromRelay::Note(n) => self.note = Some(n).filter(|n| !n.trim().is_empty()),
+            FromRelay::Sent { message, .. } => self.sent.push(message),
+            FromRelay::Cancelled => {}
+            FromRelay::Held(id) => self.held.push(id),
+            FromRelay::Ended(why) => {
+                self.ended = Some(why);
+                return Then::End;
+            }
+        }
+        Then::Show
+    }
+
+    /// The status under the mascot: Connecting… until the relay says, then Listening…,
+    /// Thinking… (heard, holding, sending, working) or Speaking….
+    pub fn status(&self, w: &WordBook) -> String {
+        let key = match self.doing {
+            None => "voice.call.connecting",
+            Some(Doing::Listening) => "voice.call.listening",
+            Some(Doing::Speaking) => "voice.call.speaking",
+            Some(_) => "voice.call.thinking",
+        };
+        w.line(key).unwrap_or_default()
+    }
+
+    /// Why it ended, in the app's words.
+    pub fn ended_line(&self, w: &WordBook) -> Option<String> {
+        self.ended
+            .as_deref()
+            .map(|r| crate::voice::ended_line(r, w))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contract() -> Value {
+        let path = format!(
+            "{}/../../shared/contracts/voice-call-socket.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        file["answer"].clone()
+    }
+
+    fn en() -> WordBook {
+        WordBook::load(&WordBook::default_root(), "en").unwrap()
+    }
+
+    #[test]
+    fn the_apps_messages_are_the_contracts() {
+        let a = contract();
+        let start: Value = serde_json::from_slice(
+            &std::fs::read(format!(
+                "{}/../../shared/contracts/voice-call.json",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let s = VoiceStart::read(&serde_json::to_vec(&start["answer"]["start"]["answer"]).unwrap())
+            .unwrap();
+        let hello: Value = serde_json::from_str(&hello(&s)).unwrap();
+        assert_eq!(hello["type"], a["from_app"][0]["type"]);
+        let keys = |v: &Value| {
+            let mut k: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&hello), keys(&a["from_app"][0]));
+        assert_eq!(hello["ticket"], s.ticket.as_str());
+        let stop: Value = serde_json::from_str(&stop()).unwrap();
+        let hangup: Value = serde_json::from_str(&hangup()).unwrap();
+        assert_eq!(stop, a["from_app"][1]);
+        assert_eq!(hangup, a["from_app"][2]);
+    }
+
+    #[test]
+    fn the_contracts_call_plays_through() {
+        let w = en();
+        let mut call = Call::default();
+        assert_eq!(call.status(&w), "Connecting…");
+        let mut seen = Vec::new();
+        for m in contract()["from_relay"].as_array().unwrap() {
+            let then = call.take_text(&m.to_string());
+            seen.push((call.status(&w), then));
+        }
+        assert_eq!(seen[0].0, "Listening…");
+        assert_eq!(seen[1].0, "Thinking…");
+        assert_eq!(call.words.as_deref(), Some("Book the dentist"));
+        assert_eq!(call.sent.len(), 1);
+        assert_eq!(seen.last().unwrap().1, Then::End);
+        assert_eq!(call.ended_line(&w).as_deref(), Some("The call ended."));
+        // Once ended, nothing more is taken.
+        assert_eq!(
+            call.take_text(r#"{"type":"state","state":"speaking"}"#),
+            Then::End
+        );
+        assert_eq!(call.doing, Some(Doing::Listening));
+    }
+
+    #[test]
+    fn what_the_contract_doesnt_name_ends_the_call() {
+        for bad in [
+            "hello",
+            "{}",
+            r#"{"type":"state","state":"dancing"}"#,
+            r#"{"type":"state","state":"sending"}"#,
+            r#"{"type":"words","text":"no turn"}"#,
+            r#"{"type":"open_url","url":"https://example.test"}"#,
+        ] {
+            let mut call = Call::default();
+            assert_eq!(call.take_text(bad), Then::End, "{bad}");
+            assert_eq!(call.ended.as_deref(), Some("error"));
+        }
+        let mut call = Call::default();
+        assert_eq!(call.take_text(r#"{"type":"flush"}"#), Then::StopPlaying);
+        assert_eq!(
+            call.take_text(r#"{"type":"state","state":"sending","window_ms":2500}"#),
+            Then::Show
+        );
+        assert_eq!(call.doing, Some(Doing::Sending { window_ms: 2500 }));
+    }
+
+    #[test]
+    fn a_note_shows_until_new_words_come() {
+        let mut call = Call::default();
+        call.take_text(r#"{"type":"note","text":"I'll read it back first."}"#);
+        assert_eq!(call.note.as_deref(), Some("I'll read it back first."));
+        call.take_text(r#"{"type":"words","turn":"i2","text":"  yes  "}"#);
+        assert_eq!(
+            (call.words.as_deref(), call.note.as_deref()),
+            (Some("yes"), None)
+        );
+        // Blank words leave the latest ones.
+        call.take_text(r#"{"type":"words","turn":"i3","text":" "}"#);
+        assert_eq!(call.words.as_deref(), Some("yes"));
+    }
+
+    #[test]
+    fn audio_is_whole_16_bit_frames_of_at_most_16_kb() {
+        assert!(audio_ok(&[0, 0]));
+        assert!(audio_ok(&vec![0; MAX_FRAME]));
+        assert!(!audio_ok(&[]));
+        assert!(!audio_ok(&[0, 0, 0]));
+        assert!(!audio_ok(&vec![0; MAX_FRAME + 2]));
+        assert_eq!(level(&[0; 480]), 0.0);
+        let loud: Vec<u8> = (0..240)
+            .flat_map(|i| if i % 2 == 0 { i16::MAX } else { i16::MIN }.to_le_bytes())
+            .collect();
+        assert_eq!(level(&loud), 1.0);
+        let soft: Vec<u8> = (0..240).flat_map(|_| 1638i16.to_le_bytes()).collect();
+        assert!((level(&soft) - 0.1).abs() < 0.01);
+        assert_eq!(level(&[1, 2, 3]), 0.0);
+    }
+
+    #[test]
+    fn a_held_call_names_its_card_and_a_cancel_changes_nothing_shown() {
+        let mut call = Call::default();
+        assert_eq!(
+            call.take_text(r#"{"type":"held","card":"c-1"}"#),
+            Then::Show
+        );
+        assert_eq!(call.held, vec!["c-1".to_string()]);
+        assert_eq!(call.take_text(r#"{"type":"cancelled"}"#), Then::Show);
+        assert_eq!(
+            Call::default().take_text(r#"{"type":"held","id":"c-1"}"#),
+            Then::End
+        );
+    }
+
+    #[test]
+    fn every_ended_reason_has_words() {
+        let w = en();
+        for r in [
+            "hangup",
+            "quiet",
+            "time",
+            "day",
+            "credits",
+            "consent",
+            "signed_out",
+            "error",
+        ] {
+            let mut call = Call::default();
+            call.take(FromRelay::Ended(r.into()));
+            assert!(!call.ended_line(&w).unwrap().is_empty(), "{r}");
+        }
+    }
+}

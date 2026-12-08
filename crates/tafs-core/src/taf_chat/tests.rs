@@ -2162,3 +2162,83 @@ fn an_unread_row_taken_here_stays_taken_across_launches() {
     );
     assert_eq!(keep_settled(vec!["a".into(), "b".into()], "a"), ["b", "a"]);
 }
+
+#[test]
+fn voice_is_read_as_said_and_talk_drawn_only_when_available() {
+    let with = |voice: &str| thread(&format!(r#"{{"messages":[],"voice":{voice}}}"#)).unwrap();
+    let on = with(r#"{"available":true}"#).voice;
+    assert_eq!(
+        on,
+        Some(Voice {
+            available: true,
+            why: None
+        })
+    );
+    assert!(Voice::talk_drawn(on.as_ref()));
+    for why in [
+        "off",
+        "coach",
+        "no_agent",
+        "not_shared",
+        "day_used",
+        "a_new_word",
+    ] {
+        let off = with(&format!(r#"{{"available":false,"why":"{why}"}}"#)).voice;
+        assert_eq!(
+            off,
+            Some(Voice {
+                available: false,
+                why: Some(why.into())
+            })
+        );
+        assert!(!Voice::talk_drawn(off.as_ref()));
+    }
+    // A `why` beside `available: true` changes nothing.
+    let odd = with(r#"{"available":true,"why":"off"}"#).voice;
+    assert_eq!(
+        odd,
+        Some(Voice {
+            available: true,
+            why: None
+        })
+    );
+}
+
+#[test]
+fn a_voice_the_app_cant_read_is_none_never_the_thread() {
+    let absent = thread(r#"{"messages":[]}"#).unwrap();
+    assert_eq!(absent.voice, None);
+    assert!(!Voice::talk_drawn(absent.voice.as_ref()));
+    for voice in [
+        r#""yes""#,
+        "null",
+        "{}",
+        r#"{"available":"true"}"#,
+        r#"{"available":false,"why":3}"#,
+    ] {
+        let t = thread(&format!(r#"{{"messages":[],"voice":{voice}}}"#));
+        let t = t.unwrap_or_else(|| panic!("the thread with voice {voice} was dropped"));
+        assert_eq!(t.voice, None, "{voice}");
+        assert!(!Voice::talk_drawn(t.voice.as_ref()));
+    }
+}
+
+#[test]
+fn the_conversation_contracts_carry_voice_where_tafs_cloud_puts_it() {
+    // tafs#3081 adds `voice` beside `messages`; until the pin carries it, a contract without it
+    // reads as not drawn.
+    for name in ["coach-conversation.json", "conversation-failed.json"] {
+        let path = format!(
+            "{}/../../shared/contracts/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let answer = &file["answer"];
+        let t = TafThread::read(&serde_json::to_vec(answer).unwrap())
+            .unwrap_or_else(|| panic!("{name} doesn't read"));
+        match answer.get("voice") {
+            None => assert_eq!(t.voice, None, "{name}"),
+            Some(_) => assert!(t.voice.is_some(), "{name}: voice there but not read"),
+        }
+    }
+}

@@ -36,6 +36,7 @@ mod kiff;
 mod kiff_account;
 mod knocks;
 mod language_picker;
+mod mascot;
 mod needs_you;
 mod onboarding;
 mod overview;
@@ -67,6 +68,8 @@ mod taf_chat;
 mod update;
 mod usage;
 mod versions;
+mod voice_call;
+mod voice_consent;
 mod welcome;
 mod widgets;
 mod work_panel;
@@ -272,7 +275,7 @@ struct Options {
 }
 
 const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]]
-     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code] [--screenshot out.png]";
+     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
     let mut o = Options::default();
@@ -325,6 +328,8 @@ fn options() -> Result<Options, String> {
             "--coach-setup" => o.coach_setup = Some(value()?),
             "--coach-stream" => o.coach_stream = Some(value()?),
             "--chat" => o.chat = Some(value()?),
+            "--voice" => voice_consent::use_file(&value()?),
+            "--voice-call" => voice_consent::use_call_file(&value()?),
             "--chat-stream" => o.chat_stream = Some(value()?),
             "--pin-check" => crate::chat::PIN_CHECK.with(|c| c.set(true)),
             "--strip-check" => crate::calendar::STRIP_CHECK.with(|c| c.set(true)),
@@ -526,6 +531,11 @@ fn selection_of(page: Option<&str>) -> Selection {
             fold::OPEN_FOLDED.with(|f| f.set(true));
             Selection::Taf(other["taf-folded:".len()..].into())
         }
+        // Talk tapped in the taf's chat once it's drawn: consent A over it, from `--voice`.
+        Some(other) if other.starts_with("taf-talk:") => {
+            voice_consent::tap_on_draw();
+            Selection::Taf(other["taf-talk:".len()..].into())
+        }
         Some(other) if other.starts_with("run:") => Selection::Taf(other["run:".len()..].into()),
         Some(other) if other.starts_with("share:") => {
             Selection::Taf(other["share:".len()..].into())
@@ -650,6 +660,22 @@ fn activate(app: &adw::Application, o: &Options) {
         .title(words.line("app.name").unwrap_or_default())
         .build();
     window.set_size_request(tafs_core::window::MIN.0, tafs_core::window::MIN.1);
+    // The mascot's states, on their own: nothing else of the app is read or shown.
+    if let Some(page) = o
+        .page
+        .as_deref()
+        .filter(|p| *p == "mascot" || p.starts_with("mascot:"))
+    {
+        let talk = words.line("voice.bubble.talk").unwrap_or_default();
+        if let Some((w, h)) = o.size {
+            window.set_default_size(w, h);
+        }
+        mascot::preview(&window, page.strip_prefix("mascot:"), &talk);
+        if let Some(path) = o.screenshot.clone() {
+            save_when_drawn(&window, app, path);
+        }
+        return;
+    }
 
     let app_state = Rc::new(App {
         window: window.clone(),
@@ -1158,31 +1184,36 @@ fn activate(app: &adw::Application, o: &Options) {
         app_event_sheet::present(&app_state.words, Mode::Kiff, &item, &window);
     }
     if let Some(path) = o.screenshot.clone() {
-        // Saved 1.5 s after the window shows, once it's drawn. On a busy machine the first frame
-        // can come later, with no renderer or nothing drawn yet: tried again every half second,
-        // for up to 10 s more, before it gives up.
-        let (window, app) = (window.clone(), app.clone());
-        let tries = std::cell::Cell::new(0);
-        glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            tries.set(tries.get() + 1);
-            if tries.get() < 3 {
+        save_when_drawn(&window, app, path);
+    }
+}
+
+/// Saves the window as `path` once it's drawn, then quits.
+fn save_when_drawn(window: &adw::ApplicationWindow, app: &adw::Application, path: String) {
+    // Saved 1.5 s after the window shows, once it's drawn. On a busy machine the first frame
+    // can come later, with no renderer or nothing drawn yet: tried again every half second,
+    // for up to 10 s more, before it gives up.
+    let (window, app) = (window.clone(), app.clone());
+    let tries = std::cell::Cell::new(0);
+    glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        tries.set(tries.get() + 1);
+        if tries.get() < 3 {
+            return glib::ControlFlow::Continue;
+        }
+        match save_screenshot(window.upcast_ref(), &path) {
+            Ok(()) => println!("saved {path}"),
+            Err(e) if tries.get() < 23 => {
+                eprintln!("screenshot: {e}; trying again");
                 return glib::ControlFlow::Continue;
             }
-            match save_screenshot(window.upcast_ref(), &path) {
-                Ok(()) => println!("saved {path}"),
-                Err(e) if tries.get() < 23 => {
-                    eprintln!("screenshot: {e}; trying again");
-                    return glib::ControlFlow::Continue;
-                }
-                Err(e) => {
-                    eprintln!("screenshot: {e}");
-                    std::process::exit(1);
-                }
+            Err(e) => {
+                eprintln!("screenshot: {e}");
+                std::process::exit(1);
             }
-            app.quit();
-            glib::ControlFlow::Break
-        });
-    }
+        }
+        app.quit();
+        glib::ControlFlow::Break
+    });
 }
 
 /// The window and what it shows: the welcome, or the shell over the sample or the account.
@@ -1341,6 +1372,7 @@ impl App {
         self.unreachable.set(None);
         // And nothing written to a taf.
         taf_chat::forget();
+        voice_consent::forget();
         crate::doors::forget();
         // Signed out: no account, so this computer's zone.
         tafs_core::account_time::use_zone(None);
@@ -1526,6 +1558,7 @@ impl App {
     fn open_account(self: &Rc<Self>, kept: KeptSession) {
         // A new account's consent is its own: Not now from the last one doesn't carry over.
         ai_consent::forget();
+        voice_consent::forget();
         // Nor does a Buy the last one pressed: it opens nothing.
         usage::forget();
         let view_only = kept.approval_mode.is_view_only();

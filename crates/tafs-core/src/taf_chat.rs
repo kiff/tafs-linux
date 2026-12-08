@@ -14,8 +14,8 @@ use serde_json::Value;
 
 use crate::approval::{self, Gate, NotReady};
 use crate::coach::{
-    array_if, date, field, object, text, text_if, ChatMessage, From, MessageKind, Read, Refused,
-    Steering, SteeringMessage, PENDING,
+    array_if, bool_if, date, field, object, text, text_if, ChatMessage, From, MessageKind, Read,
+    Refused, Steering, SteeringMessage, PENDING,
 };
 use crate::coach_lines::WorkLines;
 use crate::coach_send::{
@@ -169,6 +169,37 @@ pub struct TafThread {
     pub loop_cards: Vec<LoopCard>,
     /// Each run's result card no person's chat started (`results`), oldest first, one per run.
     pub results: Vec<crate::taf_result::RunResult>,
+    /// Whether Talk can be drawn on this chat (`voice`), as tafs cloud says. None where it says
+    /// nothing: Talk isn't drawn.
+    pub voice: Option<Voice>,
+}
+
+/// A chat's `voice`: `{available: true}`, or `{available: false, why}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Voice {
+    pub available: bool,
+    /// Why not, when not: `off`, `coach`, `no_agent`, `not_shared` or `day_used`; a word the
+    /// app doesn't know is kept as said.
+    pub why: Option<String>,
+}
+
+impl Voice {
+    /// Leniently: a `voice` the app can't read is none, never the thread with it.
+    fn read(v: &Value) -> Option<Voice> {
+        let r = object(v).ok()?;
+        let available = bool_if(r, "available").ok()??;
+        let why = if available {
+            None
+        } else {
+            text_if(r, "why").ok()?
+        };
+        Some(Voice { available, why })
+    }
+
+    /// Talk is drawn only where tafs cloud says it's available.
+    pub fn talk_drawn(voice: Option<&Voice>) -> bool {
+        voice.is_some_and(|v| v.available)
+    }
 }
 
 impl TafThread {
@@ -219,6 +250,7 @@ impl TafThread {
             ask_coach,
             loop_cards,
             results,
+            voice: field(r, "voice").and_then(Voice::read),
         })
     }
 }

@@ -1473,6 +1473,7 @@ impl Opener {
                 reread: None,
                 record: vec![],
                 doors: crate::doors::DoorsSource::None,
+                state: None,
             },
             self.taf.chat.clone(),
         );
