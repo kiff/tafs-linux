@@ -1,0 +1,838 @@
+//! A call's socket with the relay (`contracts/voice-call-socket.json`), on threads of its own: TLS
+//! to the start's `wss://` address with the system's roots, the hello first, then the microphone's
+//! frames out and the voice's frames in, and the relay's messages handed to the call screen as
+//! they come. An `ended`, or a message the contract doesn't name, closes the socket, the
+//! microphone and the speaker. The ticket and the session go only in the hello.
+
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+use tafs_core::voice::VoiceStart;
+use tafs_core::voice_socket::{self, FromRelay};
+use tungstenite::{Message, WebSocket};
+
+use crate::voice_audio::Audio;
+
+/// What the call screen hears.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Heard {
+    /// A message of the relay's, as sent.
+    Text(String),
+    /// How loud the voice or the person is, 0 to 1.
+    Level(f64),
+    /// The socket closed. `why`, where the relay didn't say: `error`.
+    Closed(Option<&'static str>),
+}
+
+enum Ask {
+    Hangup,
+}
+
+/// The open call: End call. (The socket's `stop`, the tap, waits for the design to draw it.)
+pub struct Link {
+    asks: mpsc::Sender<Ask>,
+}
+
+impl Link {
+    pub fn hangup(&self) {
+        let _ = self.asks.send(Ask::Hangup);
+    }
+}
+
+enum Play {
+    /// A frame of the voice, with the generation it was queued in.
+    Frame(u64, Vec<u8>),
+    /// Drop what the audio server holds.
+    Flush,
+}
+
+/// Where the voice is played: the call's speaker, or a test's record of what was written.
+trait Sink {
+    /// Plays a frame; false once it fails.
+    fn play(&mut self, frame: &[u8]) -> bool;
+    /// Drops what's queued for playing now.
+    fn stop_playing(&mut self);
+}
+
+/// Where the call's voice comes from: the microphone, or a test's.
+trait Source {
+    /// The next frame heard; none once it fails.
+    fn record(&mut self) -> Option<Vec<u8>>;
+    /// Drops what was heard and not yet read.
+    fn forget_heard(&mut self);
+}
+
+impl Source for Audio {
+    fn record(&mut self) -> Option<Vec<u8>> {
+        Audio::record(self)
+    }
+    fn forget_heard(&mut self) {
+        Audio::forget_heard(self)
+    }
+}
+
+impl Sink for Audio {
+    fn play(&mut self, frame: &[u8]) -> bool {
+        Audio::play(self, frame)
+    }
+    fn stop_playing(&mut self) {
+        Audio::stop_playing(self)
+    }
+}
+
+/// The speaker's queue, as the call sees it. A flush, or the call's end (this dropped), drops
+/// every frame already queued at once, out of band: the play thread checks the generation
+/// before each write, so nothing queued before either is played after it.
+struct Speaker {
+    queue: mpsc::Sender<Play>,
+    generation: Arc<AtomicU64>,
+}
+
+impl Speaker {
+    fn frame(&self, frame: Vec<u8>) {
+        let now = self.generation.load(Ordering::SeqCst);
+        let _ = self.queue.send(Play::Frame(now, frame));
+    }
+
+    /// The relay's `flush`: the person is talking over the voice, so what it had queued goes.
+    fn flush(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let _ = self.queue.send(Play::Flush);
+    }
+}
+
+impl Drop for Speaker {
+    /// The call's end (End call, leaving the chat, or the relay's): no more of the voice plays.
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+/// Opens the call: the socket, then the microphone's and the speaker's threads.
+pub fn open(
+    start: VoiceStart,
+    mic: Audio,
+    speaker: Option<Audio>,
+    heard: async_channel::Sender<Heard>,
+) -> Link {
+    let (asks, asked) = mpsc::channel();
+    std::thread::spawn(move || {
+        let tell = |h: Heard| heard.send_blocking(h).is_ok();
+        match connect(&start.url) {
+            Ok(ws) => {
+                let (frames, heard_frames) = mpsc::sync_channel(8);
+                let listening = Arc::new(AtomicBool::new(true));
+                record(mic, frames, listening.clone());
+                let playing = speaker.map(play);
+                let why = run(ws, &start, heard_frames, playing, asked, &tell);
+                listening.store(false, Ordering::Relaxed);
+                tell(Heard::Closed(why));
+            }
+            Err(()) => {
+                drop(mic);
+                tell(Heard::Closed(Some("error")));
+            }
+        }
+    });
+    Link { asks }
+}
+
+type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
+
+/// The longest text message read: anything longer isn't one the contract names, and ends the call.
+const MAX_TEXT: usize = 64 * 1024;
+
+/// TLS with the system's roots, then the WebSocket handshake, within the hello's 5 s.
+fn connect(url: &str) -> Result<WebSocket<Tls>, ()> {
+    use tungstenite::client::IntoClientRequest;
+    if !url.starts_with("wss://") {
+        return Err(());
+    }
+    let request = url.into_client_request().map_err(|_| ())?;
+    let host = request.uri().host().ok_or(())?.to_string();
+    let port = request.uri().port_u16().unwrap_or(443);
+    let within = Duration::from_millis(voice_socket::HELLO_WITHIN_MS);
+    let addr = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|_| ())?
+        .next()
+        .ok_or(())?;
+    let tcp = TcpStream::connect_timeout(&addr, within).map_err(|_| ())?;
+    tcp.set_read_timeout(Some(within)).map_err(|_| ())?;
+    tcp.set_write_timeout(Some(within)).map_err(|_| ())?;
+    tcp.set_nodelay(true).map_err(|_| ())?;
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in rustls_native_certs::load_native_certs().map_err(|_| ())? {
+        let _ = roots.add(cert);
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|_| ())?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from(host).map_err(|_| ())?;
+    let conn = rustls::ClientConnection::new(Arc::new(config), name).map_err(|_| ())?;
+    let tls = rustls::StreamOwned::new(conn, tcp);
+    // Nothing the relay sends is longer than a text of 64 KB: a longer message fails the read.
+    let limits = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MAX_TEXT))
+        .max_frame_size(Some(MAX_TEXT));
+    let (ws, _) =
+        tungstenite::client::client_with_config(request, tls, Some(limits)).map_err(|_| ())?;
+    // From here the socket is read in short turns, between the microphone's frames.
+    ws.get_ref()
+        .sock
+        .set_read_timeout(Some(Duration::from_millis(20)))
+        .map_err(|_| ())?;
+    Ok(ws)
+}
+
+/// The microphone, 100 ms at a time, until the call ends or it fails.
+fn record(
+    mut mic: impl Source + Send + 'static,
+    frames: mpsc::SyncSender<Vec<u8>>,
+    listening: Arc<AtomicBool>,
+) {
+    std::thread::spawn(move || {
+        // The microphone was opened before the call was asked for: what it heard until the socket
+        // opened isn't the call's, so what goes out starts here.
+        mic.forget_heard();
+        while listening.load(Ordering::Relaxed) {
+            match mic.record() {
+                Some(f) => {
+                    if frames.send(f).is_err() {
+                        break;
+                    }
+                }
+                None => break,
+            }
+        }
+    });
+}
+
+/// The speaker: the voice's frames as they come; a flush, or the call's end, drops what's
+/// queued.
+fn play(mut speaker: impl Sink + Send + 'static) -> Speaker {
+    let (queue, rx) = mpsc::channel();
+    let generation = Arc::new(AtomicU64::new(0));
+    let now = generation.clone();
+    std::thread::spawn(move || {
+        while let Ok(p) = rx.recv() {
+            match p {
+                Play::Frame(queued, f) => {
+                    if queued != now.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    if !speaker.play(&f) {
+                        break;
+                    }
+                }
+                Play::Flush => speaker.stop_playing(),
+            }
+        }
+    });
+    Speaker { queue, generation }
+}
+
+/// The call on an open socket: the hello first, then frames and messages both ways. Returns why
+/// it closed where the relay didn't say.
+fn run<S: Read + Write>(
+    mut ws: WebSocket<S>,
+    start: &VoiceStart,
+    mic: mpsc::Receiver<Vec<u8>>,
+    speaker: Option<Speaker>,
+    asked: mpsc::Receiver<Ask>,
+    tell: &dyn Fn(Heard) -> bool,
+) -> Option<&'static str> {
+    if ws.send(Message::text(voice_socket::hello(start))).is_err() {
+        return Some("error");
+    }
+    // End call, or the screen gone: the hangup, then the close.
+    let hung_up = || {
+        matches!(
+            asked.try_recv(),
+            Ok(Ask::Hangup) | Err(mpsc::TryRecvError::Disconnected)
+        )
+    };
+    let hang_up = |ws: &mut WebSocket<S>| {
+        let _ = ws.send(Message::text(voice_socket::hangup()));
+        let _ = ws.close(None);
+        let _ = ws.flush();
+        Some("hangup")
+    };
+    loop {
+        if hung_up() {
+            return hang_up(&mut ws);
+        }
+        // What the microphone heard. Once End call has asked, none of it goes, not even a frame
+        // already queued.
+        while let Ok(frame) = mic.try_recv() {
+            if hung_up() {
+                return hang_up(&mut ws);
+            }
+            if voice_socket::audio_ok(&frame) {
+                let level = voice_socket::level(&frame);
+                if ws.send(Message::binary(frame)).is_err() {
+                    return Some("error");
+                }
+                tell(Heard::Level(level));
+            }
+        }
+        match ws.read() {
+            Ok(Message::Text(t)) if t.len() > MAX_TEXT => {
+                let _ = ws.close(None);
+                let _ = ws.flush();
+                return Some("error");
+            }
+            Ok(Message::Text(t)) => {
+                let text = t.as_str().to_string();
+                let read = FromRelay::read(&text);
+                if read == Some(FromRelay::Flush) {
+                    if let Some(s) = &speaker {
+                        s.flush();
+                    }
+                }
+                if !tell(Heard::Text(text)) {
+                    return None;
+                }
+                match read {
+                    // The relay said why; a message the contract doesn't name ends it here.
+                    Some(FromRelay::Ended(_)) => {
+                        let _ = ws.close(None);
+                        let _ = ws.flush();
+                        return None;
+                    }
+                    None => {
+                        let _ = ws.close(None);
+                        let _ = ws.flush();
+                        return Some("error");
+                    }
+                    Some(_) => {}
+                }
+            }
+            Ok(Message::Binary(frame)) => {
+                // Anything that isn't whole 16-bit PCM of at most 16 KB is dropped.
+                if voice_socket::audio_ok(&frame) {
+                    tell(Heard::Level(voice_socket::level(&frame)));
+                    if let Some(s) = &speaker {
+                        s.frame(frame.to_vec());
+                    }
+                }
+            }
+            Ok(Message::Close(_)) => return Some("error"),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => return Some("error"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    /// What a test speaker was given, in order.
+    #[derive(Debug, Clone, PartialEq)]
+    enum Wrote {
+        Frame(Vec<u8>),
+        Flush,
+    }
+
+    /// A speaker that records what it's given. With a hold, its first write tells `entered` and
+    /// waits for `go`, so a test can queue frames behind a frame being played. `done` says the
+    /// play thread has ended.
+    struct Recorder {
+        log: Arc<Mutex<Vec<Wrote>>>,
+        hold: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+        done: mpsc::Sender<()>,
+    }
+
+    impl Sink for Recorder {
+        fn play(&mut self, frame: &[u8]) -> bool {
+            if let Some((entered, go)) = self.hold.take() {
+                let _ = entered.send(());
+                let _ = go.recv();
+            }
+            self.log.lock().unwrap().push(Wrote::Frame(frame.to_vec()));
+            true
+        }
+        fn stop_playing(&mut self) {
+            self.log.lock().unwrap().push(Wrote::Flush);
+        }
+    }
+
+    impl Drop for Recorder {
+        fn drop(&mut self) {
+            let _ = self.done.send(());
+        }
+    }
+
+    struct Held {
+        log: Arc<Mutex<Vec<Wrote>>>,
+        entered: mpsc::Receiver<()>,
+        go: mpsc::Sender<()>,
+        done: mpsc::Receiver<()>,
+    }
+
+    fn held_speaker() -> (Speaker, Held) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (entered_tx, entered) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel();
+        let (done_tx, done) = mpsc::channel();
+        let speaker = play(Recorder {
+            log: log.clone(),
+            hold: Some((entered_tx, go_rx)),
+            done: done_tx,
+        });
+        (
+            speaker,
+            Held {
+                log,
+                entered,
+                go,
+                done,
+            },
+        )
+    }
+
+    const WITHIN: Duration = Duration::from_secs(5);
+
+    /// The relay's `flush` while the voice has frames queued: the frame being played finishes,
+    /// none of the queued ones plays, and the voice after the flush does.
+    #[test]
+    fn a_flush_drops_the_voice_already_queued() {
+        let (speaker, held) = held_speaker();
+        speaker.frame(vec![1; 4]);
+        held.entered.recv_timeout(WITHIN).unwrap();
+        speaker.frame(vec![2; 4]);
+        speaker.frame(vec![3; 4]);
+        speaker.flush();
+        speaker.frame(vec![4; 4]);
+        held.go.send(()).unwrap();
+        let after = std::time::Instant::now() + WITHIN;
+        while !held.log.lock().unwrap().contains(&Wrote::Frame(vec![4; 4])) {
+            assert!(
+                std::time::Instant::now() < after,
+                "the voice after the flush never played"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(speaker);
+        held.done.recv_timeout(WITHIN).unwrap();
+        let log = held.log.lock().unwrap().clone();
+        assert_eq!(
+            log,
+            [
+                Wrote::Frame(vec![1; 4]),
+                Wrote::Flush,
+                Wrote::Frame(vec![4; 4]),
+                Wrote::Flush
+            ]
+        );
+    }
+
+    /// End call, or leaving the chat, while the voice has frames queued: none of them plays.
+    #[test]
+    fn the_calls_end_drops_the_voice_already_queued() {
+        let (speaker, held) = held_speaker();
+        speaker.frame(vec![1; 4]);
+        held.entered.recv_timeout(WITHIN).unwrap();
+        speaker.frame(vec![2; 4]);
+        speaker.frame(vec![3; 4]);
+        drop(speaker);
+        held.go.send(()).unwrap();
+        held.done.recv_timeout(WITHIN).unwrap();
+        let log = held.log.lock().unwrap().clone();
+        assert_eq!(log, [Wrote::Frame(vec![1; 4]), Wrote::Flush]);
+    }
+
+    fn start() -> VoiceStart {
+        let path = format!(
+            "{}/../../shared/contracts/voice-call.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        VoiceStart::read(&serde_json::to_vec(&v["answer"]["start"]["answer"]).unwrap()).unwrap()
+    }
+
+    fn relay_messages() -> Vec<String> {
+        let path = format!(
+            "{}/../../shared/contracts/voice-call-socket.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        v["answer"]["from_relay"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m.to_string())
+            .collect()
+    }
+
+    /// A relay on a local socket (no TLS): what it was sent, in order, as it ends.
+    fn relay(
+        script: impl FnOnce(&mut WebSocket<TcpStream>) + Send + 'static,
+    ) -> (String, std::thread::JoinHandle<Vec<Message>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let h = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(tcp).unwrap();
+            let mut got = vec![ws.read().unwrap()];
+            script(&mut ws);
+            ws.get_ref()
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            while let Ok(m) = ws.read() {
+                got.push(m);
+            }
+            got
+        });
+        (format!("ws://{addr}/v1/call"), h)
+    }
+
+    fn client(url: &str) -> WebSocket<TcpStream> {
+        let tcp =
+            TcpStream::connect(url.trim_start_matches("ws://").split('/').next().unwrap()).unwrap();
+        let (ws, _) = tungstenite::client(url, tcp).unwrap();
+        ws.get_ref()
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        ws
+    }
+
+    fn call(
+        url: &str,
+        mic_frames: Vec<Vec<u8>>,
+        hang_up_after: Option<Duration>,
+    ) -> (Option<&'static str>, Vec<Heard>, Vec<Wrote>) {
+        let (mic_tx, mic_rx) = mpsc::sync_channel(16);
+        for f in mic_frames {
+            mic_tx.send(f).unwrap();
+        }
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (done_tx, done) = mpsc::channel();
+        let speaker = play(Recorder {
+            log: log.clone(),
+            hold: None,
+            done: done_tx,
+        });
+        let (ask_tx, ask_rx) = mpsc::channel();
+        if let Some(after) = hang_up_after {
+            std::thread::spawn(move || {
+                std::thread::sleep(after);
+                let _ = ask_tx.send(Ask::Hangup);
+            });
+        } else {
+            std::mem::forget(ask_tx);
+        }
+        let heard = std::cell::RefCell::new(Vec::new());
+        let why = run(client(url), &start(), mic_rx, Some(speaker), ask_rx, &|h| {
+            heard.borrow_mut().push(h);
+            true
+        });
+        drop(mic_tx);
+        // The call's end dropped the speaker; its thread ends once it has read the rest.
+        done.recv_timeout(WITHIN).unwrap();
+        let played = log.lock().unwrap().clone();
+        (why, heard.into_inner(), played)
+    }
+
+    #[test]
+    fn the_hello_goes_first_then_the_contracts_call_plays_and_ends_it() {
+        let (url, relay) = relay(|ws| {
+            ws.send(Message::binary(vec![0u8, 16, 0, 16])).unwrap();
+            ws.send(Message::binary(vec![1u8, 2, 3])).unwrap();
+            ws.send(Message::text(r#"{"type":"flush"}"#)).unwrap();
+            for m in relay_messages() {
+                ws.send(Message::text(m)).unwrap();
+            }
+        });
+        let (why, heard, played) = call(&url, vec![vec![0u8; 4800], vec![1u8; 3]], None);
+        let sent = relay.join().unwrap();
+        // The hello, first, with the start's ticket and session.
+        let hello: serde_json::Value = serde_json::from_str(sent[0].to_text().unwrap()).unwrap();
+        assert_eq!(hello["type"], "hello");
+        assert_eq!(hello["ticket"], start().ticket.as_str());
+        assert_eq!(hello["voice_session"], start().voice_session.as_str());
+        // The microphone's whole frame went; the broken one didn't.
+        let binary: Vec<_> = sent.iter().filter(|m| m.is_binary()).collect();
+        assert_eq!(binary.len(), 1);
+        assert_eq!(binary[0].len(), 4800);
+        // The relay said why it ended, so the link adds nothing.
+        assert_eq!(why, None);
+        let texts: Vec<_> = heard
+            .iter()
+            .filter_map(|h| match h {
+                Heard::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut expected = vec![r#"{"type":"flush"}"#.to_string()];
+        expected.extend(relay_messages());
+        assert_eq!(texts, expected);
+        // The broken voice frame never played; the whole one may have, before the relay's flush
+        // dropped it, and the flush reached the speaker.
+        assert!(played
+            .iter()
+            .all(|w| matches!(w, Wrote::Flush) || *w == Wrote::Frame(vec![0, 16, 0, 16])));
+        assert!(played.contains(&Wrote::Flush));
+    }
+
+    #[test]
+    fn a_message_the_contract_doesnt_name_ends_the_call() {
+        let (url, relay) = relay(|ws| {
+            ws.send(Message::text(
+                r#"{"type":"open_url","url":"https://example.test"}"#,
+            ))
+            .unwrap();
+            ws.send(Message::text(r#"{"type":"state","state":"listening"}"#))
+                .unwrap();
+        });
+        let (why, heard, _) = call(&url, vec![], None);
+        relay.join().unwrap();
+        assert_eq!(why, Some("error"));
+        // Nothing after it is taken.
+        assert_eq!(
+            heard,
+            vec![Heard::Text(
+                r#"{"type":"open_url","url":"https://example.test"}"#.into()
+            )]
+        );
+    }
+
+    #[test]
+    fn end_call_sends_the_hangup_and_closes() {
+        let (url, relay) = relay(|ws| {
+            ws.send(Message::text(r#"{"type":"state","state":"listening"}"#))
+                .unwrap();
+        });
+        let (why, _, _) = call(&url, vec![], Some(Duration::from_millis(200)));
+        let sent = relay.join().unwrap();
+        assert_eq!(why, Some("hangup"));
+        assert!(sent
+            .iter()
+            .any(|m| m.to_text().ok() == Some(r#"{"type":"hangup"}"#)));
+    }
+
+    /// End call asked while the microphone's frames wait: the frame already sent stays sent, and
+    /// none after it goes; the hangup follows.
+    #[test]
+    fn no_audio_goes_out_once_end_call_has_asked() {
+        let (url, relay) = relay(|_| {});
+        let (mic_tx, mic_rx) = mpsc::sync_channel(16);
+        for _ in 0..5 {
+            mic_tx.send(vec![1u8; 4800]).unwrap();
+        }
+        let (ask_tx, ask_rx) = mpsc::channel();
+        // The first frame's level is told after it was sent: End call is asked right then.
+        let why = run(client(&url), &start(), mic_rx, None, ask_rx, &|h| {
+            if matches!(h, Heard::Level(_)) {
+                let _ = ask_tx.send(Ask::Hangup);
+            }
+            true
+        });
+        drop(mic_tx);
+        let sent = relay.join().unwrap();
+        assert_eq!(why, Some("hangup"));
+        let frames = sent.iter().filter(|m| m.is_binary()).count();
+        let kinds: Vec<&str> = sent
+            .iter()
+            .map(|m| if m.is_binary() { "audio" } else { "text" })
+            .collect();
+        assert_eq!(frames, 1, "{kinds:?}");
+        let hangup = sent
+            .iter()
+            .position(|m| m.to_text().ok() == Some(r#"{"type":"hangup"}"#))
+            .expect("the hangup");
+        assert!(sent[hangup..].iter().all(|m| !m.is_binary()));
+    }
+
+    /// A text longer than 64 KB isn't one the contract names: it ends the call, and isn't handed
+    /// on.
+    #[test]
+    fn a_text_over_64_kb_ends_the_call_and_isnt_handed_on() {
+        let (url, relay) = relay(|ws| {
+            ws.send(Message::text(r#"{"type":"state","state":"listening"}"#))
+                .unwrap();
+            let head = r#"{"type":"state","state":"listening","pad":""#;
+            let tail = r#""}"#;
+            let pad = "a".repeat(MAX_TEXT + 1 - head.len() - tail.len());
+            ws.send(Message::text(format!("{head}{pad}{tail}")))
+                .unwrap();
+        });
+        let (why, heard, _) = call(&url, vec![], None);
+        relay.join().unwrap();
+        assert_eq!(why, Some("error"));
+        let texts: Vec<&String> = heard
+            .iter()
+            .filter_map(|h| match h {
+                Heard::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, [r#"{"type":"state","state":"listening"}"#]);
+    }
+
+    /// A listener on a local port that really accepts: an address that isn't `wss://` is
+    /// refused before anything is dialled, so it never sees a connection.
+    #[test]
+    fn only_wss_is_ever_opened() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        for scheme in ["ws", "https", "http"] {
+            assert!(connect(&format!("{scheme}://{addr}/v1/call")).is_err());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        match listener.accept() {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            other => panic!("an address that isn't wss:// was dialled: {other:?}"),
+        }
+    }
+
+    /// A microphone that had heard frames before the call began, and hears new ones after, then
+    /// fails.
+    struct Mic {
+        before: std::collections::VecDeque<Vec<u8>>,
+        after: std::collections::VecDeque<Vec<u8>>,
+    }
+
+    impl Source for Mic {
+        fn record(&mut self) -> Option<Vec<u8>> {
+            match self.before.pop_front() {
+                Some(f) => Some(f),
+                None => self.after.pop_front(),
+            }
+        }
+        fn forget_heard(&mut self) {
+            self.before.clear();
+        }
+    }
+
+    /// What the microphone heard before the socket opened never reaches the relay; what it hears
+    /// after does.
+    #[test]
+    fn what_the_microphone_heard_before_the_call_stays_out() {
+        let (url, relay) = relay(|_| {});
+        let mic = Mic {
+            before: vec![vec![9u8; 4800], vec![9u8; 4800]].into(),
+            after: vec![vec![1u8; 4800], vec![2u8; 4800]].into(),
+        };
+        let (frames, heard_frames) = mpsc::sync_channel(8);
+        let listening = Arc::new(AtomicBool::new(true));
+        let (ask_tx, ask_rx) = mpsc::channel();
+        let ask = Mutex::new(Some(ask_tx));
+        record(mic, frames, listening.clone());
+        let levels = std::cell::Cell::new(0);
+        // End call once both frames heard during the call have gone.
+        let why = run(client(&url), &start(), heard_frames, None, ask_rx, &|h| {
+            if matches!(h, Heard::Level(_)) {
+                levels.set(levels.get() + 1);
+                if levels.get() == 2 {
+                    if let Some(a) = ask.lock().unwrap().take() {
+                        let _ = a.send(Ask::Hangup);
+                    }
+                }
+            }
+            true
+        });
+        listening.store(false, Ordering::Relaxed);
+        let sent = relay.join().unwrap();
+        assert_eq!(why, Some("hangup"));
+        assert_eq!(levels.get(), 2);
+        let audio: Vec<u8> = sent
+            .iter()
+            .filter(|m| m.is_binary())
+            .map(|m| m.clone().into_data()[0])
+            .collect();
+        assert_eq!(
+            audio,
+            [1, 2],
+            "the frames that reached the relay, by their first byte"
+        );
+    }
+
+    /// The relay's `flush` while the call stays open: through the socket, the frames it had
+    /// queued before it never play, a `Flush` is written right then, and the voice after it plays.
+    #[test]
+    fn the_relays_flush_drops_the_queued_voice_while_the_call_goes_on() {
+        let (speaker, held) = held_speaker();
+        let Held {
+            log,
+            entered,
+            go,
+            done,
+        } = held;
+        let ended = relay_messages()
+            .into_iter()
+            .find(|m| m.contains(r#""ended""#))
+            .expect("the contract's ended");
+        let (url, relay) = relay(move |ws| {
+            ws.send(Message::binary(vec![1u8; 4])).unwrap();
+            // The first frame is being played: what follows queues behind it.
+            entered.recv_timeout(WITHIN).unwrap();
+            ws.send(Message::binary(vec![2u8; 4])).unwrap();
+            ws.send(Message::binary(vec![3u8; 4])).unwrap();
+            ws.send(Message::text(r#"{"type":"flush"}"#)).unwrap();
+            ws.send(Message::binary(vec![4u8; 4])).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            ws.send(Message::text(ended)).unwrap();
+        });
+        let (_mic_tx, mic_rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        let (_ask_tx, ask_rx) = mpsc::channel();
+        let before_end = Mutex::new(None);
+        let why = run(
+            client(&url),
+            &start(),
+            mic_rx,
+            Some(speaker),
+            ask_rx,
+            &|h| {
+                match &h {
+                    // The flush has been handed on: the frame being played may finish now.
+                    Heard::Text(t) if t == r#"{"type":"flush"}"# => {
+                        let _ = go.send(());
+                    }
+                    // The call is about to end: what the speaker was given until now.
+                    Heard::Text(t) if t.contains(r#""ended""#) => {
+                        *before_end.lock().unwrap() = Some(log.lock().unwrap().clone());
+                    }
+                    _ => {}
+                }
+                true
+            },
+        );
+        relay.join().unwrap();
+        assert_eq!(why, None);
+        done.recv_timeout(WITHIN).unwrap();
+        assert_eq!(
+            before_end.into_inner().unwrap().expect("the relay's ended"),
+            [
+                Wrote::Frame(vec![1; 4]),
+                Wrote::Flush,
+                Wrote::Frame(vec![4; 4])
+            ]
+        );
+        assert_eq!(
+            log.lock().unwrap().clone(),
+            [
+                Wrote::Frame(vec![1; 4]),
+                Wrote::Flush,
+                Wrote::Frame(vec![4; 4]),
+                Wrote::Flush
+            ]
+        );
+    }
+}

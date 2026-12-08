@@ -205,6 +205,24 @@ impl Call {
             .as_deref()
             .map(|r| crate::voice::ended_line(r, w))
     }
+
+    /// What the app does once the call has ended, besides saying why.
+    pub fn after(&self) -> After {
+        match self.ended.as_deref() {
+            // Consent A was withdrawn or changed: the next tap asks it again.
+            Some("consent") => After::AskConsent,
+            Some("signed_out") => After::SignOut,
+            _ => After::Nothing,
+        }
+    }
+}
+
+/// After the call: nothing, consent A again at the next tap, or signed out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    Nothing,
+    AskConsent,
+    SignOut,
 }
 
 #[cfg(test)]
@@ -363,5 +381,31 @@ mod tests {
             call.take(FromRelay::Ended(r.into()));
             assert!(!call.ended_line(&w).unwrap().is_empty(), "{r}");
         }
+    }
+
+    #[test]
+    fn a_reason_the_contract_doesnt_name_ends_with_the_plain_line() {
+        let w = en();
+        let mut call = Call::default();
+        let then = call.take_text(r#"{"type":"ended","reason":"meteor"}"#);
+        assert_eq!(then, Then::End);
+        assert_eq!(call.ended.as_deref(), Some("meteor"));
+        assert_eq!(call.ended_line(&w), w.line("voice.call.ended").ok());
+        assert_eq!(call.after(), After::Nothing);
+    }
+
+    #[test]
+    fn consent_asks_again_and_signed_out_signs_out() {
+        let after = |r: &str| {
+            let mut call = Call::default();
+            call.take(FromRelay::Ended(r.into()));
+            call.after()
+        };
+        assert_eq!(after("consent"), After::AskConsent);
+        assert_eq!(after("signed_out"), After::SignOut);
+        for r in ["hangup", "quiet", "time", "day", "credits", "error"] {
+            assert_eq!(after(r), After::Nothing, "{r}");
+        }
+        assert_eq!(Call::default().after(), After::Nothing);
     }
 }

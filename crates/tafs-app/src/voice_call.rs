@@ -17,10 +17,6 @@ use tafs_core::words::WordBook;
 use crate::mascot::Mascot;
 use crate::widgets::text;
 
-/// This app carries a call's audio (the relay's socket, the microphone and the speaker). Until it
-/// does, a live chat never draws Talk: a tap there would ask consent A and then start nothing.
-pub const CARRIES_AUDIO: bool = false;
-
 const CSS: &str = "
 .tafs-call { background: #11131A; color: #e9ecf3; }
 .tafs-call .call-name { color: #e9ecf3; }
@@ -227,6 +223,11 @@ impl CallScreen {
                 self.face.set_state(State::Calling);
             }
         }
+    }
+
+    /// How loud the voice or the person is, 0 to 1: Calling's rings follow it.
+    pub fn set_level(&self, level: f64) {
+        self.face.set_voice_level(level);
     }
 
     pub fn focus_end(&self) {
