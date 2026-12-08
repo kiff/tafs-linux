@@ -54,14 +54,20 @@ impl CallScreen {
         about: Option<ConsentWords>,
         on_end: Rc<dyn Fn()>,
     ) -> Rc<CallScreen> {
-        let css = gtk::CssProvider::new();
-        css.load_from_string(CSS);
-        if let Some(display) = gtk::gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &css,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
+        // The call's look, added to the display once, however many calls there are.
+        thread_local! {
+            static STYLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        if !STYLED.with(|s| s.replace(true)) {
+            let css = gtk::CssProvider::new();
+            css.load_from_string(CSS);
+            if let Some(display) = gtk::gdk::Display::default() {
+                gtk::style_context_add_provider_for_display(
+                    &display,
+                    &css,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+            }
         }
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("tafs-call");

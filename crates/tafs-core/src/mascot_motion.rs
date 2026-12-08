@@ -355,20 +355,34 @@ pub fn when_seen_again(missed: State) -> State {
     }
 }
 
-/// What the chat's Talk button's face shows (the file's `chat_button`), from what it showed
-/// (`was`) and the chat as it is now: Needs you while a call waits for the person, Working while
-/// the taf runs, Success once as a run ends well (kept while it bounces: the button goes back to
-/// Idle itself), and Idle otherwise.
-pub fn chat_face(was: State, waiting: bool, working: bool, ended_badly: bool) -> State {
-    if waiting {
+/// Talk's face for a taf in `state`, as tafs cloud names it (the page's chip): Working while it
+/// runs, Needs you while it waits (or a held call of its waits), else Idle, as the phones draw it.
+/// Success is apart: `result_arrived`.
+pub fn talk_face(state: Option<crate::taf_page::TafState>, waiting: bool) -> State {
+    use crate::taf_page::TafState;
+    if waiting || state == Some(TafState::Waiting) {
         State::NeedsYou
-    } else if working {
+    } else if state == Some(TafState::Working) {
         State::Working
-    } else if (was == State::Working && !ended_badly) || was == State::Success {
-        State::Success
     } else {
         State::Idle
     }
+}
+
+/// Whether a result just arrived in the chat (the mascot's Success, `chat_button.success`): a run
+/// the chat showed working or waiting (`before`, by id) is now done with something to show. A run
+/// first seen already done isn't one: nothing says it arrived while the chat was open. The phones'
+/// rule, so it reads the same everywhere.
+pub fn result_arrived(
+    before: &std::collections::HashMap<String, crate::taf_result::State>,
+    now: &[crate::taf_result::RunResult],
+) -> bool {
+    use crate::taf_result::State as Run;
+    now.iter().any(|r| {
+        r.state == Run::Done
+            && (r.result.is_some() || r.answer.as_deref().is_some_and(|a| !a.is_empty()))
+            && matches!(before.get(&r.id), Some(Run::Working | Run::Waiting { .. }))
+    })
 }
 
 #[cfg(test)]
@@ -376,29 +390,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_chat_face_follows_the_taf() {
-        use State::*;
-        // At rest, a run, then its end.
-        assert_eq!(chat_face(Idle, false, false, false), Idle);
-        assert_eq!(chat_face(Idle, false, true, false), Working);
-        assert_eq!(chat_face(Working, false, true, false), Working);
-        assert_eq!(chat_face(Working, false, false, false), Success);
-        // Success is kept while it bounces; the button itself goes back to Idle.
-        assert_eq!(chat_face(Success, false, false, false), Success);
-        assert_eq!(chat_face(Idle, false, false, false), Idle);
-        // A run that failed, stopped or hit a cap ends at Idle, with no bounce.
-        assert_eq!(chat_face(Working, false, false, true), Idle);
-        // A call waiting for the person comes first, whatever else is true.
-        for was in State::ALL {
-            for (working, badly) in [(false, false), (true, false), (false, true), (true, true)] {
-                assert_eq!(chat_face(was, true, working, badly), NeedsYou);
-            }
-        }
-        // Approved, the run goes on, then ends well.
-        assert_eq!(chat_face(NeedsYou, false, true, false), Working);
-        assert_eq!(chat_face(NeedsYou, false, false, false), Idle);
-        // A new run during the bounce shows Working at once.
-        assert_eq!(chat_face(Success, false, true, false), Working);
+    fn talks_face_is_the_tafs_state_as_tafs_cloud_names_it() {
+        use crate::taf_page::TafState;
+        assert_eq!(talk_face(Some(TafState::Working), false), State::Working);
+        assert_eq!(talk_face(Some(TafState::Waiting), false), State::NeedsYou);
+        assert_eq!(talk_face(Some(TafState::Paused), false), State::Idle);
+        assert_eq!(talk_face(None, false), State::Idle);
+        // Waiting for the person comes first, whatever else is true.
+        assert_eq!(talk_face(Some(TafState::Working), true), State::NeedsYou);
+    }
+
+    #[test]
+    fn success_is_a_result_arriving_in_the_chat_never_one_already_there() {
+        use crate::taf_result::{RunResult, State as Run};
+        use std::collections::HashMap;
+        let run = |state: Run, answer: Option<&str>| RunResult {
+            id: "result.r1".into(),
+            at: "2026-12-08T05:00:00Z".parse().unwrap(),
+            session: "s1".into(),
+            run: "r1".into(),
+            from: "By hand".into(),
+            state,
+            result: None,
+            answer: answer.map(str::to_string),
+            answer_cut: false,
+        };
+        let done = || vec![run(Run::Done, Some("Three new mails."))];
+        let was = |s: Run| HashMap::from([("result.r1".to_string(), s)]);
+        assert!(
+            result_arrived(&was(Run::Working), &done()),
+            "working, then done with an answer"
+        );
+        assert!(
+            result_arrived(&was(Run::Waiting { on_app: true }), &done()),
+            "waiting, then done"
+        );
+        assert!(
+            !result_arrived(&HashMap::new(), &done()),
+            "first seen already done"
+        );
+        assert!(
+            !result_arrived(&was(Run::Done), &done()),
+            "done, read again"
+        );
+        assert!(
+            !result_arrived(&was(Run::Working), &[run(Run::Stopped, Some("x"))]),
+            "stopped isn't a result"
+        );
+        assert!(
+            !result_arrived(&was(Run::Working), &[run(Run::Done, None)]),
+            "done with nothing to show"
+        );
+        assert!(
+            !result_arrived(&was(Run::Working), &[run(Run::Working, None)]),
+            "still working"
+        );
     }
 
     fn close(a: f64, b: f64) -> bool {
