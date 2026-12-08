@@ -348,7 +348,8 @@ fn ask_consent(p: &Rc<Page>, words: tafs_core::voice::ConsentWords) {
 /// the microphone first (nothing is asked of tafs cloud without it), then the start, then the
 /// socket with the microphone and the speaker.
 fn start_call(p: &Rc<Page>) {
-    if p.call.borrow().is_some() || p.starting.get() {
+    // A chat no longer on screen (a consent yes landing after it was left) starts nothing.
+    if p.call.borrow().is_some() || p.starting.get() || !p.call_layer.is_mapped() {
         return;
     }
     if let Some((start, messages)) = crate::voice_consent::call_from_files() {
@@ -381,6 +382,15 @@ fn start_call(p: &Rc<Page>) {
         };
         let Some(p) = weak.upgrade() else { return };
         p.starting.set(false);
+        // Left while the start was on its way (Back, another taf, or the window put away): as
+        // leaving the app, it opens nothing, no call screen, no socket, no microphone, and asks
+        // nothing. Signed out still signs out.
+        if !p.call_layer.is_mapped() {
+            if matches!(&sent, Some(Ok(Some(r))) if r.status == 401) {
+                p.signed_out();
+            }
+            return;
+        }
         let said = |line: String| {
             p.chat.borrow_mut().error = Some(line);
             p.draw();
