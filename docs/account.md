@@ -220,7 +220,9 @@ with a spinner.
 Download my data (`design/download-my-data-mockup`, `crates/tafs-core/src/data_export.rs`,
 `crates/tafs-app/src/data_export.rs`) takes Export my chats' place, here and in Account, once
 tafs cloud offers it. Account reads `GET /v1/me/data-export` as the session when it opens. A 404
-(`data_export_off`, or a tafs cloud from before it) keeps Export my chats.
+(`data_export_off`, or a tafs cloud from before it) keeps Export my chats, and so does a first
+read that didn't go (offline, a 500): until tafs cloud says where the download stands, Export my
+chats stays, and Delete account keeps its `export_first` line.
 - **The row** says "Download my data", or "Try again" once one has failed. Tapping it sends
   `POST /v1/me/data-export`. One download at a time: while one is preparing, the row is dimmed
   and shows that one.
@@ -232,6 +234,9 @@ tafs cloud offers it. Account reads `GET /v1/me/data-export` as the session when
     KIFF doesn't name this computer for. The body is then `{}`, and tafs cloud leaves planque's
     part out.
   - This computer never reads either route itself: `kiff::planque_safe` refuses both.
+  - The tap checks its session before anything is signed and again before the POST, so a
+    sign-out in between sends neither the last account's token nor its proofs. Each read checks
+    it before its GET.
 - **Preparing** shows "Preparing your data…" with a spinner, and "You can leave this screen.
   It'll be here when it's ready." under the section. It's read again every 5 s while the row is
   on screen.

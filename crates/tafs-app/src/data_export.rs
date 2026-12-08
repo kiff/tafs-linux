@@ -101,8 +101,7 @@ fn signatures(source: &Source, languages: &[&'static str]) -> (Option<String>, O
 }
 
 /// The tap (`POST /v1/me/data-export`), with planque's signatures, for the session `session`
-/// only: it's checked before anything is signed and again before the POST, so a sign-out in
-/// between sends neither the last account's token nor its proofs. None once it has ended.
+/// only. None once it has ended.
 fn start_now(
     w: &WordBook,
     token: &str,
@@ -110,11 +109,26 @@ fn start_now(
     source: &Source,
     session: u64,
 ) -> Option<Read> {
-    if self::session() != session {
+    let current = move || self::session() == session;
+    start_with(w, token, languages, &current, || {
+        signatures(source, languages)
+    })
+}
+
+/// The tap, its session checked by `current` before anything is signed and again before the
+/// POST, so a session that ends in between sends neither the last account's token nor its proofs.
+fn start_with(
+    w: &WordBook,
+    token: &str,
+    languages: &[&'static str],
+    current: &dyn Fn() -> bool,
+    sign: impl FnOnce() -> (Option<String>, Option<String>),
+) -> Option<Read> {
+    if !current() {
         return None;
     }
-    let (mine, account) = signatures(source, languages);
-    if self::session() != session {
+    let (mine, account) = sign();
+    if !current() {
         return None;
     }
     let body = de::body(mine.as_deref(), account.as_deref());
@@ -173,8 +187,13 @@ impl Row {
     }
 
     /// What a read or the tap said: off keeps Export my chats; a state is drawn, and read again
-    /// while it's preparing; why it didn't go is said under the row.
+    /// while it's preparing; why it didn't go is said under the row. Until tafs cloud has said
+    /// where the download stands, a read that didn't go keeps Export my chats too, and Delete
+    /// account keeps its line.
     fn took(self: &Rc<Self>, read: Read) {
+        if matches!(read, Read::Why(_)) && self.state.borrow().is_none() {
+            return;
+        }
         match read {
             Read::Off => {
                 OFFERED.with(|o| o.set(false));
@@ -514,6 +533,65 @@ mod tests {
         assert_eq!(read_now(&w, "t", &["en"], ended), None);
     }
 
+    /// The session moves while the tap signs: what was signed is never sent, nor the token.
+    #[test]
+    fn a_session_that_moves_while_signing_sends_nothing() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let live = Cell::new(true);
+        let signed = Cell::new(false);
+        let current = || live.get();
+        let read = start_with(&w, "t", &["en"], &current, || {
+            signed.set(true);
+            live.set(false);
+            (Some("t=1,v1=a,d=dev".into()), None)
+        });
+        assert!(signed.get());
+        assert_eq!(read, None);
+        // Ended before the tap: nothing is even signed.
+        signed.set(false);
+        let read = start_with(&w, "t", &["en"], &current, || {
+            signed.set(true);
+            (None, None)
+        });
+        assert_eq!((read, signed.get()), (None, false));
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tafs-data-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    /// A link Save mustn't read: nothing saved, and no file left where it was to go, even over
+    /// one that was there.
+    #[test]
+    fn a_save_from_a_link_that_isnt_plain_https_leaves_no_file() {
+        for (n, link) in [
+            "http://storage.example/x.zip",
+            "https://a:b@storage.example/x.zip",
+            "file:///etc/passwd",
+            "",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let path = scratch(&format!("bad-{n}.zip"));
+            std::fs::write(&path, b"bytes").unwrap();
+            assert!(!save_now(link, &path, session()), "{link}");
+            assert!(!path.exists(), "{link}");
+        }
+    }
+
+    /// A save for a session that has ended stops before reading anything, and leaves no file.
+    #[test]
+    fn a_save_for_an_ended_session_leaves_no_file() {
+        let path = scratch("ended.zip");
+        std::fs::write(&path, b"bytes").unwrap();
+        let ended = session().wrapping_sub(1);
+        assert!(!save_now("https://storage.example/x.zip", &path, ended));
+        assert!(!path.exists());
+    }
+
     /// What the app keeps to, read from its source: a view-only session signs nothing, the tap
     /// signs only planque's two export routes, a save stops when the session ends, and its link
     /// is read bare with no redirect followed.
@@ -535,14 +613,16 @@ mod tests {
         assert!(this.contains(".then(|| sign(tafs_core::planque::Safe::ExportAccount))"));
         assert!(this.contains("SESSION.load(Ordering::SeqCst) == session"));
         // The tap checks its session before signing and again before the POST.
-        let start = &this[this.find("fn start_now(").unwrap()..];
+        let start = &this[this.find("fn start_with(").unwrap()..];
         let start = &start[..start.find("\n}\n").unwrap()];
-        let check = "if self::session() != session {\n        return None;\n    }";
-        let signed = start.find("signatures(source, languages)").unwrap();
+        let check = "if !current() {\n        return None;\n    }";
+        let signed = start.find("sign();").unwrap();
         let posted = start.find("cloud_send(").unwrap();
         assert!(start[..signed].contains(check));
         assert!(start[signed..posted].contains(check));
+        assert!(this.contains("let current = move || self::session() == session;"));
         let read = &this[this.find("fn read_now(").unwrap()..];
+        let check = "if self::session() != session {\n        return None;\n    }";
         assert!(read[..read.find("crate::kiff::cloud(").unwrap()].contains(check));
         assert!(this.contains("let _ = std::fs::remove_file(path);"));
         let download = &kiff[kiff.find("pub fn download_to(").unwrap()..];
