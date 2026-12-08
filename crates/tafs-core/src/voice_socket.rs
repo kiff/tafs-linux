@@ -14,6 +14,18 @@ pub const SAMPLE_RATE: u32 = 24_000;
 pub const MAX_FRAME: usize = 16 * 1024;
 /// The hello goes first, within this, or the relay ends the call.
 pub const HELLO_WITHIN_MS: u64 = 5_000;
+/// How long the socket has to open, both dials together: a relay waking from zero takes about 24 s.
+pub const OPEN_WITHIN_MS: u64 = 30_000;
+/// How long one dial's TLS and WebSocket handshake may take.
+pub const HANDSHAKE_WITHIN_MS: u64 = 25_000;
+/// A first socket that fails before it opens is dialled once more, this long after.
+pub const REDIAL_AFTER_MS: u64 = 1_000;
+
+/// The line a socket's failure leaves in the log: numbers only, never the address, the ticket or
+/// the session.
+pub fn socket_failed_line(status: u16, opened: bool, after_ms: u128) -> String {
+    format!("voice_socket_failed status={status} opened={opened} after_ms={after_ms}")
+}
 
 /// The first message: the start's ticket and session, never printed.
 pub fn hello(start: &VoiceStart) -> String {
@@ -240,6 +252,23 @@ mod tests {
 
     fn en() -> WordBook {
         WordBook::load(&WordBook::default_root(), "en").unwrap()
+    }
+
+    /// The failure line is the same as the phones': numbers and a yes or no, nothing else.
+    #[test]
+    fn a_socket_failure_is_numbers_only() {
+        assert_eq!(
+            socket_failed_line(503, false, 1240),
+            "voice_socket_failed status=503 opened=false after_ms=1240"
+        );
+        assert_eq!(
+            socket_failed_line(0, true, 0),
+            "voice_socket_failed status=0 opened=true after_ms=0"
+        );
+        // A cold relay (about 24 s) fits in the open's window, a dial fits in what's left, and
+        // the hello's rule stays the relay's own.
+        const { assert!(OPEN_WITHIN_MS >= 30_000 && HANDSHAKE_WITHIN_MS < OPEN_WITHIN_MS) };
+        const { assert!(HELLO_WITHIN_MS < HANDSHAKE_WITHIN_MS) };
     }
 
     #[test]
