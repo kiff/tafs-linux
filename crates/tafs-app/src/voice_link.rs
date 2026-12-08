@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tafs_core::voice::VoiceStart;
 use tafs_core::voice_socket::{self, FromRelay};
@@ -111,7 +111,8 @@ impl Drop for Speaker {
     }
 }
 
-/// Opens the call: the socket, then the microphone's and the speaker's threads.
+/// Opens the call: the socket, then the microphone's and the speaker's threads. The call screen
+/// stays on connecting until the relay says otherwise, through a redial too.
 pub fn open(
     start: VoiceStart,
     mic: Audio,
@@ -121,17 +122,47 @@ pub fn open(
     let (asks, asked) = mpsc::channel();
     std::thread::spawn(move || {
         let tell = |h: Heard| heard.send_blocking(h).is_ok();
-        match connect(&start.url) {
-            Ok(ws) => {
+        let dialled = Instant::now();
+        let log = |line: String| eprintln!("{line}");
+        // End call, or the screen gone, while the socket is still opening.
+        let hung_up = || {
+            matches!(
+                asked.try_recv(),
+                Ok(Ask::Hangup) | Err(mpsc::TryRecvError::Disconnected)
+            )
+        };
+        let opened = if start.url.starts_with("wss://") {
+            dial(
+                dialled,
+                |within| connect(&start.url, within),
+                &hung_up,
+                &log,
+            )
+        } else {
+            Dialled::Failed
+        };
+        match opened {
+            Dialled::Open(ws) => {
                 let (frames, heard_frames) = mpsc::sync_channel(8);
                 let listening = Arc::new(AtomicBool::new(true));
                 record(mic, frames, listening.clone());
                 let playing = speaker.map(play);
                 let why = run(ws, &start, heard_frames, playing, asked, &tell);
                 listening.store(false, Ordering::Relaxed);
+                if why == Some("error") {
+                    log(voice_socket::socket_failed_line(
+                        0,
+                        true,
+                        dialled.elapsed().as_millis(),
+                    ));
+                }
                 tell(Heard::Closed(why));
             }
-            Err(()) => {
+            Dialled::HungUp => {
+                drop(mic);
+                tell(Heard::Closed(Some("hangup")));
+            }
+            Dialled::Failed => {
                 drop(mic);
                 tell(Heard::Closed(Some("error")));
             }
@@ -145,50 +176,102 @@ type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 /// The longest text message read: anything longer isn't one the contract names, and ends the call.
 const MAX_TEXT: usize = 64 * 1024;
 
-/// TLS with the system's roots, then the WebSocket handshake, within the hello's 5 s.
-fn connect(url: &str) -> Result<WebSocket<Tls>, ()> {
+/// How the socket's opening ended.
+enum Dialled<T> {
+    Open(T),
+    /// End call, or the screen gone, before it opened: no hello goes, so the ticket isn't used.
+    HungUp,
+    Failed,
+}
+
+/// The socket, within the open's 30 s from `dialled`: a relay waking from zero takes about 24 s.
+/// A first dial that fails before it opens is dialled once more, 1 s after, and never a third
+/// time; each dial has at most the handshake's 25 s, and never more than the open has left. A
+/// socket that opened is never redialled here: its hello would have used the ticket. Each
+/// failure leaves its line: the status (0 where none came), and the ms since `dialled`.
+fn dial<T>(
+    dialled: Instant,
+    mut connect: impl FnMut(Duration) -> Result<T, u16>,
+    hung_up: &dyn Fn() -> bool,
+    log: &dyn Fn(String),
+) -> Dialled<T> {
+    let open_within = Duration::from_millis(voice_socket::OPEN_WITHIN_MS);
+    let handshake = Duration::from_millis(voice_socket::HANDSHAKE_WITHIN_MS);
+    for redial in [false, true] {
+        if redial {
+            std::thread::sleep(Duration::from_millis(voice_socket::REDIAL_AFTER_MS));
+        }
+        if hung_up() {
+            return Dialled::HungUp;
+        }
+        let left = open_within.saturating_sub(dialled.elapsed());
+        if left.is_zero() {
+            return Dialled::Failed;
+        }
+        match connect(left.min(handshake)) {
+            // Opened as End call came: dropped before the hello.
+            Ok(_) if hung_up() => return Dialled::HungUp,
+            Ok(ws) => return Dialled::Open(ws),
+            Err(status) => log(voice_socket::socket_failed_line(
+                status,
+                false,
+                dialled.elapsed().as_millis(),
+            )),
+        }
+    }
+    Dialled::Failed
+}
+
+/// TLS with the system's roots, then the WebSocket handshake, within `within`. Where it fails,
+/// the relay's HTTP status, or 0 where none came.
+fn connect(url: &str, within: Duration) -> Result<WebSocket<Tls>, u16> {
     use tungstenite::client::IntoClientRequest;
     if !url.starts_with("wss://") {
-        return Err(());
+        return Err(0);
     }
-    let request = url.into_client_request().map_err(|_| ())?;
-    let host = request.uri().host().ok_or(())?.to_string();
+    let request = url.into_client_request().map_err(|_| 0u16)?;
+    let host = request.uri().host().ok_or(0u16)?.to_string();
     let port = request.uri().port_u16().unwrap_or(443);
-    let within = Duration::from_millis(voice_socket::HELLO_WITHIN_MS);
     let addr = (host.as_str(), port)
         .to_socket_addrs()
-        .map_err(|_| ())?
+        .map_err(|_| 0u16)?
         .next()
-        .ok_or(())?;
-    let tcp = TcpStream::connect_timeout(&addr, within).map_err(|_| ())?;
-    tcp.set_read_timeout(Some(within)).map_err(|_| ())?;
-    tcp.set_write_timeout(Some(within)).map_err(|_| ())?;
-    tcp.set_nodelay(true).map_err(|_| ())?;
+        .ok_or(0u16)?;
+    let tcp = TcpStream::connect_timeout(&addr, within).map_err(|_| 0u16)?;
+    tcp.set_read_timeout(Some(within)).map_err(|_| 0u16)?;
+    tcp.set_write_timeout(Some(within)).map_err(|_| 0u16)?;
+    tcp.set_nodelay(true).map_err(|_| 0u16)?;
     let mut roots = rustls::RootCertStore::empty();
-    for cert in rustls_native_certs::load_native_certs().map_err(|_| ())? {
+    for cert in rustls_native_certs::load_native_certs().map_err(|_| 0u16)? {
         let _ = roots.add(cert);
     }
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()
-    .map_err(|_| ())?
+    .map_err(|_| 0u16)?
     .with_root_certificates(roots)
     .with_no_client_auth();
-    let name = rustls::pki_types::ServerName::try_from(host).map_err(|_| ())?;
-    let conn = rustls::ClientConnection::new(Arc::new(config), name).map_err(|_| ())?;
+    let name = rustls::pki_types::ServerName::try_from(host).map_err(|_| 0u16)?;
+    let conn = rustls::ClientConnection::new(Arc::new(config), name).map_err(|_| 0u16)?;
     let tls = rustls::StreamOwned::new(conn, tcp);
     // Nothing the relay sends is longer than a text of 64 KB: a longer message fails the read.
     let limits = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MAX_TEXT))
         .max_frame_size(Some(MAX_TEXT));
-    let (ws, _) =
-        tungstenite::client::client_with_config(request, tls, Some(limits)).map_err(|_| ())?;
+    let (ws, _) = tungstenite::client::client_with_config(request, tls, Some(limits)).map_err(
+        |e| match e {
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) => {
+                r.status().as_u16()
+            }
+            _ => 0,
+        },
+    )?;
     // From here the socket is read in short turns, between the microphone's frames.
     ws.get_ref()
         .sock
         .set_read_timeout(Some(Duration::from_millis(20)))
-        .map_err(|_| ())?;
+        .map_err(|_| 0u16)?;
     Ok(ws)
 }
 
@@ -693,13 +776,110 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         for scheme in ["ws", "https", "http"] {
-            assert!(connect(&format!("{scheme}://{addr}/v1/call")).is_err());
+            assert!(connect(
+                &format!("{scheme}://{addr}/v1/call"),
+                Duration::from_secs(1)
+            )
+            .is_err());
         }
         std::thread::sleep(Duration::from_millis(200));
         match listener.accept() {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             other => panic!("an address that isn't wss:// was dialled: {other:?}"),
         }
+    }
+
+    /// Dials a fake relay: each dial's window and when it came, and the log's lines.
+    fn dials(
+        dialled: Instant,
+        answers: Vec<Result<&'static str, u16>>,
+        hang_up_at: Option<usize>,
+    ) -> (
+        Dialled<&'static str>,
+        Vec<(Duration, Duration)>,
+        Vec<String>,
+    ) {
+        let answers = std::cell::RefCell::new(std::collections::VecDeque::from(answers));
+        let tried = std::cell::RefCell::new(Vec::new());
+        let lines = std::cell::RefCell::new(Vec::new());
+        let asked = std::cell::Cell::new(0usize);
+        let got = dial(
+            dialled,
+            |within| {
+                tried.borrow_mut().push((within, dialled.elapsed()));
+                answers
+                    .borrow_mut()
+                    .pop_front()
+                    .expect("dialled more than it was answered")
+            },
+            &|| {
+                asked.set(asked.get() + 1);
+                hang_up_at.is_some_and(|n| asked.get() >= n)
+            },
+            &|line| lines.borrow_mut().push(line),
+        );
+        (got, tried.into_inner(), lines.into_inner())
+    }
+
+    /// A relay waking from zero refuses the first socket: the second, 1 s later, opens, and the
+    /// failure's line is numbers only.
+    #[test]
+    fn a_socket_that_fails_before_it_opens_is_dialled_once_more() {
+        let (got, tried, lines) = dials(Instant::now(), vec![Err(503), Ok("socket")], None);
+        assert!(matches!(got, Dialled::Open("socket")));
+        assert_eq!(tried.len(), 2);
+        let handshake = Duration::from_millis(voice_socket::HANDSHAKE_WITHIN_MS);
+        assert_eq!(tried[0].0, handshake);
+        assert!(tried[1].1 >= Duration::from_millis(voice_socket::REDIAL_AFTER_MS));
+        assert!(tried[1].0 <= handshake);
+        assert_eq!(lines.len(), 1);
+        let line = &lines[0];
+        assert!(
+            line.starts_with("voice_socket_failed status=503 opened=false after_ms="),
+            "{line}"
+        );
+        let ms: u64 = line.rsplit('=').next().unwrap().parse().unwrap();
+        assert!(ms < 1_000, "{line}");
+    }
+
+    /// Two failures end it: never a third dial, and each leaves its line.
+    #[test]
+    fn only_one_redial() {
+        let (got, tried, lines) = dials(Instant::now(), vec![Err(0), Err(502)], None);
+        assert!(matches!(got, Dialled::Failed));
+        assert_eq!(tried.len(), 2);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].starts_with("voice_socket_failed status=502 opened=false after_ms="));
+    }
+
+    /// Both dials together have the open's 30 s: the second gets only what's left, and none
+    /// once it's gone.
+    #[test]
+    fn both_dials_share_the_opens_window() {
+        let open = Duration::from_millis(voice_socket::OPEN_WITHIN_MS);
+        let dialled = Instant::now()
+            .checked_sub(open - Duration::from_millis(1_500))
+            .unwrap();
+        let (got, tried, _) = dials(dialled, vec![Err(0), Ok("socket")], None);
+        assert!(matches!(got, Dialled::Open("socket")));
+        assert!(tried[0].0 <= Duration::from_millis(1_500));
+        assert!(tried[1].0 <= Duration::from_millis(500));
+        let gone = Instant::now().checked_sub(open).unwrap();
+        let (got, tried, lines) = dials(gone, vec![], None);
+        assert!(matches!(got, Dialled::Failed));
+        assert!(tried.is_empty() && lines.is_empty());
+    }
+
+    /// End call while the first dial fails: no second dial. End call as a socket opens: it's
+    /// dropped before the hello, so the ticket isn't used.
+    #[test]
+    fn end_call_while_opening_stops_the_dials() {
+        let (got, tried, _) = dials(Instant::now(), vec![Err(0)], Some(2));
+        assert!(matches!(got, Dialled::HungUp));
+        assert_eq!(tried.len(), 1);
+        let (got, tried, _) = dials(Instant::now(), vec![Ok("socket")], Some(2));
+        assert!(matches!(got, Dialled::HungUp));
+        assert_eq!(tried.len(), 1);
     }
 
     /// A microphone that had heard frames before the call began, and hears new ones after, then
