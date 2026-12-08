@@ -13,7 +13,7 @@ use tafs_core::voice::{self, ConsentWords, VoiceAccount};
 use tafs_core::words::WordBook;
 
 use crate::ai_consent::Source;
-use crate::widgets::{outline, primary, text};
+use crate::widgets::text;
 
 thread_local! {
     /// `--voice answers.json`: the account's voice as tafs cloud answers it (`voice-call.json`'s
@@ -155,6 +155,7 @@ pub fn ask(
     toolbar.add_top_bar(&adw::HeaderBar::new());
     toolbar.set_content(Some(&scroller));
     crate::widgets::ground(&toolbar);
+    style();
     let dialog = adw::Dialog::new();
     dialog.set_child(Some(&toolbar));
     dialog.set_content_width(560);
@@ -178,7 +179,10 @@ pub fn ask(
             if let Some(why) = a.error.borrow().clone() {
                 column.append(&text(&why, 14, 400, &["tafs-no"]));
             }
-            let allow = primary(&words.allow);
+            // As the frame draws them: Allow a pill in the ink, Not now its words alone.
+            let allow = gtk::Button::with_label(&words.allow);
+            allow.add_css_class("voice-allow");
+            allow.set_hexpand(true);
             allow.set_widget_name("voice.consent.allow");
             allow.set_sensitive(!a.busy.get());
             {
@@ -186,7 +190,9 @@ pub fn ask(
                 allow.connect_clicked(move |_| give(&a, &dialog, &fill));
             }
             column.append(&allow);
-            let not_now = outline(&words.not_now);
+            let not_now = gtk::Button::with_label(&words.not_now);
+            not_now.add_css_class("flat");
+            not_now.add_css_class("voice-not-now");
             not_now.set_widget_name("voice.consent.not-now");
             not_now.set_sensitive(!a.busy.get());
             {
@@ -218,6 +224,29 @@ pub fn ask(
 }
 
 type Fill = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
+const CSS: &str = "
+button.voice-allow { background: @window_fg_color; color: @window_bg_color; border-radius: 23px; min-height: 46px; font-weight: 600; }
+button.voice-allow:hover { background: alpha(@window_fg_color, 0.85); }
+button.voice-not-now { color: alpha(@window_fg_color, 0.65); min-height: 44px; }
+";
+
+/// The dialog's look, added once.
+fn style() {
+    thread_local!(static ADDED: Cell<bool> = const { Cell::new(false) });
+    if ADDED.with(|a| a.replace(true)) {
+        return;
+    }
+    let css = gtk::CssProvider::new();
+    css.load_from_string(CSS);
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}
 
 fn refill(fill: &Fill) {
     let f = fill.borrow().clone();
