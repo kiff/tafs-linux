@@ -64,6 +64,10 @@ pub fn page(
     for need in &n.sign_ins {
         column.append(&sign_in_card(&w, need, aside.clone()));
     }
+    // A fill and click refused because it's closed on its Card, after the sign-ins, as the phones'.
+    for refusal in &n.refusals {
+        column.append(&refusal_card(&n.title, refusal));
+    }
     // Money calls KIFF can't prove: the person says on the phone whether they happened.
     for happened in &n.happened {
         column.append(&happened_card(happened));
@@ -401,6 +405,34 @@ fn coach_card(
         p.append(&b);
         p.append(&why);
     }
+    p
+}
+
+/// `RefusalPanel`: a taf's fill and click refused because it's closed on its Card, every word but
+/// the eyebrow tafs cloud's, on the panel with an amber edge: Needs you in amber, the title (15
+/// semibold), the line (14), and Add it to its Card, which opens Coach about the taf with tafs
+/// cloud's message in its box, for the owner to read and send. Nothing is sent from the card: Coach
+/// drafts the Card's change, and the owner signs it.
+fn refusal_card(needs_you: &str, refusal: &tafs_core::refusals::Refusal) -> gtk::Box {
+    let p = panel(false);
+    p.add_css_class("amber-edge");
+    p.set_widget_name(&format!("needs-you.refusal.{}", refusal.id));
+    p.append(&crate::widgets::eyebrow(needs_you, true));
+    p.append(&text(&refusal.words.title, 15, 600, &["tafs-ink"]));
+    p.append(&text(&refusal.words.body, 14, 400, &["tafs-ink"]));
+    let add = primary(&refusal.words.add);
+    add.set_widget_name("needs-you.refusal.add");
+    let (taf, name, say) = (
+        refusal.ask_taf.clone(),
+        refusal.taf_name.clone(),
+        refusal.ask_message.clone(),
+    );
+    add.connect_clicked(move |_| match &name {
+        Some(name) => crate::coach_start::improve(&taf, name, Some(&say)),
+        // No name to give the conversation: a new one, with the message in its box.
+        None => crate::coach_start::hand(&say),
+    });
+    p.append(&add);
     p
 }
 

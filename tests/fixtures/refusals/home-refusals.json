@@ -1,0 +1,30 @@
+{
+  "about": "GET /v1/home with one taf whose fill and click KIFF refused because it is closed on its Card: Needs you's refusal card, its words in the person's language, and the message its button writes in Coach for the owner to send. Written by tafs cloud's tests (runtime/test/contract.ts); write it again with UPDATE_CONTRACTS=1, never by hand.",
+  "answer": {
+    "refusals": [
+      {
+        "id": "refusal:run2:browse_act",
+        "kind": "refusal",
+        "code": "mandate_category_closed",
+        "action": "open_card",
+        "taf": {
+          "id": "taf-aaaa0000000000000000",
+          "name": "Rae"
+        },
+        "run": "run2",
+        "tool": "browse_act",
+        "site": "decathlon.fr",
+        "since": "2026-10-29T09:40:00.000Z",
+        "ask": {
+          "taf": "taf-aaaa0000000000000000",
+          "message": "Rae: It needs to fill in and click on decathlon.fr. Add it to its Card."
+        },
+        "words": {
+          "title": "It needs to fill in and click on decathlon.fr",
+          "body": "Its Card doesn't allow it yet. Coach drafts the change for you to sign.",
+          "add": "Add it to its Card"
+        }
+      }
+    ]
+  }
+}

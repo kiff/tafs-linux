@@ -74,6 +74,7 @@ pub mod receipts;
 pub mod recipes;
 pub mod record;
 pub mod record_search;
+pub mod refusals;
 pub mod removal;
 pub mod report;
 pub mod rim;

@@ -202,6 +202,9 @@ pub struct NeedsYouLines {
     pub opens_coach: bool,
     /// Saved sign-ins a taf needs the person for, after Coach's waits (`signInNeeds`).
     pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
+    /// A taf's fill and click refused because it's closed on its Card, after the sign-ins, only
+    /// for someone who may use Coach (`refusals`): each names its taf for Coach when Home does.
+    pub refusals: Vec<crate::refusals::Refusal>,
     /// "Did this happen?": money calls KIFF can't prove, after Coach's waits (`unproven`).
     pub happened: Vec<crate::unproven::HappenedLines>,
     /// Card unit requests, after "Did this happen?" (`cardUnitExceptions`).
@@ -343,6 +346,7 @@ pub fn lines(
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        refusals: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -359,7 +363,7 @@ pub fn lines(
     })
 }
 
-/// Home's steps, Coach's waits, saved sign-ins and Card unit requests beside the held calls: Coach's only when
+/// Home's steps, Coach's waits, saved sign-ins, refusals and Card unit requests beside the held calls: Coach's only when
 /// usable, "Set all aside" only with two or more; a request's Coach button only for someone who
 /// may use Coach and manages its taf (`manages`, by tafs cloud taf id); "Nothing is waiting." only
 /// when none of them waits either.
@@ -389,9 +393,30 @@ pub fn with_waits(
         .map(|ask| card_unit_lines(ask, may_use_coach && manages(&ask.taf)))
         .collect();
     lines.sign_ins = home.sign_ins.clone();
+    // Never a button that does nothing: its button opens Coach, so only for who may use it. The
+    // taf's name, when tafs cloud's item doesn't give it, is Home's for that taf.
+    lines.refusals = if may_use_coach {
+        home.refusals
+            .iter()
+            .cloned()
+            .map(|mut r| {
+                if r.taf_name.is_none() {
+                    r.taf_name = home
+                        .tafs
+                        .iter()
+                        .find(|t| t.id.as_deref() == Some(r.ask_taf.as_str()))
+                        .map(|t| t.name.clone());
+                }
+                r
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     if !lines.steps.is_empty()
         || !lines.coach.is_empty()
         || !lines.sign_ins.is_empty()
+        || !lines.refusals.is_empty()
         || !lines.card_units.is_empty()
     {
         lines.empty = None;
