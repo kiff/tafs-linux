@@ -973,6 +973,18 @@ fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSign
     let refused = gtk::Box::new(gtk::Orientation::Vertical, 8);
     refused.set_margin_start(38);
     refused.set_visible(false);
+    // Watch the run, as the Mac's: planque starts a watch only on a routine signature (the approval
+    // key, or the device key inside an open window), and this computer signs only planque's safe
+    // routes. So it says what Sign in again says, and nothing goes to planque.
+    if let Ok(label) = w.line("watch_run.open") {
+        let watch = outline(&label);
+        watch.set_hexpand(false);
+        watch.set_valign(gtk::Align::Center);
+        watch.set_widget_name("connect.site.watch");
+        let (w, refused) = (w.clone(), refused.clone());
+        watch.connect_clicked(move |_| this_computer_cant(&w, &refused));
+        top.append(&watch);
+    }
     if let Some(title) = &sign.sign_in {
         let again = if sign.health.as_ref().is_some_and(|h| h.asks_to_sign_in()) {
             let b = gtk::Button::with_label(title);
@@ -985,26 +997,7 @@ fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSign
         again.set_valign(gtk::Align::Center);
         again.set_widget_name("connect.site.sign-in");
         let (w, refused) = (w.clone(), refused.clone());
-        again.connect_clicked(move |_| {
-            while let Some(c) = refused.first_child() {
-                refused.remove(&c);
-            }
-            if let Ok(n) =
-                tafs_core::approval::not_ready(&w, tafs_core::approval::THIS_COMPUTER, None)
-            {
-                refused.append(&crate::approval::not_ready(&n));
-            }
-            if let Ok(label) = tafs_core::security_key::words::on_phone(&w) {
-                let b = outline(&label);
-                b.set_hexpand(false);
-                b.set_halign(gtk::Align::Start);
-                b.set_widget_name("approval.on-phone");
-                let r = refused.clone();
-                b.connect_clicked(move |_| r.set_visible(false));
-                refused.append(&b);
-            }
-            refused.set_visible(true);
-        });
+        again.connect_clicked(move |_| this_computer_cant(&w, &refused));
         top.append(&again);
     }
     row.append(&top);
@@ -1013,6 +1006,28 @@ fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSign
     }
     row.append(&refused);
     row
+}
+
+/// A saved sign-in's Sign in again and Watch the run, here: this computer can't, with "Approve on
+/// your phone instead", as Pair a Chrome says. Both start at planque on a routine signature, which
+/// only the phone gives.
+fn this_computer_cant(w: &Rc<WordBook>, refused: &gtk::Box) {
+    while let Some(c) = refused.first_child() {
+        refused.remove(&c);
+    }
+    if let Ok(n) = tafs_core::approval::not_ready(w, tafs_core::approval::THIS_COMPUTER, None) {
+        refused.append(&crate::approval::not_ready(&n));
+    }
+    if let Ok(label) = tafs_core::security_key::words::on_phone(w) {
+        let b = outline(&label);
+        b.set_hexpand(false);
+        b.set_halign(gtk::Align::Start);
+        b.set_widget_name("approval.on-phone");
+        let r = refused.clone();
+        b.connect_clicked(move |_| r.set_visible(false));
+        refused.append(&b);
+    }
+    refused.set_visible(true);
 }
 
 /// The inset list's group: a white panel with corners of 18.
@@ -1328,5 +1343,77 @@ fn trailing(ctx: &Ctx, app: &App, connect: &Rc<dyn Fn(App, gtk::Widget)>) -> Opt
         let (connect, app) = (connect.clone(), app.clone());
         b.connect_clicked(move |b| connect(app.clone(), b.clone().upcast()));
         Some(b.upcast())
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    /// The app's code before its test module, so a test's own mention never counts. The cut is at
+    /// the top-level `#[cfg(test)] mod`, never at the first `#[cfg(test)]`: an indented test-only
+    /// helper earlier in a file (`security_key.rs`'s `held_bytes`) would hide the code after it.
+    fn code(path: &std::path::Path) -> String {
+        let source = std::fs::read_to_string(path).unwrap();
+        source
+            .split("\n#[cfg(test)]\nmod ")
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// Watch the run sits on each saved sign-in, beside Sign in again, and says what Sign in again
+    /// says: both reach planque only from the phone, so each click opens `this_computer_cant` and
+    /// nothing else.
+    #[test]
+    fn watch_says_what_sign_in_again_says() {
+        let code = code(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/connect.rs"));
+        let row = code.find("fn saved_sign_in_row(").unwrap();
+        let end = row + code[row..].find("\n}\n").unwrap();
+        let row = &code[row..end];
+        assert_eq!(code.matches("\"watch_run.open\"").count(), 1, "one Watch");
+        assert!(
+            row.contains("\"watch_run.open\""),
+            "on the saved sign-in's row"
+        );
+        assert!(row.contains("set_widget_name(\"connect.site.watch\")"));
+        assert_eq!(
+            row.matches(".connect_clicked(move |_| this_computer_cant(&w, &refused));")
+                .count(),
+            2,
+            "Watch and Sign in again, each to the same words"
+        );
+        assert_eq!(
+            row.matches("connect_clicked(").count(),
+            3,
+            "the two, and Why?: no other click on the row"
+        );
+        let watch = row.find("\"watch_run.open\"").unwrap();
+        let again = row
+            .find("set_widget_name(\"connect.site.sign-in\")")
+            .unwrap();
+        assert!(watch < again, "Watch, then Sign in again, as the Mac's");
+    }
+
+    /// planque's watch (`POST …/grants/{id}/watch`, then its `/browser/watch/{token}/frame`) is a
+    /// routine route: this computer never signs it with its device key, nor asks for a frame.
+    #[test]
+    fn nothing_here_starts_or_reads_a_watch() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for dir in ["tafs-app/src", "tafs-core/src"] {
+            let mut stack = vec![root.join(dir)];
+            while let Some(d) = stack.pop() {
+                for entry in std::fs::read_dir(&d).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else if path.extension().is_some_and(|e| e == "rs") {
+                        let code = code(&path);
+                        // tafs cloud's `/v1/watch/days` is the wrist's, and stays.
+                        for asked in ["/watch\"", "browser/watch", "Safe::Watch"] {
+                            assert!(!code.contains(asked), "{}: {asked}", path.display());
+                        }
+                    }
+                }
+            }
+        }
     }
 }
