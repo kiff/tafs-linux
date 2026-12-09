@@ -3,6 +3,21 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.5
+
+**Watch the run on a saved sign-in, Download my data, refusal cards on Needs you, product cards, and a taf with no Card that isn't revoked**
+- A saved sign-in in Connect apps shows Watch the run (`watch_run.open`) beside Sign in again. Both open the same
+  "this computer can't" with Approve on your phone instead (`this_computer_cant`): planque starts a watch only on
+  a routine signature, and this computer signs only planque's safe routes, so nothing goes to planque.
+- Download my data takes Export my chats' place in Account and in KIFF account once tafs cloud offers it
+  (`tafs_core::data_export`), and Delete account's sheet says the data can't be downloaded after deletion.
+- A taf's fill or click that KIFF refused because its Card doesn't allow it shows on Needs you, with Add it to its
+  Card opening Coach about the taf (`refusals`, `contracts/home-refusals.json`).
+- A taf's products item draws its picks as light cards, with no Buy button (`contracts/items-products.json`).
+- A taf that never had a Card isn't drawn as revoked (`CardSummary.issued`).
+- Talk is in the build and stays off until tafs cloud's per-taf flag says it's available; a call's socket waits
+  out a relay starting cold, and after a call the chat lands at its newest. The shared pin is at tafs main.
+
 ## v1.2.4
 
 **The welcome once per person, a taf's items, a result's ▶ once its run stops working, and one side for each line**

@@ -2690,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "tafs"
-version = "1.2.4"
+version = "1.2.5"
 dependencies = [
  "async-channel",
  "chrono",
@@ -2710,7 +2710,7 @@ dependencies = [
 
 [[package]]
 name = "tafs-core"
-version = "1.2.4"
+version = "1.2.5"
 dependencies = [
  "base64",
  "chrono",
