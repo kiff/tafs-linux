@@ -1348,11 +1348,13 @@ fn trailing(ctx: &Ctx, app: &App, connect: &Rc<dyn Fn(App, gtk::Widget)>) -> Opt
 
 #[cfg(test)]
 mod watch_tests {
-    /// The app's code before its tests, so a test's own mention never counts.
+    /// The app's code before its test module, so a test's own mention never counts. The cut is at
+    /// the top-level `#[cfg(test)] mod`, never at the first `#[cfg(test)]`: an indented test-only
+    /// helper earlier in a file (`security_key.rs`'s `held_bytes`) would hide the code after it.
     fn code(path: &std::path::Path) -> String {
         let source = std::fs::read_to_string(path).unwrap();
         source
-            .split("#[cfg(test)]")
+            .split("\n#[cfg(test)]\nmod ")
             .next()
             .unwrap_or_default()
             .to_string()
