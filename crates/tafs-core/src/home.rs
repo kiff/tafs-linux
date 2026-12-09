@@ -539,6 +539,8 @@ impl SettingUp {
             badge: None,
             tone: Tone::Amber,
             rim: None,
+            // Among the tafs, it leads with the mascot as they do: Idle, since it doesn't run yet.
+            face: crate::mascot_motion::State::Idle,
             trial: None,
         }
     }
@@ -907,6 +909,7 @@ pub fn row(t: &Taf) -> TafRow {
         now: t.health_now.clone().unwrap_or_else(|| t.now.clone()),
         badge: None,
         rim: t.rim,
+        face: crate::mascot_motion::talk_face(Some(t.state)),
         trial: None,
         tone: match (&t.health_now, t.failing) {
             (None, _) => Tone::Dim,
@@ -952,6 +955,8 @@ pub fn trial_row(w: &WordBook, t: &Taf) -> Result<Option<TafRow>, WordsError> {
     r.badge = Some(badge);
     r.tone = Tone::Dim;
     r.rim = None;
+    // A trial's own row rests: the taf's row above it shows the taf's state.
+    r.face = crate::mascot_motion::State::Idle;
     r.trial = None;
     Ok(Some(r))
 }
@@ -995,6 +1000,7 @@ pub fn overview_taf(t: &Taf) -> OverviewTaf {
         }),
         used_by: String::new(),
         labels: t.labels.clone(),
+        face: crate::mascot_motion::talk_face(Some(t.state)),
     }
 }
 

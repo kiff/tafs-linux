@@ -11,7 +11,7 @@ use tafs_core::overview::OverviewLines;
 use tafs_core::sidebar::{Selection, SidebarLines, SidebarModel};
 use tafs_core::words::WordBook;
 
-use crate::widgets::{avatar, eyebrow, icon_for, mascot, one_line, outline, symbol, text};
+use crate::widgets::{eyebrow, icon_for, mascot, one_line, outline, symbol, text};
 
 /// What opens a screen beside the sidebar.
 type Opener = Rc<dyn Fn(Selection)>;
@@ -987,8 +987,9 @@ fn sidebar(
     // A taf's row (`tafLinks`, `tafRow`): its avatar, name and what it's doing, opening its page.
     let taf_row = |taf: &tafs_core::sidebar::TafRow| {
         let b = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        b.append(&crate::widgets::taf_avatar(
-            &taf.initial,
+        // The mascot's still for its state (`taf.face`); other screens keep the coloured initial.
+        b.append(&crate::widgets::taf_face(
+            taf.face,
             taf.color_index,
             34,
             taf.rim,
@@ -1054,7 +1055,12 @@ fn sidebar(
         // setup it was, is signed, so it's there, dimmed.
         for (taf, discard) in &lines.setting_up {
             let b = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            b.append(&avatar(&taf.initial, taf.color_index, 34));
+            b.append(&crate::widgets::taf_face(
+                taf.face,
+                taf.color_index,
+                34,
+                None,
+            ));
             let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
             v.set_hexpand(true);
             v.set_valign(gtk::Align::Center);

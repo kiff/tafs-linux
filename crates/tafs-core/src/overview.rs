@@ -24,6 +24,9 @@ pub struct OverviewTaf {
     pub labels: Vec<String>,
     /// The rim round its avatar while a door is open (`DoorRim`).
     pub rim: Option<crate::rim::Rim>,
+    /// The mascot's still at its row's start (the voice design's "Home, ten tafs"): Working while it
+    /// runs, Needs you while it waits, else Idle, as Talk's face (`talk_face`). It never moves.
+    pub face: crate::mascot_motion::State,
 }
 
 /// What tafs cloud says of a taf's last run.
@@ -148,6 +151,9 @@ pub struct OverviewRow {
     pub labels: Vec<String>,
     /// The rim round its avatar while a door is open (`DoorRim`).
     pub rim: Option<crate::rim::Rim>,
+    /// The mascot's still at its row's start (the voice design's "Home, ten tafs"): Working while it
+    /// runs, Needs you while it waits, else Idle, as Talk's face (`talk_face`). It never moves.
+    pub face: crate::mascot_motion::State,
 }
 
 /// `OverviewView.showsRest`: Needs you counts more than the held calls listed here.
@@ -236,6 +242,7 @@ pub fn lines(
             label_ids: t.labels.clone(),
             labels: vec![],
             rim: t.rim,
+            face: t.face,
         });
     }
     Ok(OverviewLines {

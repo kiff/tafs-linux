@@ -189,8 +189,9 @@ fn table(o: &OverviewLines, open: &Rc<dyn Fn(Selection)>, label: Option<&str>) -
         y += 1;
 
         let taf = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        taf.append(&crate::widgets::taf_avatar(
-            &row.initial,
+        // The mascot's still for its state, as Your tafs' rows.
+        taf.append(&crate::widgets::taf_face(
+            row.face,
             row.color_index,
             30,
             row.rim,
