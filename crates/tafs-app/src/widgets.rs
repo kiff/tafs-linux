@@ -503,6 +503,7 @@ mod tests {
                 "connect.rs",
                 "connections.rs",
                 "devices.rs",
+                "items_panel.rs",
                 "kiff_account.rs",
                 "language_picker.rs",
                 "needs_you.rs",

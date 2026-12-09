@@ -1,0 +1,154 @@
+{
+ "about": "The typed items mockup's items (design/typed-items-mockup, frames 2 and 3), served as tafs cloud serves an item: for the screenshots only, never sent.",
+ "scenarios": [
+  {
+   "name": "invoice",
+   "served": {
+    "schema": 1,
+    "id": "invoice:INV-2026-118",
+    "kind": "invoice",
+    "kind_label": {
+     "text": "Invoice",
+     "by": "taf"
+    },
+    "icon": "document",
+    "taf": "taf-aaaa0000000000000000",
+    "at": "2026-12-07T10:12:00.000Z",
+    "updated_at": "2026-12-07T10:12:00.000Z",
+    "version": {
+     "n": 1
+    },
+    "title": {
+     "text": "INV-2026-118 for Atelier Nord",
+     "by": "taf"
+    },
+    "state": {
+     "code": "done",
+     "label": "Done",
+     "tone": "done",
+     "note": {
+      "text": "Sent to their accounts address, as the job says.",
+      "by": "taf"
+     }
+    },
+    "source": {
+     "line": "Made by Shop helper · Mon 09:04"
+    },
+    "refs": {
+     "run": "run_fixture"
+    },
+    "open": {
+     "route": "item",
+     "id": "invoice:INV-2026-118"
+    },
+    "preview": {
+     "type": "image",
+     "src": "/v1/tafs/taf-aaaa0000000000000000/items/invoice%3AINV-2026-118/preview",
+     "alt": "First page of the PDF"
+    },
+    "headline": {
+     "label": {
+      "text": "Total",
+      "by": "taf"
+     },
+     "value": {
+      "type": "money",
+      "amount_minor": 125000,
+      "currency": "EUR"
+     },
+     "display": "€1,250.00"
+    },
+    "facts": [
+     {
+      "label": {
+       "text": "Due",
+       "by": "taf"
+      },
+      "value": {
+       "type": "date",
+       "date": "2027-01-08"
+      },
+      "display": "Fri 8 Jan 2027"
+     },
+     {
+      "label": {
+       "text": "Client",
+       "by": "taf"
+      },
+      "value": {
+       "type": "text",
+       "text": "Atelier Nord"
+      },
+      "display": "Atelier Nord"
+     },
+     {
+      "label": {
+       "text": "Hours",
+       "by": "taf"
+      },
+      "value": {
+       "type": "count",
+       "n": 25
+      },
+      "display": "25"
+     },
+     {
+      "label": {
+       "text": "Rate",
+       "by": "taf"
+      },
+      "value": {
+       "type": "money",
+       "amount_minor": 5000,
+       "currency": "EUR"
+      },
+      "display": "€50.00"
+     }
+    ],
+    "steps": [
+     {
+      "text": "Hours read from the sheet",
+      "by": "taf",
+      "state": {
+       "code": "done",
+       "label": "Done",
+       "tone": "done"
+      },
+      "at": "2026-12-07T08:02:00Z",
+      "at_display": "Mon 09:02"
+     },
+     {
+      "text": "PDF made",
+      "by": "taf",
+      "state": {
+       "code": "done",
+       "label": "Done",
+       "tone": "done"
+      },
+      "at": "2026-12-07T08:03:00Z",
+      "at_display": "Mon 09:03"
+     },
+     {
+      "text": "Sent to the client",
+      "by": "taf",
+      "state": {
+       "code": "done",
+       "label": "Done",
+       "tone": "done"
+      },
+      "at": "2026-12-07T08:04:00Z",
+      "at_display": "Mon 09:04"
+     }
+    ],
+    "steps_line": "3 of 3 done",
+    "links": [
+     {
+      "text": "drive.google.com",
+      "host": "drive.google.com",
+      "url": "https://drive.google.com/file/d/fixture"
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -7,8 +7,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gtk::prelude::*;
-use tafs_core::taf_items::{self, Card, Item, ItemValue, Link, Page, Preview, Product, Said, Step};
+use adw::prelude::*;
+use tafs_core::taf_items::{
+    self, Card, Item, ItemValue, Link, Page, Part, Preview, Product, Said, Step,
+};
 use tafs_core::words::WordBook;
 
 use crate::widgets::{outline, panel, symbol, text, written};
@@ -25,6 +27,11 @@ pub enum ItemsSource {
     /// never sent.
     File(std::path::PathBuf),
     None,
+}
+
+thread_local! {
+    /// `--page taf-item:<taf>:<item>`: the item opened once it's drawn, for its screenshot.
+    pub static OPEN_ITEM: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// How many of the fixture's scenarios a screenshot draws.
@@ -49,7 +56,13 @@ impl Panel {
             root.remove(&c);
         }
         for item in self.items.borrow().iter() {
-            root.append(&card_view(&taf_items::card(item), &self.w, &self.source));
+            let card = taf_items::card(item);
+            let b = card_view(&card, &self.w, &self.source);
+            root.append(&b);
+            if OPEN_ITEM.with(|o| o.borrow().as_deref() == Some(item.id.as_str())) {
+                OPEN_ITEM.with(|o| o.borrow_mut().take());
+                opened(&card, &self.w, &self.source, &b);
+            }
         }
         // A short or empty page that still has a next keeps More: the cursor decides, never a
         // count.
@@ -149,57 +162,186 @@ pub fn panel_for(w: Rc<WordBook>, id: String, source: ItemsSource) -> gtk::Box {
     root
 }
 
-/// The generic card, in the Mac's order: the head (icon, kind, state pill), the title, the note,
-/// the headline, the facts, the preview, the steps, the links, and the source line last.
-fn card_view(card: &Card, w: &WordBook, source: &ItemsSource) -> gtk::Box {
+/// A card, laid out by the fields its item fills (`taf_items::layout`, the typed items mockup's
+/// frame 2): the whole card opens the item (frame 3). One that waits on the person is outlined.
+/// Nothing on the card is a control of its own, so the card is one button.
+fn card_view(card: &Card, w: &Rc<WordBook>, source: &ItemsSource) -> gtk::Button {
+    let layout = taf_items::layout(card, false);
     let p = panel(false);
     p.set_spacing(8);
+    if layout.outlined {
+        p.add_css_class("tafs-item-waiting");
+    }
+    parts_into(&p, card, &layout, w, source);
+    let b = gtk::Button::new();
+    b.add_css_class("tafs-item-card");
+    b.set_child(Some(&p));
+    let (card, w, source) = (card.clone(), w.clone(), source.clone());
+    b.connect_clicked(move |b| opened(&card, &w, &source, b));
+    b
+}
+
+/// The item opened (frame 3): all of it, every fact, every step with its time, its links and its
+/// source, in a sheet over the taf's page.
+fn opened(card: &Card, w: &WordBook, source: &ItemsSource, parent: &impl IsA<gtk::Widget>) {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    column.set_margin_start(20);
+    column.set_margin_end(20);
+    column.set_margin_top(8);
+    column.set_margin_bottom(16);
+    column.set_widget_name("item.opened");
+    parts_into(&column, card, &taf_items::layout(card, true), w, source);
+    let clamp = crate::widgets::page_column(&column, crate::widgets::PageColumn::Gallery);
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+    scroller.set_child(Some(&clamp));
+    scroller.set_vexpand(true);
+    let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&gtk::Label::new(None)));
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&scroller));
+    crate::widgets::ground(&toolbar);
+    let dialog = adw::Dialog::new();
+    dialog.set_child(Some(&toolbar));
+    dialog.set_content_width(560);
+    dialog.set_content_height(720);
+    dialog.set_title(&card.title.text);
+    dialog.present(Some(parent));
+}
+
+/// Draws the layout's parts into `into`, in its order.
+fn parts_into(
+    into: &gtk::Box,
+    card: &Card,
+    layout: &taf_items::Layout,
+    w: &WordBook,
+    source: &ItemsSource,
+) {
     let tone = tone_class(&card.tone);
-
-    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let icon = symbol(icon_name(&card.icon), 14);
-    icon.add_css_class(tone);
-    icon.set_valign(gtk::Align::Center);
-    head.append(&icon);
-    let kind = text(&card.kind_label.text, 12, 600, &["tafs-dim"]);
-    kind.set_hexpand(true);
-    head.append(&kind);
-    if let Some(label) = &card.state_label {
-        let pill = text(label, 12, 600, &["tafs-item-pill", tone]);
-        pill.set_wrap(false);
-        pill.set_valign(gtk::Align::Center);
-        head.append(&pill);
-    }
-    p.append(&head);
-
-    p.append(&said(&card.title, 16, 600, "tafs-ink"));
-    if let Some(note) = &card.note {
-        p.append(&said(note, 13, 400, "tafs-dim"));
-    }
-    if let Some(h) = &card.headline {
-        p.append(&value_row(h, 18, 700));
-    }
-    for f in &card.facts {
-        p.append(&value_row(f, 13, 400));
-    }
-    if let Some(preview) = &card.preview {
-        p.append(&preview_view(preview, w, source));
-    }
-    if !card.steps.is_empty() {
-        let steps = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        if let Some(line) = &card.steps_line {
-            steps.append(&text(line, 12, 600, &["tafs-dim"]));
+    for part in &layout.parts {
+        match part {
+            Part::Head => {
+                let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                let icon = symbol(icon_name(&card.icon), 14);
+                icon.add_css_class(tone);
+                icon.set_valign(gtk::Align::Center);
+                head.append(&icon);
+                let kind = text(&card.kind_label.text, 12, 600, &["tafs-dim"]);
+                kind.set_hexpand(true);
+                head.append(&kind);
+                if let Some(label) = &card.state_label {
+                    let pill = text(label, 12, 600, &["tafs-item-pill", tone]);
+                    pill.set_wrap(false);
+                    pill.set_valign(gtk::Align::Center);
+                    head.append(&pill);
+                }
+                into.append(&head);
+            }
+            Part::Title => into.append(&said(&card.title, 16, 600, "tafs-ink")),
+            Part::Note => {
+                if let Some(note) = &card.note {
+                    into.append(&said(note, 13, 400, "tafs-dim"));
+                }
+            }
+            Part::Headline => {
+                if let Some(h) = &card.headline {
+                    into.append(&headline_view(h));
+                }
+            }
+            Part::Preview => {
+                if let Some(preview) = &card.preview {
+                    into.append(&preview_view(preview, w, source));
+                }
+            }
+            Part::Progress => {
+                if let Some(bar) = taf_items::progress(card) {
+                    into.append(&progress_view(&bar));
+                }
+            }
+            Part::Facts => into.append(&facts_view(&card.facts)),
+            Part::Steps => {
+                let steps = gtk::Box::new(gtk::Orientation::Vertical, 6);
+                if let Some(line) = &card.steps_line {
+                    steps.append(&text(line, 12, 600, &["tafs-dim"]));
+                }
+                for s in &card.steps {
+                    steps.append(&step_row(s));
+                }
+                into.append(&steps);
+            }
+            Part::Links => {
+                for l in &card.links {
+                    into.append(&link_view(l));
+                }
+            }
+            Part::Source => into.append(&text(&card.source, 12, 400, &["tafs-dim"])),
         }
-        for s in &card.steps {
-            steps.append(&step_row(s));
+    }
+}
+
+/// The headline, drawn large: its label small, its `display` under it as served.
+fn headline_view(h: &ItemValue) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    b.append(&said(&h.label, 13, 400, "tafs-dim"));
+    let d = written(&h.display, 26, 700, &["tafs-ink"]);
+    if h.quoted() {
+        b.append(&quotation(&d));
+    } else {
+        b.append(&d);
+    }
+    b
+}
+
+/// The steps folded into a bar, one segment each in its tone, and under it tafs cloud's
+/// `steps_line` and the current step's words.
+fn progress_view(bar: &taf_items::Progress) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let segments = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    segments.set_homogeneous(true);
+    for tone in &bar.segments {
+        let s = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        s.add_css_class("tafs-item-segment");
+        s.add_css_class(dot_class(tone));
+        segments.append(&s);
+    }
+    b.append(&segments);
+    let words = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    if let Some(line) = &bar.line {
+        words.append(&text(line, 13, 400, &["tafs-dim"]));
+    }
+    if let Some(current) = &bar.current {
+        if bar.line.is_some() {
+            words.append(&text("·", 13, 400, &["tafs-dim"]));
         }
-        p.append(&steps);
+        let c = said(current, 13, 400, "tafs-dim");
+        c.set_hexpand(true);
+        words.append(&c);
     }
-    for l in &card.links {
-        p.append(&link_view(l));
+    if words.first_child().is_some() {
+        b.append(&words);
     }
-    p.append(&text(&card.source, 12, 400, &["tafs-dim"]));
-    p
+    b
+}
+
+/// The facts in two columns, in the served order: each label small over its `display`.
+fn facts_view(facts: &[ItemValue]) -> gtk::Grid {
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(16);
+    grid.set_row_spacing(8);
+    grid.set_column_homogeneous(true);
+    for (i, f) in facts.iter().enumerate() {
+        let cell = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        cell.append(&said(&f.label, 12, 400, "tafs-dim"));
+        let d = written(&f.display, 14, 400, &["tafs-ink"]);
+        if f.quoted() {
+            cell.append(&quotation(&d));
+        } else {
+            cell.append(&d);
+        }
+        grid.attach(&cell, (i % 2) as i32, (i / 2) as i32, 1, 1);
+    }
+    grid
 }
 
 /// A line as its words are: the taf's own plainly, someone else's (`them`) as a quotation.
@@ -219,22 +361,6 @@ fn display(s: &str, size: u32, weight: u16, class: &str) -> gtk::Label {
     l.set_halign(gtk::Align::End);
     l.set_xalign(1.0);
     l
-}
-
-/// A labelled value: the label at the start, the display at the end, as a quotation when the taf
-/// quoted it.
-fn value_row(v: &ItemValue, size: u32, weight: u16) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let label = said(&v.label, 13, 400, "tafs-dim");
-    label.set_hexpand(true);
-    row.append(&label);
-    let d = display(&v.display, size, weight, "tafs-ink");
-    if v.quoted() {
-        row.append(&quotation(&d));
-    } else {
-        row.append(&d);
-    }
-    row
 }
 
 fn step_row(s: &Step) -> gtk::Box {
@@ -289,16 +415,9 @@ fn preview_view(preview: &Preview, w: &WordBook, source: &ItemsSource) -> gtk::W
                 grid.upcast()
             }
         }
-        // The picture's bytes come through tafs cloud's preview route; until it's read here, its
-        // words stand for it.
-        Preview::Picture { alt, .. } => {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            let icon = symbol(icon_name("image"), 13);
-            icon.add_css_class("tafs-dim");
-            row.append(&icon);
-            row.append(&text(alt, 13, 400, &["tafs-dim"]));
-            row.upcast()
-        }
+        // The picture itself, read through tafs cloud's preview route as the session, at the
+        // card's full width; its words stand for it while it loads, or when it doesn't.
+        Preview::Picture { src, alt } => picture(src.clone(), alt, source).upcast(),
         Preview::Products { how, items } => {
             let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
             for product in items {
@@ -382,6 +501,51 @@ fn thumb(src: String, alt: &str, source: &ItemsSource) -> gtk::Picture {
     picture
 }
 
+/// A picture preview: its words, with the picture's icon, until tafs cloud's bytes are read, then
+/// the picture alone, named by its words to a screen reader. Only a path `preview_path` allows is
+/// read, and only as the session.
+fn picture(src: String, alt: &str, source: &ItemsSource) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let words = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let icon = symbol(icon_name("image"), 13);
+    icon.add_css_class("tafs-dim");
+    words.append(&icon);
+    words.append(&text(alt, 13, 400, &["tafs-dim"]));
+    b.append(&words);
+    let ItemsSource::Cloud { token, languages } = source.clone() else {
+        return b;
+    };
+    if !taf_items::preview_path(&src) {
+        return b;
+    }
+    let p = gtk::Picture::new();
+    p.set_can_shrink(true);
+    p.set_content_fit(gtk::ContentFit::Contain);
+    p.set_alternative_text(Some(alt));
+    p.set_size_request(-1, 220);
+    p.add_css_class("tafs-item-picture");
+    let (holder, words) = (b.clone(), words.clone());
+    gtk::glib::spawn_future_local(async move {
+        let bytes = gtk::gio::spawn_blocking(move || {
+            crate::kiff::cloud(&token, &languages, &src)
+                .ok()
+                .filter(|a| a.status == 200)
+                .map(|a| a.body)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(t) =
+            bytes.and_then(|b| gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)).ok())
+        {
+            p.set_paintable(Some(&t));
+            holder.remove(&words);
+            holder.append(&p);
+        }
+    });
+    b
+}
+
 /// A link: https to the host the item names opens, with the host as its tip; anything else is
 /// text and never opens.
 fn link_view(link: &Link) -> gtk::Widget {
@@ -462,5 +626,34 @@ fn icon_name(icon: &str) -> &'static str {
         "link" => "insert-link-symbolic",
         "folder" => "folder-symbolic",
         _ => "tafs-list-symbolic",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The card and the opened item are drawn from `taf_items::layout` alone, the card face and
+    /// the opened item each with its own; the app chooses no cut of the facts and never reorders
+    /// the items, which come in tafs cloud's order.
+    #[test]
+    fn the_card_and_the_opened_item_are_drawn_from_the_layout_alone() {
+        let src = include_str!("items_panel.rs");
+        let code: String = src
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .lines()
+            .map(|l| l.split("//").next().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(code.contains("let layout = taf_items::layout(card, false);"));
+        assert!(code.contains("parts_into(&p, card, &layout, w, source);"));
+        assert!(
+            code.contains("parts_into(&column, card, &taf_items::layout(card, true), w, source);")
+        );
+        assert!(code.contains("if layout.outlined {"));
+        assert_eq!(code.matches("parts_into(").count(), 3, "one fn, two calls");
+        for never in [".facts.iter().take(", ".sort", "facts[..", ".truncate("] {
+            assert!(!code.contains(never), "{never}");
+        }
     }
 }

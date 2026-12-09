@@ -287,10 +287,22 @@ After its Card unit requests and before its work, a tafs cloud taf's items (`Taf
 `crates/tafs-app/src/items_panel.rs`, `tafs-core/src/taf_items.rs`): what it made and keeps up to
 date, from `GET /v1/tafs/{id}/items` (`contracts/taf-item.json`) as the session. A 404 is no
 items, and nothing is drawn; any other failure keeps what's drawn.
-- **One generic card each,** the same for every kind: its icon and kind, its state as a pill in
-  its tone, the title, the note, the headline and the facts, the preview, the steps (a dot in the
-  step's tone, its time at the end), the links, and the source line last. No drawing is chosen
-  by an item's kind or look; `tests/taf_items.rs` reads the sources to keep it so.
+- **Each card laid out by the fields its item fills,** never by its kind or look
+  (`design/typed-items-mockup`, frame 2; `taf_items::layout`): the head (its icon and kind, its
+  state as a pill in its tone), the title, the note; a picture preview leads here, as a file's first
+  page; then the headline drawn large (its label small over its `display`), any other preview at the
+  card's full width, the steps folded into a bar (one segment per step in its tone, with tafs
+  cloud's `steps_line` and the first step that isn't done), the facts in two columns, and the source
+  line last. An item that waits on the person (`waiting_on_you`) is outlined in the amber. An item
+  that fills only a title and a state draws its head, its title and its source line, as before. Every
+  fact is on the card, in the order served, until tafs cloud marks which ones the card shows; the
+  items keep tafs cloud's order. `tests/taf_items.rs` reads the sources to keep the kind out, and
+  plants a card with each field missing.
+- **The whole card opens the item** (frame 3), in a sheet over the page: all of it, the picture, the
+  headline, every fact, every step with its time (a dot in its tone), its links and its source. A
+  picture is read through tafs cloud as the session, only from the path it serves
+  (`/v1/tafs/{taf}/items/{item}/preview`, `preview_path`); its words stand for it while it loads or
+  when it fails, and name it to a screen reader.
 - **As served:** each value's `display` is drawn as tafs cloud sent it, marks and all, never
   formatted here. Someone else's words the taf quoted (`by: them`) are set apart by a bar, in
   italics. An icon or tone the contract doesn't name is `item` and `neutral`; a preview of a type
@@ -315,7 +327,10 @@ items, and nothing is drawn; any other failure keeps what's drawn.
 
 With `--items shared/contracts/items-fixtures.json` (and `--home`), the page draws the first three
 scenarios as its items: CI's `taf-items`. With `--items shared/contracts/items-products.json`, it draws tafs
-cloud's products example: CI's `taf-products` (no picture: a screenshot reads nothing). Without it, a screenshot draws none, so the other taf
+cloud's products example: CI's `taf-products` (no picture: a screenshot reads nothing). With
+`--items crates/tafs-app/fixtures/items-typed.json`, the mockup's frame 2 items (a case waiting on
+you, a purchase, a week's sales): CI's `taf-items-typed`; with `items-typed-opened.json` and
+`--page taf-item:<taf>:<item>`, the mockup's frame 3 invoice opened: CI's `taf-item-opened`. Without it, a screenshot draws none, so the other taf
 screens keep what they show.
 
 ## Its work

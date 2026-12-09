@@ -1,0 +1,263 @@
+{
+ "about": "The typed items mockup's items (design/typed-items-mockup, frames 2 and 3), served as tafs cloud serves an item: for the screenshots only, never sent.",
+ "scenarios": [
+  {
+   "name": "case",
+   "served": {
+    "schema": 1,
+    "id": "case:refund-4821",
+    "kind": "case",
+    "kind_label": {
+     "text": "Case",
+     "by": "taf"
+    },
+    "icon": "chat",
+    "taf": "taf-aaaa0000000000000000",
+    "at": "2026-12-07T10:12:00.000Z",
+    "updated_at": "2026-12-07T10:12:00.000Z",
+    "version": {
+     "n": 1
+    },
+    "title": {
+     "text": "Refund for a torn jacket",
+     "by": "taf"
+    },
+    "state": {
+     "code": "needs_you",
+     "label": "Needs you",
+     "tone": "waiting_on_you"
+    },
+    "source": {
+     "line": "From Léa Martin, by email · 10:12"
+    },
+    "refs": {
+     "run": "run_fixture"
+    },
+    "open": {
+     "route": "item",
+     "id": "case:refund-4821"
+    },
+    "preview": {
+     "type": "text",
+     "text": "The jacket arrived torn. Can I get a refund?",
+     "by": "them"
+    },
+    "facts": [
+     {
+      "label": {
+       "text": "Order",
+       "by": "taf"
+      },
+      "value": {
+       "type": "text",
+       "text": "#4821"
+      },
+      "display": "#4821"
+     },
+     {
+      "label": {
+       "text": "Amount",
+       "by": "taf"
+      },
+      "value": {
+       "type": "money",
+       "amount_minor": 6400,
+       "currency": "EUR"
+      },
+      "display": "€64.00"
+     }
+    ],
+    "actions": [
+     {
+      "id": "do_it",
+      "label": "Do it"
+     }
+    ]
+   }
+  },
+  {
+   "name": "purchase",
+   "served": {
+    "schema": 1,
+    "id": "purchase:shoes-42",
+    "kind": "purchase",
+    "kind_label": {
+     "text": "Purchase",
+     "by": "taf"
+    },
+    "icon": "cart",
+    "taf": "taf-aaaa0000000000000000",
+    "at": "2026-12-07T10:12:00.000Z",
+    "updated_at": "2026-12-07T10:12:00.000Z",
+    "version": {
+     "n": 1
+    },
+    "title": {
+     "text": "Trail running shoes, size 42",
+     "by": "taf"
+    },
+    "state": {
+     "code": "on_its_way",
+     "label": "On its way",
+     "tone": "in_progress"
+    },
+    "source": {
+     "line": "Bought by Shop helper · Mon 14:02"
+    },
+    "refs": {
+     "run": "run_fixture"
+    },
+    "open": {
+     "route": "item",
+     "id": "purchase:shoes-42"
+    },
+    "headline": {
+     "label": {
+      "text": "Paid",
+      "by": "taf"
+     },
+     "value": {
+      "type": "money",
+      "amount_minor": 8900,
+      "currency": "EUR"
+     },
+     "display": "€89.00"
+    },
+    "steps": [
+     {
+      "text": "Ordered",
+      "by": "taf",
+      "state": {
+       "code": "done",
+       "label": "Done",
+       "tone": "done"
+      },
+      "at": "2026-12-07T13:02:00Z",
+      "at_display": "Mon 14:02"
+     },
+     {
+      "text": "Shipped",
+      "by": "taf",
+      "state": {
+       "code": "done",
+       "label": "Done",
+       "tone": "done"
+      },
+      "at": "2026-12-08T09:30:00Z",
+      "at_display": "Tue 10:30"
+     },
+     {
+      "text": "Delivered",
+      "by": "taf",
+      "state": {
+       "code": "on_its_way",
+       "label": "On its way",
+       "tone": "in_progress"
+      }
+     }
+    ],
+    "steps_line": "2 of 3 done",
+    "facts": [
+     {
+      "label": {
+       "text": "Shop",
+       "by": "taf"
+      },
+      "value": {
+       "type": "text",
+       "text": "decathlon.fr"
+      },
+      "display": "decathlon.fr"
+     },
+     {
+      "label": {
+       "text": "Arrives",
+       "by": "taf"
+      },
+      "value": {
+       "type": "date",
+       "date": "2026-12-11"
+      },
+      "display": "Fri 11 Dec"
+     }
+    ]
+   }
+  },
+  {
+   "name": "weekly",
+   "served": {
+    "schema": 1,
+    "id": "run_result:week-49",
+    "kind": "run_result",
+    "kind_label": {
+     "text": "Weekly sales",
+     "by": "taf"
+    },
+    "icon": "chart",
+    "taf": "taf-aaaa0000000000000000",
+    "at": "2026-12-07T10:12:00.000Z",
+    "updated_at": "2026-12-07T10:12:00.000Z",
+    "version": {
+     "n": 1
+    },
+    "title": {
+     "text": "Week 49",
+     "by": "taf"
+    },
+    "state": {
+     "code": "done",
+     "label": "Done",
+     "tone": "done"
+    },
+    "source": {
+     "line": "Made by Shop helper · Mon 09:00"
+    },
+    "refs": {
+     "run": "run_fixture"
+    },
+    "open": {
+     "route": "item",
+     "id": "run_result:week-49"
+    },
+    "headline": {
+     "label": {
+      "text": "Revenue",
+      "by": "taf"
+     },
+     "value": {
+      "type": "money",
+      "amount_minor": 431000,
+      "currency": "EUR"
+     },
+     "display": "€4,310.00"
+    },
+    "preview": {
+     "type": "table",
+     "columns": [
+      "Product",
+      "Sold",
+      "Revenue"
+     ],
+     "rows": [
+      [
+       "Wool scarf",
+       "31",
+       "€1,240"
+      ],
+      [
+       "Linen shirt",
+       "22",
+       "€1,320"
+      ],
+      [
+       "Canvas tote",
+       "34",
+       "€1,750"
+      ]
+     ],
+     "by": "taf"
+    }
+   }
+  }
+ ]
+}
