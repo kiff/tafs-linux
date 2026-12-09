@@ -769,6 +769,7 @@ fn a_picture_is_read_only_from_tafs_clouds_preview_path() {
         "/v1/tafs/taf-a/items/a%2/preview",
         "/v1/tafs/taf-a/items/a%zzb/preview",
         "/v1/tafs/taf-a/items/%ff/preview",
+        "/v1/tafs/taf-a/items/a%+fb/preview",
     ] {
         assert!(!taf_items::preview_path(bad), "{bad}");
     }
@@ -779,5 +780,34 @@ fn a_picture_is_read_only_from_tafs_clouds_preview_path() {
                 assert!(taf_items::preview_path(&src), "{name}: {src}");
             }
         }
+    }
+}
+
+#[test]
+fn a_pictures_bytes_are_read_where_tafs_clouds_answer_says() {
+    // tafs cloud answers a preview with where its bytes are for a minute (handler.ts `itemsRoute`).
+    let answer = br#"{"url":"https://s3.test/delivered/fil_1?signed","url_expires":"2026-11-19T08:00:00.000Z"}"#;
+    assert_eq!(
+        taf_items::preview_url(answer).as_deref(),
+        Some("https://s3.test/delivered/fil_1?signed")
+    );
+    for bad in [
+        &br#"{"url":"http://s3.test/delivered/fil_1"}"#[..],
+        br#"{"url":"https://user:pw@s3.test/fil_1"}"#,
+        br#"{"url":"https://user@s3.test/fil_1"}"#,
+        br#"{"url":"file:///etc/passwd"}"#,
+        br#"{"url":"/v1/files/fil_1"}"#,
+        br#"{"url":"https://"}"#,
+        br#"{"url":7}"#,
+        br#"{"url_expires":"2026-11-19T08:00:00.000Z"}"#,
+        b"\x89PNG\r\n",
+        b"",
+    ] {
+        assert_eq!(
+            taf_items::preview_url(bad),
+            None,
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
     }
 }

@@ -527,7 +527,13 @@ fn picture(src: String, alt: &str, source: &ItemsSource) -> gtk::Box {
     let (holder, words) = (b.clone(), words.clone());
     gtk::glib::spawn_future_local(async move {
         let bytes = gtk::gio::spawn_blocking(move || {
-            crate::kiff::cloud(&token, &languages, &src)
+            // tafs cloud answers where the picture is for a minute; it's read there bare, with no
+            // session (`kiff::download`), so the bearer only ever goes to tafs cloud.
+            let answer = crate::kiff::cloud(&token, &languages, &src)
+                .ok()
+                .filter(|a| a.status == 200)?;
+            let url = taf_items::preview_url(&answer.body)?;
+            crate::kiff::download(&url)
                 .ok()
                 .filter(|a| a.status == 200)
                 .map(|a| a.body)
@@ -652,6 +658,28 @@ mod tests {
         );
         assert!(code.contains("if layout.outlined {"));
         assert_eq!(code.matches("parts_into(").count(), 3, "one fn, two calls");
+        // A picture: the bearer goes to tafs cloud's preview path only, and its bytes are read
+        // bare where tafs cloud's answer says (`kiff::download` takes no session).
+        let picture = &code[code.find("fn picture(").unwrap()..];
+        let picture = &picture[..picture.find("\n}\n").unwrap()];
+        assert!(picture.contains("if !taf_items::preview_path(&src) {"));
+        assert!(picture.contains("crate::kiff::cloud(&token, &languages, &src)"));
+        assert!(picture.contains("let url = taf_items::preview_url(&answer.body)?;"));
+        assert!(picture.contains("crate::kiff::download(&url)"));
+        assert_eq!(
+            picture.matches("&token").count(),
+            1,
+            "the bearer goes once, to tafs cloud"
+        );
+        assert_eq!(picture.matches("crate::kiff::").count(), 2);
+        let kiff = include_str!("kiff.rs");
+        let download = &kiff[kiff.find("pub fn download(url: &str)").unwrap()..];
+        let download = &download[..download.find("\n}\n").unwrap()];
+        assert!(download.contains("if !tafs_core::attach::storage_address(url) {"));
+        assert!(download.contains(".redirects(0)"));
+        for never in ["Authorization", "token", "Cookie"] {
+            assert!(!download.contains(never), "{never} in the bare read");
+        }
         for never in [".facts.iter().take(", ".sort", "facts[..", ".truncate("] {
             assert!(!code.contains(never), "{never}");
         }

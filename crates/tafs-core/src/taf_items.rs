@@ -175,6 +175,13 @@ pub fn preview_path(src: &str) -> bool {
         })
 }
 
+/// Where tafs cloud's answer for a preview (`{url, url_expires}`) says the picture is, for a
+/// minute: an address storage may be reached at (HTTPS, with a host and no credentials in it), or
+/// none. It's read bare (`kiff::download`): no session goes to it, and no redirect is followed.
+pub fn preview_url(body: &[u8]) -> Option<String> {
+    crate::attach::file_url(body)
+}
+
 /// A path segment with its `%XX` escapes decoded, or `None` when a `%` isn't followed by two hex
 /// digits or the bytes aren't UTF-8.
 fn decoded(segment: &str) -> Option<String> {
@@ -183,8 +190,12 @@ fn decoded(segment: &str) -> Option<String> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            // Two hex digits, and only those: `from_str_radix` alone takes a leading `+`.
+            let hex = b.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
             i += 3;
         } else {
             out.push(b[i]);
