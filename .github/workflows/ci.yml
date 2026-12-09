@@ -38,6 +38,20 @@ jobs:
         run: tools/direction-marks.sh
       - name: The version, the changelog and the release notes agree
         run: tools/release-check.sh
+      - name: A release's version is refused unless it's v and three numbers, and Cargo.toml's own
+        # tools/release-version.sh, which the AppImage workflow runs ahead of the signing gate:
+        # planted copies refuse a bare number, a fourth part, and another version, and take their own;
+        # a fourth part is refused even where Cargo.toml carries the same, so the shape is checked alone.
+        run: |
+          d=$(mktemp -d)
+          printf '[workspace]\nmembers = ["crates/*"]\n\n[workspace.package]\nversion = "1.2.5"\n' > "$d/Cargo.toml"
+          for bad in 1.2.5 v1.2 v1.2.5.1 v1.2.6 "v1.2.5 "; do
+            if tools/release-version.sh "$bad" "$d/Cargo.toml"; then echo "'$bad' was taken"; exit 1; fi
+          done
+          printf '[workspace.package]\nversion = "1.2.5.1"\n' > "$d/Four.toml"
+          if tools/release-version.sh v1.2.5.1 "$d/Four.toml"; then echo "a fourth part was taken"; exit 1; fi
+          tools/release-version.sh v1.2.5 "$d/Cargo.toml"
+          tools/release-version.sh "v$(awk '/^\[workspace.package\]/{p=1;next} /^\[/{p=0} p && /^version *=/{gsub(/[" ]/,"",$0); sub(/^version=/,""); print; exit}' Cargo.toml)"
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
