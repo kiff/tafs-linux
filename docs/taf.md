@@ -301,8 +301,10 @@ items, and nothing is drawn; any other failure keeps what's drawn.
 - **The whole card opens the item** (frame 3), in a sheet over the page: all of it, the picture, the
   headline, every fact, every step with its time (a dot in its tone), its links and its source. A
   picture is read through tafs cloud as the session, only from the path it serves
-  (`/v1/tafs/{taf}/items/{item}/preview`, `preview_path`); its words stand for it while it loads or
-  when it fails, and name it to a screen reader.
+  (`/v1/tafs/{taf}/items/{item}/preview`, `preview_path`). tafs cloud answers where its bytes are
+  for a minute (`{url, url_expires}`, `preview_url`: HTTPS with a host and no credentials), and
+  they're read there bare, as a sent file is (`kiff::download`): no session, no redirect. Its words
+  stand for it while it loads or when it fails, and name it to a screen reader.
 - **As served:** each value's `display` is drawn as tafs cloud sent it, marks and all, never
   formatted here. Someone else's words the taf quoted (`by: them`) are set apart by a bar, in
   italics. An icon or tone the contract doesn't name is `item` and `neutral`; a preview of a type
