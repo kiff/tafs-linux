@@ -13,7 +13,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
   (`tafs_core::data_export`), and Delete account's sheet says the data can't be downloaded after deletion.
 - A taf's fill or click that KIFF refused because its Card doesn't allow it shows on Needs you, with Add it to its
   Card opening Coach about the taf (`refusals`, `contracts/home-refusals.json`).
-- A taf's products item draws its picks as light cards, with no Buy button (`contracts/items-products.json`).
+- A taf's products item draws its picks as light cards, with no Buy button (`contracts/items-products.json`). The
+  card is drawn once a products item is served; none is served yet.
 - A taf that never had a Card isn't drawn as revoked (`CardSummary.issued`).
 - Talk is in the build and stays off until tafs cloud's per-taf flag says it's available; a call's socket waits
   out a relay starting cold, and after a call the chat lands at its newest. The shared pin is at tafs main.
