@@ -735,12 +735,14 @@ fn the_steps_fold_into_a_bar_with_the_served_line_and_the_current_step() {
     assert!(taf_items::progress(&taf_items::card(&item(&typed("case")))).is_none());
 }
 
-/// A picture preview is read only from the path tafs cloud serves it at.
+/// A picture preview is read only from the path tafs cloud serves it at, its item's id read decoded
+/// as a URL parser reads it.
 #[test]
 fn a_picture_is_read_only_from_tafs_clouds_preview_path() {
     for ok in [
         "/v1/tafs/taf-aaaa0000000000000000/items/invoice%3AINV-2026-118/preview",
         "/v1/tafs/taf-f1c70000000000000000/items/run_result%3Aweekly-49/preview",
+        "/v1/tafs/taf-a/items/a.b~c_d-e%20f/preview",
     ] {
         assert!(taf_items::preview_path(ok), "{ok}");
     }
@@ -753,6 +755,20 @@ fn a_picture_is_read_only_from_tafs_clouds_preview_path() {
         "/v1/tafs/taf-a/items/x?y=1/preview",
         "https://shop.example/v1/tafs/taf-a/items/x/preview",
         "/v1/tafs/taf-a/items/x/preview#",
+        // Escapes a URL parser decodes: a step out of the item, a slash, a query, a fragment, a
+        // control character, or a `%` that isn't an escape.
+        "/v1/tafs/taf-a/items/%2e%2e/preview",
+        "/v1/tafs/taf-a/items/%2E%2E/preview",
+        "/v1/tafs/taf-a/items/.%2e/preview",
+        "/v1/tafs/taf-a/items/%2e/preview",
+        "/v1/tafs/taf-a/items/a%2Fb/preview",
+        "/v1/tafs/taf-a/items/a%5Cb/preview",
+        "/v1/tafs/taf-a/items/a%3Fb/preview",
+        "/v1/tafs/taf-a/items/a%23b/preview",
+        "/v1/tafs/taf-a/items/a%0Ab/preview",
+        "/v1/tafs/taf-a/items/a%2/preview",
+        "/v1/tafs/taf-a/items/a%zzb/preview",
+        "/v1/tafs/taf-a/items/%ff/preview",
     ] {
         assert!(!taf_items::preview_path(bad), "{bad}");
     }

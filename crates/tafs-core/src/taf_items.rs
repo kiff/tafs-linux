@@ -150,7 +150,10 @@ pub fn thumb_path(src: &str) -> bool {
 
 /// A picture preview's path, as tafs cloud serves it: `/v1/tafs/{taf}/items/{item}/preview`, the
 /// taf's id in letters, digits and `-`, the item's id percent-encoded (letters, digits, `%`, `_`,
-/// `.`, `~`, `-`, never `.` or `..` alone). Anything else is never read: its words stand for it.
+/// `.`, `~`, `-`). The item's id is read decoded too, as a URL parser reads it: one that decodes to
+/// `.` or `..`, holds a `/`, `\`, `?`, `#` or a control character, or has a `%` not followed by two
+/// hex digits, is refused, so the path can never step out of the item. Anything else is never read:
+/// its words stand for it.
 pub fn preview_path(src: &str) -> bool {
     let Some(rest) = src.strip_prefix("/v1/tafs/") else {
         return false;
@@ -162,12 +165,33 @@ pub fn preview_path(src: &str) -> bool {
     let taf_ok = (1..=64).contains(&taf.len())
         && taf.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     let item_ok = (1..=512).contains(&item.len())
-        && *item != "."
-        && *item != ".."
         && item
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"%_.~-".contains(&b));
-    taf_ok && item_ok
+    taf_ok
+        && item_ok
+        && decoded(item).is_some_and(|d| {
+            d != "." && d != ".." && !d.chars().any(|c| "/\\?#".contains(c) || c.is_control())
+        })
+}
+
+/// A path segment with its `%XX` escapes decoded, or `None` when a `%` isn't followed by two hex
+/// digits or the bytes aren't UTF-8.
+fn decoded(segment: &str) -> Option<String> {
+    let b = segment.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 fn money(v: &Value) -> Option<(i64, String)> {
