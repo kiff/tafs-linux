@@ -27,6 +27,9 @@ the person's own first, in tafs cloud's order and words. The lines are
   `connect.rs` › `saved_sign_in_row`). Sign in again opens planque's live view on the phone and the Mac. This
   computer has no web view to hold it, and the view signs the person in for a connection, so it says this
   computer can't, with "Approve on your phone instead", as Pair a Chrome does.
+  **Watch the run**, before it, as the Mac's (`watch_run.open`), says the same: planque starts a watch
+  (`POST …/grants/{id}/watch`) only on a routine signature, and this computer signs only planque's
+  safe routes, so nothing goes to planque and no frame is asked for (`this_computer_cant`).
 - **Yours** (`ConnectRow.split`): the apps that are connected, signed in, or to sign in again.
   **Discover**: the rest, without an app already under Yours in another of its catalog forms
   (Stripe connected through a provider's entry leaves out `stripe@3`, by `keys`: the entry's last
