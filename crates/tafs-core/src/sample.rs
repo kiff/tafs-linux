@@ -122,6 +122,12 @@ pub fn sidebar(
             badge: None,
             tone: Default::default(),
             rim: None,
+            // Waiting on its held call, its face is Needs you; the others rest.
+            face: if waiting.is_some() {
+                crate::mascot_motion::State::NeedsYou
+            } else {
+                crate::mascot_motion::State::Idle
+            },
             trial: None,
         };
         tafs.push((
@@ -197,6 +203,7 @@ pub fn overview(w: &WordBook, now: DateTime<Local>) -> Result<Vec<OverviewTaf>, 
             // The sample's labels are the iPad's screenshots' only.
             labels: vec![],
             rim: None,
+            face: row.face,
         });
     }
     Ok(out)

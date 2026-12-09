@@ -24,8 +24,15 @@ From the top:
   drawn. A row opens its taf.
 - **YOUR TAFS** (the eyebrow: monospaced 12, tracked, in capitals by the language's rules): the
   tafs relevant now (`relevantNow`): a call of its waits, a step or a knock is open, or it ran or
-  changed in the last 24 hours. Each row: the avatar (34, its colour, corners of 30%), the name (15
-  semibold) and what it's doing (13, dim), one line each. The section shows with tafs relevant
+  changed in the last 24 hours. Each row: the mascot for its state (34), the name (15 semibold)
+  and what it's doing (13, dim), one line each. The mascot is its state's cut-out still, bare: no
+  panel, tile or line behind it, as the voice design's validated "Home, ten tafs" frame draws
+  each row (`widgets::taf_face`, `TafRow.face`): Working while tafs cloud says the taf runs, Needs you while
+  it waits, else Idle, the same mapping as Talk's face (`mascot_motion::talk_face`), with the
+  doors' rim round it while a door is open. It never moves in a list: the open taf's Talk and the
+  call are the mascots that move. A taf being set up and a trial's own row show Idle. A screen
+  reader skips it, since the row says the taf. Other screens keep the coloured initial; Success in
+  a list is a follow-up for every app. The section shows with tafs relevant
   now, or with no tafs at all; then, once Home is read, tafs cloud's line, else "Connect an app to
   set up your first taf." (or where shared tafs show, for someone who can't use Coach).
 - **At the foot, always in sight:** signed in with KIFF, **+ New** ("Start a new taf", the
@@ -70,7 +77,7 @@ page is `crates/tafs-app/src/overview.rs`.
   read leniently: one with no id or name, or of another shape, is left out, never Home.
 - **One grid**, four equal columns, so each heading sits over its column: TAF, NOW, CARD, LAST
   RESULT (11 bold, dim), a line between rows, 16 apart across and 12 down.
-  - **TAF:** the avatar (30) and the name (15 semibold), with who uses it under it for whoever
+  - **TAF:** the mascot for its state (30, as Your tafs' rows) and the name (15 semibold), with who uses it under it for whoever
     manages it, once read, then its labels as small grey chips (11 medium, soft, on the raised
     colour), two, then "+1" (`TafLabels`), in the account's order.
   - **NOW:** what it's doing (13, ink).
