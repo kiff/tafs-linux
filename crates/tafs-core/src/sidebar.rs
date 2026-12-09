@@ -92,6 +92,9 @@ pub struct TafRow {
     pub tone: Tone,
     /// The rim round its avatar while a door is open (`DoorRim`).
     pub rim: Option<crate::rim::Rim>,
+    /// The mascot's still at its row's start (the voice design's "Home, ten tafs"): Working while it
+    /// runs, Needs you while it waits, else Idle, as Talk's face (`talk_face`). It never moves.
+    pub face: crate::mascot_motion::State,
     /// Its open trial's row, under it (`trialTaf`), for whoever manages it.
     pub trial: Option<Box<TafRow>>,
 }
@@ -549,6 +552,7 @@ mod tests {
             badge: None,
             tone: Tone::default(),
             rim: None,
+            face: crate::mascot_motion::State::Idle,
             trial: None,
         }
     }

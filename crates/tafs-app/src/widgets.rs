@@ -189,10 +189,42 @@ pub fn taf_avatar(
     size: i32,
     rim: Option<tafs_core::rim::Rim>,
 ) -> gtk::Widget {
-    use tafs_core::rim::Tint;
     let a = avatar(initial, color_index, size);
+    with_rim(a.upcast(), color_index, size, size as f64 * 0.3, rim)
+}
+
+/// A taf in a list (Your tafs, the tafs being set up, the Overview's lines): the mascot's still for
+/// its state (`face`), bare, as the voice design's validated "Home, ten tafs" frame draws each row:
+/// the cut-out fills its square, with no panel, tile or line behind it. Its doors' rim goes round it
+/// while a door is open, as `taf_avatar` draws one. It never moves: in a list nothing does, and the
+/// open taf's Talk and the call are the mascots that move. A screen reader skips it: the row says
+/// the taf.
+pub fn taf_face(
+    face: tafs_core::mascot_motion::State,
+    color_index: i64,
+    size: i32,
+    rim: Option<tafs_core::rim::Rim>,
+) -> gtk::Widget {
+    let frame = size as f64;
+    let mascot = crate::mascot::Mascot::new(frame, frame, face);
+    mascot.set_motion(tafs_core::mascot_motion::Motion::Still);
+    mascot.set_hexpand(false);
+    with_rim(mascot.upcast(), color_index, size, frame / 2.0, rim)
+}
+
+/// `inner` (`size` square, corners of `corner`) with the doors' rim round it while a door is open
+/// (`DoorRim`): 4 out from its edge, turning while the desktop animates.
+fn with_rim(
+    inner: gtk::Widget,
+    color_index: i64,
+    size: i32,
+    corner: f64,
+    rim: Option<tafs_core::rim::Rim>,
+) -> gtk::Widget {
+    use tafs_core::rim::Tint;
+    let a = inner;
     let Some(rim) = rim else {
-        return a.upcast();
+        return a;
     };
     let o = gtk::Overlay::new();
     let area = gtk::DrawingArea::new();
@@ -215,7 +247,7 @@ pub fn taf_avatar(
             cr.set_line_cap(gtk::cairo::LineCap::Round);
             cr.set_line_join(gtk::cairo::LineJoin::Round);
             // The edge 1 in from the area's, so the 2-wide line stays inside it.
-            let radius = size as f64 * 0.3 + 4.0 - 1.0;
+            let radius = corner + 4.0 - 1.0;
             let points = tafs_core::rim::arc(
                 w as f64 - 2.0,
                 h as f64 - 2.0,
@@ -409,6 +441,38 @@ pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
 
 #[cfg(test)]
 mod tests {
+    /// A taf's row draws its state's still bare, as the validated "Home, ten tafs" frame: the
+    /// cut-out fills its square, never moves, has nothing behind it, and leads every taf row.
+    #[test]
+    fn a_tafs_row_draws_its_still_bare() {
+        let this = include_str!("widgets.rs");
+        let body =
+            &this[this.find("pub fn taf_face(").unwrap()..this.find("fn with_rim(").unwrap()];
+        let code: String = body
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(code.contains("Mascot::new(frame, frame, face)"));
+        assert!(code.contains("set_motion(tafs_core::mascot_motion::Motion::Still)"));
+        for behind in ["add_css_class", "gtk::Box", "tafs-row-face", "set_overflow"] {
+            assert!(!code.contains(behind), "{behind} behind the still");
+        }
+        assert!(!include_str!("style.rs").contains("tafs-row-face"));
+        assert_eq!(
+            include_str!("shell.rs")
+                .matches("crate::widgets::taf_face(")
+                .count(),
+            2
+        );
+        assert_eq!(
+            include_str!("overview.rs")
+                .matches("crate::widgets::taf_face(")
+                .count(),
+            1
+        );
+    }
+
     /// What a person wrote or will send is drawn with `written`, never given the layout's mark, so
     /// a held draft reads as it would go: in knocks.rs, no `text(` takes a sender, a subject, a
     /// body, an attachment's name or a draft's words.

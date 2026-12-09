@@ -1799,3 +1799,62 @@ fn needs_you_draws_refusals_for_someone_who_may_use_coach() {
         panic!("the pinned Home names no taf by id");
     }
 }
+
+#[test]
+fn a_tafs_row_shows_the_mascot_for_its_state() {
+    use tafs_core::mascot_motion::State;
+    let w = en();
+    // As the voice design's "Home, ten tafs" draws a taf in a list: Working while it runs, Needs
+    // you while it waits, else Idle, in Your tafs and on the Overview alike.
+    let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    for (state, face) in [
+        ("working", State::Working),
+        ("waiting", State::NeedsYou),
+        ("idle", State::Idle),
+        ("paused", State::Idle),
+        ("halted", State::Idle),
+    ] {
+        answer["tafs"][0]["state"] = state.into();
+        answer["tafs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("unscheduled");
+        let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
+        let t = home::taf(&w, &h.tafs[0]).unwrap();
+        assert_eq!(home::row(&t).face, face, "{state}");
+        let o = overview::lines(&w, &[home::overview_taf(&t)], &[], 0, "").unwrap();
+        assert_eq!(o.rows[0].face, face, "{state}");
+    }
+}
+
+#[test]
+fn the_samples_rows_show_needs_you_only_for_the_tafs_that_wait() {
+    use tafs_core::mascot_motion::State;
+    let w = en();
+    let now = Local.with_ymd_and_hms(2026, 11, 15, 12, 0, 0).unwrap();
+    let model = tafs_core::sample::sidebar(&w, now, false).unwrap();
+    let held: Vec<_> = tafs_core::sample::held(&w, now)
+        .unwrap()
+        .into_iter()
+        .map(|h| h.taf)
+        .collect();
+    assert!(model.tafs.iter().any(|(r, _)| r.face == State::NeedsYou));
+    for (row, _) in &model.tafs {
+        let want = if held.contains(&row.key) {
+            State::NeedsYou
+        } else {
+            State::Idle
+        };
+        assert_eq!(row.face, want, "{}", row.key);
+    }
+    // The Overview's lines carry the same faces.
+    let faces: Vec<_> = tafs_core::sample::overview(&w, now)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.face)
+        .collect();
+    assert_eq!(
+        faces,
+        model.tafs.iter().map(|(r, _)| r.face).collect::<Vec<_>>()
+    );
+}
