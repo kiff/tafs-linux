@@ -52,6 +52,25 @@ jobs:
           if tools/release-version.sh v1.2.5.1 "$d/Four.toml"; then echo "a fourth part was taken"; exit 1; fi
           tools/release-version.sh v1.2.5 "$d/Cargo.toml"
           tools/release-version.sh "v$(awk '/^\[workspace.package\]/{p=1;next} /^\[/{p=0} p && /^version *=/{gsub(/[" ]/,"",$0); sub(/^version=/,""); print; exit}' Cargo.toml)"
+      - name: The version is checked before the signing gate is asked
+        # In the AppImage workflow, `draft` (behind the linux-signing environment) needs `version`,
+        # and `version` has no environment, so a bad version fails before anyone is asked to approve.
+        run: |
+          python3 - <<'PY'
+          import sys, yaml
+          jobs = yaml.safe_load(open(".github/workflows/appimage.yml"))["jobs"]
+          v, d = jobs.get("version"), jobs.get("draft")
+          bad = []
+          if v is None: bad.append("there is no version job")
+          elif "environment" in v: bad.append("the version job has an environment")
+          elif "tools/release-version.sh" not in str(v.get("steps")): bad.append("the version job doesn't run tools/release-version.sh")
+          if d is None: bad.append("there is no draft job")
+          else:
+              needs = d.get("needs", [])
+              if "version" not in ([needs] if isinstance(needs, str) else needs): bad.append("draft doesn't need version")
+          for b in bad: print(b)
+          sys.exit(1 if bad else 0)
+          PY
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
