@@ -2,7 +2,10 @@
 # Each screen built so far in en, fr, ar (right to left) and ja, light and dark (TAFS_LANGS to change them), at 1280×800 (saved at 2×), into
 # screenshots/. Fails if any is missing: a crash at launch, or a word missing at the pin, stops
 # the app before it saves. Needs a display: run it under xvfb-run on a headless machine.
+# `--list` prints each picture's path instead, in the same order, and launches nothing (CI's `app` checks the
+# pictures saved against it). It reads the synced contracts as a run does, but needs no app and no display.
 set -uo pipefail
+list=; [ "${1:-}" = --list ] && list=1
 cd "$(dirname "$0")/.."
 app=${TAFS_APP:-target/release/tafs}
 export GSK_RENDERER=${GSK_RENDERER:-cairo} NO_AT_BRIDGE=1 GTK_A11Y=none
@@ -38,7 +41,7 @@ sed -e '0,/"color": 0,/s//"color": 0, "avatar_rim": {"visible": true, "tint": "k
 home_trial=$(mktemp)
 sed -e '0,/"color": 0,/s//"color": 0, "trial": {"id": "tr_1", "n": 2, "draft": "drf_1", "started": "2026-11-22T10:00:00Z", "used": "2026-11-22T11:00:00Z", "ends": "2026-11-29T11:00:00Z"},/' \
   -e 's/"relevant_now": false/"relevant_now": true/' shared/contracts/home.json > "$home_trial"
-for screen in welcome welcome-ticked welcome-terms-changed cards-1 cards-2 cards-3 how-it-works how-it-works-help sign-in sign-in-code sign-in-narrow pair connected overview overview-home overview-rim overview-empty first-home overview-unread needs-you needs-you-kiff needs-you-alerts needs-you-key needs-you-key-room needs-you-empty needs-you-waits needs-you-set-all-aside needs-you-dismiss needs-you-hold needs-you-happened needs-you-refusal record taf taf-card taf-sample-chat taf-sample-setup taf-home taf-home-card taf-card-lines taf-work taf-work-manage taf-items taf-products taf-next taf-receipt-report taf-receipt-shot taf-report taf-card-manage taf-run taf-knocks taf-cases taf-case doors doors-door doors-api doors-api-new-key doors-api-instructions taf-dial taf-setup-apps taf-starts taf-results taf-setup taf-units usage usage-kiff usage-kiff-solo usage-kiff-member usage-ask usage-decline connect-apps connect-apps-narrow connect-app connect-connection connect-remove connect-kiff connect-which-taf connect-approve devices devices-sign-out people people-rename people-add files files-file chrome chrome-unpair share share-step2 kiff-account account-data-none account-data-preparing account-data-ready account-data-failed delete-account-data account-kiff account-sign-in consent time-zone time-zone-use language alerts calendar calendar-week calendar-compact account sidebar-sample sample-coach sidebar-others sidebar-setting-up sidebar-trial discard-setup sidebar-unreachable sidebar-new-version sidebar-plan view-only view-only-paired recipes recipe-sheet gallery-strip gallery new-taf coach-hand halt-all halt-all-halted halt-one halt-resume record-search record-export record-receipt record-on delete-account pin-sheet pin-sheet-add app-event coach coach-attach coach-wider coach-stream coach-stream-healed coach-asks coach-read-back coach-improve coach-improve-files coach-chats coach-watch coach-watch-day coach-empty coach-recipes coach-start coach-draft coach-draft-refused coach-tools coach-full coach-drive taf-chat taf-chat-results taf-chat-loop taf-chat-outcomes taf-chat-knocks taf-chat-attach taf-versions taf-versions-try taf-versions-trial taf-trial taf-chat-working taf-chat-talk taf-talk-consent taf-talk-call taf-talk-call-ended taf-chat-stream taf-head taf-folded taf-report brief brief-answer brief-clear overview-labels overview-label mission-log; do
+for screen in welcome welcome-ticked welcome-terms-changed cards-1 cards-2 cards-3 how-it-works how-it-works-help sign-in sign-in-code sign-in-narrow pair connected overview overview-home overview-rim overview-empty first-home overview-unread needs-you needs-you-kiff needs-you-alerts needs-you-key needs-you-key-room needs-you-empty needs-you-waits needs-you-set-all-aside needs-you-dismiss needs-you-hold needs-you-happened needs-you-refusal record taf taf-card taf-sample-chat taf-sample-setup taf-home taf-home-card taf-card-lines taf-work taf-work-manage taf-items taf-products taf-next taf-receipt-report taf-receipt-shot taf-report taf-card-manage taf-run taf-knocks taf-cases taf-case doors doors-door doors-api doors-api-new-key doors-api-instructions taf-dial taf-setup-apps taf-starts taf-results taf-setup taf-units usage usage-kiff usage-kiff-solo usage-kiff-member usage-ask usage-decline connect-apps connect-apps-narrow connect-app connect-connection connect-remove connect-kiff connect-which-taf connect-approve devices devices-sign-out people people-rename people-add files files-file chrome chrome-unpair share share-step2 kiff-account account-data-none account-data-preparing account-data-ready account-data-failed delete-account-data account-kiff account-sign-in consent time-zone time-zone-use language alerts calendar calendar-week calendar-compact account sidebar-sample sample-coach sidebar-others sidebar-setting-up sidebar-trial discard-setup sidebar-unreachable sidebar-new-version sidebar-plan view-only view-only-paired recipes recipe-sheet gallery-strip gallery new-taf coach-hand halt-all halt-all-halted halt-one halt-resume record-search record-export record-receipt record-on delete-account pin-sheet pin-sheet-add app-event coach coach-attach coach-wider coach-stream coach-stream-healed coach-asks coach-read-back coach-improve coach-improve-files coach-chats coach-watch coach-watch-day coach-empty coach-recipes coach-start coach-draft coach-draft-refused coach-tools coach-full coach-drive taf-chat taf-chat-results taf-chat-loop taf-chat-outcomes taf-chat-knocks taf-chat-attach taf-versions taf-versions-try taf-versions-trial taf-trial taf-chat-working taf-chat-talk taf-talk-consent taf-talk-call taf-talk-call-ended taf-chat-stream taf-head taf-folded taf-chat-report brief brief-answer brief-clear overview-labels overview-label mission-log; do
   case $screen in
     welcome) opts=(--page welcome) ;;
     # The welcome's tick (K5): ticked, Continue on; and as KIFF leaves it when the terms changed.
@@ -229,7 +232,7 @@ for screen in welcome welcome-ticked welcome-terms-changed cards-1 cards-2 cards
     taf-folded) opts=(--size 1032x1376 --home shared/contracts/home.json --access crates/tafs-app/fixtures/access-manage.json --chat crates/tafs-app/fixtures/taf-chat.json --versions crates/tafs-app/fixtures/versions.json --page taf-folded:taf-aaaa0000000000000000) ;;
     taf-chat-stream) opts=(--home shared/contracts/home.json --access crates/tafs-app/fixtures/access-manage.json --chat crates/tafs-app/fixtures/taf-chat.json --chat-stream crates/tafs-app/fixtures/taf-chat-stream.txt --page taf:taf-aaaa0000000000000000) ;;
     # Report this answer, open over the chat's last answer: its Send sends nothing.
-    taf-report) opts=(--home shared/contracts/home.json --chat crates/tafs-app/fixtures/taf-chat.json --report --page taf:taf-aaaa0000000000000000) ;;
+    taf-chat-report) opts=(--home shared/contracts/home.json --chat crates/tafs-app/fixtures/taf-chat.json --report --page taf:taf-aaaa0000000000000000) ;;
     taf-units) opts=(--home crates/tafs-app/fixtures/home-waits.json --page taf:taf-aaaa0000000000000000) ;;
     taf-run) opts=(--home shared/contracts/home.json --work crates/tafs-app/fixtures/taf-work.json --runs crates/tafs-app/fixtures/taf-runs-page.json --request crates/tafs-app/fixtures/taf-run-request.json --page run:taf-aaaa0000000000000000) ;;
     taf-card-lines) opts=(--home crates/tafs-app/fixtures/home-card-lines.json --page taf-card:taf-aaaa0000000000000000) ;;
@@ -326,11 +329,13 @@ for screen in welcome welcome-ticked welcome-terms-changed cards-1 cards-2 cards
   for lang in ${TAFS_LANGS:-en fr ar ja}; do
     for theme in light dark; do
       out="screenshots/$screen-$lang-$theme.png"
+      if [ -n "$list" ]; then echo "$out"; continue; fi
       rm -f "$out"
       "$app" "${opts[@]}" --lang "$lang" --theme "$theme" --screenshot "$out" >/dev/null 2>&1
       if [ ! -s "$out" ]; then echo "missing: $out"; missing=$((missing + 1)); fi
     done
   done
 done
+[ -n "$list" ] && exit 0
 echo "$(ls screenshots/*.png | wc -l) screenshots, $missing missing"
 [ "$missing" -eq 0 ]
