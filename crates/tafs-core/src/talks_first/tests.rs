@@ -466,6 +466,19 @@ fn a_refusal_or_a_sign_out_stops_where_it_came() {
     assert_eq!(start(&w, &kept, &mut fake), Talked::SignedOut);
     assert!(fake.submitted.is_empty());
 
+    // A session that lapses between the steps is sent to sign in, at the draft or at the claim.
+    let mut fake = Fake::new(json!({}));
+    fake.drafted = refused(401);
+    assert_eq!(start(&w, &kept, &mut fake), Talked::SignedOut);
+    assert!(
+        fake.claims.is_empty(),
+        "signed out at the draft: nothing claimed"
+    );
+
+    let mut fake = Fake::new(json!({"id": "drf_1", "sealed_claim": "c"}));
+    fake.claimed = refused(401);
+    assert_eq!(start(&w, &kept, &mut fake), Talked::SignedOut);
+
     let mut fake = Fake::new(json!({}));
     fake.drafted = refused(403);
     assert!(matches!(start(&w, &kept, &mut fake), Talked::Failed(_)));

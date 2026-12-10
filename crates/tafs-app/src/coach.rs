@@ -1022,6 +1022,13 @@ impl Page {
         self.conv.borrow_mut().error = None;
         self.composer_state();
         let w = (*self.w).clone();
+        // A panic in the blocking call is told as ours, never as an empty reason.
+        let lost = w
+            .get(
+                "coach.couldnt_start",
+                &[("why", &w.line("error.ours").unwrap_or_default())],
+            )
+            .unwrap_or_default();
         let p = self.clone();
         glib::spawn_future_local(async move {
             let talked = gtk::gio::spawn_blocking(move || {
@@ -1033,7 +1040,7 @@ impl Page {
                 tafs_core::talks_first::start(&w, &kept, &mut calls)
             })
             .await
-            .unwrap_or_else(|_| Talked::Failed(String::new()));
+            .unwrap_or(Talked::Failed(lost));
             p.starting.set(false);
             let put_back = |p: &Rc<Page>| {
                 if p.draft().is_empty() {
