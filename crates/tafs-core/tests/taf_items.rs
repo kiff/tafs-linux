@@ -811,3 +811,63 @@ fn a_pictures_bytes_are_read_where_tafs_clouds_answer_says() {
         );
     }
 }
+
+/// The shared picture-preview vector (`vectors/item-preview.json` at the pin), every case: which
+/// paths are fetched, where each of tafs cloud's answers says the bytes are, and the most read
+/// there. The picture's cap is the vector's, never a sent file's: a plant that reads it with the
+/// file cap (25 MiB) fails here.
+#[test]
+fn a_picture_preview_keeps_the_shared_vector() {
+    let v = shared("vectors/item-preview.json");
+    let paths = v["paths"].as_array().expect("paths");
+    assert!(!paths.is_empty());
+    for case in paths {
+        let src = case["src"].as_str().expect("src");
+        assert_eq!(
+            taf_items::preview_path(src),
+            case["fetch"].as_bool().expect("fetch"),
+            "{}: {src}",
+            case["id"]
+        );
+    }
+    let answers = v["answers"].as_array().expect("answers");
+    assert!(!answers.is_empty());
+    for case in answers {
+        let body = case["body"].as_str().expect("body");
+        assert_eq!(
+            taf_items::preview_url(body.as_bytes()).as_deref(),
+            case["url"].as_str(),
+            "{}",
+            case["id"]
+        );
+    }
+    let most = v["most_bytes"].as_u64().expect("most_bytes");
+    assert_eq!(taf_items::preview_most_bytes(), most);
+    assert_ne!(
+        taf_items::preview_most_bytes(),
+        tafs_core::attach::READ_AT_MOST,
+        "a picture is read with its own cap, not a sent file's"
+    );
+}
+
+/// A body is kept only up to its cap: exactly the cap reads, one byte more is refused whole.
+#[test]
+fn a_body_past_its_cap_is_never_kept() {
+    let most = taf_items::preview_most_bytes();
+    let at = vec![7u8; most as usize];
+    assert_eq!(
+        tafs_core::attach::read_at_most(&at[..], most)
+            .unwrap()
+            .map(|b| b.len()),
+        Some(most as usize)
+    );
+    let over = vec![7u8; most as usize + 1];
+    assert_eq!(
+        tafs_core::attach::read_at_most(&over[..], most).unwrap(),
+        None
+    );
+    assert_eq!(
+        tafs_core::attach::read_at_most(&b""[..], most).unwrap(),
+        Some(vec![])
+    );
+}
