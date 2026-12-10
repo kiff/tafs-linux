@@ -44,6 +44,7 @@ mod overview;
 mod pairing;
 mod payment_report_sheet;
 mod people;
+mod pictures;
 mod pin_sheet;
 mod ready;
 mod receipt_sheet;

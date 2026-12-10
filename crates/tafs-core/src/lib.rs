@@ -63,6 +63,7 @@ pub mod pairing_key;
 pub mod passkey;
 pub mod payment_report;
 pub mod people;
+pub mod picture_size;
 pub mod pin;
 pub mod planque;
 pub mod prefs;
