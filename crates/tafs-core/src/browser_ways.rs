@@ -275,6 +275,13 @@ pub fn initials(site: &str) -> String {
     letters.to_uppercase()
 }
 
+/// Where Connect apps' saved sign-ins go in Browsers: under the cloud browser's way, the one way
+/// whose connections sign in to sites (`savedSignIns` lists only `cloud` connections). The way's
+/// index; none when tafs cloud sent no cloud way, and then they go after the ways, never dropped.
+pub fn sign_ins_after(ways: &[Way]) -> Option<usize> {
+    ways.iter().position(|w| w.way == "cloud")
+}
+
 /// Connect apps' `saved_sign_ins`: each read on its own, and none without its connection and
 /// site. `used_by` is read whole, as the iPad decodes it: one name that isn't text lists none.
 pub fn saved_sign_ins(answer: &Value) -> Vec<SavedSignIn> {
@@ -755,6 +762,21 @@ mod tests {
     /// The text a contract sends at `key`, as this app shows it.
     fn sent(v: &Value, key: &str) -> Option<String> {
         v.get(key).and_then(Value::as_str).and_then(shown)
+    }
+
+    #[test]
+    fn saved_sign_ins_go_under_the_cloud_browser_wherever_it_is() {
+        let answer = contract("connect-apps-saved-sign-ins");
+        let listed = ways(&answer);
+        let cloud = listed.iter().position(|w| w.way == "cloud").unwrap();
+        assert_eq!(sign_ins_after(&listed), Some(cloud));
+        // tafs cloud's order, whichever comes first.
+        let turned: Vec<Way> = listed.iter().rev().cloned().collect();
+        assert_eq!(sign_ins_after(&turned), Some(listed.len() - 1 - cloud));
+        // No cloud way sent: after the ways, never dropped.
+        let chrome: Vec<Way> = listed.into_iter().filter(|w| w.way != "cloud").collect();
+        assert_eq!(sign_ins_after(&chrome), None);
+        assert_eq!(sign_ins_after(&[]), None);
     }
 
     #[test]
