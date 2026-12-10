@@ -1043,7 +1043,8 @@ mod tests {
         assert!(first_day_off_edge(at(-1.5), view, false).unwrap() <= 0.0);
         assert!(first_day_off_edge(at(view - 46.0), view, true).unwrap() <= 0.0);
         assert!(first_day_off_edge(at(view - 47.0), view, true).unwrap() <= 0.0);
-        // One day off, with cells 6 apart or with none between them: fails both ways.
+        // One day off, inside the view or past its edge, with cells 6 apart or with none between them: fails both
+        // ways, left to right and right to left.
         for step in [46.0 + 6.0, 46.0] {
             assert!(
                 first_day_off_edge(at(step), view, false).unwrap() > 0.0,
@@ -1055,6 +1056,10 @@ mod tests {
             );
             assert!(
                 first_day_off_edge(at(view - 46.0 - step), view, true).unwrap() > 0.0,
+                "{step}"
+            );
+            assert!(
+                first_day_off_edge(at(view - 46.0 + step), view, true).unwrap() > 0.0,
                 "{step}"
             );
         }
