@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use tafs_core::picture_size::{PREVIEW_BOX, THUMB_SIDE};
 use tafs_core::taf_items::{
     self, Card, Item, ItemValue, Link, Page, Part, Preview, Product, Said, Step,
 };
@@ -468,7 +469,7 @@ fn product_view(product: &Product, w: &WordBook, source: &ItemsSource) -> gtk::B
 /// words name it to a screen reader.
 fn thumb(src: String, alt: &str, source: &ItemsSource) -> gtk::Picture {
     let picture = gtk::Picture::new();
-    picture.set_size_request(64, 64);
+    picture.set_size_request(THUMB_SIDE as i32, THUMB_SIDE as i32);
     picture.set_can_shrink(true);
     picture.set_content_fit(gtk::ContentFit::Contain);
     picture.set_valign(gtk::Align::Start);
@@ -482,19 +483,18 @@ fn thumb(src: String, alt: &str, source: &ItemsSource) -> gtk::Picture {
     }
     let p = picture.clone();
     gtk::glib::spawn_future_local(async move {
-        let bytes = gtk::gio::spawn_blocking(move || {
+        // Read and decoded off the main loop, at the size it's shown (`pictures::decode`).
+        let pixels = gtk::gio::spawn_blocking(move || {
             crate::kiff::cloud(&token, &languages, &src)
                 .ok()
                 .filter(|a| a.status == 200)
-                .map(|a| a.body)
+                .and_then(|a| crate::pictures::decode(&a.body, THUMB_SIDE, THUMB_SIDE))
         })
         .await
         .ok()
         .flatten();
-        if let Some(t) =
-            bytes.and_then(|b| gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)).ok())
-        {
-            p.set_paintable(Some(&t));
+        if let Some(pixels) = pixels {
+            p.set_paintable(Some(&pixels.texture()));
             p.set_visible(true);
         }
     });
@@ -522,11 +522,12 @@ fn picture(src: String, alt: &str, source: &ItemsSource) -> gtk::Box {
     p.set_can_shrink(true);
     p.set_content_fit(gtk::ContentFit::Contain);
     p.set_alternative_text(Some(alt));
-    p.set_size_request(-1, 220);
+    p.set_size_request(-1, PREVIEW_BOX.1 as i32);
     p.add_css_class("tafs-item-picture");
     let (holder, words) = (b.clone(), words.clone());
     gtk::glib::spawn_future_local(async move {
-        let bytes = gtk::gio::spawn_blocking(move || {
+        // Read and decoded off the main loop, at the size it's shown (`pictures::decode`).
+        let pixels = gtk::gio::spawn_blocking(move || {
             // tafs cloud answers where the picture is for a minute; it's read there bare, with no
             // session (`kiff::download_at_most`), so the bearer only ever goes to tafs cloud, and
             // at most the picture's own cap, never a sent file's.
@@ -537,15 +538,13 @@ fn picture(src: String, alt: &str, source: &ItemsSource) -> gtk::Box {
             crate::kiff::download_at_most(&url, taf_items::preview_most_bytes())
                 .ok()
                 .filter(|a| a.status == 200)
-                .map(|a| a.body)
+                .and_then(|a| crate::pictures::decode(&a.body, PREVIEW_BOX.0, PREVIEW_BOX.1))
         })
         .await
         .ok()
         .flatten();
-        if let Some(t) =
-            bytes.and_then(|b| gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)).ok())
-        {
-            p.set_paintable(Some(&t));
+        if let Some(pixels) = pixels {
+            p.set_paintable(Some(&pixels.texture()));
             holder.remove(&words);
             holder.append(&p);
         }
@@ -694,6 +693,30 @@ mod tests {
         for never in ["Authorization", "token", "Cookie"] {
             assert!(!download.contains(never), "{never} in the bare read");
         }
+        // Both pictures are decoded off the main loop at the size they're shown, never whole.
+        let thumb = &code[code.find("fn thumb(").unwrap()..];
+        let thumb = &thumb[..thumb.find("\n}\n").unwrap()];
+        for (body, call) in [
+            (
+                thumb,
+                "crate::pictures::decode(&a.body, THUMB_SIDE, THUMB_SIDE)",
+            ),
+            (
+                picture,
+                "crate::pictures::decode(&a.body, PREVIEW_BOX.0, PREVIEW_BOX.1)",
+            ),
+        ] {
+            let blocking = body.find("gtk::gio::spawn_blocking(move || {").unwrap();
+            let decoded = body.find(call).unwrap();
+            let drawn = body
+                .find("p.set_paintable(Some(&pixels.texture()));")
+                .unwrap();
+            assert!(
+                blocking < decoded && decoded < body.find(".await").unwrap() && decoded < drawn
+            );
+            assert!(!body.contains("Texture::from_bytes"));
+        }
+        assert!(!code.contains("Texture::from_bytes"));
         for never in [".facts.iter().take(", ".sort", "facts[..", ".truncate("] {
             assert!(!code.contains(never), "{never}");
         }
