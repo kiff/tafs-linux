@@ -148,6 +148,63 @@ pub fn thumb_path(src: &str) -> bool {
     })
 }
 
+/// A picture preview's path, as tafs cloud serves it: `/v1/tafs/{taf}/items/{item}/preview`, the
+/// taf's id in letters, digits and `-`, the item's id percent-encoded (letters, digits, `%`, `_`,
+/// `.`, `~`, `-`). The item's id is read decoded too, as a URL parser reads it: one that decodes to
+/// `.` or `..`, holds a `/`, `\`, `?`, `#` or a control character, or has a `%` not followed by two
+/// hex digits, is refused, so the path can never step out of the item. Anything else is never read:
+/// its words stand for it.
+pub fn preview_path(src: &str) -> bool {
+    let Some(rest) = src.strip_prefix("/v1/tafs/") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [taf, "items", item, "preview"] = parts.as_slice() else {
+        return false;
+    };
+    let taf_ok = (1..=64).contains(&taf.len())
+        && taf.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let item_ok = (1..=512).contains(&item.len())
+        && item
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"%_.~-".contains(&b));
+    taf_ok
+        && item_ok
+        && decoded(item).is_some_and(|d| {
+            d != "." && d != ".." && !d.chars().any(|c| "/\\?#".contains(c) || c.is_control())
+        })
+}
+
+/// Where tafs cloud's answer for a preview (`{url, url_expires}`) says the picture is, for a
+/// minute: an address storage may be reached at (HTTPS, with a host and no credentials in it), or
+/// none. It's read bare (`kiff::download`): no session goes to it, and no redirect is followed.
+pub fn preview_url(body: &[u8]) -> Option<String> {
+    crate::attach::file_url(body)
+}
+
+/// A path segment with its `%XX` escapes decoded, or `None` when a `%` isn't followed by two hex
+/// digits or the bytes aren't UTF-8.
+fn decoded(segment: &str) -> Option<String> {
+    let b = segment.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            // Two hex digits, and only those: `from_str_radix` alone takes a leading `+`.
+            let hex = b.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn money(v: &Value) -> Option<(i64, String)> {
     if v.get("type").and_then(Value::as_str) != Some("money") {
         return None;
@@ -546,4 +603,120 @@ pub fn opened(link: &Link) -> Option<url::Url> {
 /// Whether a link opens (`opened`).
 pub fn opens(link: &Link) -> bool {
     opened(link).is_some()
+}
+
+/// One part of a card, in the order it's drawn. Which parts a card has, and where, comes from the
+/// fields its item fills (`layout`), never from its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The icon, the kind's label and the state's pill.
+    Head,
+    Title,
+    /// The state's note, under the title.
+    Note,
+    /// A money, date or count, drawn large: its label small over its `display`.
+    Headline,
+    /// The quote, the table, the picture or the products, at the card's full width.
+    Preview,
+    /// The steps folded into a bar, one segment each in its tone, with `steps_line` and the
+    /// current step's words: on the card.
+    Progress,
+    /// The facts in two columns, each label small over its `display`.
+    Facts,
+    /// Every step with its time: once the item is opened.
+    Steps,
+    /// Its links: once the item is opened.
+    Links,
+    /// The source line, last and small.
+    Source,
+}
+
+/// How a card is laid out: its parts in order, and whether it's outlined because it waits on the
+/// person. Made from the card alone, so two items that differ only in their kind or look are laid
+/// out the same (the typed items mockup: "the card's layout follows its fields, never its kind").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    pub parts: Vec<Part>,
+    pub outlined: bool,
+}
+
+/// The card's parts in the mockup's order (`design/typed-items-mockup`, frames 2 and 3), only the
+/// ones its item fills. A picture leads, right under the title and note, as a file's first page
+/// does; any other preview comes after the headline. On the card the steps fold into a bar and the
+/// links wait for the opened item; `opened` draws every step with its time, then the links. Every
+/// fact is on the card until tafs cloud serves which ones the card shows; the order is the one
+/// served. An item that fills only a title and a state is drawn with its head, its title and its
+/// source line, as before.
+pub fn layout(card: &Card, opened: bool) -> Layout {
+    let mut parts = vec![Part::Head, Part::Title];
+    if card.note.is_some() {
+        parts.push(Part::Note);
+    }
+    let picture = matches!(card.preview, Some(Preview::Picture { .. }));
+    if picture {
+        parts.push(Part::Preview);
+    }
+    if card.headline.is_some() {
+        parts.push(Part::Headline);
+    }
+    if card.preview.is_some() && !picture {
+        parts.push(Part::Preview);
+    }
+    if opened {
+        if !card.facts.is_empty() {
+            parts.push(Part::Facts);
+        }
+        if !card.steps.is_empty() {
+            parts.push(Part::Steps);
+        }
+        if !card.links.is_empty() {
+            parts.push(Part::Links);
+        }
+    } else {
+        if !card.steps.is_empty() {
+            parts.push(Part::Progress);
+        }
+        if !card.facts.is_empty() {
+            parts.push(Part::Facts);
+        }
+    }
+    parts.push(Part::Source);
+    Layout {
+        parts,
+        outlined: card.tone == "waiting_on_you",
+    }
+}
+
+/// The steps folded into a bar: each segment's tone, as drawn (`drawn_tone`), in the served order,
+/// and the words under it, tafs cloud's `steps_line` then the current step's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Progress {
+    pub segments: Vec<String>,
+    pub line: Option<String>,
+    pub current: Option<Said>,
+}
+
+/// The card's bar, or `None` with no steps. The current step is the first that isn't done; when
+/// every step is done, `steps_line` says so alone.
+pub fn progress(card: &Card) -> Option<Progress> {
+    if card.steps.is_empty() {
+        return None;
+    }
+    let current = card
+        .steps
+        .iter()
+        .find(|s| drawn_tone(&s.state.tone) != "done")
+        .map(|s| Said {
+            text: s.text.clone(),
+            by: s.by.clone(),
+        });
+    Some(Progress {
+        segments: card
+            .steps
+            .iter()
+            .map(|s| drawn_tone(&s.state.tone).to_string())
+            .collect(),
+        line: card.steps_line.clone(),
+        current,
+    })
 }

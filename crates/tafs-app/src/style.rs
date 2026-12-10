@@ -398,6 +398,16 @@ button.tafs-recipe-row { background: @tafs_panel; background-image: none; border
 .tafs-dot7.dot-amber { background-color: @tafs_amber; }
 .tafs-dot7.dot-blue { background-color: @tafs_blue; }
 .tafs-dot7.dot-no { background-color: @tafs_no; }
+/* A taf's item laid out by its fields (the typed items mockup, frame 2): the whole card is one button
+   with no chrome of its own, outlined in the amber and lightly washed when it waits on the person;
+   its steps fold into a bar of 4px segments in their tones. */
+button.tafs-item-card { background: none; border: none; box-shadow: none; padding: 0; min-height: 0; }
+.tafs-panel.tafs-item-waiting { border: 2px solid alpha(@tafs_amber, 0.55); background-color: mix(@tafs_panel, @tafs_amber, 0.05); }
+.tafs-item-segment { min-height: 4px; border-radius: 2px; background-color: alpha(@tafs_dim, 0.3); }
+.tafs-item-segment.dot-ok { background-color: @tafs_ok; }
+.tafs-item-segment.dot-amber { background-color: @tafs_amber; }
+.tafs-item-segment.dot-blue { background-color: @tafs_blue; }
+.tafs-item-segment.dot-no { background-color: @tafs_no; }
 .tafs-dot7.dot-dim { background-color: @tafs_dim; }
 .tafs-quote-bar { min-width: 2px; border-radius: 1px; background-color: @tafs_line; }
 .tafs-quoted { font-style: italic; }

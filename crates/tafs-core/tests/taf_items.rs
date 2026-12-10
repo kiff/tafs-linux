@@ -588,3 +588,226 @@ fn at_most_twelve_products_are_read() {
     served["preview"]["items"] = json!(many);
     assert_eq!(products_of(&served).1.len(), taf_items::MOST_PRODUCTS);
 }
+
+/// The typed items mockup's items (`crates/tafs-app/fixtures/items-typed*.json`, frames 2 and 3).
+fn typed(name: &str) -> Value {
+    let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+    for file in ["items-typed.json", "items-typed-opened.json"] {
+        let f: Value = serde_json::from_slice(
+            &std::fs::read(format!("{root}/crates/tafs-app/fixtures/{file}")).unwrap(),
+        )
+        .unwrap();
+        for s in f["scenarios"].as_array().unwrap() {
+            if s["name"] == name {
+                return s["served"].clone();
+            }
+        }
+    }
+    panic!("no typed fixture {name}")
+}
+
+fn parts(served: &Value, opened: bool) -> Vec<taf_items::Part> {
+    taf_items::layout(&taf_items::card(&item(served)), opened).parts
+}
+
+/// One item that fills every field a card lays out: a note, a headline, a table, steps, facts and
+/// a link.
+fn full() -> Value {
+    let mut v = typed("purchase");
+    v["state"]["note"] = json!({ "text": "Left at the door", "by": "taf" });
+    v["preview"] = typed("weekly")["preview"].clone();
+    v["links"] =
+        json!([{ "text": "Track it", "host": "example.com", "url": "https://example.com/t" }]);
+    v
+}
+
+/// The card's layout follows the fields it fills (frame 2): the head, the title, the note, the
+/// headline, a table after it, the steps folded into a bar, the facts, the source last. Opened
+/// (frame 3), every fact, then every step, then the links.
+#[test]
+fn a_card_is_laid_out_by_the_fields_its_item_fills_in_the_mockups_order() {
+    use taf_items::Part::*;
+    assert_eq!(
+        parts(&full(), false),
+        [Head, Title, Note, Headline, Preview, Progress, Facts, Source]
+    );
+    assert_eq!(
+        parts(&full(), true),
+        [Head, Title, Note, Headline, Preview, Facts, Steps, Links, Source]
+    );
+    // A picture leads, right under the title and note, as a file's first page.
+    assert_eq!(
+        parts(&typed("invoice"), true),
+        [Head, Title, Note, Preview, Headline, Facts, Steps, Links, Source]
+    );
+    assert_eq!(
+        parts(&typed("case"), false),
+        [Head, Title, Preview, Facts, Source]
+    );
+}
+
+/// Each field taken off the full item takes off its part alone, and the item still reads: a card
+/// is never laid out by a field it doesn't fill.
+#[test]
+fn a_card_with_each_field_missing_draws_without_that_part_alone() {
+    use taf_items::Part::*;
+    let cases: [(&str, &[taf_items::Part]); 6] = [
+        ("headline", &[Headline]),
+        ("preview", &[Preview]),
+        ("steps", &[Progress, Steps]),
+        ("facts", &[Facts]),
+        ("links", &[Links]),
+        ("note", &[Note]),
+    ];
+    for (field, gone) in cases {
+        let mut v = full();
+        if field == "note" {
+            v["state"].as_object_mut().unwrap().remove("note");
+        } else {
+            v.as_object_mut().unwrap().remove(field);
+        }
+        for opened in [false, true] {
+            let want: Vec<_> = parts(&full(), opened)
+                .into_iter()
+                .filter(|p| !gone.contains(p))
+                .collect();
+            assert_eq!(parts(&v, opened), want, "without {field}, opened {opened}");
+        }
+    }
+    // steps_line alone missing keeps the bar, with the current step's words alone.
+    let mut v = full();
+    v.as_object_mut().unwrap().remove("steps_line");
+    let bar = taf_items::progress(&taf_items::card(&item(&v))).unwrap();
+    assert_eq!(bar.line, None);
+    assert_eq!(bar.current.unwrap().text, "Delivered");
+}
+
+/// An item that fills only a title and a state is today's card: its head, its title, its source.
+#[test]
+fn an_item_with_only_a_title_and_a_state_is_todays_card() {
+    use taf_items::Part::*;
+    let mut v = full();
+    for field in [
+        "headline",
+        "preview",
+        "steps",
+        "steps_line",
+        "facts",
+        "links",
+    ] {
+        v.as_object_mut().unwrap().remove(field);
+    }
+    v["state"].as_object_mut().unwrap().remove("note");
+    for opened in [false, true] {
+        assert_eq!(parts(&v, opened), [Head, Title, Source]);
+    }
+}
+
+/// Only an item whose state's tone is `waiting_on_you` is outlined.
+#[test]
+fn only_an_item_that_waits_on_the_person_is_outlined() {
+    let outlined = |v: &Value| taf_items::layout(&taf_items::card(&item(v)), false).outlined;
+    assert!(outlined(&typed("case")));
+    for name in ["purchase", "weekly", "invoice"] {
+        assert!(!outlined(&typed(name)), "{name}");
+    }
+    for (name, served, _) in served() {
+        let tone = served["state"]["tone"].as_str().unwrap_or_default();
+        assert_eq!(outlined(&served), tone == "waiting_on_you", "{name}");
+    }
+}
+
+/// The bar has a segment per step in its drawn tone, tafs cloud's `steps_line`, and the first step
+/// that isn't done; once every step is done, the line alone.
+#[test]
+fn the_steps_fold_into_a_bar_with_the_served_line_and_the_current_step() {
+    let bar = taf_items::progress(&taf_items::card(&item(&typed("purchase")))).unwrap();
+    assert_eq!(bar.segments, ["done", "done", "in_progress"]);
+    assert_eq!(bar.line.as_deref(), Some("2 of 3 done"));
+    assert_eq!(bar.current.unwrap().text, "Delivered");
+    let done = taf_items::progress(&taf_items::card(&item(&typed("invoice")))).unwrap();
+    assert_eq!(done.current, None);
+    // A tone the contract doesn't name is drawn neutral, in the bar as on the dot.
+    let mut v = typed("purchase");
+    v["steps"][2]["state"]["tone"] = json!("glowing");
+    let bar = taf_items::progress(&taf_items::card(&item(&v))).unwrap();
+    assert_eq!(bar.segments[2], "neutral");
+    assert!(taf_items::progress(&taf_items::card(&item(&typed("case")))).is_none());
+}
+
+/// A picture preview is read only from the path tafs cloud serves it at, its item's id read decoded
+/// as a URL parser reads it.
+#[test]
+fn a_picture_is_read_only_from_tafs_clouds_preview_path() {
+    for ok in [
+        "/v1/tafs/taf-aaaa0000000000000000/items/invoice%3AINV-2026-118/preview",
+        "/v1/tafs/taf-f1c70000000000000000/items/run_result%3Aweekly-49/preview",
+        "/v1/tafs/taf-a/items/a.b~c_d-e%20f/preview",
+    ] {
+        assert!(taf_items::preview_path(ok), "{ok}");
+    }
+    for bad in [
+        "/v1/tafs/taf-a/items/x/preview/",
+        "/v1/tafs/taf-a/items/../preview",
+        "/v1/tafs/taf-a/items/x/thumb",
+        "/v1/tafs/taf-a/../me/x/preview",
+        "/v1/tafs//items/x/preview",
+        "/v1/tafs/taf-a/items/x?y=1/preview",
+        "https://shop.example/v1/tafs/taf-a/items/x/preview",
+        "/v1/tafs/taf-a/items/x/preview#",
+        // Escapes a URL parser decodes: a step out of the item, a slash, a query, a fragment, a
+        // control character, or a `%` that isn't an escape.
+        "/v1/tafs/taf-a/items/%2e%2e/preview",
+        "/v1/tafs/taf-a/items/%2E%2E/preview",
+        "/v1/tafs/taf-a/items/.%2e/preview",
+        "/v1/tafs/taf-a/items/%2e/preview",
+        "/v1/tafs/taf-a/items/a%2Fb/preview",
+        "/v1/tafs/taf-a/items/a%5Cb/preview",
+        "/v1/tafs/taf-a/items/a%3Fb/preview",
+        "/v1/tafs/taf-a/items/a%23b/preview",
+        "/v1/tafs/taf-a/items/a%0Ab/preview",
+        "/v1/tafs/taf-a/items/a%2/preview",
+        "/v1/tafs/taf-a/items/a%zzb/preview",
+        "/v1/tafs/taf-a/items/%ff/preview",
+        "/v1/tafs/taf-a/items/a%+fb/preview",
+    ] {
+        assert!(!taf_items::preview_path(bad), "{bad}");
+    }
+    // Every picture tafs cloud's fixtures serve reads.
+    for (name, served, _) in served() {
+        if let Some(Preview::Picture { src, .. }) = item(&served).preview {
+            if src.starts_with("/v1/tafs/") && src.ends_with("/preview") {
+                assert!(taf_items::preview_path(&src), "{name}: {src}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pictures_bytes_are_read_where_tafs_clouds_answer_says() {
+    // tafs cloud answers a preview with where its bytes are for a minute (handler.ts `itemsRoute`).
+    let answer = br#"{"url":"https://s3.test/delivered/fil_1?signed","url_expires":"2026-11-19T08:00:00.000Z"}"#;
+    assert_eq!(
+        taf_items::preview_url(answer).as_deref(),
+        Some("https://s3.test/delivered/fil_1?signed")
+    );
+    for bad in [
+        &br#"{"url":"http://s3.test/delivered/fil_1"}"#[..],
+        br#"{"url":"https://user:pw@s3.test/fil_1"}"#,
+        br#"{"url":"https://user@s3.test/fil_1"}"#,
+        br#"{"url":"file:///etc/passwd"}"#,
+        br#"{"url":"/v1/files/fil_1"}"#,
+        br#"{"url":"https://"}"#,
+        br#"{"url":7}"#,
+        br#"{"url_expires":"2026-11-19T08:00:00.000Z"}"#,
+        b"\x89PNG\r\n",
+        b"",
+    ] {
+        assert_eq!(
+            taf_items::preview_url(bad),
+            None,
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+}

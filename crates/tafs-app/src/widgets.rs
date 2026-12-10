@@ -196,7 +196,8 @@ pub fn taf_avatar(
 /// A taf in a list (Your tafs, the tafs being set up, the Overview's lines): the mascot's still for
 /// its state (`face`), bare, as the voice design's validated "Home, ten tafs" frame draws each row:
 /// the cut-out fills its square, with no panel, tile or line behind it. Its doors' rim goes round it
-/// while a door is open, as `taf_avatar` draws one. It never moves: in a list nothing does, and the
+/// while a door is open, as `taf_avatar` draws one: a rounded square at 0.3 of the size, as every
+/// other app's rim on this row. It never moves: in a list nothing does, and the
 /// open taf's Talk and the call are the mascots that move. A screen reader skips it: the row says
 /// the taf.
 pub fn taf_face(
@@ -209,7 +210,7 @@ pub fn taf_face(
     let mascot = crate::mascot::Mascot::new(frame, frame, face);
     mascot.set_motion(tafs_core::mascot_motion::Motion::Still);
     mascot.set_hexpand(false);
-    with_rim(mascot.upcast(), color_index, size, frame / 2.0, rim)
+    with_rim(mascot.upcast(), color_index, size, size as f64 * 0.3, rim)
 }
 
 /// `inner` (`size` square, corners of `corner`) with the doors' rim round it while a door is open
@@ -455,6 +456,14 @@ mod tests {
             .join("\n");
         assert!(code.contains("Mascot::new(frame, frame, face)"));
         assert!(code.contains("set_motion(tafs_core::mascot_motion::Motion::Still)"));
+        // The doors' rim goes round the still, a rounded square at 0.3 as `taf_avatar`'s and the
+        // other apps' rims on the same row: the function ends by handing the still to it.
+        assert!(
+            code.trim_end().ends_with(
+                "with_rim(mascot.upcast(), color_index, size, size as f64 * 0.3, rim)\n}"
+            ),
+            "taf_face ends in its doors' rim at the 0.3 corner"
+        );
         for behind in ["add_css_class", "gtk::Box", "tafs-row-face", "set_overflow"] {
             assert!(!code.contains(behind), "{behind} behind the still");
         }
@@ -567,6 +576,7 @@ mod tests {
                 "connect.rs",
                 "connections.rs",
                 "devices.rs",
+                "items_panel.rs",
                 "kiff_account.rs",
                 "language_picker.rs",
                 "needs_you.rs",
