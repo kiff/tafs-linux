@@ -3,6 +3,21 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.6
+
+**The mascot on each taf's row, item cards laid out by their fields, a picture preview's own cap, and the keyring's refusal said once**
+- Each taf's row in Your tafs (and its tafs being set up, and a trial's row) and the Overview's TAF column leads with the
+  mascot's still for its state, bare: Working while tafs cloud says it runs, Needs you while it waits, else Idle
+  (`TafRow.face`, `widgets::taf_face`). It never moves in a list, and a screen reader skips it.
+- A taf's item cards are laid out by the fields each item fills, never by its kind: the note, a picture preview, the
+  headline drawn large, other previews, the steps folded into a bar, the facts in two columns and the source last. An
+  item waiting on the person is outlined in amber, and the card opens the whole item in a sheet.
+- A picture preview's bytes are read at most `most_bytes` from tafs's `vectors/item-preview.json` (10 MiB), never the
+  file cap (`kiff::download_at_most`); past it, the card keeps the picture's words. The shared pin is at tafs `171609e`.
+- With no keyring, pairing says the keyring's refusal once, as its own line (`Step::Refused`).
+- For the release itself: the AppImage workflow checks the version before the signing gate (`tools/release-version.sh`),
+  and the calendar strip check fails a strip one day off.
+
 ## v1.2.5
 
 **Watch the run on a saved sign-in, Download my data, refusal cards on Needs you, product cards, and a taf with no Card that isn't revoked**
