@@ -349,12 +349,22 @@ mod tests {
             read(200, &marked(&big, yes.clone(), Some(HOSTED_TYPE)), "s1"),
             Read::Failed
         );
-        let mut untimed =
-            serde_json::from_slice::<serde_json::Value>(&marked(&jpg, yes, Some(HOSTED_TYPE)))
-                .unwrap();
+        let mut untimed = serde_json::from_slice::<serde_json::Value>(&marked(
+            &jpg,
+            yes.clone(),
+            Some(HOSTED_TYPE),
+        ))
+        .unwrap();
         untimed.as_object_mut().unwrap().remove("taken_at");
         assert_eq!(
             read(200, &serde_json::to_vec(&untimed).unwrap(), "s1"),
+            Read::Failed
+        );
+        // Only a whole JPEG start: FF D8 then a marker, never FF D8 alone.
+        let mut cut = jpg.clone();
+        cut[2] = 0x00;
+        assert_eq!(
+            read(200, &marked(&cut, yes.clone(), Some(HOSTED_TYPE)), "s1"),
             Read::Failed
         );
         // A WebP's bytes under a hosted mark are never decoded as a JPEG, nor a JPEG's as a WebP.
@@ -364,6 +374,33 @@ mod tests {
         };
         assert_eq!(pixels(&as_hosted), None);
         assert_eq!(pixels(&Shot { hosted: false, ..s }), None);
+    }
+
+    /// A hosted JPEG is held to the same size as a WebP: one wider or taller than any page has no pixels.
+    #[test]
+    fn a_hosted_jpeg_bigger_than_any_page_has_no_pixels() {
+        let shot = |w: u32, h: u32| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(w, h, image::Rgb([0, 0, 0]))
+                .write_to(&mut out, image::ImageFormat::Jpeg)
+                .unwrap();
+            Shot {
+                step: "s".into(),
+                taken_at: Utc::now(),
+                image: out.into_inner(),
+                hosted: true,
+            }
+        };
+        assert_eq!(pixels(&shot(MAX_WIDTH + 1, 1)), None);
+        assert_eq!(pixels(&shot(1, MAX_HEIGHT + 1)), None);
+        assert_eq!(
+            pixels(&shot(MAX_WIDTH, 1)).map(|(w, h, _)| (w, h)),
+            Some((MAX_WIDTH, 1))
+        );
+        assert_eq!(
+            pixels(&shot(1, MAX_HEIGHT)).map(|(w, h, _)| (w, h)),
+            Some((1, MAX_HEIGHT))
+        );
     }
 
     #[test]
