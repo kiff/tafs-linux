@@ -3946,3 +3946,18 @@ fn save_screenshot(window: &gtk::Window, path: &str) -> Result<(), String> {
     let texture = renderer.render_texture(&node, Some(&bounds));
     texture.save_to_png(path).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    /// The Overview's report read, from its source: the report of a run that started keeps why
+    /// that run stopped (`access::reported`), never a report built with no error.
+    #[test]
+    fn the_report_read_keeps_why_a_started_run_stopped() {
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        let read = &main[main.find("\nfn taf_reads(").unwrap()..];
+        let read = &read[..read.find("\n}\n").unwrap()];
+        assert!(read.contains("Ok(tafs_core::access::reported(&runs, text))"));
+        assert!(!read.contains("error: None"));
+    }
+}
