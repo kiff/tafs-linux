@@ -40,6 +40,11 @@ fn keyring_refused(w: &WordBook) -> String {
     w.line("pair.keyring_refused").unwrap_or_default()
 }
 
+/// The step a refused keyring stops at: its own line, drawn alone.
+fn keyring_step(w: &WordBook) -> Step {
+    Step::Refused(keyring_refused(w))
+}
+
 /// The QR code's side on screen, as tafs-macos draws it, and its white margin.
 const SIDE: i32 = 220;
 const MARGIN: i32 = 12;
@@ -457,7 +462,7 @@ pub fn body(
                 }
                 if let Err(refused) = writable {
                     eprintln!("the keyring refused before pairing: {}", refused.0);
-                    return show(&ui, &w, &Step::Refused(keyring_refused(&w)));
+                    return show(&ui, &w, &keyring_step(&w));
                 }
                 let name = signin::device_name(&w).unwrap_or_else(|e| panic!("{e}"));
                 let key = Arc::new(DeviceKey::generate());
@@ -566,7 +571,7 @@ pub fn body(
                     Err(Ended::Stopped(Stopped::Failed(e))) => {
                         show(&ui, &w, &Step::Failed(why(&e, &w)))
                     }
-                    Err(Ended::Keyring) => show(&ui, &w, &Step::Refused(keyring_refused(&w))),
+                    Err(Ended::Keyring) => show(&ui, &w, &keyring_step(&w)),
                 }
             });
         })
@@ -816,7 +821,7 @@ mod tests {
             let device = w.line("device.linux").unwrap();
             let line = keyring_refused(&w);
             assert!(!line.is_empty(), "{language}");
-            let note = failed_note(&Step::Refused(line.clone()), &w, &device).unwrap();
+            let note = failed_note(&keyring_step(&w), &w, &device).unwrap();
             assert_eq!(note, line, "{language}: the line as it is");
             let framed = w
                 .get("pair.failed", &[("device", &device), ("why", "")])
