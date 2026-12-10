@@ -26,8 +26,9 @@ signs this computer's key. The iPad has no computer side to port (it has the pho
    over itself and read back, or, with none, an empty item is written, read back and deleted. If
    it refuses, the pairing stops there, with no code and nothing for the phone to approve, and
    says what it needs in `pair.keyring_refused`'s words: a keyring that's running and unlocked
-   (GNOME Keyring, KWallet, KeePassXC), then a new code. The keyring's own error goes to the log
-   only.
+   (GNOME Keyring, KWallet, KeePassXC), then a new code. That line is the whole note, as the Mac
+   draws `pair.keychain_refused`: it already says to show a new code and try again, so it never
+   goes inside `pair.failed` (`Step::Refused`). The keyring's own error goes to the log only.
 2. **A new device key and a new nonce** (32 random bytes, base64url) for each code. KIFF refuses a
    pairing for a key that's already a device's, so a view-only computer never pairs its old key.
 3. **The QR code's text**, `kiff.pair.v1`, keys sorted, slashes as they are:

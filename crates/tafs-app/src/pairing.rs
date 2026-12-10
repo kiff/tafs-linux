@@ -40,6 +40,11 @@ fn keyring_refused(w: &WordBook) -> String {
     w.line("pair.keyring_refused").unwrap_or_default()
 }
 
+/// The step a refused keyring stops at: its own line, drawn alone.
+fn keyring_step(w: &WordBook) -> Step {
+    Step::Refused(keyring_refused(w))
+}
+
 /// The QR code's side on screen, as tafs-macos draws it, and its white margin.
 const SIDE: i32 = 220;
 const MARGIN: i32 = 12;
@@ -87,6 +92,9 @@ enum Step {
     Code(Code),
     Expired,
     Failed(String),
+    /// Refused with a whole line of its own (the keyring's: what it needs, and to show a new code),
+    /// drawn as it is: never inside `pair.failed`, whose own sentence would say it again.
+    Refused(String),
     /// Put aside while the other way runs (the sign-in's Continue): no code, no claim, and "Show
     /// the code" to start again.
     Paused,
@@ -155,13 +163,13 @@ fn show(ui: &Ui, w: &WordBook, step: &Step) {
     ui.starting.set_visible(matches!(step, Step::Starting));
     ui.starting.set_spinning(matches!(step, Step::Starting));
     ui.note.set_visible(match step {
-        Step::Expired | Step::Failed(_) => true,
+        Step::Expired | Step::Failed(_) | Step::Refused(_) => true,
         Step::Code(code) => code.key_note.is_some(),
         _ => false,
     });
     ui.again.set_visible(matches!(
         step,
-        Step::Expired | Step::Failed(_) | Step::Paused
+        Step::Expired | Step::Failed(_) | Step::Refused(_) | Step::Paused
     ));
     ui.note.remove_css_class("tafs-no");
     ui.note.remove_css_class("tafs-dim");
@@ -197,15 +205,25 @@ fn show(ui: &Ui, w: &WordBook, step: &Step) {
             ui.again
                 .set_label(&w.line("pair.new_code").unwrap_or_default());
         }
-        Step::Failed(why) => {
-            ui.note.set_label(
-                &w.get("pair.failed", &[("device", &device), ("why", why)])
-                    .unwrap_or_default(),
-            );
+        Step::Failed(_) | Step::Refused(_) => {
+            ui.note
+                .set_label(&failed_note(step, w, &device).unwrap_or_default());
             ui.note.add_css_class("tafs-no");
             ui.again
                 .set_label(&w.line("common.try_again").unwrap_or_default());
         }
+    }
+}
+
+/// The note under a pairing that didn't work: KIFF's or the app's reason inside `pair.failed`, or a
+/// line that says it all (`Step::Refused`) as it is.
+fn failed_note(step: &Step, w: &WordBook, device: &str) -> Option<String> {
+    match step {
+        Step::Failed(why) => w
+            .get("pair.failed", &[("device", device), ("why", why)])
+            .ok(),
+        Step::Refused(line) => Some(line.clone()),
+        _ => None,
     }
 }
 
@@ -444,7 +462,7 @@ pub fn body(
                 }
                 if let Err(refused) = writable {
                     eprintln!("the keyring refused before pairing: {}", refused.0);
-                    return show(&ui, &w, &Step::Failed(keyring_refused(&w)));
+                    return show(&ui, &w, &keyring_step(&w));
                 }
                 let name = signin::device_name(&w).unwrap_or_else(|e| panic!("{e}"));
                 let key = Arc::new(DeviceKey::generate());
@@ -553,7 +571,7 @@ pub fn body(
                     Err(Ended::Stopped(Stopped::Failed(e))) => {
                         show(&ui, &w, &Step::Failed(why(&e, &w)))
                     }
-                    Err(Ended::Keyring) => show(&ui, &w, &Step::Failed(keyring_refused(&w))),
+                    Err(Ended::Keyring) => show(&ui, &w, &keyring_step(&w)),
                 }
             });
         })
@@ -787,4 +805,43 @@ pub fn present(
         dialog.connect_closed(move |_| pairing.stop());
     }
     dialog.present(Some(parent));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The keyring's refusal is drawn alone: its line already says to show a new code and try
+    /// again, so the note never says it twice, in any language at the pin.
+    #[test]
+    fn the_keyring_refusal_is_its_own_line_said_once() {
+        for language in tafs_core::words::SHIPPED {
+            let w =
+                WordBook::load(&WordBook::default_root(), language).expect("the words at the pin");
+            let device = w.line("device.linux").unwrap();
+            let line = keyring_refused(&w);
+            assert!(!line.is_empty(), "{language}");
+            let note = failed_note(&keyring_step(&w), &w, &device).unwrap();
+            assert_eq!(note, line, "{language}: the line as it is");
+            let framed = w
+                .get("pair.failed", &[("device", &device), ("why", "")])
+                .unwrap();
+            let frame = framed.trim();
+            assert!(
+                !frame.is_empty() && !note.contains(frame),
+                "{language}: never inside pair.failed"
+            );
+            assert!(!note.contains(".."), "{language}: one period");
+        }
+    }
+
+    /// A reason from KIFF or the app still goes inside `pair.failed`.
+    #[test]
+    fn a_reason_goes_inside_the_failed_line() {
+        let w = WordBook::load(&WordBook::default_root(), "en").expect("the words at the pin");
+        let note =
+            failed_note(&Step::Failed("pairing_expired".into()), &w, "this computer").unwrap();
+        assert!(note.contains("pairing_expired"), "{note}");
+        assert_eq!(failed_note(&Step::Expired, &w, "this computer"), None);
+    }
 }
