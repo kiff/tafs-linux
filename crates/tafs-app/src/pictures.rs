@@ -70,13 +70,32 @@ fn feed<E>(
     Ok(())
 }
 
+/// What a fed picture comes to: refused when its header claimed too much, and refused too when
+/// its loader never said its size, since then the cap was never applied (a loader that isn't
+/// GTK's own may not say it); else whether it decoded.
+fn outcome(prepared: bool, refused: bool, decoded: bool) -> Result<(), Unread> {
+    if refused {
+        return Err(Unread::Refused);
+    }
+    if !decoded {
+        return Err(Unread::Undecoded);
+    }
+    if !prepared {
+        return Err(Unread::Refused);
+    }
+    Ok(())
+}
+
 fn read(bytes: &[u8], box_w: f64, box_h: f64) -> Result<Pixels, Unread> {
     let kind = kind_of(bytes).ok_or(Unread::Undecoded)?;
     let loader = gdk_pixbuf::PixbufLoader::with_type(kind).map_err(|_| Unread::Undecoded)?;
     let refused = Rc::new(Cell::new(false));
+    let prepared = Rc::new(Cell::new(false));
     {
         let refused = refused.clone();
+        let prepared = prepared.clone();
         loader.connect_size_prepared(move |l, w, h| {
+            prepared.set(true);
             let (w, h) = (u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
             if !picture_size::fits(w, h) {
                 refused.set(true);
@@ -88,12 +107,11 @@ fn read(bytes: &[u8], box_w: f64, box_h: f64) -> Result<Pixels, Unread> {
     }
     let wrote = feed(bytes, |piece| loader.write(piece), || refused.get());
     let closed = loader.close();
-    if refused.get() {
-        return Err(Unread::Refused);
-    }
-    if wrote.is_err() || closed.is_err() {
-        return Err(Unread::Undecoded);
-    }
+    outcome(
+        prepared.get(),
+        refused.get(),
+        wrote.is_ok() && closed.is_ok(),
+    )?;
     let pixbuf = loader.pixbuf().ok_or(Unread::Undecoded)?;
     if pixbuf.bits_per_sample() != 8
         || pixbuf.n_channels() != if pixbuf.has_alpha() { 4 } else { 3 }
@@ -248,6 +266,21 @@ mod tests {
         let mut hidden = b"BM".to_vec();
         hidden.extend(encoded(20, 10, "png"));
         assert!(decode(&hidden, THUMB_SIDE, THUMB_SIDE).is_none());
+    }
+
+    #[test]
+    fn a_picture_whose_loader_never_said_its_size_is_refused() {
+        assert_eq!(outcome(true, false, true), Ok(()));
+        assert_eq!(
+            outcome(false, false, true),
+            Err(Unread::Refused),
+            "decoded, but its size never checked"
+        );
+        assert_eq!(outcome(true, true, true), Err(Unread::Refused));
+        assert_eq!(outcome(true, true, false), Err(Unread::Refused));
+        assert_eq!(outcome(false, true, false), Err(Unread::Refused));
+        assert_eq!(outcome(true, false, false), Err(Unread::Undecoded));
+        assert_eq!(outcome(false, false, false), Err(Unread::Undecoded));
     }
 
     #[test]
