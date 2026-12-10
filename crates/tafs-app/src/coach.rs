@@ -29,6 +29,7 @@ use tafs_core::session::KeptSession;
 use tafs_core::setup_approval;
 use tafs_core::sidebar::{Mode, Selection};
 use tafs_core::signin::Answer;
+use tafs_core::talks_first::Talked;
 use tafs_core::words::WordBook;
 
 use crate::chat::{owner, Composer, Sent};
@@ -121,6 +122,11 @@ struct Page {
     reading: Cell<bool>,
     /// Read, and the account has no Coach yet: starting it is signed, on the phone.
     no_coach: Cell<bool>,
+    /// With no Coach yet, tafs cloud's talks-first start, for a session that may send it
+    /// (`talks_first::may_talk_first`): the box shows at once, and Send starts Coach.
+    talks_first: RefCell<Option<tafs_core::talks_first::Start>>,
+    /// Coach is being started from Send: nothing more is sent meanwhile.
+    starting: Cell<bool>,
     polls: RefCell<Polls>,
     /// The thread goes to its latest at the next draw.
     follow: Cell<bool>,
@@ -315,6 +321,8 @@ pub fn page(
         drawn: RefCell::new(None),
         reading: Cell::new(false),
         no_coach: Cell::new(false),
+        talks_first: RefCell::new(None),
+        starting: Cell::new(false),
         polls: RefCell::new(coach_send::polls()),
         follow: Cell::new(true),
         root: root.clone(),
@@ -449,12 +457,16 @@ pub fn page(
                         glib::idle_add_local_once(move || p.previous());
                     }
                 }
-                // `GET /v1/setup` with no Coach yet: its start.
+                // `GET /v1/setup` with no Coach yet: its start, and the talks-first box where tafs
+                // cloud serves that start (a file sends nothing).
                 None if std::fs::read(&path)
                     .ok()
                     .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
                     .and_then(|v| serde_json::to_vec(v.get("answer").unwrap_or(&v)).ok())
-                    .is_some_and(|b| coach::setup_id(&b) == Ok(None)) =>
+                    .is_some_and(|b| {
+                        *page.talks_first.borrow_mut() = tafs_core::talks_first::Start::read(&b);
+                        coach::setup_id(&b) == Ok(None)
+                    }) =>
                 {
                     page.no_coach.set(true);
                     page.draw();
@@ -558,7 +570,7 @@ impl Page {
             .await
             .unwrap_or_else(|_| Err(Fail::Why(String::new())));
         match read {
-            Ok((Some(id), tools)) => {
+            Ok((Some(id), tools, _)) => {
                 if let CoachSource::Cloud {
                     kept, languages, ..
                 } = &self.source
@@ -573,8 +585,14 @@ impl Page {
                 *self.coach_tools.borrow_mut() = tools;
                 self.load_thread().await;
             }
-            // No Coach yet: its start, which is signed, on the phone.
-            Ok((None, _)) => {
+            // No Coach yet: its start, which is signed, on the phone; or, where tafs cloud serves
+            // its talks-first start, the box at once (design/coach-talks-first-mockup, frame 2).
+            Ok((None, _, start)) => {
+                let may = match &self.source {
+                    CoachSource::Cloud { kept, .. } => tafs_core::talks_first::may_talk_first(kept),
+                    _ => false,
+                };
+                *self.talks_first.borrow_mut() = start.filter(|_| may);
                 self.no_coach.set(true);
                 *self.drawn.borrow_mut() = None;
                 self.draw();
@@ -976,6 +994,81 @@ impl Page {
 
     /// One of an improvement's first messages (`improveExamples`): sent as it is, the box left as
     /// it was (`submitSetup(example)`).
+    /// The box shows with no Coach yet: tafs cloud served its talks-first start, to a session that
+    /// may send it.
+    fn talks_first_box(&self) -> bool {
+        self.no_coach.get()
+            && self.conv.borrow().setup.is_none()
+            && self.talks_first.borrow().is_some()
+    }
+
+    /// Send in the talks-first box: Coach started with nothing asked, then the
+    /// words sent to it. If Coach doesn't start, the words go back in the box with why; if tafs
+    /// cloud's start changed meanwhile, nothing was signed, and Coach is read and drawn again
+    /// (`talks_first::start`).
+    fn start_talking(self: &Rc<Self>) {
+        let words = self.draft();
+        if words.trim().is_empty() || self.starting.get() {
+            return;
+        }
+        let CoachSource::Cloud {
+            kept, languages, ..
+        } = self.source.clone()
+        else {
+            return;
+        };
+        self.starting.set(true);
+        self.set_draft("");
+        self.conv.borrow_mut().error = None;
+        self.composer_state();
+        let w = (*self.w).clone();
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            let talked = gtk::gio::spawn_blocking(move || {
+                let mut calls = TalkCalls {
+                    w: &w,
+                    token: &kept.token,
+                    languages: &languages,
+                };
+                tafs_core::talks_first::start(&w, &kept, &mut calls)
+            })
+            .await
+            .unwrap_or_else(|_| Talked::Failed(String::new()));
+            p.starting.set(false);
+            let put_back = |p: &Rc<Page>| {
+                if p.draft().is_empty() {
+                    p.set_draft(&words);
+                }
+            };
+            match talked {
+                Talked::Started => {
+                    // Coach read as any Coach is, then the words go to it as a first message.
+                    p.talks_first.borrow_mut().take();
+                    p.no_coach.set(false);
+                    p.load_setup().await;
+                    if p.conv.borrow().setup.is_some() {
+                        p.send_now(&words);
+                    } else {
+                        put_back(&p);
+                    }
+                }
+                Talked::Changed => {
+                    put_back(&p);
+                    p.talks_first.borrow_mut().take();
+                    p.load_setup().await;
+                    p.conv.borrow_mut().error = p.w.line("version.out_of_date_card").ok();
+                    p.draw();
+                }
+                Talked::SignedOut => p.signed_out(),
+                Talked::Failed(why) => {
+                    put_back(&p);
+                    p.conv.borrow_mut().error = Some(why);
+                    p.draw();
+                }
+            }
+        });
+    }
+
     fn send_now(self: &Rc<Self>, words: &str) {
         if matches!(self.source, CoachSource::File { .. }) || self.conv.borrow().sending {
             return;
@@ -996,6 +1089,10 @@ impl Page {
     /// works, to its run. Words that weren't taken go back in the box.
     fn send(self: &Rc<Self>) {
         if matches!(self.source, CoachSource::File { .. }) {
+            return;
+        }
+        if self.talks_first_box() {
+            self.start_talking();
             return;
         }
         let words = self.draft();
@@ -1785,14 +1882,22 @@ impl Page {
         else {
             return;
         };
-        self.composer.bar.set_visible(c.setup.is_some());
+        // With no Coach yet, the talks-first box shows at once; its tray waits for Coach.
+        let talks_first =
+            c.setup.is_none() && self.no_coach.get() && self.talks_first.borrow().is_some();
+        self.composer
+            .bar
+            .set_visible(c.setup.is_some() || talks_first);
         self.tools.set_visible(c.setup.is_some());
         // An improvement's first message carries no files (`improvementHoldsFiles`): the words go
         // alone, the files wait for the next message, and the paperclip isn't offered meanwhile.
         let improving = c.improving.is_some();
         let files_wait = improving && !self.attach.files.borrow().is_empty();
         self.files_wait.set_visible(files_wait);
-        self.attach.button.set_visible(!improving);
+        // No files before Coach is there: they'd have no taf to go to.
+        self.attach
+            .button
+            .set_visible(!improving && c.setup.is_some());
         let (ready, held) = if files_wait {
             (false, None)
         } else {
@@ -1811,23 +1916,42 @@ impl Page {
     /// tools are still to give; nothing once they're given, or before tafs cloud has said.
     fn draw_tools_row(&self) {
         let shown = self.conv.borrow().setup.is_some();
-        let words = tafs_core::coach_tools::row(&self.w, self.coach_tools.borrow().as_ref())
+        let tools = self.coach_tools.borrow();
+        // Given on another device: the app's own line, which opens nothing.
+        let elsewhere = tafs_core::coach_tools::elsewhere_line(&self.w, tools.as_ref())
             .ok()
-            .flatten()
+            .flatten();
+        let words = elsewhere
+            .clone()
+            .or_else(|| {
+                tafs_core::coach_tools::row(&self.w, tools.as_ref())
+                    .ok()
+                    .flatten()
+            })
             .filter(|_| shown);
         let Some(words) = words else {
             self.tools_row.set_visible(false);
             return;
         };
         let h = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let l = one_line(&words, 14, 600, &["tafs-amber-text"]);
+        // The line given elsewhere is said whole, and dim: nothing here to press.
+        let l = if elsewhere.is_some() {
+            let l = text(&words, 14, 600, &["tafs-dim"]);
+            l.set_xalign(0.0);
+            l
+        } else {
+            one_line(&words, 14, 600, &["tafs-amber-text"])
+        };
         l.set_hexpand(true);
         h.append(&l);
-        let chevron = symbol("go-next-symbolic", 13);
-        chevron.add_css_class("tafs-dim");
-        chevron.set_accessible_role(gtk::AccessibleRole::Presentation);
-        h.append(&chevron);
+        if elsewhere.is_none() {
+            let chevron = symbol("go-next-symbolic", 13);
+            chevron.add_css_class("tafs-dim");
+            chevron.set_accessible_role(gtk::AccessibleRole::Presentation);
+            h.append(&chevron);
+        }
         self.tools_row.set_child(Some(&h));
+        self.tools_row.set_sensitive(elsewhere.is_none());
         self.tools_row.set_visible(true);
     }
 
@@ -1836,7 +1960,8 @@ impl Page {
     /// iPad, behind `ApprovalGate`, so here the gate's line stands in its place and nothing is
     /// sent. Not now closes it.
     fn open_tools(self: &Rc<Self>) {
-        let Some(tools) = self.coach_tools.borrow().clone() else {
+        // Given on another device: nothing opens here.
+        let Some(tools) = self.coach_tools.borrow().clone().filter(|t| !t.elsewhere()) else {
             return;
         };
         let Ok(l) = tafs_core::coach_tools::sheet(&self.w, &tools) else {
@@ -2148,7 +2273,7 @@ fn read_setup(
     w: &WordBook,
     kept: &KeptSession,
     languages: &[&'static str],
-) -> Result<(Option<String>, Option<CoachTools>), Fail> {
+) -> Result<SetupRead, Fail> {
     let a = crate::kiff::cloud(&kept.token, languages, coach::SETUP_PATH)
         .map_err(|e| Fail::Why(e.words(w).unwrap_or_default()))?;
     if a.status == 401 {
@@ -2159,8 +2284,55 @@ fn read_setup(
     }
     let id = coach::setup_id(&a.body)
         .map_err(|_| Fail::Why(tafs_core::signin::plain_words(w, 200).unwrap_or_default()))?;
-    // Coach's tools as KIFF has them, from the same read (`setupRead().tools`).
-    Ok((id, CoachTools::read(&a.body)))
+    // Coach's tools as KIFF has them, from the same read (`setupRead().tools`), and, with no
+    // Coach yet, a talks-first start.
+    let start = id
+        .is_none()
+        .then(|| tafs_core::talks_first::Start::read(&a.body))
+        .flatten();
+    Ok((id, CoachTools::read(&a.body), start))
+}
+
+/// `GET /v1/setup` read: Coach's id, its tools, and with no Coach yet a talks-first start.
+type SetupRead = (
+    Option<String>,
+    Option<CoachTools>,
+    Option<tafs_core::talks_first::Start>,
+);
+
+/// The app's calls for starting Coach talking first: tafs cloud and KIFF as the session, the
+/// draft with the device key's header, and every approval's clock.
+struct TalkCalls<'a> {
+    w: &'a WordBook,
+    token: &'a str,
+    languages: &'a [&'static str],
+}
+
+impl tafs_core::talks_first::Calls for TalkCalls<'_> {
+    fn read_setup(&mut self) -> Result<Answer, String> {
+        crate::kiff::cloud(self.token, self.languages, coach::SETUP_PATH)
+            .map_err(|e| e.words(self.w).unwrap_or_default())
+    }
+
+    fn submit(&mut self, signed: &tafs_core::talks_first::Signed) -> Result<Answer, String> {
+        crate::kiff::send_talks_first(self.token, self.languages, signed)
+            .map_err(|e| e.words(self.w).unwrap_or_default())
+    }
+
+    fn claim(&mut self, body: &[u8]) -> Result<Answer, String> {
+        crate::kiff::cloud_send(
+            self.token,
+            self.languages,
+            "POST",
+            coach::SETUP_PATH,
+            Some(body),
+        )
+        .map_err(|e| e.words(self.w).unwrap_or_default())
+    }
+
+    fn signed_at(&mut self) -> String {
+        crate::key_approval::signed_at()
+    }
 }
 
 /// What a thread read brought: the chats when they were read, the one chosen, and the thread.
@@ -2428,7 +2600,7 @@ fn on_screen_switch(page: &Rc<Page>, id: &str, name: &str) -> gtk::Widget {
 fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
     let column = &page.column;
     if page.no_coach.get() {
-        column.append(&intro(&page.w));
+        column.append(&intro(&page.w, page.talks_first.borrow().is_some()));
         return;
     }
     if let Some((title, line)) = &lines.starts {
@@ -2717,8 +2889,10 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
 }
 
 /// Coach before it's started (`introBefore`): board 9, "Coach mode", and, where Start would be,
-/// why this computer can't: starting Coach is signed, so it's done on the phone.
-fn intro(w: &WordBook) -> gtk::Widget {
+/// why this computer can't: starting Coach is signed, so it's done on the phone. With tafs
+/// cloud's talks-first start (`talks_first`), no wall: the box is there from the start
+/// (design/coach-talks-first-mockup, frame 2), and its first Send starts Coach.
+fn intro(w: &WordBook, talks_first: bool) -> gtk::Widget {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 14);
     v.set_margin_top(24);
     v.append(&crate::illustrations::coach_starting());
@@ -2728,6 +2902,9 @@ fn intro(w: &WordBook) -> gtk::Widget {
         700,
         &["tafs-coach-text"],
     ));
+    if talks_first {
+        return v.upcast();
+    }
     if let Ok(tafs_core::approval::Gate::NotReady(n)) =
         tafs_core::approval::gate(w, Mode::Kiff, tafs_core::approval::THIS_COMPUTER)
     {
