@@ -14,7 +14,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
   item waiting on the person is outlined in amber, and the card opens the whole item in a sheet.
 - A picture preview's bytes are read at most `most_bytes` from tafs's `vectors/item-preview.json` (10 MiB), never the
   file cap (`kiff::download_at_most`); past it, the card keeps the picture's words. The shared pin is at tafs `171609e`.
-- With no keyring, pairing says the keyring's refusal once, as its own line (`Step::Refused`).
+- With no keyring running or unlocked, pairing says the keyring's refusal once, as its own line (`Step::Refused`).
 - For the release itself: the AppImage workflow checks the version before the signing gate (`tools/release-version.sh`),
   and the calendar strip check fails a strip one day off.
 
