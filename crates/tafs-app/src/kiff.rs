@@ -565,6 +565,30 @@ pub fn send_device_signed(
     )
 }
 
+/// Coach's talks-first draft (`talks_first::Signed`), to KIFF as the session with the device key's
+/// header: only to `POST /v1/me/agent-drafts`, and only the body a talks-first start served, which
+/// is all a `Signed` can hold.
+pub fn send_talks_first(
+    token: &str,
+    languages: &[&str],
+    signed: &tafs_core::talks_first::Signed,
+) -> Result<Answer, KiffError> {
+    let url = format!("{KIFF_API}{}", tafs_core::talks_first::DRAFT_PATH);
+    if !may_send_to(&url) {
+        return Err(KiffError::Unreadable);
+    }
+    Kiff::read(
+        agent()
+            .request("POST", &url)
+            .set("Accept", "application/json")
+            .set("Accept-Language", &accept_language(languages))
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Content-Type", "application/json")
+            .set(tafs_core::device_signed::HEADER, signed.header())
+            .send_bytes(signed.body()),
+    )
+}
+
 /// A file's bytes, straight to storage where tafs cloud said (`TafsCloud.upload`): no session
 /// goes with them, only the headers tafs cloud gave, and only to an HTTPS address. Two minutes.
 pub fn upload(to: &tafs_core::attach::Upload, data: &[u8]) -> Result<u16, KiffError> {

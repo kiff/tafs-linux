@@ -65,6 +65,10 @@ pub struct CoachTools {
     pub connect: Option<Vec<String>>,
     pub card: Option<CardDraft>,
     pub step: Option<Step>,
+    /// Whether this session gives them here (`approves_here`): false only when tafs cloud says a
+    /// JSON `false`, to a session that approves nothing, whose tools and Cards are another
+    /// device's (kiff/tafs `docs/coach.md`, "A device that approves nothing starts Coach too").
+    pub approves_here: bool,
 }
 
 /// A line as written, or none where it's missing or isn't text (`Step.text`).
@@ -220,6 +224,7 @@ impl CoachTools {
             connect,
             card,
             step: t.get("coach_tools_step").and_then(step),
+            approves_here: t.get("approves_here") != Some(&Value::Bool(false)),
             state,
         })
     }
@@ -230,6 +235,24 @@ impl CoachTools {
 
     pub fn to_give(&self) -> bool {
         self.state == "to_give"
+    }
+
+    /// Still to give, and given on another device: the row is the app's own line, which opens
+    /// nothing.
+    pub fn elsewhere(&self) -> bool {
+        self.to_give() && !self.approves_here
+    }
+}
+
+/// The row's line when the tools are given on another device: the app's own "This device can't
+/// approve. Approve on another device…"; none otherwise.
+pub fn elsewhere_line(
+    w: &WordBook,
+    tools: Option<&CoachTools>,
+) -> Result<Option<String>, WordsError> {
+    match tools {
+        Some(t) if t.elsewhere() => w.line("approval.device_can_not_approve_approve").map(Some),
+        _ => Ok(None),
     }
 }
 
@@ -381,6 +404,38 @@ pub fn sheet(w: &WordBook, tools: &CoachTools) -> Result<SheetLines, WordsError>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn tools_are_given_elsewhere_only_when_tafs_cloud_says_false() {
+        let w = book();
+        let read = |extra: Value| {
+            let mut t = json!({"state": "to_give"});
+            if let Value::Object(e) = extra {
+                t.as_object_mut().unwrap().extend(e);
+            }
+            CoachTools::read(&serde_json::to_vec(&json!({"tools": t})).unwrap()).unwrap()
+        };
+        let line = w.line("approval.device_can_not_approve_approve").unwrap();
+        let elsewhere = read(json!({"approves_here": false}));
+        assert!(!elsewhere.approves_here && elsewhere.elsewhere());
+        assert_eq!(elsewhere_line(&w, Some(&elsewhere)).unwrap(), Some(line));
+        for here in [
+            json!({}),
+            json!({"approves_here": true}),
+            json!({"approves_here": "false"}),
+            json!({"approves_here": 0}),
+            json!({"approves_here": null}),
+        ] {
+            let t = read(here.clone());
+            assert!(t.approves_here && !t.elsewhere(), "{here}");
+            assert_eq!(elsewhere_line(&w, Some(&t)).unwrap(), None, "{here}");
+        }
+        // Once given, there's nothing to give elsewhere.
+        let mut given = read(json!({"approves_here": false}));
+        given.state = "given".into();
+        assert!(!given.elsewhere());
+        assert_eq!(elsewhere_line(&w, None).unwrap(), None);
+    }
 
     fn book() -> WordBook {
         WordBook::load(&WordBook::default_root(), "en").unwrap()

@@ -9,7 +9,9 @@ the person's own first, in tafs cloud's order and words. The lines are
 - **The title** and, beside it, the search: as the person types, a moment after the last key, the
   first page is read again for what was typed (`GET /v1/connect/apps?q=…`). Only the newest
   search's answer is kept, and a new search drops the last one's pages at once.
-- **The two ways a taf can use websites** (`ways`, the iPad's `BrowserWayRow`), first: the cloud
+- **Browsers**, first, as the Mac's (`connect.v2.browsers`, with its line "Where your tafs browse."),
+  drawn whenever tafs cloud sends a way or a saved sign-in.
+- **The two ways a taf can use websites** (`ways`, the iPad's `BrowserWayRow`), in Browsers: the cloud
   browser and the owner's Chrome, each with tafs cloud's title, its state on this account as a pill
   when sent, its line and its facts (`browser_ways::ways`, `connect.rs` › `way_row`). Each is read
   on its own: a way this app doesn't know, or one without its title and line, is left out, never
@@ -20,8 +22,9 @@ the person's own first, in tafs cloud's order and words. The lines are
     Account › Chrome. It shows only once planque lists the account's Chromes, as Account's row
     does. When tafs cloud leaves `paired` out (it couldn't read the pairing, or is a tafs cloud
     before it), nothing is offered on a guess. The sample offers none.
-- **The saved sign-ins** (`saved_sign_ins`, the iPad's `SavedSignInRow`), under the ways: each site signed in
-  to on a cloud browser connection, with its initials, its health line and who uses it (amber when it needs the
+- **The saved sign-ins** (`saved_sign_ins`, the iPad's `SavedSignInRow`), under their browser: each site signed in
+  to on a cloud browser connection, set in under the cloud browser's way, each once (`browser_ways::sign_ins_after`;
+  with no cloud way sent, after the ways, never dropped), with its initials, its health line and who uses it (amber when it needs the
   person soon, red when it stopped), Why? behind an ⓘ when tafs cloud says why, and Sign in again when tafs
   cloud offers it, in the amber when the sign-in needs the person (`browser_ways::saved_sign_ins`,
   `connect.rs` › `saved_sign_in_row`). Sign in again opens planque's live view on the phone and the Mac. This
@@ -88,7 +91,8 @@ left out, never the app.
 The sample shows the iPad reference set's apps (`ios/Tafs/Samples/connect-apps.json` at the pin,
 synced into `shared/`) in a screenshot, as the iPad's sample does, and nothing otherwise.
 `--page connect-apps` opens it, as `connect-apps.png`; with `--size 900x800`, CI's
-`connect-apps-narrow` draws the narrow window's rows.
+`connect-apps-narrow` draws the narrow window's rows. `connect-browsers` draws Browsers from tafs cloud's
+`connect-apps-saved-sign-ins` contract: the two ways, and its two sites under the cloud browser.
 
 ## Connecting
 

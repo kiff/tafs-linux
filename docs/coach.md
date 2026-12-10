@@ -19,7 +19,8 @@ In the iPad's order (`loadSetup`, `loadSetupThread`), at tafs cloud as the sessi
 1. **Coach's taf:** `GET /v1/setup`'s `setup.id` (`setupRead`, contract `setup-coach.json`), read
    as strictly as the iPad's `CloudTaf`. No Coach yet: its start (`introBefore`), board 9 and
    "Coach mode", with why this computer can't in Start's place: starting Coach is signed, so it's
-   done on the phone. The same answer's `tools` is Coach's tools as KIFF has them (below). Linux sends no `X-Time-Zone` with it: on a new account that header sets the account's zone, and this computer changes nothing.
+   done on the phone; or, where tafs cloud serves its talks-first start, the box at once (below,
+   "Coach talks first"). The same answer's `tools` is Coach's tools as KIFF has them (below). Linux sends no `X-Time-Zone` with it: on a new account that header sets the account's zone, and this computer changes nothing.
 2. **Its newest conversation:** `GET /v1/tafs/{id}/chats` (contract `coach-chats.json`), the chat
    with the latest `updated`. Without the list, the conversation reads without a session, as on
    the iPad.
@@ -266,6 +267,36 @@ starts nothing, so it opens only from the line. `tools` is read as leniently as 
 `JSONSerialization` read: a field of another shape is none, a group or a tool that isn't an
 object is left out, and a tool with no name too.
 
+## Coach talks first
+
+kiff/tafs `docs/coach.md`, "Coach talks first" and "A device that approves nothing starts Coach too";
+`tafs-core/src/talks_first.rs` (design/coach-talks-first-mockup, frame 2).
+- **The start:** with no Coach yet, `GET /v1/setup`'s `start` is `talks_first: true` (a JSON `true`
+  only), `to_give`, `kiff.request.v1`, Coach's agent, and lists exactly one request: `draft`,
+  `POST /v1/me/agent-drafts` to KIFF's API (not the gateway), with no Card in KIFF's words and no
+  card title, whose body holds only `agent_id: "setup"`, `no_tools: true` and an optional `label`
+  in words, each once (`Start::read`). Anything else is no start, and nothing is signed.
+- **Who:** any session with a tenant and a device key, a view session too (`may_talk_first`):
+  talking to Coach is no act. Whether it's offered is tafs cloud's: it serves the start to a session
+  that approves nothing only while it holds the key KIFF seals that session's claim to.
+- **The box shows at once**, with no wall: board 9 and "Coach mode", and no paperclip until Coach is
+  there. Its first Send reads `GET /v1/setup` again and, only while it's still that start, signs
+  the draft's body exactly as served with the device key (`KIFF-Device-Signature`,
+  `kiff.request.v1`), with nothing asked. It's the one request this computer's device key signs
+  with no security key's check: a `talks_first::Signed` is made only from a `Start`, and
+  `kiff::send_talks_first` sends only that, only to `POST /v1/me/agent-drafts`.
+- **The claim:** KIFF answers with the claim secret, or, to a session that approves nothing, the
+  claim sealed to tafs cloud, which this computer never opens. Exactly one goes to tafs cloud's
+  `POST /v1/setup` as it came (`Drafted::claim_body`); both or neither claims nothing. Then the
+  words go to Coach as its first message. If Coach doesn't start, the words go back in the box with
+  "Couldn't start…" and why (a 503 `sealed_claim_off` says it in tafs cloud's words); if the start
+  changed meanwhile, nothing was signed, and Coach is read and drawn again.
+- **No planque and no alerts here:** those come with Coach's tools, under their own approval.
+- **Tools given on another device:** `tools.approves_here: false` (a JSON `false` only), sent to a
+  session that approves nothing, makes the tools row the app's own "This device can't approve.
+  Approve on another device…", dim, whole, and it opens nothing (`CoachTools::elsewhere`).
+- This computer never locks the box over Coach's tools, so `tools.talks_first` changes nothing here.
+
 ## Taking shape
 
 On a window wide enough (the conversation's page at least 780 px wide, `shaping`), what the
@@ -391,7 +422,10 @@ questions card waiting, a message its run never read as Not sent, and one tafs c
 shows mid-stream: its live line, the steps done and its words so far),
 `coach-empty` (`crates/tafs-app/fixtures/coach-empty.json` with no taf: board 7 over the empty
 chat), `coach-recipes` (the same, with `crates/tafs-app/fixtures/recipes.json`'s recipes under it),
-`coach-start` (`shared/contracts/setup-start.json`: no Coach yet, board 9) and
+`coach-start` (`shared/contracts/setup-start.json`: no Coach yet, board 9),
+`coach-talks-first` (`crates/tafs-app/fixtures/setup-talks-first.json`: no Coach yet and tafs
+cloud's talks-first start, the box at once), `coach-tools-elsewhere` (`setup-coach.json` with
+`tools.approves_here: false` over `coach-asks.json`: the row given on another device) and
 `coach-chats` (`--coach-chats shared/contracts/coach-chats.json`: Previous conversations open over
 the contract's conversation). `--coach-drafts <answers.json>` gives KIFF's answers to the drafts
 by id (`{"status", "answer"}`), never read: `coach-draft`

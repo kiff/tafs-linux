@@ -1,0 +1,25 @@
+{
+  "about": "GET /v1/setup before Coach exists, with Coach's talks-first start (kiff/tafs docs/coach.md, \"Coach talks first\"): its agent alone, no tools. Shaped by hand from setup-start-draft-alone.json until tafs cloud's contracts hold one.",
+  "answer": {
+    "setup": null,
+    "tools": null,
+    "start": {
+      "talks_first": true,
+      "state": "to_give",
+      "scheme": "kiff.request.v1",
+      "agent_id": "setup",
+      "requests": [
+        {
+          "id": "draft",
+          "method": "POST",
+          "path": "/v1/me/agent-drafts",
+          "body": {
+            "agent_id": "setup",
+            "label": "Coach",
+            "no_tools": true
+          }
+        }
+      ]
+    }
+  }
+}
