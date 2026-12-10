@@ -5,10 +5,15 @@
 use std::path::PathBuf;
 
 fn concurrency_of(workflow: &str) -> (String, String) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows").join(workflow);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.github/workflows")
+        .join(workflow);
     let text = std::fs::read_to_string(&path).expect("the workflow reads");
     let lines: Vec<&str> = text.lines().collect();
-    let at = lines.iter().position(|l| *l == "concurrency:").unwrap_or_else(|| panic!("{workflow} has no top-level concurrency"));
+    let at = lines
+        .iter()
+        .position(|l| *l == "concurrency:")
+        .unwrap_or_else(|| panic!("{workflow} has no top-level concurrency"));
     let (mut group, mut cancel) = (String::new(), String::new());
     for line in lines[at + 1..].iter().take_while(|l| l.starts_with("  ")) {
         if let Some((k, v)) = line.split_once(':') {
@@ -25,8 +30,15 @@ fn concurrency_of(workflow: &str) -> (String, String) {
 #[test]
 fn public_text_cancels_only_a_replaced_heads_run_never_an_edits_or_a_reviews() {
     let (group, cancel) = concurrency_of("public-text-pr.yml");
-    assert_eq!(cancel, "${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}");
-    for part in ["github.event_name == 'pull_request' && github.event.action != 'edited'", "github.event.pull_request.number", "github.run_id"] {
+    assert_eq!(
+        cancel,
+        "${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}"
+    );
+    for part in [
+        "github.event_name == 'pull_request' && github.event.action != 'edited'",
+        "github.event.pull_request.number",
+        "github.run_id",
+    ] {
         assert!(group.contains(part), "the group {group} has no {part}");
     }
 }
@@ -35,7 +47,11 @@ fn public_text_cancels_only_a_replaced_heads_run_never_an_edits_or_a_reviews() {
 fn the_appimage_check_cancels_only_its_own_older_head_and_a_run_by_hand_never() {
     let (group, cancel) = concurrency_of("appimage.yml");
     assert_eq!(cancel, "${{ github.event_name == 'pull_request' }}");
-    for part in ["github.event_name == 'pull_request'", "github.event.pull_request.number", "github.run_id"] {
+    for part in [
+        "github.event_name == 'pull_request'",
+        "github.event.pull_request.number",
+        "github.run_id",
+    ] {
         assert!(group.contains(part), "the group {group} has no {part}");
     }
 }

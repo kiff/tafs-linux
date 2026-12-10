@@ -470,7 +470,7 @@ mod tests {
         let offer = view.connections[2].browser.unused.as_ref().unwrap();
         assert_eq!(
             (offer.remove.as_str(), offer.confirm_title.as_str()),
-            ("Disconnect", "Disconnect Qonto?")
+            ("Disconnect", "Disconnect GitHub?")
         );
         assert_eq!(
             offer.confirm_body.as_deref(),
