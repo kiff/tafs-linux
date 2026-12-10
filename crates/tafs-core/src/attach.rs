@@ -25,6 +25,15 @@ const MB: u64 = 1 << 20;
 /// A file that isn't an image is refused over this before it's read (`AttachButton.read`).
 pub const READ_AT_MOST: u64 = 25 * MB;
 
+/// Reads `from` to its end, holding at most `most` bytes: `None` once it turns out longer, so a
+/// body past its cap is never kept whole. A read that fails is the reader's error.
+pub fn read_at_most(from: impl std::io::Read, most: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read as _;
+    let mut body = Vec::new();
+    from.take(most.saturating_add(1)).read_to_end(&mut body)?;
+    Ok((body.len() as u64 <= most).then_some(body))
+}
+
 /// `FilePrep.limits`: the media types tafs takes, with the most each may weigh.
 pub fn limit(media_type: &str) -> Option<u64> {
     Some(match media_type {

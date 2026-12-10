@@ -528,12 +528,13 @@ fn picture(src: String, alt: &str, source: &ItemsSource) -> gtk::Box {
     gtk::glib::spawn_future_local(async move {
         let bytes = gtk::gio::spawn_blocking(move || {
             // tafs cloud answers where the picture is for a minute; it's read there bare, with no
-            // session (`kiff::download`), so the bearer only ever goes to tafs cloud.
+            // session (`kiff::download_at_most`), so the bearer only ever goes to tafs cloud, and
+            // at most the picture's own cap, never a sent file's.
             let answer = crate::kiff::cloud(&token, &languages, &src)
                 .ok()
                 .filter(|a| a.status == 200)?;
             let url = taf_items::preview_url(&answer.body)?;
-            crate::kiff::download(&url)
+            crate::kiff::download_at_most(&url, taf_items::preview_most_bytes())
                 .ok()
                 .filter(|a| a.status == 200)
                 .map(|a| a.body)
@@ -665,7 +666,12 @@ mod tests {
         assert!(picture.contains("if !taf_items::preview_path(&src) {"));
         assert!(picture.contains("crate::kiff::cloud(&token, &languages, &src)"));
         assert!(picture.contains("let url = taf_items::preview_url(&answer.body)?;"));
-        assert!(picture.contains("crate::kiff::download(&url)"));
+        // The picture's own cap, from the shared vector; a plant that reads it with a sent file's
+        // cap (`download(&url)`, `READ_AT_MOST`) fails here.
+        assert!(picture
+            .contains("crate::kiff::download_at_most(&url, taf_items::preview_most_bytes())"));
+        assert!(!picture.contains("crate::kiff::download(&url)"));
+        assert!(!picture.contains("READ_AT_MOST"));
         assert_eq!(
             picture.matches("&token").count(),
             1,
@@ -673,8 +679,16 @@ mod tests {
         );
         assert_eq!(picture.matches("crate::kiff::").count(), 2);
         let kiff = include_str!("kiff.rs");
-        let download = &kiff[kiff.find("pub fn download(url: &str)").unwrap()..];
+        let file = &kiff[kiff.find("pub fn download(url: &str)").unwrap()..];
+        let file = &file[..file.find("\n}\n").unwrap()];
+        assert!(file.contains("download_at_most(url, tafs_core::attach::READ_AT_MOST)"));
+        let download = &kiff[kiff
+            .find("pub fn download_at_most(url: &str, most: u64)")
+            .unwrap()..];
         let download = &download[..download.find("\n}\n").unwrap()];
+        // An answer that says it's longer isn't read; one that turns out longer stops at the cap.
+        assert!(download.contains("if said.is_some_and(|n| n > most) {"));
+        assert!(download.contains("tafs_core::attach::read_at_most(response.into_reader(), most)"));
         assert!(download.contains("if !tafs_core::attach::storage_address(url) {"));
         assert!(download.contains(".redirects(0)"));
         for never in ["Authorization", "token", "Cookie"] {

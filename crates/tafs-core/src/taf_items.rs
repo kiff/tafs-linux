@@ -175,6 +175,23 @@ pub fn preview_path(src: &str) -> bool {
         })
 }
 
+/// The shared picture-preview rules, as pinned (`shared-pin.json`).
+const PREVIEW_VECTOR: &str = include_str!("../../../shared/vectors/item-preview.json");
+
+/// The most a picture preview is read at its address: the shared vector's `most_bytes`, the same
+/// in every app (what a file a taf delivers may weigh, 10 MiB). It's the picture's own cap, never
+/// the one a file sent in a chat is read with (`attach::READ_AT_MOST`). An answer that says it's
+/// longer isn't read, and one that turns out longer stops there; either way the words stand.
+pub fn preview_most_bytes() -> u64 {
+    static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        serde_json::from_str::<Value>(PREVIEW_VECTOR)
+            .ok()
+            .and_then(|v| v.get("most_bytes")?.as_u64())
+            .expect("item-preview.json names most_bytes")
+    })
+}
+
 /// Where tafs cloud's answer for a preview (`{url, url_expires}`) says the picture is, for a
 /// minute: an address storage may be reached at (HTTPS, with a host and no credentials in it), or
 /// none. It's read bare (`kiff::download`): no session goes to it, and no redirect is followed.
