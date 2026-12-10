@@ -1440,6 +1440,18 @@ mod watch_tests {
             code.contains("if after == Some(i) {\n                        signed_in(&browsers);")
         );
         assert!(code.contains("if after.is_none() {\n                    signed_in(&browsers);"));
+        // The group goes into the list, once, after the ways and their sign-ins, before Yours.
+        assert_eq!(code.matches("list.append(&browsers);").count(), 1);
+        let ways = code
+            .find("for (i, way) in apps.ways.iter().enumerate()")
+            .expect("the ways");
+        let put = code
+            .find("if after.is_none() {\n                    signed_in(&browsers);\n                }\n                list.append(&browsers);\n            }")
+            .expect("the group put in the list");
+        assert!(
+            after < ways && ways < put && put < yours,
+            "Browsers' group drawn before Yours"
+        );
     }
 
     /// planque's watch (`POST …/grants/{id}/watch`, then its `/browser/watch/{token}/frame`) is a
