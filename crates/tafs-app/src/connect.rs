@@ -1440,6 +1440,10 @@ mod watch_tests {
             code.contains("if after == Some(i) {\n                        signed_in(&browsers);")
         );
         assert!(code.contains("if after.is_none() {\n                    signed_in(&browsers);"));
+        // Each sign-in set in under its browser.
+        assert!(code.contains(
+            "let row = saved_sign_in_row(&ctx.w, sign);\n                        row.set_margin_start(40);\n                        browsers.append(&row);"
+        ));
         // The group goes into the list, once, after the ways and their sign-ins, before Yours.
         assert_eq!(code.matches("list.append(&browsers);").count(), 1);
         let ways = code
