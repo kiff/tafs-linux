@@ -736,19 +736,14 @@ fn strip_check(
                 "the selected day is out of view: {seen:?} of 0..{view}"
             )),
         }
-        // The week's first day at the start edge: within one cell of it, the cell's own drawn width.
-        let edge = |(from, to): (f64, f64)| {
-            let cell = to - from;
-            if right_to_left {
-                (view - to).abs() <= cell
-            } else {
-                from.abs() <= cell
-            }
-        };
-        match bounds(first) {
-            Some(b) if edge(b) => {}
-            seen => failed.push(format!(
-                "the week's first day isn't at the start edge: {seen:?} of 0..{view}"
+        // The week's first day at the start edge: within half its own drawn width, so a strip one
+        // day off fails whatever the gap between cells.
+        let off_edge = first_day_off_edge(bounds(first), view, right_to_left);
+        match off_edge {
+            Some(off) if off <= 0.0 => {}
+            _ => failed.push(format!(
+                "the week's first day isn't at the start edge: {:?} of 0..{view}",
+                bounds(first)
             )),
         }
         let direction = if right_to_left {
@@ -766,6 +761,16 @@ fn strip_check(
         drop(row);
         std::process::exit(i32::from(!failed.is_empty()));
     });
+}
+
+/// How far past the allowed tolerance the week's first day sits from the strip's start edge (the
+/// left or, right to left, the right), given its cell's drawn `bounds` in a view `view` wide: 0 or
+/// less is at the edge. The tolerance is half the cell's own width, so a strip scrolled one day
+/// off fails even with no gap between cells. None when the cell isn't drawn.
+fn first_day_off_edge(bounds: Option<(f64, f64)>, view: f64, right_to_left: bool) -> Option<f64> {
+    let (from, to) = bounds?;
+    let distance = if right_to_left { view - to } else { from };
+    Some(distance.abs() - (to - from) / 2.0)
 }
 
 /// Where the strip scrolls to show the day `x` from its start: from the left, or right to left
@@ -1013,7 +1018,7 @@ fn empty(words: &str) -> gtk::Label {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_offset;
+    use super::{first_day_off_edge, strip_offset};
 
     #[test]
     fn the_strip_opens_on_the_selected_week_from_its_start_edge() {
@@ -1027,5 +1032,38 @@ mod tests {
         // Never past either end.
         assert_eq!(strip_offset(3000.0, 2000.0, false), 2000.0);
         assert_eq!(strip_offset(3000.0, 2000.0, true), 0.0);
+    }
+
+    #[test]
+    fn a_strip_one_day_off_fails_the_edge_check_whatever_the_gap() {
+        let view = 1000.0;
+        let at = |from: f64| Some((from, from + 46.0));
+        // At the start edge, or a pixel or two from it: held, left to right and right to left.
+        assert!(first_day_off_edge(at(0.0), view, false).unwrap() <= 0.0);
+        assert!(first_day_off_edge(at(-1.5), view, false).unwrap() <= 0.0);
+        assert!(first_day_off_edge(at(view - 46.0), view, true).unwrap() <= 0.0);
+        assert!(first_day_off_edge(at(view - 47.0), view, true).unwrap() <= 0.0);
+        // One day off, inside the view or past its edge, with cells 6 apart or with none between them: fails both
+        // ways, left to right and right to left.
+        for step in [46.0 + 6.0, 46.0] {
+            assert!(
+                first_day_off_edge(at(step), view, false).unwrap() > 0.0,
+                "{step}"
+            );
+            assert!(
+                first_day_off_edge(at(-step), view, false).unwrap() > 0.0,
+                "{step}"
+            );
+            assert!(
+                first_day_off_edge(at(view - 46.0 - step), view, true).unwrap() > 0.0,
+                "{step}"
+            );
+            assert!(
+                first_day_off_edge(at(view - 46.0 + step), view, true).unwrap() > 0.0,
+                "{step}"
+            );
+        }
+        // A first day that isn't drawn has no edge to be at.
+        assert_eq!(first_day_off_edge(None, view, false), None);
     }
 }
