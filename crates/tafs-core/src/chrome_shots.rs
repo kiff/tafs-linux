@@ -1,10 +1,11 @@
-//! The picture a paired Chrome kept just before a taf's step acted (kiff/tafs `docs/chrome.md`, "Screenshots of a run's
+//! The picture a paired Chrome kept just before a taf's step acted, or planque's hosted browser after a step that acted (kiff/tafs `docs/chrome.md`, "Screenshots of a run's
 //! acts"; the iPhone's `ChromeShotView`, tafs#1725, and Android's tafs#1734). A Record line's receipt lists the pictures
 //! kept for its operation (KIFF's `proposal_id`), and each opens its step's. Both reads are planque's safe routes, signed
 //! by this computer's device key (`planque::Safe::{Shots, Shot}`); planque keeps none while its switch is off.
 //!
-//! A picture is shown only if it checks out: WebP, at most 120 KB, its SHA-256 the one planque kept, the step asked for,
-//! and a time it was taken. Anything else is no picture, never shown.
+//! A picture is shown only if it checks out: WebP, or, marked `hosted: true` with `type: "image/jpeg"`, a JPEG (never one
+//! taken for the other); at most 120 KB; its SHA-256 the one planque kept; the step asked for; and a time it was taken.
+//! Anything else is no picture, never shown.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -51,9 +52,14 @@ pub fn read_list(status: u16, body: &[u8]) -> Vec<ShotRef> {
 pub struct Shot {
     pub step: String,
     pub taken_at: DateTime<Utc>,
-    /// The WebP bytes, as kept.
+    /// The bytes, as kept: a paired Chrome's WebP, or the hosted browser's JPEG.
     pub image: Vec<u8>,
+    /// The hosted browser's picture (its JPEG), not a paired Chrome's.
+    pub hosted: bool,
 }
+
+/// What planque says the hosted browser's picture is: the worker's covered picture, a JPEG.
+pub const HOSTED_TYPE: &str = "image/jpeg";
 
 /// What reading a step's picture came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +83,8 @@ pub fn read(status: u16, body: &[u8], step: &str) -> Read {
     }
 }
 
-/// The picture, or none when it isn't one to show: not the shape, not base64url, too big, not WebP, bytes whose
-/// SHA-256 isn't planque's, or no time it was taken.
+/// The picture, or none when it isn't one to show: not the shape, not base64url, too big, not what it's said to be (a
+/// WebP, or a hosted JPEG), bytes whose SHA-256 isn't planque's, or no time it was taken.
 fn checked(body: &[u8]) -> Option<Shot> {
     let v: serde_json::Value = serde_json::from_slice(body).ok()?;
     let text = |k: &str| v.get(k).and_then(|x| x.as_str());
@@ -88,7 +94,11 @@ fn checked(body: &[u8]) -> Option<Shot> {
     if image.len() < 12 || image.len() > LARGEST {
         return None;
     }
-    if &image[0..4] != b"RIFF" || &image[8..12] != b"WEBP" {
+    // The hosted browser's picture says so, and what it is; a paired Chrome's is a WebP. Each is only what it says.
+    let hosted = v.get("hosted").and_then(|x| x.as_bool()).unwrap_or(false);
+    let is_webp = &image[0..4] == b"RIFF" && &image[8..12] == b"WEBP";
+    let is_jpeg = image[0..3] == [0xFF, 0xD8, 0xFF];
+    if hosted && !(text("type") == Some(HOSTED_TYPE) && is_jpeg) || !hosted && !is_webp {
         return None;
     }
     let hash: String = Sha256::digest(&image)
@@ -105,13 +115,14 @@ fn checked(body: &[u8]) -> Option<Shot> {
         step,
         taken_at,
         image,
+        hosted,
     })
 }
 
-/// The picture as RGBA pixels, width and height: none when the WebP can't be decoded, so the sheet says the picture
-/// couldn't be loaded rather than showing nothing.
+/// The picture as RGBA pixels, width and height: none when it can't be decoded as what it was checked to be (a WebP, or
+/// a hosted JPEG), so the sheet says the picture couldn't be loaded rather than showing nothing.
 pub fn pixels(shot: &Shot) -> Option<(u32, u32, Vec<u8>)> {
-    // At most 120 KB, but a WebP can still claim any size: a page's picture is never wider or
+    // At most 120 KB, but a picture can still claim any size: a page's picture is never wider or
     // taller than this, and decoding stops before it takes more memory (`image::Limits`).
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_WIDTH);
@@ -119,7 +130,11 @@ pub fn pixels(shot: &Shot) -> Option<(u32, u32, Vec<u8>)> {
     limits.max_alloc = Some(MAX_ALLOC);
     let mut reader = image::ImageReader::with_format(
         std::io::Cursor::new(&shot.image[..]),
-        image::ImageFormat::WebP,
+        if shot.hosted {
+            image::ImageFormat::Jpeg
+        } else {
+            image::ImageFormat::WebP
+        },
     );
     reader.limits(limits);
     let rgba = reader.decode().ok()?.to_rgba8();
@@ -147,6 +162,7 @@ mod tests {
             step: "s".into(),
             taken_at: Utc::now(),
             image,
+            hosted: false,
         };
         assert_eq!(pixels(&shot(out.into_inner())), None);
         assert!(pixels(&shot(webp())).is_some());
@@ -164,6 +180,7 @@ mod tests {
                 step: "s".into(),
                 taken_at: Utc::now(),
                 image: out.into_inner(),
+                hosted: false,
             }
         };
         assert_eq!(
@@ -256,6 +273,136 @@ mod tests {
         assert_eq!(read(403, b"", "s1"), Read::Failed);
     }
 
+    /// A 1×1 JPEG, as the hosted browser's covered picture.
+    fn jpeg() -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(1, 1, image::Rgb([10, 20, 30]))
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    }
+
+    /// The answer with planque's `hosted` and `type` set as given.
+    fn marked(bytes: &[u8], hosted: serde_json::Value, kind: Option<&str>) -> Vec<u8> {
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&answer("s1", bytes, None, Some("2026-12-10T14:00:00Z")))
+                .unwrap();
+        v["hosted"] = hosted;
+        if let Some(k) = kind {
+            v["type"] = k.into();
+        }
+        serde_json::to_vec(&v).unwrap()
+    }
+
+    #[test]
+    fn a_hosted_browsers_jpeg_is_shown_only_as_what_it_says_it_is() {
+        let (jpg, img) = (jpeg(), webp());
+        let yes = serde_json::Value::Bool(true);
+        let Read::Shown(s) = read(200, &marked(&jpg, yes.clone(), Some(HOSTED_TYPE)), "s1") else {
+            panic!("a hosted JPEG");
+        };
+        assert!(s.hosted);
+        assert_eq!(s.image, jpg);
+        assert_eq!(pixels(&s).map(|(w, h, p)| (w, h, p.len())), Some((1, 1, 4)));
+        let Read::Shown(w) = read(200, &marked(&img, false.into(), None), "s1") else {
+            panic!("a paired Chrome's WebP");
+        };
+        assert!(!w.hosted);
+        // A JPEG not marked hosted, marked only by its type, or marked with text: no picture.
+        for body in [
+            answer("s1", &jpg, None, Some("2026-12-10T14:00:00Z")),
+            marked(&jpg, serde_json::Value::Null, Some(HOSTED_TYPE)),
+            marked(&jpg, "true".into(), Some(HOSTED_TYPE)),
+        ] {
+            assert_eq!(read(200, &body, "s1"), Read::Failed);
+        }
+        // Hosted with WebP bytes, or with any type but a JPEG's: no picture.
+        assert_eq!(
+            read(200, &marked(&img, yes.clone(), Some(HOSTED_TYPE)), "s1"),
+            Read::Failed
+        );
+        for kind in [Some("image/webp"), Some("image/png"), None] {
+            assert_eq!(
+                read(200, &marked(&jpg, yes.clone(), kind), "s1"),
+                Read::Failed
+            );
+        }
+        // The same checks as a WebP: another step, another hash, too big, no time.
+        assert_eq!(
+            read(200, &marked(&jpg, yes.clone(), Some(HOSTED_TYPE)), "s2"),
+            Read::Failed
+        );
+        let mut bad = serde_json::from_slice::<serde_json::Value>(&marked(
+            &jpg,
+            yes.clone(),
+            Some(HOSTED_TYPE),
+        ))
+        .unwrap();
+        bad["sha256"] = "00".repeat(32).into();
+        assert_eq!(
+            read(200, &serde_json::to_vec(&bad).unwrap(), "s1"),
+            Read::Failed
+        );
+        let mut big = jpg.clone();
+        big.resize(LARGEST + 1, 0);
+        assert_eq!(
+            read(200, &marked(&big, yes.clone(), Some(HOSTED_TYPE)), "s1"),
+            Read::Failed
+        );
+        let mut untimed = serde_json::from_slice::<serde_json::Value>(&marked(
+            &jpg,
+            yes.clone(),
+            Some(HOSTED_TYPE),
+        ))
+        .unwrap();
+        untimed.as_object_mut().unwrap().remove("taken_at");
+        assert_eq!(
+            read(200, &serde_json::to_vec(&untimed).unwrap(), "s1"),
+            Read::Failed
+        );
+        // Only a whole JPEG start: FF D8 then a marker, never FF D8 alone.
+        let mut cut = jpg.clone();
+        cut[2] = 0x00;
+        assert_eq!(
+            read(200, &marked(&cut, yes.clone(), Some(HOSTED_TYPE)), "s1"),
+            Read::Failed
+        );
+        // A WebP's bytes under a hosted mark are never decoded as a JPEG, nor a JPEG's as a WebP.
+        let as_hosted = Shot {
+            hosted: true,
+            ..w.clone()
+        };
+        assert_eq!(pixels(&as_hosted), None);
+        assert_eq!(pixels(&Shot { hosted: false, ..s }), None);
+    }
+
+    /// A hosted JPEG is held to the same size as a WebP: one wider or taller than any page has no pixels.
+    #[test]
+    fn a_hosted_jpeg_bigger_than_any_page_has_no_pixels() {
+        let shot = |w: u32, h: u32| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(w, h, image::Rgb([0, 0, 0]))
+                .write_to(&mut out, image::ImageFormat::Jpeg)
+                .unwrap();
+            Shot {
+                step: "s".into(),
+                taken_at: Utc::now(),
+                image: out.into_inner(),
+                hosted: true,
+            }
+        };
+        assert_eq!(pixels(&shot(MAX_WIDTH + 1, 1)), None);
+        assert_eq!(pixels(&shot(1, MAX_HEIGHT + 1)), None);
+        assert_eq!(
+            pixels(&shot(MAX_WIDTH, 1)).map(|(w, h, _)| (w, h)),
+            Some((MAX_WIDTH, 1))
+        );
+        assert_eq!(
+            pixels(&shot(1, MAX_HEIGHT)).map(|(w, h, _)| (w, h)),
+            Some((1, MAX_HEIGHT))
+        );
+    }
+
     #[test]
     fn a_picture_that_wont_decode_has_no_pixels() {
         let mut fake = b"RIFF\0\0\0\0WEBP".to_vec();
@@ -264,6 +411,7 @@ mod tests {
             step: "s".into(),
             taken_at: Utc::now(),
             image: fake,
+            hosted: false,
         };
         assert_eq!(pixels(&s), None);
     }

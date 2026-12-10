@@ -105,11 +105,11 @@ next step to take from here. In the screenshot, Sam's "Send a reply" is one.
 
 ## The picture before a Chrome step (signed in)
 
-A receipt whose operation a paired Chrome acted for lists "See the page before this step", one per picture planque kept
+A receipt whose operation a paired Chrome, or planque's hosted browser, acted for lists "See the page before this step", one per picture planque kept
 (`GET /v1/accounts/{t}/chromes/screenshots?op={proposal_id}`), each opening its step's
 (`…/chromes/screenshots/{step}`). Both are planque's safe routes, signed by this computer's device key; no session token
-goes. None kept, planque's switch off (404) or a failed read: no link. A picture is shown only if it checks out (WebP, at
-most 120 KB, the SHA-256 planque kept, the step asked for, a time it was taken), with when it was taken and "Kept for 30
+goes. None kept, planque's switch off (404) or a failed read: no link. A picture is shown only if it checks out (WebP, or a
+JPEG marked `hosted: true` with `type: "image/jpeg"`, never one taken for the other; at most 120 KB; the SHA-256 planque kept, the step asked for, a time it was taken), with when it was taken and "Kept for 30
 days, then deleted."; a 404 says no picture is kept; anything else, or a picture that won't decode, says it couldn't be
 loaded (`tafs-core/src/chrome_shots.rs`, `crates/tafs-app/src/chrome_shots.rs`). `--chrome-shots <file>` with
 `--page taf-receipt-shot:<key>:<entry>` draws it from a file for the screenshots
