@@ -666,27 +666,38 @@ pub fn page(
                 let used = ctx.used_here(app, &removed);
                 row(&ctx, app, &used, s.narrow, &connect, &open_app)
             };
-            // The two ways a taf can use websites, first, as on the iPad: only what tafs cloud sends.
-            if !apps.ways.is_empty() {
-                let ways = group();
+            // Browsers, first (the Mac's Browsers, design/connect-apps-mockup): where the account's
+            // tafs browse, the two ways in tafs cloud's words, and the sites a cloud browser
+            // connection signed in to under the cloud browser, each once. No cloud way sent: they go
+            // after the ways, never dropped.
+            if !apps.ways.is_empty() || !apps.saved_sign_ins.is_empty() {
+                list.append(&section_header(&l("connect.v2.browsers")));
+                let line = text(&l("connect.v2.browsers_subtitle"), 13, 400, &["tafs-soft"]);
+                line.set_margin_start(12);
+                list.append(&line);
+                let browsers = group();
+                let signed_in = |browsers: &gtk::Box| {
+                    for sign in &apps.saved_sign_ins {
+                        browsers.append(&separator());
+                        let row = saved_sign_in_row(&ctx.w, sign);
+                        row.set_margin_start(40);
+                        browsers.append(&row);
+                    }
+                };
+                let after = tafs_core::browser_ways::sign_ins_after(&apps.ways);
                 for (i, way) in apps.ways.iter().enumerate() {
                     if i > 0 {
-                        ways.append(&separator());
+                        browsers.append(&separator());
                     }
-                    ways.append(&way_row(&ctx, way));
-                }
-                list.append(&ways);
-            }
-            // The sites signed in to on a cloud browser connection, under the ways.
-            if !apps.saved_sign_ins.is_empty() {
-                let saved = group();
-                for (i, sign) in apps.saved_sign_ins.iter().enumerate() {
-                    if i > 0 {
-                        saved.append(&separator());
+                    browsers.append(&way_row(&ctx, way));
+                    if after == Some(i) {
+                        signed_in(&browsers);
                     }
-                    saved.append(&saved_sign_in_row(&ctx.w, sign));
                 }
-                list.append(&saved);
+                if after.is_none() {
+                    signed_in(&browsers);
+                }
+                list.append(&browsers);
             }
             let (yours, discover) = split(&apps.apps);
             if !yours.is_empty() {
@@ -1391,6 +1402,44 @@ mod watch_tests {
             .find("set_widget_name(\"connect.site.sign-in\")")
             .unwrap();
         assert!(watch < again, "Watch, then Sign in again, as the Mac's");
+    }
+
+    /// Browsers, as the Mac's: the ways under its heading and line, and each saved sign-in under
+    /// the cloud browser (`sign_ins_after`), drawn in that one group and nowhere else.
+    #[test]
+    fn saved_sign_ins_sit_under_their_browser() {
+        let code = code(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/connect.rs"));
+        let head = code
+            .find("section_header(&l(\"connect.v2.browsers\"))")
+            .expect("the Browsers heading");
+        let line = code
+            .find("&l(\"connect.v2.browsers_subtitle\")")
+            .expect("its line");
+        let after = code
+            .find("tafs_core::browser_ways::sign_ins_after(&apps.ways)")
+            .expect("placed under the cloud browser");
+        let yours = code
+            .find("section_header(&l(\"connect.apps.yours\"))")
+            .unwrap();
+        assert!(
+            head < line && line < after && after < yours,
+            "Browsers, before Yours"
+        );
+        assert_eq!(
+            code.matches("saved_sign_in_row(&ctx.w, sign)").count(),
+            1,
+            "drawn once, in Browsers"
+        );
+        assert_eq!(code.matches("for sign in &apps.saved_sign_ins").count(), 1);
+        // Drawn whenever there's a way or a sign-in, its line under the heading.
+        assert!(code.contains(
+            "if !apps.ways.is_empty() || !apps.saved_sign_ins.is_empty() {\n                list.append(&section_header(&l(\"connect.v2.browsers\")));"
+        ));
+        assert!(code.contains("line.set_margin_start(12);\n                list.append(&line);"));
+        assert!(
+            code.contains("if after == Some(i) {\n                        signed_in(&browsers);")
+        );
+        assert!(code.contains("if after.is_none() {\n                    signed_in(&browsers);"));
     }
 
     /// planque's watch (`POST …/grants/{id}/watch`, then its `/browser/watch/{token}/frame`) is a
