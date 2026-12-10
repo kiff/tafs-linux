@@ -1,8 +1,10 @@
 //! A delivered picture decoded at the size it's shown (`tafs_core::picture_size`), off the main
-//! loop: its width and height are read from its header first, through GTK's own picture loaders,
-//! so every format they read still draws. One claiming more than `MAX_PIXELS`, or with no size, is
-//! never decoded: the loader is told a size of 0, which stops it there. A large one is decoded at
-//! twice its shown size, never larger than itself, so it never takes its full size in memory.
+//! loop. Only a PNG, JPEG, GIF or WebP is read, each by its first bytes and through its own GTK
+//! loader, never one the system picks from the rest it has installed (SVG, TIFF, ICO…): a
+//! thumbnail can come from a shop. Its width and height are read from its header first. One
+//! claiming more than `MAX_PIXELS`, or with no size, is never decoded: the loader is told a size
+//! of 0, which stops it there, and no more of it is fed. A large one is decoded at twice its shown
+//! size, never larger than itself, so it never takes its full size in memory.
 
 use gtk::prelude::*;
 use gtk::{gdk, gdk_pixbuf, glib};
@@ -34,8 +36,43 @@ pub fn decode(bytes: &[u8], box_w: f64, box_h: f64) -> Option<Pixels> {
     read(bytes, box_w, box_h).ok()
 }
 
+/// The picture loader for `bytes`, by their first bytes: PNG, JPEG, GIF or WebP, or none.
+fn kind_of(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// How much of a picture is fed to its loader at a time: a refused one is fed no more.
+const FEED: usize = 16 * 1024;
+
+/// Feeds `bytes` to `write` a piece at a time, and stops once `refused` says so or a piece fails:
+/// a loader that carries on past the size of 0 gets nothing more.
+fn feed<E>(
+    bytes: &[u8],
+    mut write: impl FnMut(&[u8]) -> Result<(), E>,
+    refused: impl Fn() -> bool,
+) -> Result<(), E> {
+    for piece in bytes.chunks(FEED) {
+        write(piece)?;
+        if refused() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn read(bytes: &[u8], box_w: f64, box_h: f64) -> Result<Pixels, Unread> {
-    let loader = gdk_pixbuf::PixbufLoader::new();
+    let kind = kind_of(bytes).ok_or(Unread::Undecoded)?;
+    let loader = gdk_pixbuf::PixbufLoader::with_type(kind).map_err(|_| Unread::Undecoded)?;
     let refused = Rc::new(Cell::new(false));
     {
         let refused = refused.clone();
@@ -49,7 +86,7 @@ fn read(bytes: &[u8], box_w: f64, box_h: f64) -> Result<Pixels, Unread> {
             }
         });
     }
-    let wrote = loader.write(bytes);
+    let wrote = feed(bytes, |piece| loader.write(piece), || refused.get());
     let closed = loader.close();
     if refused.get() {
         return Err(Unread::Refused);
@@ -148,12 +185,141 @@ mod tests {
 
     #[test]
     fn a_small_picture_is_decoded_as_it_is_never_larger() {
-        for kind in ["png", "jpeg", "bmp"] {
+        for kind in ["png", "jpeg"] {
             let px = decode(&encoded(200, 100, kind), PREVIEW_BOX.0, PREVIEW_BOX.1).unwrap();
             assert_eq!((px.width, px.height), (200, 100), "{kind}");
             let px = decode(&encoded(60, 40, kind), THUMB_SIDE, THUMB_SIDE).unwrap();
             assert_eq!((px.width, px.height), (60, 40), "{kind}");
         }
+    }
+
+    /// A GIF whose screen and only frame claim `width` by `height`, holding one pixel's worth.
+    fn gif_claiming(width: u16, height: u16) -> Vec<u8> {
+        let mut out = b"GIF89a".to_vec();
+        out.extend(width.to_le_bytes());
+        out.extend(height.to_le_bytes());
+        out.extend([0x80, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff]);
+        out.extend([0x2c, 0, 0, 0, 0]);
+        out.extend(width.to_le_bytes());
+        out.extend(height.to_le_bytes());
+        out.extend([0, 2, 2, 0x4c, 0x01, 0, 0x3b]);
+        out
+    }
+
+    /// A real JPEG whose frame header is made to claim `width` by `height`.
+    fn jpeg_claiming(width: u16, height: u16) -> Vec<u8> {
+        let mut out = encoded(16, 16, "jpeg");
+        let sof = out
+            .windows(2)
+            .position(|m| m == [0xFF, 0xC0])
+            .expect("a baseline frame header");
+        out[sof + 5..sof + 7].copy_from_slice(&height.to_be_bytes());
+        out[sof + 7..sof + 9].copy_from_slice(&width.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn only_a_png_jpeg_gif_or_webp_is_read_each_by_its_own_loader() {
+        assert_eq!(kind_of(b"\x89PNG\r\n\x1a\nrest"), Some("png"));
+        assert_eq!(kind_of(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpeg"));
+        assert_eq!(kind_of(b"GIF87a.."), Some("gif"));
+        assert_eq!(kind_of(b"GIF89a.."), Some("gif"));
+        assert_eq!(kind_of(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
+        for other in [
+            &b"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>"[..],
+            b"<?xml version='1.0'?><svg/>",
+            b"II*\0",
+            b"MM\0*",
+            b"\0\0\x01\0\x01\0",
+            b"BM",
+            b"RIFF\0\0\0\0ACON",
+            b"P6 1 1 255",
+            b"",
+        ] {
+            assert_eq!(kind_of(other), None, "{other:?}");
+            assert_eq!(
+                read(other, THUMB_SIDE, THUMB_SIDE).err(),
+                Some(Unread::Undecoded)
+            );
+        }
+        // A BMP draws no more, though a loader for it is installed.
+        assert!(decode(&encoded(20, 10, "bmp"), THUMB_SIDE, THUMB_SIDE).is_none());
+        // A PNG's bytes inside a picture that starts otherwise aren't looked for.
+        let mut hidden = b"BM".to_vec();
+        hidden.extend(encoded(20, 10, "png"));
+        assert!(decode(&hidden, THUMB_SIDE, THUMB_SIDE).is_none());
+    }
+
+    #[test]
+    fn a_refused_picture_is_fed_no_more() {
+        let bytes = vec![0u8; FEED * 5 + 7];
+        let mut fed = Vec::new();
+        let count = Cell::new(0);
+        let r: Result<(), ()> = feed(
+            &bytes,
+            |piece| {
+                fed.push(piece.len());
+                count.set(count.get() + 1);
+                Ok(())
+            },
+            || count.get() >= 2,
+        );
+        assert_eq!((r, fed), (Ok(()), vec![FEED, FEED]), "stopped once refused");
+        let mut all = Vec::new();
+        let _: Result<(), ()> = feed(
+            &bytes,
+            |p| {
+                all.push(p.len());
+                Ok(())
+            },
+            || false,
+        );
+        assert_eq!(
+            all,
+            vec![FEED, FEED, FEED, FEED, FEED, 7],
+            "every piece when it fits"
+        );
+        let mut failed = 0;
+        let r = feed(
+            &bytes,
+            |_| {
+                failed += 1;
+                Err("bad")
+            },
+            || false,
+        );
+        assert_eq!(
+            (r, failed),
+            (Err("bad"), 1),
+            "stopped at a piece that fails"
+        );
+    }
+
+    #[test]
+    fn a_gif_or_jpeg_claiming_more_than_its_cap_is_never_decoded() {
+        let started = std::time::Instant::now();
+        for (w, h) in [(8193, 8192), (65000, 65000), (65535, 65535)] {
+            assert_eq!(
+                read(&gif_claiming(w, h), PREVIEW_BOX.0, PREVIEW_BOX.1).err(),
+                Some(Unread::Refused),
+                "gif {w}×{h}"
+            );
+        }
+        for (w, h) in [(8193, 8192), (65000, 65000), (20_000, 50_000)] {
+            assert_eq!(
+                read(&jpeg_claiming(w, h), PREVIEW_BOX.0, PREVIEW_BOX.1).err(),
+                Some(Unread::Refused),
+                "jpeg {w}×{h}"
+            );
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        // Under the cap, the same JPEG gets past its header and fails only on its missing data.
+        assert_ne!(
+            read(&jpeg_claiming(4000, 3000), PREVIEW_BOX.0, PREVIEW_BOX.1).err(),
+            Some(Unread::Refused)
+        );
+        // An honest GIF draws.
+        assert!(decode(&gif_claiming(1, 1), THUMB_SIDE, THUMB_SIDE).is_some());
     }
 
     #[test]
