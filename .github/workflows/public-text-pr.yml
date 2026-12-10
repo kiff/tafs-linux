@@ -11,6 +11,13 @@ on:
   pull_request_review:
     types: [submitted, edited]
 
+# A push, an open or a reopen shares one group per pull request, so it cancels only the run of a head it
+# replaced. Each edit's run and each review's run is a group of its own, never cancelled: a cancelled run at
+# the current head would read as not green until it was run again.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('text-pr-{0}', github.event.pull_request.number) || format('text-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
+
 permissions:
   contents: read
   # To read the pull request and the review as they read now, never write.
