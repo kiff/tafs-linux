@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(t.rings, 2);
         assert_eq!(t.dots, 6);
         assert_eq!(t.ring_color, "#41e0ff");
-        assert_eq!(t.dot_color, "#b98cff");
+        assert_eq!(t.dot_color, "#45d98c");
         assert_eq!(t.glow_color, "#ffb347");
         assert_eq!((t.button_pt, t.button_face_pt), (56.0, 46.0));
         assert_eq!((t.call_frame_pt, t.call_drawn_pt), (220.0, 200.0));

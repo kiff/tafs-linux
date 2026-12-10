@@ -321,7 +321,24 @@ mod tests {
             read(200, &marked(&img, yes.clone(), Some(HOSTED_TYPE)), "s1"),
             Read::Failed
         );
-        for kind in [Some("image/webp"), Some("image/png"), None] {
+        // The type is the contract's word for word, as tafs cloud and planque write it: no other spelling, case, or parameter.
+        assert_eq!(HOSTED_TYPE, "image/jpeg");
+        let Read::Shown(_) = read(200, &marked(&jpg, yes.clone(), Some("image/jpeg")), "s1") else {
+            panic!("the literal type");
+        };
+        for kind in [
+            Some("image/webp"),
+            Some("image/png"),
+            None,
+            Some("image/jpg"),
+            Some("IMAGE/JPEG"),
+            Some("image/JPEG"),
+            Some(" image/jpeg"),
+            Some("image/jpeg "),
+            Some("image/jpeg; charset=binary"),
+            Some("image/pjpeg"),
+            Some(""),
+        ] {
             assert_eq!(
                 read(200, &marked(&jpg, yes.clone(), kind), "s1"),
                 Read::Failed

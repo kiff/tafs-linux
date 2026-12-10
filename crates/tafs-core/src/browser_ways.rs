@@ -961,7 +961,7 @@ mod tests {
             }
         );
         assert_eq!(unused.remove, "Disconnect");
-        assert_eq!(unused.confirm_title, "Disconnect Qonto?");
+        assert_eq!(unused.confirm_title, "Disconnect GitHub?");
         assert_eq!(unused.words, "No version of Rae uses this connection.");
         // These are app connections: no way, no sites, no Sign in again.
         for c in raw {

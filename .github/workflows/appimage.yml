@@ -21,6 +21,13 @@ on:
         description: "The release's version, as v0.1.0"
         required: true
 
+# A new push to a pull request cancels the AppImage check still running for its old head. A pull request
+# run starts only on opened, synchronize or reopened, so what it cancels is never the current head's.
+# A run by hand is never cancelled: each has its own group.
+concurrency:
+  group: appimage-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
