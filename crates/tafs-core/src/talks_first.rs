@@ -223,7 +223,7 @@ pub fn may_talk_first(kept: &KeptSession) -> bool {
 impl Drafted {
     /// KIFF's answer to the submit: the draft's `id` and its claim, shown once: `claim_secret`, or
     /// `sealed_claim`. Exactly one: both, or neither, isn't KIFF's answer, and nothing is claimed.
-    /// A blank one counts as none.
+    /// An empty one counts as none; any other is kept as it came, never trimmed.
     pub fn read(body: &[u8]) -> Option<Drafted> {
         let v: Value = serde_json::from_slice(body).ok()?;
         let o = v.as_object()?;

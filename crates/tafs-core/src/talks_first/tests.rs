@@ -291,6 +291,16 @@ fn the_claim_carries_one_of_the_two_as_it_came() {
         body,
         json!({"draft_id": "drf_1", "claim_secret": "kiff_claim_x"})
     );
+
+    // As it came, byte for byte: a claim with space around it is never trimmed, either kind.
+    for (key, claim) in [
+        ("sealed_claim", " c2VhbGVk\n"),
+        ("claim_secret", "\tkiff_claim_x "),
+    ] {
+        let made = Drafted::read(&bytes(&json!({"id": "drf_1", key: claim}))).unwrap();
+        let body: Value = serde_json::from_slice(&made.claim_body()).unwrap();
+        assert_eq!(body, json!({"draft_id": "drf_1", key: claim}), "{key}");
+    }
 }
 
 fn en() -> WordBook {
@@ -501,7 +511,25 @@ fn a_refusal_or_a_sign_out_stops_where_it_came() {
     let Talked::Failed(why) = start(&w, &kept, &mut fake) else {
         panic!("tafs cloud refused the claim");
     };
-    assert!(why.starts_with(&w.get("coach.couldnt_start", &[("why", "")]).unwrap()));
+    // In tafs cloud's words, as any refusal is read: never ours in their place.
+    let theirs = crate::signin::refusal(
+        &Answer {
+            status: 503,
+            body: br#"{"error":"sealed_claim_off"}"#.to_vec(),
+        },
+        Some(&w),
+    )
+    .words(&w)
+    .unwrap();
+    assert_eq!(
+        why,
+        w.get("coach.couldnt_start", &[("why", &theirs)]).unwrap()
+    );
+    let ours = w.line("error.ours").unwrap();
+    assert_ne!(
+        why,
+        w.get("coach.couldnt_start", &[("why", &ours)]).unwrap()
+    );
 
     let mut fake = Fake::new(json!({"id": "drf_1", "sealed_claim": "c"}));
     fake.claimed = Err("Offline".into());
@@ -530,9 +558,23 @@ fn the_app_lets_any_session_talk_first_and_draws_tools_given_elsewhere_as_a_line
     assert!(coach.contains(".set_visible(c.setup.is_some() || talks_first)"));
     // Sent only through the one send that takes a `Signed`.
     assert!(coach.contains("crate::kiff::send_talks_first(self.token, self.languages, signed)"));
-    // Tools given on another device: a line that opens nothing.
+    // The box only for a session that may send it: tafs cloud's start alone isn't enough.
+    assert!(coach.contains("*self.talks_first.borrow_mut() = start.filter(|_| may);"));
+    assert_eq!(
+        coach.matches("*self.talks_first.borrow_mut() = ").count(),
+        1
+    );
+    // Tools given on another device: a line that opens nothing. The row's one sensitivity is
+    // that line's, and Open tools refuses them inside itself, before anything is drawn.
     assert!(coach.contains("self.tools_row.set_sensitive(elsewhere.is_none())"));
-    assert!(coach.contains(".filter(|t| !t.elsewhere())"));
+    assert_eq!(coach.matches("tools_row.set_sensitive(").count(), 1);
+    let open = coach.find("fn open_tools(").expect("open_tools");
+    let body = &coach[open..];
+    let body = &body[..body[1..].find("\n    fn ").map_or(body.len(), |e| e + 1)];
+    let refused = body
+        .find("self.coach_tools.borrow().clone().filter(|t| !t.elsewhere()) else {")
+        .expect("open_tools refuses tools given elsewhere");
+    assert!(refused < body.find("coach_tools::sheet(").expect("the sheet"));
     let kiff = read("crates/tafs-app/src/kiff.rs");
     assert!(kiff.contains("format!(\"{KIFF_API}{}\", tafs_core::talks_first::DRAFT_PATH)"));
     assert!(kiff.contains(".set(tafs_core::device_signed::HEADER, signed.header())"));
