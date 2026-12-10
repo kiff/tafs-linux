@@ -3668,7 +3668,7 @@ fn taf_reads(w: &WordBook, token: &str, languages: &[&'static str], home: &Home)
             }
             let (_, text) = read_report(&a.body)
                 .ok_or_else(|| tafs_core::signin::plain_words(w, 200).unwrap_or_default())?;
-            Ok(RunReport { text, error: None })
+            Ok(tafs_core::access::reported(&runs, text))
         };
         reports.insert(t.key.clone(), read().unwrap_or_else(not_loaded));
     }
@@ -3945,4 +3945,19 @@ fn save_screenshot(window: &gtk::Window, path: &str) -> Result<(), String> {
     let bounds = gtk::graphene::Rect::new(0.0, 0.0, w * 2.0, h * 2.0);
     let texture = renderer.render_texture(&node, Some(&bounds));
     texture.save_to_png(path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    /// The Overview's report read, from its source: the report of a run that started keeps why
+    /// that run stopped (`access::reported`), never a report built with no error.
+    #[test]
+    fn the_report_read_keeps_why_a_started_run_stopped() {
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        let read = &main[main.find("\nfn taf_reads(").unwrap()..];
+        let read = &read[..read.find("\n}\n").unwrap()];
+        assert!(read.contains("Ok(tafs_core::access::reported(&runs, text))"));
+        assert!(!read.contains("error: None"));
+    }
 }

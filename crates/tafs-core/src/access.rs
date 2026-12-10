@@ -212,6 +212,19 @@ pub fn latest_session(runs: &[Run]) -> Result<String, RunReport> {
     }
 }
 
+/// The report of the latest run with a session, read: its text, and why that run stopped when
+/// tafs cloud says, so a run that stopped on an error with no answer says why on its card, not
+/// only when it last ran.
+pub fn reported(runs: &[Run], text: String) -> RunReport {
+    RunReport {
+        text,
+        error: runs
+            .iter()
+            .find(|r| r.session.is_some())
+            .and_then(|r| r.error.clone()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
