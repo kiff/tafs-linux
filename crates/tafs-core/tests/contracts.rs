@@ -421,6 +421,50 @@ fn a_tafs_runs_and_its_report_read_as_the_ipad_reads_them() {
     );
 }
 
+/// The contract's run that stopped on an error, newest: its report is terminated with no answer,
+/// so its card says why it stopped (tafs cloud's words), not only when it last ran.
+#[test]
+fn a_run_that_stopped_on_an_error_says_why_on_its_card() {
+    use tafs_core::access::{latest_session, read_report, read_runs, reported};
+    let runs = read_runs(&contract("taf-runs.json")).expect("taf-runs.json reads");
+    let stopped = &runs[1..];
+    assert_eq!(latest_session(stopped), Ok("sess1".into()));
+    let (status, text) =
+        read_report(&contract("taf-run-report-terminated.json")).expect("the report reads");
+    assert_eq!((status.as_str(), text.as_str()), ("terminated", ""));
+    let report = reported(stopped, text);
+    let why = "The taf stopped before it finished: the app didn't answer.";
+    assert_eq!(report.error.as_deref(), Some(why));
+    let cloud = overview::CloudRun {
+        report: Some(report.text),
+        error: report.error,
+        last_run: Some("09:30".into()),
+    };
+    assert_eq!(overview::last_result(&en(), Some(&cloud)).unwrap(), why);
+    // The newest that started ended with no error: none, and its answer stands.
+    let (_, answer) = read_report(&contract("taf-run-report.json")).expect("the report reads");
+    let fine = reported(&runs, answer);
+    assert_eq!(fine.error, None);
+    assert_eq!(
+        fine.text,
+        "Evidence went on the disputes; one waits for you."
+    );
+}
+
+/// A run with an answer shows its answer, even where tafs cloud also gave an error.
+#[test]
+fn its_answer_comes_before_its_error() {
+    let cloud = overview::CloudRun {
+        report: Some("Done: 3 refunds".into()),
+        error: Some("Stopped".into()),
+        last_run: Some("09:30".into()),
+    };
+    assert_eq!(
+        overview::last_result(&en(), Some(&cloud)).unwrap(),
+        "Done: 3 refunds"
+    );
+}
+
 #[test]
 fn home_with_steps_and_coachs_waits() {
     use tafs_core::needs_you::{with_waits, NeedsYouLines};
