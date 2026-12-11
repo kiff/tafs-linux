@@ -2321,6 +2321,16 @@ fn a_call_s_turns_are_read_as_said_never_as_typed_or_as_the_taf_s() {
     .unwrap();
     assert_ne!(typed.messages[0].id(), t.messages[1].id());
     assert_ne!(t.messages[0].id(), t.messages[1].id());
+    // With tafs cloud's own ids: a said turn is never the typed message or the voice's turn with that id.
+    let t = thread(
+        r#"{"messages":[
+        {"id":"m1","at":"2026-12-06T09:00:00Z","from":"owner","kind":"message","text":"Go","session":"s"},
+        {"id":"m1","at":"2026-12-06T09:00:00Z","from":"owner","kind":"message","text":"Go","session":"s","spoken":true},
+        {"id":"m1","at":"2026-12-06T09:00:00Z","from":"voice","kind":"message","text":"Go","session":"s","spoken":true}]}"#,
+    )
+    .unwrap();
+    let ids: Vec<_> = t.messages.iter().map(|m| m.id()).collect();
+    assert_eq!(ids, ["s|owner|m1", "s|said|owner|m1", "s|said|voice|m1"]);
 }
 
 #[test]
