@@ -212,10 +212,13 @@ pub fn cloud_send(
     {
         return Err(KiffError::Unreadable);
     }
+    // This computer's zone, as the phones send it: a call's start and a taf's message say their
+    // dates and times in it (tafs cloud checks it, else the account's).
     let request = agent()
         .request(method, &url)
         .set("Accept", "application/json")
         .set("Accept-Language", &accept_language(languages))
+        .set("X-Time-Zone", &tafs_core::account_time::local_identifier())
         .set("Authorization", &format!("Bearer {token}"));
     Kiff::read(match body {
         Some(b) => request
@@ -1000,10 +1003,12 @@ pub fn cloud_stream(
         .user_agent("tafs-linux")
         .try_proxy_from_env(true)
         .build();
+    // A message streamed, and its resume, carry the zone too, as `cloud_send` does.
     let request = agent
         .request(method, &url)
         .set("Accept", "text/event-stream")
         .set("Accept-Language", &accept_language(languages))
+        .set("X-Time-Zone", &tafs_core::account_time::local_identifier())
         .set("Authorization", &format!("Bearer {token}"));
     let result = match body {
         Some(b) => request
@@ -1176,5 +1181,28 @@ mod tests {
         drop(rx);
         // Returns at the first event, rather than reading on.
         read_stream(&b"event: text\ndata: {\"text\":\"a\"}\n"[..], &tx);
+    }
+
+    /// This computer's zone goes with what tafs cloud says dates and times for (docs/voice.md):
+    /// every send as the session, a call's start included, and every stream, as the phones send
+    /// it; and the call's start body carries it too. A read carries none.
+    #[test]
+    fn a_call_and_a_message_carry_this_computers_zone() {
+        let src = include_str!("kiff.rs");
+        let body = |f: &str| {
+            let at = src.find(&format!("fn {f}(")).expect(f);
+            let end = src[at..].find("\n}\n").unwrap() + at;
+            src[at..end].to_string()
+        };
+        let zone = r#".set("X-Time-Zone", &tafs_core::account_time::local_identifier())"#;
+        for f in ["cloud_send", "cloud_stream"] {
+            assert!(body(f).contains(zone), "{f}");
+        }
+        // A read sends none: on a new account, `GET /v1/setup`'s zone would set the account's
+        // (docs/coach.md), and this computer changes nothing there.
+        assert!(!body("get_with").contains("X-Time-Zone"));
+        let chat = include_str!("taf_chat.rs");
+        assert!(chat
+            .contains("start_body(p.w.language(), &tafs_core::account_time::local_identifier())"));
     }
 }

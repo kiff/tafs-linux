@@ -147,7 +147,8 @@ pub fn open(
                 let listening = Arc::new(AtomicBool::new(true));
                 record(mic, frames, listening.clone());
                 let playing = speaker.map(play);
-                let why = run(ws, &start, heard_frames, playing, asked, &tell);
+                let every = Duration::from_millis(voice_socket::MIC_EVERY_MS);
+                let why = run(ws, &start, heard_frames, playing, asked, every, &tell);
                 listening.store(false, Ordering::Relaxed);
                 if why == Some("error") {
                     log(voice_socket::socket_failed_line(
@@ -322,7 +323,8 @@ fn play(mut speaker: impl Sink + Send + 'static) -> Speaker {
     Speaker { queue, generation }
 }
 
-/// The call on an open socket: the hello first, then frames and messages both ways. Returns why
+/// The call on an open socket: the hello first, then frames and messages both ways, and every
+/// `mic_every` the microphone's and the socket's counts (`mic`), whole numbers only. Returns why
 /// it closed where the relay didn't say.
 fn run<S: Read + Write>(
     mut ws: WebSocket<S>,
@@ -330,11 +332,14 @@ fn run<S: Read + Write>(
     mic: mpsc::Receiver<Vec<u8>>,
     speaker: Option<Speaker>,
     asked: mpsc::Receiver<Ask>,
+    mic_every: Duration,
     tell: &dyn Fn(Heard) -> bool,
 ) -> Option<&'static str> {
     if ws.send(Message::text(voice_socket::hello(start))).is_err() {
         return Some("error");
     }
+    let mut counts = voice_socket::MicCounts::here();
+    let mut counted = Instant::now();
     // End call, or the screen gone: the hangup, then the close.
     let hung_up = || {
         matches!(
@@ -358,13 +363,23 @@ fn run<S: Read + Write>(
             if hung_up() {
                 return hang_up(&mut ws);
             }
+            counts.heard(&frame);
             if voice_socket::audio_ok(&frame) {
                 let level = voice_socket::level(&frame);
+                // A send that fails ends the call here, so `send_failed` stays 0 in any count
+                // that reaches the relay; it's sent for the message's shape, as the phones do.
                 if ws.send(Message::binary(frame)).is_err() {
                     return Some("error");
                 }
+                counts.sent += 1;
                 tell(Heard::Level(level));
             }
+        }
+        // The counts so far, every `mic_every`. One that doesn't go is no reason to end the call:
+        // the socket's next read says whether it's still open.
+        if counted.elapsed() >= mic_every {
+            let _ = ws.send(Message::text(voice_socket::mic(&counts)));
+            counted = Instant::now();
         }
         match ws.read() {
             Ok(Message::Text(t)) if t.len() > MAX_TEXT => {
@@ -490,6 +505,8 @@ mod tests {
     }
 
     const WITHIN: Duration = Duration::from_secs(5);
+    /// A `mic` interval no test call reaches: its messages are only the ones it asserts.
+    const NEVER: Duration = Duration::from_secs(3600);
 
     /// The relay's `flush` while the voice has frames queued: the frame being played finishes,
     /// none of the queued ones plays, and the voice after the flush does.
@@ -621,10 +638,18 @@ mod tests {
             std::mem::forget(ask_tx);
         }
         let heard = std::cell::RefCell::new(Vec::new());
-        let why = run(client(url), &start(), mic_rx, Some(speaker), ask_rx, &|h| {
-            heard.borrow_mut().push(h);
-            true
-        });
+        let why = run(
+            client(url),
+            &start(),
+            mic_rx,
+            Some(speaker),
+            ask_rx,
+            NEVER,
+            &|h| {
+                heard.borrow_mut().push(h);
+                true
+            },
+        );
         drop(mic_tx);
         // The call's end dropped the speaker; its thread ends once it has read the rest.
         done.recv_timeout(WITHIN).unwrap();
@@ -695,6 +720,84 @@ mod tests {
         );
     }
 
+    /// While the call is open, the microphone's and the socket's counts go to the relay as `mic`,
+    /// whole numbers only: the last one says every buffer heard, the ones that converted and their
+    /// bytes, the loudest sample, the audio sent, and this computer's capture (mono, 24 kHz, no
+    /// voice processing). Nothing else is in it.
+    #[test]
+    fn the_counts_go_to_the_relay_as_mic_while_the_call_is_open() {
+        let (url, relay) = relay(|ws| {
+            std::thread::sleep(Duration::from_millis(300));
+            ws.send(Message::text(r#"{"type":"ended","reason":"hangup"}"#))
+                .unwrap();
+        });
+        let (mic_tx, mic_rx) = mpsc::sync_channel(16);
+        let mut loud = vec![0u8; 4800];
+        loud[10..12].copy_from_slice(&(-12_345i16).to_le_bytes());
+        loud[20..22].copy_from_slice(&(9_000i16).to_le_bytes());
+        // A quieter frame after the loud one: the peak is the loudest so far, not the last.
+        let mut quiet = vec![0u8; 4800];
+        quiet[10..12].copy_from_slice(&(100i16).to_le_bytes());
+        for f in [vec![0u8; 4800], vec![1u8; 3], loud, quiet] {
+            mic_tx.send(f).unwrap();
+        }
+        let (_ask_tx, ask_rx) = mpsc::channel();
+        let why = run(
+            client(&url),
+            &start(),
+            mic_rx,
+            None,
+            ask_rx,
+            Duration::ZERO,
+            &|_| true,
+        );
+        drop(mic_tx);
+        let sent = relay.join().unwrap();
+        assert_eq!(why, None);
+        let mics: Vec<serde_json::Value> = sent
+            .iter()
+            .filter_map(|m| m.to_text().ok())
+            .filter_map(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+            .filter(|v| v["type"] == "mic")
+            .collect();
+        let last = mics.last().expect("a mic message");
+        assert_eq!(
+            *last,
+            serde_json::json!({
+                "type": "mic", "buffers": 4, "converted": 3, "failed": 1, "bytes": 14400,
+                "channels": 1, "rate": 24000, "sent": 3, "send_failed": 0, "processed": 0,
+                "peak": 12345,
+            })
+        );
+        // No audio, no words: only the message's own keys, each a whole number.
+        for m in &mics {
+            for (k, v) in m.as_object().unwrap() {
+                assert!(k == "type" || v.is_u64(), "{k}: {v}");
+            }
+        }
+    }
+
+    /// The relay's interval: none goes before it, on a call shorter than it.
+    #[test]
+    fn no_mic_goes_before_its_interval() {
+        let (url, relay) = relay(|ws| {
+            std::thread::sleep(Duration::from_millis(200));
+            ws.send(Message::text(r#"{"type":"ended","reason":"hangup"}"#))
+                .unwrap();
+        });
+        let (_mic_tx, mic_rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        let (_ask_tx, ask_rx) = mpsc::channel();
+        let every = Duration::from_millis(voice_socket::MIC_EVERY_MS);
+        assert_eq!(every, Duration::from_secs(5));
+        run(client(&url), &start(), mic_rx, None, ask_rx, every, &|_| {
+            true
+        });
+        let sent = relay.join().unwrap();
+        assert!(!sent
+            .iter()
+            .any(|m| m.to_text().is_ok_and(|t| t.contains(r#""mic""#))));
+    }
+
     #[test]
     fn end_call_sends_the_hangup_and_closes() {
         let (url, relay) = relay(|ws| {
@@ -720,7 +823,7 @@ mod tests {
         }
         let (ask_tx, ask_rx) = mpsc::channel();
         // The first frame's level is told after it was sent: End call is asked right then.
-        let why = run(client(&url), &start(), mic_rx, None, ask_rx, &|h| {
+        let why = run(client(&url), &start(), mic_rx, None, ask_rx, NEVER, &|h| {
             if matches!(h, Heard::Level(_)) {
                 let _ = ask_tx.send(Ask::Hangup);
             }
@@ -917,17 +1020,25 @@ mod tests {
         record(mic, frames, listening.clone());
         let levels = std::cell::Cell::new(0);
         // End call once both frames heard during the call have gone.
-        let why = run(client(&url), &start(), heard_frames, None, ask_rx, &|h| {
-            if matches!(h, Heard::Level(_)) {
-                levels.set(levels.get() + 1);
-                if levels.get() == 2 {
-                    if let Some(a) = ask.lock().unwrap().take() {
-                        let _ = a.send(Ask::Hangup);
+        let why = run(
+            client(&url),
+            &start(),
+            heard_frames,
+            None,
+            ask_rx,
+            NEVER,
+            &|h| {
+                if matches!(h, Heard::Level(_)) {
+                    levels.set(levels.get() + 1);
+                    if levels.get() == 2 {
+                        if let Some(a) = ask.lock().unwrap().take() {
+                            let _ = a.send(Ask::Hangup);
+                        }
                     }
                 }
-            }
-            true
-        });
+                true
+            },
+        );
         listening.store(false, Ordering::Relaxed);
         let sent = relay.join().unwrap();
         assert_eq!(why, Some("hangup"));
@@ -979,6 +1090,7 @@ mod tests {
             mic_rx,
             Some(speaker),
             ask_rx,
+            NEVER,
             &|h| {
                 match &h {
                     // The flush has been handed on: the frame being played may finish now.
