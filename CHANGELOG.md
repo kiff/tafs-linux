@@ -3,6 +3,27 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.7
+
+**A stopped run says why, a chat in this computer's zone, served words, Browsers first in Connect apps, a cloud browser step's picture, and the mascot redrawn**
+- When a taf's latest run started and then stopped on an error with no answer, the Overview's Last result shows tafs
+  cloud's words for why, not only when it ran (`access::reported`).
+- Every send to tafs cloud and every stream carries `X-Time-Zone`, this computer's IANA zone, so a taf's answers in a
+  chat say its dates and times in it. A call's start sends `time_zone` too, and while a call is open the socket sends
+  the microphone's counts every 5 s (`voice_socket::mic`): no audio and no words.
+- Served words: tafs cloud's `GET /v1/app/words` pack for the window's language is asked for at the first activation
+  and on coming back, at most once an hour, with its `ETag`, kept in `$XDG_CACHE_HOME/tafs/words`, and laid over the
+  built-in lines at the next launch, key by key, only where the build's own line allows it and the key isn't held
+  (`served_words::at_open`, by `vectors/served-words.json`).
+- Connect apps puts Browsers first, with each saved sign-in of the cloud browser under it.
+- A step a taf took in the cloud browser shows its picture in the Record: a hosted picture is read as a JPEG, only
+  when marked `hosted: true` with `image/jpeg` and JPEG bytes (`chrome_shots::read`).
+- The shared pin is at tafs `60308af`: the mascot's five stills redrawn, and Working's dots green.
+- Coach talks first, a computer that approves nothing included, once tafs cloud offers it (`talks_first::Start::read`).
+- A taf card's pictures are decoded at the size they're shown, off the main loop, and one that claims more than 64 Mi
+  pixels is never decoded (`picture_size::fits`).
+- For the release itself: a new push cancels only the run of the head it replaced.
+
 ## v1.2.6
 
 **The mascot on each taf's row, item cards laid out by their fields, a picture preview's own cap, and the keyring's refusal said once**
