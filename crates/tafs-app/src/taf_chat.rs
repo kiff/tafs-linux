@@ -236,13 +236,9 @@ struct Page {
     jump: Rc<crate::chat::Jump>,
     error: gtk::Label,
     composer: Composer,
-    /// Talk, just above the box at its end side, with the taf's state on its face (voice F,
+    /// Talk, just above the box at its end side, the Calling still on its face (voice F,
     /// `design/voice-f-mockup`): drawn only where tafs cloud's `voice` says it's available.
     talk: gtk::Button,
-    talk_face: crate::mascot::Mascot,
-    /// The chat's results as last drawn, by id: a run seen working or waiting that comes back done
-    /// is a Success.
-    runs_seen: RefCell<std::collections::HashMap<String, tafs_core::taf_result::State>>,
     /// Where the account's voice is read (`GET /v1/me/voice`), and what it said: Talk is drawn
     /// only where a tap does something.
     voice_source: Option<crate::ai_consent::Source>,
@@ -805,6 +801,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         tafs_core::mascot_motion::TALK_BUTTON_FACE,
     );
     talk_face.in_chat();
+    talk_face.without_rings();
     let talk =
         crate::mascot::talk_button(&talk_face, &w.line("voice.bubble.talk").unwrap_or_default());
     talk.set_widget_name("chat.talk");
@@ -898,8 +895,6 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         error,
         composer,
         talk,
-        talk_face,
-        runs_seen: RefCell::new(std::collections::HashMap::new()),
         voice_source: match (&source_voice, trial_chat) {
             (_, true) => None,
             (Some(tl), false) => crate::voice_consent::source(Some(tl.clone())),
@@ -2395,7 +2390,6 @@ impl Page {
     /// Talk: drawn only where tafs cloud's `voice` says it's available, never in a trial's chat
     /// (nor Coach's, which has a panel of its own), its face the Calling mascot, the call's own.
     fn talk_state(&self) {
-        use tafs_core::mascot_motion::{result_arrived, State, TALK_BUTTON_FACE};
         use tafs_core::taf_chat::Voice;
         let c = self.chat.borrow();
         // Hidden while a call is on, the call screen's or its bar's: the bar stands in its place.
@@ -2405,16 +2399,6 @@ impl Page {
                 Voice::talk_drawn(c.thread.voice.as_ref()),
                 self.voice.borrow().as_ref(),
             );
-        // Calling, whatever the taf's state, and Success, one bounce, when a result arrives while
-        // the chat is on screen (the phones' rule); one that came while it was unseen shows none.
-        let face = TALK_BUTTON_FACE;
-        let arrived = result_arrived(&self.runs_seen.borrow(), &c.thread.results);
-        *self.runs_seen.borrow_mut() = c
-            .thread
-            .results
-            .iter()
-            .map(|r| (r.id.clone(), r.state))
-            .collect();
         drop(c);
         self.talk.set_visible(drawn);
         // Room under the thread's last line for Talk, so it never covers the taf's words: its
@@ -2427,14 +2411,6 @@ impl Page {
         };
         if self.column.margin_bottom() != room {
             self.column.set_margin_bottom(room);
-        }
-        // Set only as it changes: Success bounces once, however often the chat is drawn, and then
-        // shows Calling again itself.
-        self.talk_face.set_after_success(face);
-        if arrived && drawn && self.talk.is_mapped() {
-            self.talk_face.set_state(State::Success);
-        } else if self.talk_face.state() != State::Success && face != self.talk_face.state() {
-            self.talk_face.set_state(face);
         }
         if drawn && crate::voice_consent::take_tap_on_draw() {
             let talk = self.talk.clone();
@@ -3068,21 +3044,24 @@ mod tests {
         &src[start..start + end]
     }
 
-    /// Talk's face is the Calling mascot whatever the taf's state: when it's made, after a
-    /// Success bounce and on each redraw. The chat never reads the taf's state for it.
+    /// Talk's face is the Calling still whatever the taf's state, with no rings and no bounce:
+    /// the chat never reads the taf's state or a result's arrival for it.
     #[test]
-    fn talk_s_face_is_calling_whatever_the_taf_s_state() {
+    fn talk_s_face_is_the_calling_still_with_no_rings_or_bounce() {
         let src = include_str!("taf_chat.rs");
         let made = src
             .find("let talk_face = crate::mascot::Mascot::new(")
             .unwrap();
-        assert!(src[made..made + 240].contains("tafs_core::mascot_motion::TALK_BUTTON_FACE,"));
+        let made = &src[made..made + 320];
+        assert!(made.contains("tafs_core::mascot_motion::TALK_BUTTON_FACE,"));
+        assert!(made.contains("talk_face.without_rings();"));
         let at = src.find("    fn talk_state(&self) {").unwrap();
         let state = &src[at..at + src[at..].find("\n    }\n").unwrap()];
-        assert!(state.contains("let face = TALK_BUTTON_FACE;"));
-        assert!(state.contains("self.talk_face.set_after_success(face);"));
-        assert!(state.contains("self.talk_face.set_state(face);"));
-        assert!(!state.contains("talk_face(self.taf"));
+        assert!(!state.contains("talk_face.set_state("));
+        assert!(!state.contains("result_arrived"));
+        assert!(!state.contains("self.taf.state"));
+        let mascot = include_str!("mascot.rs");
+        assert!(mascot.contains("for ring in f.rings.iter().filter(|_| !self.no_rings.get()) {"));
     }
 
     #[test]
