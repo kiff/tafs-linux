@@ -377,7 +377,18 @@ fn start_call(p: &Rc<Page>) {
             .await
             .unwrap_or(false);
         let sent = if mic_ok {
-            Some(crate::ai_consent::send(&w, &source, "POST", path, Some(body)).await)
+            // At most 15 s, as the iPhone's: a start over a line that dropped gives Talk back then.
+            Some(
+                crate::ai_consent::send_within(
+                    &w,
+                    &source,
+                    "POST",
+                    path,
+                    Some(body),
+                    Some(tafs_core::voice::START_WITHIN),
+                )
+                .await,
+            )
         } else {
             None
         };
@@ -2923,6 +2934,17 @@ mod tests {
         let start = src.find(&format!("\nfn {name}(")).expect(name);
         let end = src[start..].find("\n}\n").expect("its end");
         &src[start..start + end]
+    }
+
+    #[test]
+    fn a_call_s_start_waits_at_most_its_15_s() {
+        let start = body("start_call");
+        assert!(start.contains("crate::ai_consent::send_within("));
+        assert!(start.contains("Some(tafs_core::voice::START_WITHIN)"));
+        assert!(!start.contains("crate::ai_consent::send(&w"));
+        // Any answer or none clears `starting`, so Talk can be tapped again.
+        let sent = start.find("send_within(").unwrap();
+        assert!(start[sent..].contains("p.starting.set(false);"));
     }
 
     #[test]

@@ -98,10 +98,22 @@ pub(crate) async fn send(
     path: impl Into<String>,
     body: Option<Vec<u8>>,
 ) -> Result<Option<tafs_core::signin::Answer>, String> {
+    send_within(w, source, method, path, body, None).await
+}
+
+/// [`send`], waiting at most `within` for tafs cloud's answer where given.
+pub(crate) async fn send_within(
+    w: &WordBook,
+    source: &Source,
+    method: &'static str,
+    path: impl Into<String>,
+    body: Option<Vec<u8>>,
+    within: Option<std::time::Duration>,
+) -> Result<Option<tafs_core::signin::Answer>, String> {
     let (source, words, path) = (source.clone(), w.clone(), path.into());
     gio::spawn_blocking(move || match &source {
         Source::Cloud { token, languages } => {
-            crate::kiff::cloud_send(token, languages, method, &path, body.as_deref())
+            crate::kiff::cloud_send_within(token, languages, method, &path, body.as_deref(), within)
                 .map(Some)
                 .map_err(|e| e.words(&words).unwrap_or_default())
         }

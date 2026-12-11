@@ -142,7 +142,12 @@ mod tests {
             if path.extension().is_none_or(|e| e != "rs") {
                 continue;
             }
-            let text = std::fs::read_to_string(&path).unwrap();
+            let whole = std::fs::read_to_string(&path).unwrap();
+            // The app's own code: a test module's agents talk to a local server only.
+            let text = whole
+                .split("\n#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or_default();
             let name = path.file_name().unwrap().to_string_lossy().to_string();
             for (i, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or("");

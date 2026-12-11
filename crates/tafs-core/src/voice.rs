@@ -162,6 +162,10 @@ pub fn consent_changed(body: &[u8]) -> Option<ConsentWords> {
         .filter(ConsentWords::drawable)
 }
 
+/// How long a call's start waits for tafs cloud, as the iPhone's: Talk waits while it's asked, and
+/// a start sent over a line that dropped would otherwise hold it for the requests' 30 s.
+pub const START_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// `POST /v1/tafs/{id}/voice/session`: a call's start, at tafs cloud's id for the taf.
 pub fn session_path(taf: &str) -> String {
     format!("/v1/tafs/{}/voice/session", crate::work::segment(taf))

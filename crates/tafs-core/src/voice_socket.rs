@@ -88,6 +88,11 @@ pub struct MicCounts {
     pub processed: u64,
     /// The loudest sample heard so far, 0 to 32768: 0 means every buffer was exact silence.
     pub peak: u64,
+    /// The taf's voice: frames the speaker wrote (`played`), and frames it didn't (`play_dropped`:
+    /// no speaker, a write that failed, or the call already ended), so the relay's end says whether
+    /// the taf was heard here or no voice came. A frame the relay's `flush` dropped is neither.
+    pub played: u64,
+    pub play_dropped: u64,
 }
 
 impl MicCounts {
@@ -142,6 +147,8 @@ pub fn mic(c: &MicCounts) -> String {
         "send_failed": n(c.send_failed),
         "processed": n(c.processed),
         "peak": n(c.peak),
+        "played": n(c.played),
+        "play_dropped": n(c.play_dropped),
     })
     .to_string()
 }
@@ -540,7 +547,13 @@ mod tests {
         assert_eq!(peak(&i16::MAX.to_le_bytes()), 32_767);
         c.bytes = u64::MAX;
         c.sent = 7;
+        c.played = 3;
+        c.play_dropped = u64::MAX;
         let m: Value = serde_json::from_str(&mic(&c)).unwrap();
+        assert_eq!(
+            (m["played"].as_u64(), m["play_dropped"].as_u64()),
+            (Some(3), Some(0x7fff_ffff))
+        );
         assert_eq!(m["type"], "mic");
         assert_eq!(m["bytes"], 0x7fff_ffff);
         assert_eq!(m["sent"], 7);
@@ -557,6 +570,8 @@ mod tests {
             "send_failed",
             "processed",
             "peak",
+            "played",
+            "play_dropped",
         ];
         let mut got = keys.clone();
         got.sort_unstable();
