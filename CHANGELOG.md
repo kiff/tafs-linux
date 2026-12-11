@@ -3,6 +3,27 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.8
+
+**Needs you counts held calls it can't show; on accounts with Talk, the call made small with Mute and a call's turns in the chat**
+- Needs you never says nothing is waiting while a held call is one this app can't read: a panel counts them
+  (`needs_you.held_unread`), and none of them goes ahead without the person's approval.
+- Every request to tafs cloud says which build sent it (`X-Tafs-App: linux/<version>`), only to the cloud and stream
+  hosts, over https.
+- A chat message from a sender this build doesn't know is left out, and the rest of the thread still reads.
+- Talk, on the accounts it's offered to:
+  - a call can be made small: a bar over the taf's chat with the status over the call's time, Mute and End call; a
+    click on the bar opens the call again;
+  - Mute sends silence of the same length, never none, and tells the relay once each way (`voice_socket`, `mute`);
+  - a taf's chat shows a call's turns as they're said, the person's in their own bubble and the voice's under "The
+    voice", each under "Said in a call"; Coach leaves them out;
+  - Talk's button is the Calling mascot, still, with no rings and no bounce, and it's hidden while a call is on;
+  - a chat opened at its newest keeps its last message above Talk;
+  - the voice's own note carries its label;
+  - a call's start gives up at 15 s, and Talk comes back; the microphone's counts gain `played` and `play_dropped`.
+- The shared pin is at tafs `cb75675`: the call's `mute` message and the chevron's words.
+- The call bar's screenshots are at the mockup's time, 0:42 made small and 0:58 muted.
+
 ## v1.2.7
 
 **A stopped run says why, a chat in this computer's zone, served words, Browsers first in Connect apps, a cloud browser step's picture, and the mascot redrawn**

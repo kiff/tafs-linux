@@ -363,6 +363,10 @@ fn start_call(p: &Rc<Page>) {
         *p.call_now.borrow_mut() = call;
         let (small, muted) = crate::voice_consent::take_small();
         if small {
+            // At the mockup's time, 0:42 made small and 0:58 muted: a call from files has no
+            // start of its own, so its bar would read 0:00.
+            let ago = std::time::Duration::from_secs(if muted { 58 } else { 42 });
+            p.call_since.set(std::time::Instant::now().checked_sub(ago));
             make_small(p);
             if muted {
                 set_muted(p, true);
@@ -3142,6 +3146,23 @@ mod tests {
         assert!(follow.contains("j.pin.borrow().pinned().is_some()"));
         assert!(follow.contains("adj.set_value(end);"));
         assert!(follow.contains("view.queue_allocate();"));
+    }
+
+    /// The call bar's screenshots are at the mockup's time, 0:42 made small and 0:58 muted, set
+    /// before the bar is drawn: a call from files has no start of its own.
+    #[test]
+    fn the_call_bar_s_screenshots_are_at_the_mockup_s_time() {
+        let src = include_str!("taf_chat.rs");
+        let start = &src[src.find("fn start_call(p: &Rc<Page>)").unwrap()..];
+        let start = &start[..start.find("\n}\n").unwrap()];
+        let shot = &start[start.find("if small {").unwrap()..];
+        let since = shot
+            .find("p.call_since.set(std::time::Instant::now().checked_sub(ago));")
+            .unwrap();
+        assert!(shot.contains("Duration::from_secs(if muted { 58 } else { 42 })"));
+        assert!(since < shot.find("make_small(p);").unwrap());
+        assert_eq!(tafs_core::voice_socket::call_time(42), "0:42");
+        assert_eq!(tafs_core::voice_socket::call_time(58), "0:58");
     }
 
     /// Talk is hidden while a call is on, the screen's or the bar's.
