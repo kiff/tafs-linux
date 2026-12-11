@@ -1,6 +1,6 @@
 {
   "repo": "kiff/tafs",
-  "commit": "60308af30f08276b9555bc40ba6e4efc9387393e",
+  "commit": "6d2640b317db16785aa2100b347aefc932f9d492",
   "paths": [
     "app/hosts.json",
     "app/strings",
@@ -16,6 +16,7 @@
     "vectors/offering-buy.json",
     "vectors/plan-cards.json",
     "vectors/ready-read.json",
+    "vectors/served-words.json",
     "vectors/taf-result.json"
   ]
 }

@@ -83,6 +83,7 @@ pub mod runs;
 pub mod sample;
 pub mod sample_chat;
 pub mod security_key;
+pub mod served_words;
 pub mod session;
 pub mod setup;
 pub mod setup_approval;

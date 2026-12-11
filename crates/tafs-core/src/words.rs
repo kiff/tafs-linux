@@ -152,6 +152,23 @@ impl WordBook {
         }
     }
 
+    /// Served words laid over these, one key at a time (`served_words::lay_over`): the book to
+    /// use, and each served key's verdict. The built-in lines are the floor.
+    pub fn with_served(
+        &self,
+        served: &serde_json::Map<String, Value>,
+        held: &crate::served_words::HeldList,
+    ) -> (WordBook, BTreeMap<String, crate::served_words::Verdict>) {
+        let (lines, verdicts) = crate::served_words::lay_over(&self.lines, served, held);
+        (
+            WordBook {
+                language: self.language.clone(),
+                lines,
+            },
+            verdicts,
+        )
+    }
+
     /// A line with no values.
     pub fn line(&self, key: &str) -> Result<String, WordsError> {
         self.get(key, &[])
