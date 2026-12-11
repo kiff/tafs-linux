@@ -42,6 +42,12 @@ pub fn hangup() -> String {
     r#"{"type":"hangup"}"#.into()
 }
 
+/// Mute or Unmute from the call bar: the relay then waits longer before a quiet call ends. The
+/// microphone's frames keep going, as silence, either way.
+pub fn mute(on: bool) -> String {
+    serde_json::json!({"type": "mute", "on": on}).to_string()
+}
+
 /// An audio frame either way: whole 16-bit samples, not empty, at most 16 KB.
 pub fn audio_ok(frame: &[u8]) -> bool {
     !frame.is_empty() && frame.len().is_multiple_of(2) && frame.len() <= MAX_FRAME
@@ -458,10 +464,12 @@ mod tests {
         };
         assert_eq!(keys(&hello), keys(&a["from_app"][0]));
         assert_eq!(hello["ticket"], s.ticket.as_str());
-        let stop: Value = serde_json::from_str(&stop()).unwrap();
-        let hangup: Value = serde_json::from_str(&hangup()).unwrap();
-        assert_eq!(stop, a["from_app"][1]);
-        assert_eq!(hangup, a["from_app"][2]);
+        // Each of the app's other messages is the contract's, word for word, wherever it's listed.
+        let from_app = a["from_app"].as_array().unwrap();
+        for m in [stop(), hangup(), mute(true), mute(false)] {
+            let m: Value = serde_json::from_str(&m).unwrap();
+            assert!(from_app.contains(&m), "{m} isn't in the contract");
+        }
     }
 
     #[test]
