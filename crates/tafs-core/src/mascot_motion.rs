@@ -355,7 +355,12 @@ pub fn when_seen_again(missed: State) -> State {
     }
 }
 
-/// Talk's face for a taf in `state`, as tafs cloud names it (the page's chip), and only that:
+/// The face on the chat's Talk button: the Calling mascot, the one the call shows, whatever the
+/// taf's state. A result arriving still bounces it once as Success (`result_arrived`), then it
+/// shows Calling again. The taf's state stays on its row (`talk_face`).
+pub const TALK_BUTTON_FACE: State = State::Calling;
+
+/// A taf's row face for `state`, as tafs cloud names it (the page's chip), and only that:
 /// Working while it runs, Needs you while it waits, else Idle, as the phones draw it. A held call
 /// changes nothing here. Success is apart: `result_arrived`.
 pub fn talk_face(state: Option<crate::taf_page::TafState>) -> State {
@@ -388,7 +393,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn talks_face_is_the_tafs_state_as_tafs_cloud_names_it() {
+    fn talks_button_is_the_calling_mascot() {
+        assert_eq!(TALK_BUTTON_FACE, State::Calling);
+    }
+
+    #[test]
+    fn a_row_s_face_is_the_tafs_state_as_tafs_cloud_names_it() {
         use crate::taf_page::TafState;
         assert_eq!(talk_face(Some(TafState::Working)), State::Working);
         assert_eq!(talk_face(Some(TafState::Waiting)), State::NeedsYou);

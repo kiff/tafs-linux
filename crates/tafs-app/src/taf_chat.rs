@@ -81,8 +81,6 @@ pub struct ChatTaf {
     /// Where its doors are read, where tafs cloud offers doors (`doorsOffered`): their knocks sit
     /// among the messages. None for a trial's chat.
     pub doors: crate::doors::DoorsSource,
-    /// Its state as tafs cloud names it (the page's chip), for Talk's face. None for a trial's chat.
-    pub state: Option<tafs_core::taf_page::TafState>,
 }
 
 /// What reading a taf's held calls again takes (`refresh`'s, for this taf): its KIFF agent, and
@@ -804,7 +802,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
     let talk_face = crate::mascot::Mascot::new(
         tafs_core::mascot_motion::timing().button_face_pt,
         tafs_core::mascot_motion::timing().button_pt,
-        tafs_core::mascot_motion::State::Idle,
+        tafs_core::mascot_motion::TALK_BUTTON_FACE,
     );
     talk_face.in_chat();
     let talk =
@@ -2395,9 +2393,9 @@ impl Page {
 
     /// The box's placeholder and button: Stop while the taf works and nothing is written.
     /// Talk: drawn only where tafs cloud's `voice` says it's available, never in a trial's chat
-    /// (nor Coach's, which has a panel of its own), its face the taf's state.
+    /// (nor Coach's, which has a panel of its own), its face the Calling mascot, the call's own.
     fn talk_state(&self) {
-        use tafs_core::mascot_motion::{result_arrived, talk_face, State};
+        use tafs_core::mascot_motion::{result_arrived, State, TALK_BUTTON_FACE};
         use tafs_core::taf_chat::Voice;
         let c = self.chat.borrow();
         // Hidden while a call is on, the call screen's or its bar's: the bar stands in its place.
@@ -2407,9 +2405,9 @@ impl Page {
                 Voice::talk_drawn(c.thread.voice.as_ref()),
                 self.voice.borrow().as_ref(),
             );
-        // The taf's state, and Success, one bounce, when a result arrives while the chat is on
-        // screen (the phones' rule); one that came while it was unseen shows none.
-        let face = talk_face(self.taf.state);
+        // Calling, whatever the taf's state, and Success, one bounce, when a result arrives while
+        // the chat is on screen (the phones' rule); one that came while it was unseen shows none.
+        let face = TALK_BUTTON_FACE;
         let arrived = result_arrived(&self.runs_seen.borrow(), &c.thread.results);
         *self.runs_seen.borrow_mut() = c
             .thread
@@ -2431,7 +2429,7 @@ impl Page {
             self.column.set_margin_bottom(room);
         }
         // Set only as it changes: Success bounces once, however often the chat is drawn, and then
-        // shows the taf's state again itself.
+        // shows Calling again itself.
         self.talk_face.set_after_success(face);
         if arrived && drawn && self.talk.is_mapped() {
             self.talk_face.set_state(State::Success);
@@ -3068,6 +3066,23 @@ mod tests {
         let start = src.find(&format!("\nfn {name}(")).expect(name);
         let end = src[start..].find("\n}\n").expect("its end");
         &src[start..start + end]
+    }
+
+    /// Talk's face is the Calling mascot whatever the taf's state: when it's made, after a
+    /// Success bounce and on each redraw. The chat never reads the taf's state for it.
+    #[test]
+    fn talk_s_face_is_calling_whatever_the_taf_s_state() {
+        let src = include_str!("taf_chat.rs");
+        let made = src
+            .find("let talk_face = crate::mascot::Mascot::new(")
+            .unwrap();
+        assert!(src[made..made + 240].contains("tafs_core::mascot_motion::TALK_BUTTON_FACE,"));
+        let at = src.find("    fn talk_state(&self) {").unwrap();
+        let state = &src[at..at + src[at..].find("\n    }\n").unwrap()];
+        assert!(state.contains("let face = TALK_BUTTON_FACE;"));
+        assert!(state.contains("self.talk_face.set_after_success(face);"));
+        assert!(state.contains("self.talk_face.set_state(face);"));
+        assert!(!state.contains("talk_face(self.taf"));
     }
 
     #[test]

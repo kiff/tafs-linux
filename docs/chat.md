@@ -238,6 +238,10 @@ In the iPad's order, in a column at most 720 wide:
   in it. A call's start waits at most 15 s for tafs cloud (`voice::START_WITHIN`,
   `kiff::cloud_send_within`), as the iPhone's: one sent over a line that dropped says why then, and
   Talk can be tapped again.
+- **Talk's face** is the Calling mascot, the one the call shows, whatever the taf's state
+  (`mascot_motion::TALK_BUTTON_FACE`); the taf's state stays on its row. A result arriving while
+  the chat is on screen bounces it once as Success, then it shows Calling again; one that came
+  while the chat was unseen shows none (`result_arrived`).
 - **The call made small** (`design/voice-f-mockup`, "During the call, made small"): the chevron at
   the top of the call screen, on the start side of the taf's name (`voice.call.minimize`, drawn
   only with its line), puts the screen aside and lays the call bar over the chat (`voice_bar`):

@@ -654,7 +654,6 @@ pub fn page(
             reread: t.held_reread.clone(),
             record: chat_record,
             doors: t.doors.clone(),
-            state: Some(t.state),
         }));
         let (panes, fold) = (panes.clone(), fold.clone());
         chat_tab.connect_toggled(move |b| {
