@@ -238,6 +238,8 @@ pub struct Call {
     /// What went to the taf, by message id.
     pub sent: Vec<String>,
     pub held: Vec<String>,
+    /// Muted from the call bar: the voice hears silence until Unmute, and the status says Muted.
+    pub muted: bool,
 }
 
 /// What the app does with a message, besides showing it.
@@ -293,6 +295,7 @@ impl Call {
     pub fn status(&self, w: &WordBook) -> String {
         let key = match self.doing {
             None => "voice.call.connecting",
+            Some(_) if self.muted => "voice.call.muted",
             Some(Doing::Listening) => "voice.call.listening",
             Some(Doing::Speaking) => "voice.call.speaking",
             Some(_) => "voice.call.thinking",
@@ -315,6 +318,32 @@ impl Call {
             Some("signed_out") => After::SignOut,
             _ => After::Nothing,
         }
+    }
+}
+
+/// What goes to the relay in a frame's place while the call is muted: as long, and silent, so the
+/// voice hears nothing and the call keeps its pace.
+pub fn silence(frame: &[u8]) -> Vec<u8> {
+    vec![0; frame.len()]
+}
+
+/// The call's time on the call bar, as a phone call shows it: 0:42, 12:05, 1:02:03.
+pub fn call_time(seconds: u64) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// Whether a turn just ended, so the chat under the call bar is read again for it: the call went
+/// from the person's side (Listening) to the taf's (heard, thinking, speaking), or back.
+pub fn turn_ended(before: Option<Doing>, now: Option<Doing>) -> bool {
+    let listening = |d: Doing| matches!(d, Doing::Listening);
+    match (before, now) {
+        (Some(b), Some(n)) => listening(b) != listening(n),
+        _ => false,
     }
 }
 
@@ -341,6 +370,53 @@ mod tests {
 
     fn en() -> WordBook {
         WordBook::load(&WordBook::default_root(), "en").unwrap()
+    }
+
+    /// Muted, the status says so whatever the voice is doing; connecting still says Connecting…,
+    /// and Unmute gives the status back.
+    #[test]
+    fn muted_says_muted_until_unmute() {
+        let w = en();
+        let mut call = Call {
+            muted: true,
+            ..Call::default()
+        };
+        assert_eq!(call.status(&w), "Connecting…");
+        for d in [Doing::Listening, Doing::Working, Doing::Speaking] {
+            call.doing = Some(d);
+            assert_eq!(call.status(&w), "Muted");
+        }
+        call.muted = false;
+        assert_eq!(call.status(&w), "Speaking…");
+        assert_eq!(silence(&[1, 2, 3, 4]), vec![0, 0, 0, 0]);
+        assert!(audio_ok(&silence(&[7; 3200])));
+        assert_eq!(level(&silence(&[7; 3200])), 0.0);
+    }
+
+    #[test]
+    fn the_call_bar_counts_minutes_then_hours() {
+        assert_eq!(call_time(0), "0:00");
+        assert_eq!(call_time(42), "0:42");
+        assert_eq!(call_time(725), "12:05");
+        assert_eq!(call_time(3723), "1:02:03");
+    }
+
+    /// The chat under the call bar is read again each time the call changes sides, never on every
+    /// message: Listening to Thinking is the person's turn done, Speaking to Listening the voice's.
+    #[test]
+    fn a_turn_ends_when_the_call_changes_sides() {
+        let (l, h, w, s) = (
+            Some(Doing::Listening),
+            Some(Doing::Heard),
+            Some(Doing::Working),
+            Some(Doing::Speaking),
+        );
+        assert!(turn_ended(l, h));
+        assert!(turn_ended(s, l));
+        assert!(!turn_ended(h, w));
+        assert!(!turn_ended(w, s));
+        assert!(!turn_ended(l, l));
+        assert!(!turn_ended(None, l));
     }
 
     /// The failure line is the same as the phones': numbers and a yes or no, nothing else.

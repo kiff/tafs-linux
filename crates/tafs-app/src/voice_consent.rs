@@ -24,6 +24,9 @@ thread_local! {
     /// `--voice-call voice-call-socket.json[:<n>]`: a call played from the relay's messages in a
     /// file, the first n (all but the last unless named), for a screenshot. Nothing is sent.
     static CALL_FILE: RefCell<Option<(PathBuf, Option<usize>)>> = const { RefCell::new(None) };
+    /// `--call-small[=muted]`: the call from files is made small at once, its bar over the chat,
+    /// muted if named.
+    static SMALL: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     /// The account's voice as last read this session: a yes given here stands at once.
     static ACCOUNT: RefCell<Option<VoiceAccount>> = const { RefCell::new(None) };
 }
@@ -35,6 +38,15 @@ pub fn use_file(arg: &str) {
         _ => (arg, "consent_read"),
     };
     FILE.with(|f| *f.borrow_mut() = Some((PathBuf::from(path), case.to_string())));
+}
+
+pub fn make_small(muted: bool) {
+    SMALL.with(|s| s.set((true, muted)));
+}
+
+/// Taken once: whether the call from files opens made small, and muted.
+pub fn take_small() -> (bool, bool) {
+    SMALL.with(|s| s.replace((false, false)))
 }
 
 pub fn use_call_file(arg: &str) {

@@ -31,14 +31,22 @@ enum Ask {
     Hangup,
 }
 
-/// The open call: End call. (The socket's `stop`, the tap, waits for the design to draw it.)
+/// The open call: End call, and Mute from the call bar. (The socket's `stop`, the tap, waits for
+/// the design to draw it.)
 pub struct Link {
     asks: mpsc::Sender<Ask>,
+    muted: Arc<AtomicBool>,
 }
 
 impl Link {
     pub fn hangup(&self) {
         let _ = self.asks.send(Ask::Hangup);
+    }
+
+    /// Muted, each frame the microphone hears goes as silence of the same length, so the voice
+    /// hears nothing and the call keeps its pace; Unmute sends what it hears again.
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
     }
 }
 
@@ -133,6 +141,8 @@ pub fn open(
     heard: async_channel::Sender<Heard>,
 ) -> Link {
     let (asks, asked) = mpsc::channel();
+    let muted = Arc::new(AtomicBool::new(false));
+    let muting = muted.clone();
     std::thread::spawn(move || {
         let tell = |h: Heard| heard.send_blocking(h).is_ok();
         let dialled = Instant::now();
@@ -158,7 +168,7 @@ pub fn open(
             Dialled::Open(ws) => {
                 let (frames, heard_frames) = mpsc::sync_channel(8);
                 let listening = Arc::new(AtomicBool::new(true));
-                record(mic, frames, listening.clone());
+                record(mic, frames, listening.clone(), muting);
                 let playing = speaker.map(play);
                 let every = Duration::from_millis(voice_socket::MIC_EVERY_MS);
                 let why = run(ws, &start, heard_frames, playing, asked, every, &tell);
@@ -182,7 +192,7 @@ pub fn open(
             }
         }
     });
-    Link { asks }
+    Link { asks, muted }
 }
 
 type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
@@ -294,6 +304,7 @@ fn record(
     mut mic: impl Source + Send + 'static,
     frames: mpsc::SyncSender<Vec<u8>>,
     listening: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
 ) {
     std::thread::spawn(move || {
         // The microphone was opened before the call was asked for: what it heard until the socket
@@ -302,6 +313,11 @@ fn record(
         while listening.load(Ordering::Relaxed) {
             match mic.record() {
                 Some(f) => {
+                    let f = if muted.load(Ordering::Relaxed) {
+                        voice_socket::silence(&f)
+                    } else {
+                        f
+                    };
                     if frames.send(f).is_err() {
                         break;
                     }
@@ -1139,7 +1155,12 @@ mod tests {
         let listening = Arc::new(AtomicBool::new(true));
         let (ask_tx, ask_rx) = mpsc::channel();
         let ask = Mutex::new(Some(ask_tx));
-        record(mic, frames, listening.clone());
+        record(
+            mic,
+            frames,
+            listening.clone(),
+            Arc::new(AtomicBool::new(false)),
+        );
         let levels = std::cell::Cell::new(0);
         // End call once both frames heard during the call have gone.
         let why = run(
@@ -1175,6 +1196,28 @@ mod tests {
             [1, 2],
             "the frames that reached the relay, by their first byte"
         );
+    }
+
+    /// Muted from the call bar, every frame the microphone hears goes as silence of the same
+    /// length; unmuted, what it hears goes as heard.
+    #[test]
+    fn muted_the_relay_gets_silence_of_the_same_length() {
+        for muted in [true, false] {
+            let mic = Mic {
+                before: Default::default(),
+                after: vec![vec![1u8; 4800], vec![2u8; 3200]].into(),
+            };
+            let (frames, heard_frames) = mpsc::sync_channel(8);
+            let listening = Arc::new(AtomicBool::new(true));
+            record(mic, frames, listening, Arc::new(AtomicBool::new(muted)));
+            let got: Vec<Vec<u8>> = heard_frames.iter().collect();
+            let expected = if muted {
+                vec![vec![0u8; 4800], vec![0u8; 3200]]
+            } else {
+                vec![vec![1u8; 4800], vec![2u8; 3200]]
+            };
+            assert_eq!(got, expected, "muted: {muted}");
+        }
     }
 
     /// The relay's `flush` while the call stays open: through the socket, the frames it had

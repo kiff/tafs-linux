@@ -255,6 +255,11 @@ struct Page {
     /// The open call's socket, and whether a start is on its way to tafs cloud.
     link: RefCell<Option<crate::voice_link::Link>>,
     starting: Cell<bool>,
+    /// The call made small: its bar over the chat, the call screen put aside until the bar opens it.
+    bar: RefCell<Option<Rc<crate::voice_bar::CallBar>>>,
+    /// The call as last drawn (Muted included), and when it began, for the bar's time.
+    call_now: RefCell<tafs_core::voice_socket::Call>,
+    call_since: Cell<Option<std::time::Instant>>,
     /// The files picked for the next message (`chatFiles[taf]`).
     attach: Rc<crate::attach::Attach>,
     /// Its doors (`doors(for:)`), shared with its Activity and its doors sheet, and how many
@@ -361,6 +366,14 @@ fn start_call(p: &Rc<Page>) {
             }
         }
         screen.show(&call);
+        *p.call_now.borrow_mut() = call;
+        let (small, muted) = crate::voice_consent::take_small();
+        if small {
+            make_small(p);
+            if muted {
+                set_muted(p, true);
+            }
+        }
         return;
     }
     let Some(source) = p.voice_source.clone() else {
@@ -452,12 +465,17 @@ fn call_screen(
     start: Option<&tafs_core::voice::VoiceStart>,
 ) -> Rc<crate::voice_call::CallScreen> {
     let about = p.voice.borrow().as_ref().and_then(|a| a.words.clone());
-    let weak = Rc::downgrade(p);
+    let (weak, small) = (Rc::downgrade(p), Rc::downgrade(p));
     let screen = crate::voice_call::CallScreen::new(
         p.w.clone(),
         &p.taf.name,
         start,
         about,
+        Rc::new(move || {
+            if let Some(p) = small.upgrade() {
+                make_small(&p);
+            }
+        }),
         Rc::new(move || {
             if let Some(p) = weak.upgrade() {
                 end_call(&p);
@@ -467,6 +485,9 @@ fn call_screen(
     p.call_layer.add_overlay(&screen.root);
     screen.focus_end();
     *p.call.borrow_mut() = Some(screen.clone());
+    *p.call_now.borrow_mut() = Default::default();
+    p.call_since.set(Some(std::time::Instant::now()));
+    p.talk_state();
     screen
 }
 
@@ -501,7 +522,9 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
             p.draw();
             return;
         };
-        *p.link.borrow_mut() = Some(crate::voice_link::open(start, mic, speaker, tell));
+        let link = crate::voice_link::open(start, mic, speaker, tell);
+        link.set_muted(p.call_now.borrow().muted);
+        *p.link.borrow_mut() = Some(link);
         drop(p);
         let mut call = tafs_core::voice_socket::Call::default();
         let mut in_thread = 0;
@@ -520,7 +543,14 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
                 crate::voice_link::Heard::Level(level) => screen.set_level(level),
                 crate::voice_link::Heard::Text(text) => {
                     let then = call.take_text(&text);
-                    screen.show(&call);
+                    call.muted = p.call_now.borrow().muted;
+                    let before = p.call_now.replace(call.clone());
+                    show_call(&p, &call);
+                    // A turn just ended: the chat under the bar is read again for it.
+                    if tafs_core::voice_socket::turn_ended(before.doing, call.doing) {
+                        let p = p.clone();
+                        glib::spawn_future_local(async move { p.load().await });
+                    }
                     // What the call sent or held is in the thread: it's read again.
                     if call.sent.len() + call.held.len() > in_thread {
                         in_thread = call.sent.len() + call.held.len();
@@ -535,7 +565,8 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
                     if call.ended.is_none() {
                         call.ended = Some(why.unwrap_or("error").to_string());
                     }
-                    screen.show(&call);
+                    *p.call_now.borrow_mut() = call.clone();
+                    show_call(&p, &call);
                     break;
                 }
             }
@@ -580,6 +611,84 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
     });
 }
 
+/// The call as it is now, on the call screen and on its bar when it's made small.
+fn show_call(p: &Rc<Page>, call: &tafs_core::voice_socket::Call) {
+    if let Some(screen) = p.call.borrow().as_ref() {
+        screen.show(call);
+    }
+    if let Some(bar) = p.bar.borrow().as_ref() {
+        bar.show(call);
+    }
+}
+
+/// The chevron: the call screen is put aside and the bar goes over the chat, which is read again
+/// and lands at its newest, so the turns show under the bar as they're said.
+fn make_small(p: &Rc<Page>) {
+    if p.bar.borrow().is_some() {
+        return;
+    }
+    let Some(screen) = p.call.borrow().clone() else {
+        return;
+    };
+    p.call_layer.remove_overlay(&screen.root);
+    let (open, mute, end) = (Rc::downgrade(p), Rc::downgrade(p), Rc::downgrade(p));
+    let bar = crate::voice_bar::CallBar::new(
+        p.w.clone(),
+        &p.taf.name,
+        p.call_since.get().unwrap_or_else(std::time::Instant::now),
+        Rc::new(move || {
+            if let Some(p) = open.upgrade() {
+                open_full(&p);
+            }
+        }),
+        Rc::new(move |muted| {
+            if let Some(p) = mute.upgrade() {
+                set_muted(&p, muted);
+            }
+        }),
+        Rc::new(move || {
+            if let Some(p) = end.upgrade() {
+                end_call(&p);
+            }
+        }),
+    );
+    bar.show(&p.call_now.borrow());
+    p.root.prepend(&bar.root);
+    bar.focus_open();
+    *p.bar.borrow_mut() = Some(bar);
+    p.jump.to_latest();
+    let page = p.clone();
+    glib::spawn_future_local(async move {
+        if page.open() {
+            page.load_now().await;
+        }
+    });
+}
+
+/// The bar tapped: the full call screen again, End focused.
+fn open_full(p: &Rc<Page>) {
+    let Some(bar) = p.bar.borrow_mut().take() else {
+        return;
+    };
+    p.root.remove(&bar.root);
+    if let Some(screen) = p.call.borrow().clone() {
+        p.call_layer.add_overlay(&screen.root);
+        screen.show(&p.call_now.borrow());
+        screen.focus_end();
+    }
+}
+
+/// Mute or Unmute from the bar: the microphone's frames go as silence until Unmute, and the
+/// status says Muted.
+fn set_muted(p: &Rc<Page>, muted: bool) {
+    if let Some(link) = p.link.borrow().as_ref() {
+        link.set_muted(muted);
+    }
+    p.call_now.borrow_mut().muted = muted;
+    let call = p.call_now.borrow().clone();
+    show_call(p, &call);
+}
+
 /// End call, Esc, or the chat going away: the relay is told, the screen goes, and the chat is
 /// where the results are, at its latest (`Jump::call_ended`), as Android and the iPhone land:
 /// read again from tafs cloud then, so what the call sent and its answer are there at once.
@@ -588,8 +697,16 @@ fn end_call(p: &Rc<Page>) {
         link.hangup();
     }
     let screen = p.call.borrow_mut().take();
+    if let Some(bar) = p.bar.borrow_mut().take() {
+        p.root.remove(&bar.root);
+    }
+    *p.call_now.borrow_mut() = Default::default();
+    p.call_since.set(None);
     if let Some(screen) = screen {
-        p.call_layer.remove_overlay(&screen.root);
+        if screen.root.parent().is_some() {
+            p.call_layer.remove_overlay(&screen.root);
+        }
+        p.talk_state();
         p.jump.call_ended();
         if p.talk.is_mapped() {
             p.talk.grab_focus();
@@ -795,6 +912,9 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         call: RefCell::new(None),
         link: RefCell::new(None),
         starting: Cell::new(false),
+        bar: RefCell::new(None),
+        call_now: RefCell::new(Default::default()),
+        call_since: Cell::new(None),
         attach,
     });
     talk_follows(&page);
@@ -2280,7 +2400,9 @@ impl Page {
         use tafs_core::mascot_motion::{result_arrived, talk_face, State};
         use tafs_core::taf_chat::Voice;
         let c = self.chat.borrow();
+        // Hidden while a call is on, the call screen's or its bar's: the bar stands in its place.
         let drawn = !self.taf.trial
+            && self.call.borrow().is_none()
             && tafs_core::voice::talkable(
                 Voice::talk_drawn(c.thread.voice.as_ref()),
                 self.voice.borrow().as_ref(),
@@ -2973,5 +3095,50 @@ mod tests {
         // Only when a call was on screen: Esc with no call reads nothing.
         let on_screen = end.find("if let Some(screen) = screen").unwrap();
         assert!(on_screen < read);
+        // Ended from the bar too: the bar goes, the call's state with it, and Talk comes back.
+        assert!(end.contains("p.root.remove(&bar.root);"));
+        assert!(end.contains("p.call_since.set(None);"));
+        assert!(end.contains("p.talk_state();"));
+    }
+
+    /// The call made small: the screen is put aside, the bar goes over the chat, and the chat is
+    /// read again at its newest; the bar opens the same screen again, never a new call.
+    #[test]
+    fn the_call_made_small_keeps_the_call_and_reads_the_chat() {
+        let small = body("make_small");
+        let aside = small
+            .find("remove_overlay(&screen.root)")
+            .expect("put aside");
+        let over = small.find("p.root.prepend(&bar.root)").expect("the bar");
+        let read = small.find("load_now().await").expect("read again");
+        assert!(aside < over && over < read);
+        assert!(!small.contains("start_call") && !small.contains("hangup"));
+        let open = body("open_full");
+        assert!(open.contains("p.root.remove(&bar.root);"));
+        assert!(open.contains("p.call_layer.add_overlay(&screen.root);"));
+        assert!(!open.contains("call_screen("));
+    }
+
+    /// Mute goes to the link (silence in the frames' place) and to the status; the live call
+    /// keeps it as each message comes, and a link opened after the tap starts muted.
+    #[test]
+    fn mute_reaches_the_microphone_and_stays_through_the_call() {
+        let mute = body("set_muted");
+        assert!(mute.contains("link.set_muted(muted);"));
+        assert!(mute.contains("p.call_now.borrow_mut().muted = muted;"));
+        let open = body("open_call");
+        assert!(open.contains("call.muted = p.call_now.borrow().muted;"));
+        assert!(open.contains("link.set_muted(p.call_now.borrow().muted);"));
+        // A turn that ends reads the chat under the bar again.
+        assert!(open.contains("tafs_core::voice_socket::turn_ended(before.doing, call.doing)"));
+    }
+
+    /// Talk is hidden while a call is on, the screen's or the bar's.
+    #[test]
+    fn talk_is_hidden_while_a_call_is_on() {
+        let src = include_str!("taf_chat.rs");
+        let state = &src[src.find("fn talk_state(&self)").unwrap()..];
+        let drawn = &state[..state.find("self.talk.set_visible(drawn);").unwrap()];
+        assert!(drawn.contains("&& self.call.borrow().is_none()"));
     }
 }

@@ -1,8 +1,9 @@
 //! The call screen (voice F, `design/voice-f-mockup`, §6.1 of work's voice button design): inside
 //! the window, over the taf's chat, dark. The taf's name, the mascot Calling, the status right
 //! under it (Connecting…, Listening…, Thinking…, Speaking…), the latest words under that, the
-//! voice's note, the lines on where the voice goes and the minutes, About voice, and one End call.
-//! Esc is End call. The status and the words are announced as they change.
+//! voice's note under its label, the lines on where the voice goes and the minutes, About voice,
+//! and one End call. A chevron at the top, on the start side, makes the call small (the call bar,
+//! `voice_bar`). Esc is End call. The status and the words are announced as they change.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,7 +23,8 @@ const CSS: &str = "
 .tafs-call .call-name { color: #e9ecf3; }
 .tafs-call .call-status { color: #cfe9ff; }
 .tafs-call .call-words, .tafs-call .call-soft { color: #c9cede; }
-.tafs-call .call-note { color: #e9ecf3; }
+.tafs-call .call-note { color: #9aa3b8; }
+.tafs-call button.call-small { background: rgba(255,255,255,0.08); color: #e9ecf3; border-radius: 18px; min-width: 36px; min-height: 36px; padding: 0; }
 .tafs-call button.call-about { color: #c9cede; background: none; box-shadow: none; min-height: 44px; }
 .tafs-call button.call-about label { text-decoration: underline; }
 .tafs-call button.call-end { background: #d64545; color: #ffffff; border-radius: 26px; min-height: 52px; font-weight: 600; }
@@ -42,12 +44,14 @@ pub struct CallScreen {
 }
 
 impl CallScreen {
-    /// `about`: consent A's full text, opened by About voice. `on_end`: End call, or Esc.
+    /// `about`: consent A's full text, opened by About voice. `on_small`: the chevron, the call
+    /// made small. `on_end`: End call, or Esc.
     pub fn new(
         w: Rc<WordBook>,
         taf: &str,
         start: Option<&VoiceStart>,
         about: Option<ConsentWords>,
+        on_small: Rc<dyn Fn()>,
         on_end: Rc<dyn Fn()>,
     ) -> Rc<CallScreen> {
         // The call's look, added to the display once, however many calls there are.
@@ -156,7 +160,25 @@ impl CallScreen {
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
         scroller.set_vexpand(true);
         scroller.set_child(Some(&column));
-        root.append(&scroller);
+        // The chevron over the top of the screen, on the start side of the taf's name (GTK puts
+        // `Start` on the right in a right-to-left language). Drawn only with its name.
+        let top = gtk::Overlay::new();
+        top.set_child(Some(&scroller));
+        top.set_vexpand(true);
+        if let Some(name) = w.line("voice.call.minimize").ok().filter(|n| !n.is_empty()) {
+            let small = gtk::Button::from_icon_name("go-down-symbolic");
+            small.add_css_class("call-small");
+            small.set_halign(gtk::Align::Start);
+            small.set_valign(gtk::Align::Start);
+            small.set_margin_top(22);
+            small.set_margin_start(12);
+            small.set_tooltip_text(Some(&name));
+            small.update_property(&[gtk::accessible::Property::Label(&name)]);
+            small.set_widget_name("voice.call.small");
+            small.connect_clicked(move |_| on_small());
+            top.add_overlay(&small);
+        }
+        root.append(&top);
         root.append(&end);
         // Esc is End call, as on the Mac.
         let keys = gtk::EventControllerKey::new();
@@ -202,8 +224,10 @@ impl CallScreen {
             self.root
                 .announce(&words, gtk::AccessibleAnnouncementPriority::Low);
         }
+        // The voice's note under its label, so it's never read as the person's or the taf's: the
+        // label upright, then the note in italics (the mockup's `.vnote`).
         let note = call.note.clone().unwrap_or_default();
-        self.note.set_label(&note);
+        self.note.set_markup(&note_markup(w, &note));
         self.note.set_visible(!note.is_empty());
         match call.ended_line(w) {
             Some(line) => {
@@ -232,5 +256,53 @@ impl CallScreen {
 
     pub fn focus_end(&self) {
         self.end.grab_focus();
+    }
+}
+
+/// The voice's note as drawn: its label, upright and brighter, then the note in italics.
+pub fn note_markup(w: &WordBook, note: &str) -> String {
+    let label = w.line("voice.call.note_label").unwrap_or_default();
+    format!(
+        "<span weight=\"600\" foreground=\"#c9cede\">{}</span> <i>{}</i>",
+        glib::markup_escape_text(&label),
+        glib::markup_escape_text(note)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The voice's note is drawn under its label, the label first and upright, the note in
+    /// italics, and neither can be read as markup.
+    #[test]
+    fn the_voice_s_note_is_drawn_under_its_label() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let m = note_markup(&w, "checking <your> inbox & more");
+        // Read as markup, it's the label then the note, as written: nothing in the note is markup.
+        let (_, drawn, _) = gtk::pango::parse_markup(&m, '\0').expect("markup");
+        assert_eq!(
+            drawn.as_str(),
+            "The voice's note · not sent to your taf checking <your> inbox & more"
+        );
+        // The note alone is in italics, after the label's span.
+        let label_end = m.find("</span>").unwrap();
+        let italic = m.find("<i>").unwrap();
+        assert!(label_end < italic && m.ends_with("</i>"));
+        assert!(m.starts_with("<span weight=\"600\""));
+    }
+
+    /// The chevron is named with the line that says what it does, and drawn only with it.
+    #[test]
+    fn the_chevron_is_drawn_only_with_its_name() {
+        let src = include_str!("voice_call.rs");
+        let at = src
+            .find("w.line(\"voice.call.minimize\")")
+            .expect("its line");
+        let rest = &src[at..];
+        let button = rest.find("from_icon_name(\"go-down-symbolic\")").unwrap();
+        let named = rest.find("Property::Label(&name)").unwrap();
+        assert!(rest[..button].contains(".filter(|n| !n.is_empty())"));
+        assert!(button < named);
     }
 }
