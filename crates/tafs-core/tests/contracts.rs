@@ -1920,3 +1920,60 @@ fn the_samples_rows_show_needs_you_only_for_the_tafs_that_wait() {
         model.tafs.iter().map(|(r, _)| r.face).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_call_s_turns_read_as_said_and_draw_under_the_voice_s_own_name() {
+    use tafs_core::coach::From;
+    use tafs_core::taf_chat::{lines, Line, TafChat, TafThread, Whose};
+    // tafs cloud's voice-call-turns contract: the chat read with `?spoken_turns=1`.
+    let t =
+        TafThread::read(&contract("voice-call-turns.json")).expect("voice-call-turns.json reads");
+    let read: Vec<_> = t
+        .messages
+        .iter()
+        .map(|m| (m.from, m.text.as_str()))
+        .collect();
+    assert_eq!(
+        read,
+        [(From::OwnerSpoken, "Hello!"), (From::Voice, "Hi, I'm Rae.")]
+    );
+    let w = en();
+    let mut c = TafChat::new("taf-1");
+    let now = Local
+        .with_ymd_and_hms(2026, 12, 6, 12, 0, 0)
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    c.took(&w, t, now);
+    assert!(!c.awaiting_reply());
+    let l = lines(
+        &w,
+        &c,
+        &Whose {
+            name: Some("Rae"),
+            ask_coach: true,
+        },
+        &[],
+        now,
+    )
+    .unwrap();
+    let said: Vec<_> = l
+        .lines
+        .iter()
+        .filter_map(|x| match x {
+            Line::Said { by, mark, .. } => Some((by.as_deref(), mark.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (None, "Said in a call"),
+            (Some("The voice"), "Said in a call")
+        ]
+    );
+    // Neither is the taf's, nor the person's typed words.
+    assert!(!l
+        .lines
+        .iter()
+        .any(|x| matches!(x, Line::Taf { .. } | Line::Owner { .. })));
+}
