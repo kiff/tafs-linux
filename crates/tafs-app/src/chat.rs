@@ -725,6 +725,33 @@ pub fn follow_clock() {
     CLOCK.with(|c| c.replace(Some(settings)));
 }
 
+/// A call's turn in the chat (`Line::Said`): the person's words in their own bubble, the voice's
+/// full width under its own name, never the taf's, each with the mark that it was said in a call
+/// over it, small and dim. Plain text both: nothing in a turn is a link, and it has no menu.
+pub fn said(voice: bool, by: Option<&str>, words: &str, mark: &str) -> gtk::Widget {
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    v.set_widget_name(if voice { "said.voice" } else { "said.owner" });
+    let head = match by {
+        Some(name) => format!("{name} · {mark}"),
+        None => mark.to_string(),
+    };
+    let h = text(&head, 11, 600, &["tafs-dim"]);
+    h.set_halign(if voice {
+        gtk::Align::Start
+    } else {
+        gtk::Align::End
+    });
+    v.append(&h);
+    if voice {
+        let l = crate::widgets::written(words, 15, 400, &["tafs-ink"]);
+        l.set_selectable(true);
+        v.append(&l);
+    } else {
+        v.append(&owner(words, None, false));
+    }
+    v.upcast()
+}
+
 /// A message's row with when it was sent under it.
 pub fn with_sent_time(row: gtk::Widget, at: &str, own: bool) -> gtk::Widget {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 2);

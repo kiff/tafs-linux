@@ -27,9 +27,13 @@ use crate::stream::{DoneCall, Event, LiveAnswer, LiveState, ReplyPart, StepStatu
 use crate::words::{WordBook, WordsError};
 
 /// `GET /v1/tafs/{id}/conversation` (`conversation`): the taf's last runs and the person's chats
-/// with it, read without a session: the live chat.
+/// with it, read without a session: the live chat, with a call's turns (`?spoken_turns=1`), the
+/// person's and the voice's, each drawn as said in the call.
 pub fn conversation_path(taf: &str) -> String {
-    crate::coach::conversation_path(taf, None, false, &[])
+    format!(
+        "{}?spoken_turns=1",
+        crate::coach::conversation_path(taf, None, false, &[])
+    )
 }
 
 /// Where the latest run stopped without finishing (`Capped`): `cost_cap`, `turn_cap`, `max_token`
@@ -213,7 +217,7 @@ impl TafThread {
 
     fn read_value(v: &Value) -> Read<TafThread> {
         let r = object(v)?;
-        let messages = crate::coach::messages(r)?;
+        let messages = crate::coach::messages_with_spoken(r)?;
         let working = match field(r, "working") {
             None => None,
             Some(w) => {
@@ -371,11 +375,14 @@ impl TafChat {
         working.is_some() || self.awaiting.is_some()
     }
 
-    /// The taf hasn't answered the owner's last message yet (`awaitingReply`).
+    /// The taf hasn't answered the owner's last message yet (`awaitingReply`). A call's turns are
+    /// passed over: one said after the owner's typed message never ends the wait, and one said
+    /// after the taf's answer never starts one.
     pub fn awaiting_reply(&self) -> bool {
         self.thread
             .messages
-            .last()
+            .iter()
+            .rfind(|m| !m.from.spoken())
             .is_some_and(|m| m.from == From::Owner)
     }
 
@@ -1537,6 +1544,21 @@ pub enum Line {
         /// When it was sent, small, under it; none while it's still being written.
         sent: Option<String>,
     },
+    /// A call's turn (`spoken: true`): the person's words on the right as theirs are, the voice's
+    /// full width under its own name (`voice.turn.voice`), never the taf's; each marked as said
+    /// in a call (`voice.turn.said_in_call`). It has no menu, no report and no pin: nothing was
+    /// typed or sent here.
+    Said {
+        /// The voice's (`from: voice`), else the person's.
+        voice: bool,
+        /// The voice's name, `voice.turn.voice`; none on the person's.
+        by: Option<String>,
+        text: String,
+        /// `voice.turn.said_in_call`.
+        mark: String,
+        /// When it was said, small, under it.
+        sent: Option<String>,
+    },
     /// A call KIFF holds for the owner: its card, by its key.
     Held(String),
     /// What became of a call, from the Record (`OutcomeLine`), where its card was or when it was
@@ -1993,6 +2015,17 @@ fn message(
     // When it was sent, small, under it; a run's start keeps its own line.
     let sent = Some(crate::chat_time::time(w.language(), &m.at));
     Ok(match m.from {
+        From::OwnerSpoken | From::Voice => Line::Said {
+            voice: m.from == From::Voice,
+            by: if m.from == From::Voice {
+                Some(w.line("voice.turn.voice")?)
+            } else {
+                None
+            },
+            text: m.text.clone(),
+            mark: w.line("voice.turn.said_in_call")?,
+            sent,
+        },
         From::Owner => Line::Owner {
             text: m.text.clone(),
             answered: if door.is_none() && m.answers.is_some() {

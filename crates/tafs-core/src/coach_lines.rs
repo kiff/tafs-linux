@@ -2158,7 +2158,9 @@ fn lines_while(
                         },
                     ));
                 }
-                out.push(message(w, thread, m)?)
+                if let Some(line) = message(w, thread, m)? {
+                    out.push(line)
+                }
             }
             Item::Component(c) => {
                 if let Some(card) = card(w, thread, c, listed, mode, drafts)? {
@@ -2237,8 +2239,15 @@ fn lines_while(
     })
 }
 
-fn message(w: &WordBook, thread: &SetupThread, m: &ChatMessage) -> Result<Line, WordsError> {
-    Ok(match m.from {
+/// A message's line. Coach never asks for a call's turns (`coach::messages` leaves them out), so
+/// one is drawn as nothing, never as typed or as Coach's.
+fn message(
+    w: &WordBook,
+    thread: &SetupThread,
+    m: &ChatMessage,
+) -> Result<Option<Line>, WordsError> {
+    Ok(Some(match m.from {
+        From::OwnerSpoken | From::Voice => return Ok(None),
         From::Owner => Line::Owner {
             text: owner_words(w, thread, &m.text)?,
             answered: if m.answers.is_some() {
@@ -2270,7 +2279,7 @@ fn message(w: &WordBook, thread: &SetupThread, m: &ChatMessage) -> Result<Line, 
             page_turn: m.page_turn,
             sent: crate::chat_time::time(w.language(), &m.at),
         },
-    })
+    }))
 }
 
 /// An answer still being written, with what it's in the middle of closed, so no Markdown symbol

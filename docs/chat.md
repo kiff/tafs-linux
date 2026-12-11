@@ -208,11 +208,19 @@ In the iPad's order, in a column at most 720 wide:
   before the call lets go, and one sent just before it doesn't take the top when it comes
   (`Pin::call_ended`). The thread is read again from tafs cloud then, so what the call sent and the
   taf's answer are there at once (`end_call`).
-- **A sender this build doesn't know:** a message whose `from` is neither `owner` nor `taf` (a
-  call's voice, `voice`) is left out of the thread, never drawn as the taf's, and never fails the
-  read (`coach::messages`, in a taf's chat and Coach's). A message with no `from`, or one that
-  isn't words, still fails it. This build asks for no call's turns: it never sends
-  `spoken_turns=1`.
+- **A call's turns:** a taf's own chat asks for them (`?spoken_turns=1`, `taf_chat::conversation_path`),
+  the person's (`from: owner, spoken: true`) and the voice's (`from: voice`), and reads them as said
+  in the call (`From::OwnerSpoken`, `From::Voice`), never as typed and never as the taf's. The
+  person's are drawn in their own bubble, the voice's full width under "The voice"
+  (`voice.turn.voice`), never the taf's name, and each under "Said in a call"
+  (`voice.turn.said_in_call`), as plain text with no link, menu, report or pin (`Line::Said`,
+  `chat::said`). Nothing reads one as the owner's last message or the taf's answer: one never
+  starts or ends the wait for an answer (`awaiting_reply`), never answers a card, never takes a
+  message on its way's place, and is never a run's start. Coach never asks for them, and leaves
+  out a turn marked spoken (`coach::messages`).
+- **A sender this build doesn't know:** a message whose `from` is none of `owner`, `taf` and, in a
+  taf's own chat, `voice`, is left out of the thread, never drawn as the taf's, and never fails the
+  read. A message with no `from`, or one that isn't words, still fails it.
 - **This build, to tafs cloud:** every request to tafs cloud and to its stream host, reads
   included, carries `X-Tafs-App: linux/<version>` (`app_build`, three numbers from Cargo), so tafs
   cloud serves only what this build can show. Nothing else gets it: not KIFF, GitHub or storage.

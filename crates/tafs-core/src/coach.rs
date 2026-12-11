@@ -232,11 +232,23 @@ pub fn conversation_path(taf: &str, session: Option<&str>, proof: bool, can: &[&
 /// The session of a message on its way, until tafs cloud's copy takes its place.
 pub const PENDING: &str = "pending";
 
-/// Who wrote a message.
+/// Who wrote a message. A call's turns (`spoken: true`, only in the taf's own chat, which asks
+/// for them) are the person's words said in the call (`OwnerSpoken`) and the voice's (`Voice`):
+/// never a message typed here, never the taf's answer, so nothing that reads the owner's last
+/// message or the taf's answer ever counts one. They start no run and answer no card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum From {
     Owner,
     Taf,
+    OwnerSpoken,
+    Voice,
+}
+
+impl From {
+    /// Said in a call: drawn as a call's turn, and read by nothing else.
+    pub fn spoken(self) -> bool {
+        matches!(self, From::OwnerSpoken | From::Voice)
+    }
 }
 
 /// A message, or a run's kickoff.
@@ -303,16 +315,29 @@ impl Refused {
     }
 }
 
-/// Whether this build knows who a message is from: the person (`owner`) or the taf (`taf`).
-/// tafs cloud may add others (a call's voice, `voice`), served only to builds that read them.
-pub fn known_sender(from: &str) -> bool {
-    matches!(from, "owner" | "taf")
+/// Whether this build knows who a message is from: the person (`owner`), the taf (`taf`), and,
+/// in a chat that asks for a call's turns (`spoken`), the voice (`voice`). tafs cloud may add
+/// others, served only to builds that read them.
+pub fn known_sender(from: &str, spoken: bool) -> bool {
+    matches!(from, "owner" | "taf") || (spoken && from == "voice")
 }
 
-/// A thread's `messages`: one from a sender this build doesn't know is left out, never the
-/// thread, and never drawn as the taf's. Any other message it can't read fails the thread, as
-/// does a `messages` that isn't a list.
+/// A thread's `messages`, as Coach reads them: a call's turn (`spoken: true`, or the voice's) is
+/// left out, as is one from a sender this build doesn't know: never the thread, and never drawn
+/// as the taf's or as typed. Any other message it can't read fails the thread, as does a
+/// `messages` that isn't a list.
 pub(crate) fn messages(r: &Map<String, Value>) -> Read<Vec<ChatMessage>> {
+    read_messages(r, false)
+}
+
+/// A taf's own chat's `messages`, asked with `?spoken_turns=1`: a call's turns are read as said
+/// in the call (`From::OwnerSpoken`, `From::Voice`), and a sender this build doesn't know is
+/// still left out.
+pub(crate) fn messages_with_spoken(r: &Map<String, Value>) -> Read<Vec<ChatMessage>> {
+    read_messages(r, true)
+}
+
+fn read_messages(r: &Map<String, Value>, spoken: bool) -> Read<Vec<ChatMessage>> {
     let Some(Value::Array(all)) = field(r, "messages") else {
         return Err(());
     };
@@ -320,7 +345,8 @@ pub(crate) fn messages(r: &Map<String, Value>) -> Read<Vec<ChatMessage>> {
         .filter(|m| {
             m.get("from")
                 .and_then(Value::as_str)
-                .is_none_or(known_sender)
+                .is_none_or(|f| known_sender(f, spoken))
+                && (spoken || m.get("spoken") != Some(&Value::Bool(true)))
         })
         .map(ChatMessage::read)
         .collect()
@@ -354,13 +380,18 @@ impl ChatMessage {
     pub(crate) fn read(v: &Value) -> Read<ChatMessage> {
         let c = object(v)?;
         let at = date(c, "at")?;
+        let said = field(c, "spoken") == Some(&Value::Bool(true));
         let from = match text(c, "from")?.as_str() {
+            "owner" if said => From::OwnerSpoken,
             "owner" => From::Owner,
             "taf" => From::Taf,
+            // The voice's words are only ever said in a call, marked or not.
+            "voice" => From::Voice,
             _ => return Err(()),
         };
+        // A call's turn is never a run's start, whatever it says.
         let kind = match field(c, "kind").and_then(Value::as_str) {
-            Some("kickoff") => MessageKind::Kickoff,
+            Some("kickoff") if !from.spoken() => MessageKind::Kickoff,
             _ => MessageKind::Message,
         };
         Ok(ChatMessage {
@@ -434,6 +465,14 @@ impl ChatMessage {
         }
     }
 
+    fn said_by(&self) -> &'static str {
+        if self.from == From::Voice {
+            "voice"
+        } else {
+            "owner"
+        }
+    }
+
     /// `ChatMessage.id`: a taf's message by its time and kind, an owner's by tafs cloud's id, else
     /// its words.
     pub fn id(&self) -> String {
@@ -450,6 +489,18 @@ impl ChatMessage {
             ),
             (From::Owner, Some(id)) => format!("{}|owner|{id}", self.session),
             (From::Owner, None) => format!("{}|{at}|owner|{}", self.session, self.text),
+            // A call's turn: never the same as a typed message with the same words.
+            (From::OwnerSpoken | From::Voice, Some(id)) => {
+                format!("{}|said|{}|{id}", self.session, self.said_by())
+            }
+            (From::OwnerSpoken | From::Voice, None) => {
+                format!(
+                    "{}|{at}|said|{}|{}",
+                    self.session,
+                    self.said_by(),
+                    self.text
+                )
+            }
         }
     }
 }
@@ -1739,6 +1790,15 @@ mod tests {
             .messages
             .iter()
             .all(|m| m.from == From::Owner || m.from == From::Taf));
+        // Coach never asks for a call's turns: one marked spoken is left out too, never read as
+        // typed.
+        let mut said = contract("coach-conversation.json");
+        said["messages"][0]["spoken"] = json!(true);
+        let t = thread(&said).expect("the thread, without the said line");
+        assert_eq!(t.messages.len(), all - 1);
+        assert!(t.messages.iter().all(|m| !m.from.spoken()));
+        // Coach's path never asks for them.
+        assert!(!conversation_path("taf-1", None, false, &[]).contains("spoken_turns"));
         // A message it can't read fails the thread: a missing or non-text sender, a missing
         // time; as do a thread with no messages and components or working of another shape.
         for broken in [json!(null), json!(7)] {
