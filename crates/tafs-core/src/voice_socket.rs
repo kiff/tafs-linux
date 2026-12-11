@@ -64,6 +64,88 @@ pub fn level(frame: &[u8]) -> f64 {
     ((sum / n as f64).sqrt() * 2.0).min(1.0)
 }
 
+/// How often an open call tells the relay what its microphone and socket did (`mic`).
+pub const MIC_EVERY_MS: u64 = 5_000;
+
+/// What a call's microphone and socket did so far, as whole numbers only: no audio and no words.
+/// The relay logs the last it was sent on the call's end (`mic_*`), so a call it ends itself still
+/// says whether the microphone heard, converted and sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MicCounts {
+    /// Buffers the microphone gave.
+    pub buffers: u64,
+    /// Of those, the ones that were the wire's 16-bit PCM, and their bytes.
+    pub converted: u64,
+    pub failed: u64,
+    pub bytes: u64,
+    /// What the microphone captured at.
+    pub channels: u64,
+    pub rate: u64,
+    /// The socket's audio sends, and the ones that failed.
+    pub sent: u64,
+    pub send_failed: u64,
+    /// Whether voice processing is on: 1 or 0.
+    pub processed: u64,
+    /// The loudest sample heard so far, 0 to 32768: 0 means every buffer was exact silence.
+    pub peak: u64,
+}
+
+impl MicCounts {
+    /// A call on this computer before anything is heard: the audio server's simple API captures
+    /// the wire's own 16-bit PCM, mono, at its rate, with no voice processing.
+    pub fn here() -> MicCounts {
+        MicCounts {
+            channels: 1,
+            rate: u64::from(SAMPLE_RATE),
+            processed: 0,
+            ..MicCounts::default()
+        }
+    }
+
+    /// One buffer the microphone gave: whole PCM counts as converted, with its bytes and its
+    /// loudest sample; anything else as failed.
+    pub fn heard(&mut self, frame: &[u8]) {
+        self.buffers += 1;
+        if audio_ok(frame) {
+            self.converted += 1;
+            self.bytes += frame.len() as u64;
+            self.peak = self.peak.max(peak(frame));
+        } else {
+            self.failed += 1;
+        }
+    }
+}
+
+/// A frame's loudest sample, as the wire's 16-bit magnitude (0 to 32768).
+pub fn peak(frame: &[u8]) -> u64 {
+    frame
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u64::from(i16::from_le_bytes(*b).unsigned_abs()))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The `mic` message: the counts, each a whole number from 0 to 2^31 − 1, and nothing else.
+pub fn mic(c: &MicCounts) -> String {
+    let n = |v: u64| v.min(0x7fff_ffff);
+    serde_json::json!({
+        "type": "mic",
+        "buffers": n(c.buffers),
+        "converted": n(c.converted),
+        "failed": n(c.failed),
+        "bytes": n(c.bytes),
+        "channels": n(c.channels),
+        "rate": n(c.rate),
+        "sent": n(c.sent),
+        "send_failed": n(c.send_failed),
+        "processed": n(c.processed),
+        "peak": n(c.peak),
+    })
+    .to_string()
+}
+
 /// What the relay says doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doing {
@@ -436,5 +518,49 @@ mod tests {
             assert_eq!(after(r), After::Nothing, "{r}");
         }
         assert_eq!(Call::default().after(), After::Nothing);
+    }
+
+    /// The `mic` message: whole numbers only, each at most 2^31 − 1, nothing but its own keys;
+    /// a buffer that isn't whole PCM is a failure, and the loudest sample is kept.
+    #[test]
+    fn the_mic_counts_are_whole_numbers_only() {
+        let mut c = MicCounts::here();
+        assert_eq!((c.channels, c.rate, c.processed), (1, 24_000, 0));
+        let mut loud = vec![0u8; 8];
+        loud[2..4].copy_from_slice(&i16::MIN.to_le_bytes());
+        c.heard(&[0, 0]);
+        c.heard(&[1, 2, 3]);
+        c.heard(&[]);
+        c.heard(&loud);
+        assert_eq!(
+            (c.buffers, c.converted, c.failed, c.bytes, c.peak),
+            (4, 2, 2, 10, 32_768)
+        );
+        assert_eq!(peak(&[0, 0, 0, 0]), 0);
+        assert_eq!(peak(&i16::MAX.to_le_bytes()), 32_767);
+        c.bytes = u64::MAX;
+        c.sent = 7;
+        let m: Value = serde_json::from_str(&mic(&c)).unwrap();
+        assert_eq!(m["type"], "mic");
+        assert_eq!(m["bytes"], 0x7fff_ffff);
+        assert_eq!(m["sent"], 7);
+        let keys: Vec<&str> = m.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut want = vec![
+            "type",
+            "buffers",
+            "converted",
+            "failed",
+            "bytes",
+            "channels",
+            "rate",
+            "sent",
+            "send_failed",
+            "processed",
+            "peak",
+        ];
+        let mut got = keys.clone();
+        got.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(got, want);
     }
 }

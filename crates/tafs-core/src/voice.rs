@@ -167,9 +167,11 @@ pub fn session_path(taf: &str) -> String {
     format!("/v1/tafs/{}/voice/session", crate::work::segment(taf))
 }
 
-/// The start's body: the app's language, as the call is spoken in it.
-pub fn start_body(lang: &str) -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({ "lang": lang })).unwrap_or_default()
+/// The start's body: the app's language, as the call is spoken in it, and this computer's IANA
+/// zone, as the call says its dates and times in it (tafs cloud checks it, else the account's).
+pub fn start_body(lang: &str, time_zone: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({ "lang": lang, "time_zone": time_zone }))
+        .unwrap_or_default()
 }
 
 /// A call tafs cloud started: where the relay is, and the ticket and session the hello sends.
@@ -423,8 +425,12 @@ mod tests {
             session_path("taf/1 x"),
             "/v1/tafs/taf%2F1%20x/voice/session"
         );
-        let body: Value = serde_json::from_slice(&start_body("en-GB")).unwrap();
-        assert_eq!(body, a["start"]["request"]);
+        // The contract's body, and this computer's zone beside it (docs/voice.md: the body may carry
+        // the device's `time_zone`, which a call speaks its dates and times in).
+        let body: Value = serde_json::from_slice(&start_body("en-GB", "Europe/Tallinn")).unwrap();
+        let mut asked = a["start"]["request"].clone();
+        asked["time_zone"] = Value::from("Europe/Tallinn");
+        assert_eq!(body, asked);
         for (key, to) in [
             ("url", Value::from("ws://voice.example.test")),
             ("url", Value::from("https://voice.example.test")),

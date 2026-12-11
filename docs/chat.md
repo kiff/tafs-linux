@@ -207,6 +207,14 @@ In the iPad's order, in a column at most 720 wide:
   following, even if it was read back before Talk, as Android and the iPhone land. A message pinned
   before the call lets go, and one sent just before it doesn't take the top when it comes
   (`Pin::call_ended`).
+- **A call's zone and its microphone's counts:** a call's start carries this computer's IANA zone
+  (`time_zone` in its body, `voice::start_body`), and every send to tafs cloud and every stream
+  carry it as `X-Time-Zone` (`kiff::cloud_send`, `kiff::cloud_stream`), as the phones send it, so a
+  call and a taf's answer say their dates and times in this computer's zone, not UTC; a read
+  carries none (Coach's above). While a call is open, every 5 s, the socket sends `{type: mic}` with
+  the counts so far, whole numbers only (`voice_socket::mic`): the microphone's buffers, the ones
+  that were whole PCM and their bytes, the loudest sample, the audio sent, and the capture's mono at
+  24 kHz with no voice processing (`processed` 0). No audio and no words are in it.
 - **The box:** "Message Rae", or "Write the next message" while it works; Send on the brand sweep, its
   label "Send to Rae while it works" then; Stop in the ink. Ctrl+Enter sends.
 
