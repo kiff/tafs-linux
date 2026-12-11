@@ -241,6 +241,11 @@ In the iPad's order, in a column at most 720 wide:
 - **Talk's face** is the Calling still, the one the call shows, floating slowly, whatever the
   taf's state (`mascot_motion::TALK_BUTTON_FACE`), with no rings (`Mascot::without_rings`) and no
   bounce: what the design draws for the button, and nothing more. The taf's state stays on its row.
+- **Talk's room**: the thread keeps Talk's height and a gap under its last line while Talk shows
+  (`talk_state`), inside what it scrolls, so its newest ends above Talk. The room comes once the
+  voice read is in, after the chat landed at its newest: a thread that follows goes back to its
+  foot then (`Jump::keep_following`), once the layout that grew it is done, and a pinned message
+  keeps its place.
 - **The call made small** (`design/voice-f-mockup`, "During the call, made small"): the chevron at
   the top of the call screen, on the start side of the taf's name (`voice.call.minimize`, drawn
   only with its line), puts the screen aside and lays the call bar over the chat (`voice_bar`):

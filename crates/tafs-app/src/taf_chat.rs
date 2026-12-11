@@ -3127,6 +3127,23 @@ mod tests {
         assert!(open.contains("tafs_core::voice_socket::turn_ended(before.doing, call.doing)"));
     }
 
+    /// Talk's room comes once the voice read is in, after the chat landed at its newest: the thread
+    /// goes back to its foot then, after the layout that grew it, so the latest ends above Talk.
+    #[test]
+    fn the_chat_at_its_newest_takes_talk_s_room_in() {
+        let src = include_str!("chat.rs");
+        let changed = &src[src.find("scroller.vadjustment().connect_changed(").unwrap()..];
+        let changed = &changed[..changed.find("});").unwrap()];
+        assert!(changed.contains("j.keep_following();"));
+        let follow = &src[src.find("fn keep_following(").unwrap()..];
+        let follow = &follow[..follow.find("\n    }\n").unwrap()];
+        assert!(follow.contains("glib::idle_add_local_once("));
+        assert!(follow.contains("!j.following.get()"));
+        assert!(follow.contains("j.pin.borrow().pinned().is_some()"));
+        assert!(follow.contains("adj.set_value(end);"));
+        assert!(follow.contains("view.queue_allocate();"));
+    }
+
     /// Talk is hidden while a call is on, the screen's or the bar's.
     #[test]
     fn talk_is_hidden_while_a_call_is_on() {
