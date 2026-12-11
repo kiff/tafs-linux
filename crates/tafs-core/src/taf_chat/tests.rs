@@ -2242,3 +2242,26 @@ fn the_conversation_contracts_carry_voice_where_tafs_cloud_puts_it() {
         }
     }
 }
+
+#[test]
+fn a_call_s_voice_line_is_left_out_and_the_thread_reads() {
+    // As tafs cloud's voice-call-turns contract serves a call's turns: the person's spoken words
+    // as `owner`, the voice's own as `voice`, both marked spoken.
+    let json = format!(
+        r#"{{"messages":[{},{{"at":"2026-12-06T09:00:00.000Z","from":"owner","kind":"message","text":"Hello!","session":"sess1","spoken":true}},{{"at":"2026-12-06T09:00:00.000Z","from":"voice","kind":"message","text":"Hi, I'm Rae.","session":"sess1","spoken":true}},{}],"components":[]}}"#,
+        owner("Plan my week", "2026-12-06T08:59:00Z", "sess1"),
+        taf("Done", "2026-12-06T09:01:00Z", "sess1"),
+    );
+    let t = thread(&json).expect("the thread reads");
+    let texts: Vec<&str> = t.messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["Plan my week", "Hello!", "Done"]);
+    assert!(t.messages.iter().all(|m| m.text != "Hi, I'm Rae."));
+    assert_eq!(t.messages[1].from, From::Owner);
+    // Not drawn as the taf's: the taf's only line is its own.
+    assert_eq!(t.messages.iter().filter(|m| m.from == From::Taf).count(), 1);
+    // A message it can't read still fails the thread: a sender that isn't words.
+    let broken = json.replace(r#""from":"voice""#, r#""from":5"#);
+    assert!(thread(&broken).is_none());
+    let none = json.replace(r#","from":"voice""#, "");
+    assert!(thread(&none).is_none());
+}

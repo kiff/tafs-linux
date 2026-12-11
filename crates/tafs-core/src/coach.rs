@@ -303,6 +303,29 @@ impl Refused {
     }
 }
 
+/// Whether this build knows who a message is from: the person (`owner`) or the taf (`taf`).
+/// tafs cloud may add others (a call's voice, `voice`), served only to builds that read them.
+pub fn known_sender(from: &str) -> bool {
+    matches!(from, "owner" | "taf")
+}
+
+/// A thread's `messages`: one from a sender this build doesn't know is left out, never the
+/// thread, and never drawn as the taf's. Any other message it can't read fails the thread, as
+/// does a `messages` that isn't a list.
+pub(crate) fn messages(r: &Map<String, Value>) -> Read<Vec<ChatMessage>> {
+    let Some(Value::Array(all)) = field(r, "messages") else {
+        return Err(());
+    };
+    all.iter()
+        .filter(|m| {
+            m.get("from")
+                .and_then(Value::as_str)
+                .is_none_or(known_sender)
+        })
+        .map(ChatMessage::read)
+        .collect()
+}
+
 /// One line of the thread (`ChatMessage`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
@@ -1066,7 +1089,7 @@ impl SetupThread {
 
     fn read_value(v: &Value) -> Read<SetupThread> {
         let r = object(v)?;
-        let messages = array(r, "messages", ChatMessage::read)?;
+        let messages = messages(r)?;
         // Each card the app can't read is left out, never the thread.
         let components = array_if(r, "components", |c| Ok(Shown::read(c).ok()))?
             .unwrap_or_default()
@@ -1706,10 +1729,28 @@ mod tests {
         assert_eq!(t.drives.len(), 1);
         assert_eq!(t.drives[0].task, "Look");
         assert_eq!(t.steering, None);
-        // A message it can't read fails the thread, as do a thread with no messages and
-        // components or working of another shape.
+        // A message from a sender this build doesn't know is left out, never the thread.
+        let mut other = contract("coach-conversation.json");
+        let all = other["messages"].as_array().unwrap().len();
+        other["messages"][0]["from"] = json!("voice");
+        let t = thread(&other).expect("the thread, without the voice's line");
+        assert_eq!(t.messages.len(), all - 1);
+        assert!(t
+            .messages
+            .iter()
+            .all(|m| m.from == From::Owner || m.from == From::Taf));
+        // A message it can't read fails the thread: a missing or non-text sender, a missing
+        // time; as do a thread with no messages and components or working of another shape.
+        for broken in [json!(null), json!(7)] {
+            let mut bad = contract("coach-conversation.json");
+            bad["messages"][0]["from"] = broken;
+            assert!(thread(&bad).is_none());
+        }
         let mut bad = contract("coach-conversation.json");
-        bad["messages"][0]["from"] = json!("someone");
+        bad["messages"][0].as_object_mut().unwrap().remove("from");
+        assert!(thread(&bad).is_none());
+        let mut bad = contract("coach-conversation.json");
+        bad["messages"][0].as_object_mut().unwrap().remove("at");
         assert!(thread(&bad).is_none());
         let mut bad = contract("coach-conversation.json");
         bad.as_object_mut().unwrap().remove("messages");

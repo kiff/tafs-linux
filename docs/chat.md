@@ -206,7 +206,17 @@ In the iPad's order, in a column at most 720 wide:
 - **After a call:** End call, Esc, or a call that ends by itself brings back the chat at its newest,
   following, even if it was read back before Talk, as Android and the iPhone land. A message pinned
   before the call lets go, and one sent just before it doesn't take the top when it comes
-  (`Pin::call_ended`).
+  (`Pin::call_ended`). The thread is read again from tafs cloud then, so what the call sent and the
+  taf's answer are there at once (`end_call`).
+- **A sender this build doesn't know:** a message whose `from` is neither `owner` nor `taf` (a
+  call's voice, `voice`) is left out of the thread, never drawn as the taf's, and never fails the
+  read (`coach::messages`, in a taf's chat and Coach's). A message with no `from`, or one that
+  isn't words, still fails it. This build asks for no call's turns: it never sends
+  `spoken_turns=1`.
+- **This build, to tafs cloud:** every request to tafs cloud and to its stream host, reads
+  included, carries `X-Tafs-App: linux/<version>` (`app_build`, three numbers from Cargo), so tafs
+  cloud serves only what this build can show. Nothing else gets it: not KIFF, GitHub or storage.
+  Every agent the app makes comes from `app_build::builder`, whose middleware adds it once.
 - **A call's zone and its microphone's counts:** a call's start carries this computer's IANA zone
   (`time_zone` in its body, `voice::start_body`), and every send to tafs cloud and every stream
   carry it as `X-Time-Zone` (`kiff::cloud_send`, `kiff::cloud_stream`), as the phones send it, so a

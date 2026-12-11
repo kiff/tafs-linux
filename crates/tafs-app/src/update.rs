@@ -91,7 +91,7 @@ fn check() {
 
 /// GitHub's answer, read with no token and no cookie: only the app's User-Agent says who asks.
 fn read_latest(url: &str) -> Result<serde_json::Value, ()> {
-    ureq::AgentBuilder::new()
+    crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .user_agent(update::USER_AGENT)

@@ -5,6 +5,7 @@ mod ai_consent;
 mod alerts;
 mod align_check;
 mod allow_sheet;
+mod app_build;
 mod app_event_sheet;
 mod app_sign_in;
 mod approval;
@@ -3976,7 +3977,7 @@ mod tests {
         let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
         let read = &main[main.find("\nfn taf_reads(").unwrap()..];
         let read = &read[..read.find("\n}\n").unwrap()];
-        assert!(read.contains("Ok(tafs_core::access::reported(&runs, text))"));
+        assert!(read.contains("Ok(tafs_core::access::reported(&runs, report.text))"));
         assert!(!read.contains("error: None"));
     }
 }

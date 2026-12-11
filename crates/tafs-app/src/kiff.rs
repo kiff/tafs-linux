@@ -19,7 +19,7 @@ pub struct Kiff {
 /// (`HTTPS_PROXY`, as GNOME's own apps do) and trusts this computer's certificate authorities, so
 /// a network that requires a proxy reaches KIFF too.
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .redirects(0)
@@ -598,7 +598,7 @@ pub fn upload(to: &tafs_core::attach::Upload, data: &[u8]) -> Result<u16, KiffEr
     if !to.sendable() {
         return Err(KiffError::Unreadable);
     }
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
         .redirects(0)
@@ -628,7 +628,7 @@ pub fn download_at_most(url: &str, most: u64) -> Result<Answer, KiffError> {
     if !tafs_core::attach::storage_address(url) {
         return Err(KiffError::Unreadable);
     }
-    let response = match ureq::AgentBuilder::new()
+    let response = match crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
         .redirects(0)
@@ -672,7 +672,7 @@ pub fn download_to(
     if !tafs_core::data_export::safe_link(url) || !keep_going() {
         return false;
     }
-    let Ok(response) = ureq::AgentBuilder::new()
+    let Ok(response) = crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         // A big download takes as long as it takes; a stall doesn't.
         .timeout_read(Duration::from_secs(60))
@@ -995,7 +995,7 @@ pub fn cloud_stream(
     if !tafs_core::stream::may_stream_to(method, &url) {
         return Err(KiffError::Unreadable);
     }
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(900))
         .timeout_write(Duration::from_secs(30))
