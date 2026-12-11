@@ -213,7 +213,7 @@ impl TafThread {
 
     fn read_value(v: &Value) -> Read<TafThread> {
         let r = object(v)?;
-        let messages = crate::coach::array(r, "messages", ChatMessage::read)?;
+        let messages = crate::coach::messages(r)?;
         let working = match field(r, "working") {
             None => None,
             Some(w) => {

@@ -89,12 +89,25 @@ impl Sink for Audio {
 struct Speaker {
     queue: mpsc::Sender<Play>,
     generation: Arc<AtomicU64>,
+    /// Frames the speaker wrote, and frames it didn't (a write that failed, or its thread over).
+    played: Arc<AtomicU64>,
+    dropped: Arc<AtomicU64>,
 }
 
 impl Speaker {
     fn frame(&self, frame: Vec<u8>) {
         let now = self.generation.load(Ordering::SeqCst);
-        let _ = self.queue.send(Play::Frame(now, frame));
+        if self.queue.send(Play::Frame(now, frame)).is_err() {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// `played` and `play_dropped` so far, as `mic` says them.
+    fn counts(&self) -> (u64, u64) {
+        (
+            self.played.load(Ordering::SeqCst),
+            self.dropped.load(Ordering::SeqCst),
+        )
     }
 
     /// The relay's `flush`: the person is talking over the voice, so what it had queued goes.
@@ -304,7 +317,9 @@ fn record(
 fn play(mut speaker: impl Sink + Send + 'static) -> Speaker {
     let (queue, rx) = mpsc::channel();
     let generation = Arc::new(AtomicU64::new(0));
+    let (played, dropped) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
     let now = generation.clone();
+    let (wrote, lost) = (played.clone(), dropped.clone());
     std::thread::spawn(move || {
         while let Ok(p) = rx.recv() {
             match p {
@@ -313,14 +328,27 @@ fn play(mut speaker: impl Sink + Send + 'static) -> Speaker {
                         continue;
                     }
                     if !speaker.play(&f) {
+                        // The speaker is gone: this frame and every one already queued are dropped.
+                        lost.fetch_add(1, Ordering::SeqCst);
+                        while let Ok(p) = rx.try_recv() {
+                            if matches!(p, Play::Frame(..)) {
+                                lost.fetch_add(1, Ordering::SeqCst);
+                            }
+                        }
                         break;
                     }
+                    wrote.fetch_add(1, Ordering::SeqCst);
                 }
                 Play::Flush => speaker.stop_playing(),
             }
         }
     });
-    Speaker { queue, generation }
+    Speaker {
+        queue,
+        generation,
+        played,
+        dropped,
+    }
 }
 
 /// The call on an open socket: the hello first, then frames and messages both ways, and every
@@ -339,6 +367,8 @@ fn run<S: Read + Write>(
         return Some("error");
     }
     let mut counts = voice_socket::MicCounts::here();
+    // The voice's frames with no speaker to take them.
+    let mut unspoken = 0u64;
     let mut counted = Instant::now();
     // End call, or the screen gone: the hangup, then the close.
     let hung_up = || {
@@ -378,6 +408,9 @@ fn run<S: Read + Write>(
         // The counts so far, every `mic_every`. One that doesn't go is no reason to end the call:
         // the socket's next read says whether it's still open.
         if counted.elapsed() >= mic_every {
+            let (played, dropped) = speaker.as_ref().map_or((0, 0), Speaker::counts);
+            counts.played = played;
+            counts.play_dropped = dropped + unspoken;
             let _ = ws.send(Message::text(voice_socket::mic(&counts)));
             counted = Instant::now();
         }
@@ -417,8 +450,9 @@ fn run<S: Read + Write>(
                 // Anything that isn't whole 16-bit PCM of at most 16 KB is dropped.
                 if voice_socket::audio_ok(&frame) {
                     tell(Heard::Level(voice_socket::level(&frame)));
-                    if let Some(s) = &speaker {
-                        s.frame(frame.to_vec());
+                    match &speaker {
+                        Some(s) => s.frame(frame.to_vec()),
+                        None => unspoken += 1,
                     }
                 }
             }
@@ -766,7 +800,7 @@ mod tests {
             serde_json::json!({
                 "type": "mic", "buffers": 4, "converted": 3, "failed": 1, "bytes": 14400,
                 "channels": 1, "rate": 24000, "sent": 3, "send_failed": 0, "processed": 0,
-                "peak": 12345,
+                "peak": 12345, "played": 0, "play_dropped": 0,
             })
         );
         // No audio, no words: only the message's own keys, each a whole number.
@@ -775,6 +809,94 @@ mod tests {
                 assert!(k == "type" || v.is_u64(), "{k}: {v}");
             }
         }
+    }
+
+    /// A speaker that writes its first `takes` frames and then fails, as a closed audio server.
+    struct Takes {
+        takes: usize,
+    }
+
+    impl Sink for Takes {
+        fn play(&mut self, _: &[u8]) -> bool {
+            if self.takes == 0 {
+                return false;
+            }
+            self.takes -= 1;
+            true
+        }
+        fn stop_playing(&mut self) {}
+    }
+
+    /// A speaker that is gone at its first frame, found only once the frames after it are queued.
+    struct GoneSlowly;
+
+    impl Sink for GoneSlowly {
+        fn play(&mut self, _: &[u8]) -> bool {
+            std::thread::sleep(Duration::from_millis(150));
+            false
+        }
+        fn stop_playing(&mut self) {}
+    }
+
+    /// The last `mic` a relay was sent, of a call where it sent `frames` of the voice.
+    fn last_mic(speaker: Option<Speaker>, frames: Vec<Vec<u8>>) -> serde_json::Value {
+        let (url, relay) = relay(move |ws| {
+            for f in frames {
+                ws.send(Message::binary(f)).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            ws.send(Message::text(r#"{"type":"ended","reason":"hangup"}"#))
+                .unwrap();
+        });
+        let (_mic_tx, mic_rx) = mpsc::sync_channel(1);
+        let (_ask_tx, ask_rx) = mpsc::channel();
+        let why = run(
+            client(&url),
+            &start(),
+            mic_rx,
+            speaker,
+            ask_rx,
+            Duration::ZERO,
+            &|_| true,
+        );
+        assert_eq!(why, None);
+        relay
+            .join()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m.to_text().ok())
+            .filter_map(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+            .filter(|v| v["type"] == "mic")
+            .last()
+            .expect("a mic message")
+    }
+
+    /// The taf's voice in the counts: frames the speaker wrote are `played`; frames it couldn't
+    /// write, and every one queued behind them, are `play_dropped`; with no speaker, every frame
+    /// is dropped. A frame that isn't audio is neither.
+    #[test]
+    fn the_voice_the_speaker_wrote_and_dropped_goes_in_mic() {
+        let frames = vec![vec![0u8; 480], vec![0u8; 480], vec![0u8; 480], vec![1u8; 3]];
+        let m = last_mic(Some(play(Takes { takes: 2 })), frames.clone());
+        assert_eq!(
+            (m["played"].as_u64(), m["play_dropped"].as_u64()),
+            (Some(2), Some(1))
+        );
+        let m = last_mic(Some(play(Takes { takes: 9 })), frames.clone());
+        assert_eq!(
+            (m["played"].as_u64(), m["play_dropped"].as_u64()),
+            (Some(3), Some(0))
+        );
+        let m = last_mic(Some(play(GoneSlowly)), frames.clone());
+        assert_eq!(
+            (m["played"].as_u64(), m["play_dropped"].as_u64()),
+            (Some(0), Some(3))
+        );
+        let m = last_mic(None, frames);
+        assert_eq!(
+            (m["played"].as_u64(), m["play_dropped"].as_u64()),
+            (Some(0), Some(3))
+        );
     }
 
     /// The relay's interval: none goes before it, on a call shorter than it.

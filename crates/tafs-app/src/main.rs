@@ -5,6 +5,7 @@ mod ai_consent;
 mod alerts;
 mod align_check;
 mod allow_sheet;
+mod app_build;
 mod app_event_sheet;
 mod app_sign_in;
 mod approval;
@@ -3685,9 +3686,9 @@ fn taf_reads(w: &WordBook, token: &str, languages: &[&'static str], home: &Home)
                     .words(w)
                     .unwrap_or_default());
             }
-            let (_, text) = read_report(&a.body)
+            let report = read_report(&a.body)
                 .ok_or_else(|| tafs_core::signin::plain_words(w, 200).unwrap_or_default())?;
-            Ok(tafs_core::access::reported(&runs, text))
+            Ok(tafs_core::access::reported(&runs, report.text))
         };
         reports.insert(t.key.clone(), read().unwrap_or_else(not_loaded));
     }
@@ -3976,7 +3977,7 @@ mod tests {
         let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
         let read = &main[main.find("\nfn taf_reads(").unwrap()..];
         let read = &read[..read.find("\n}\n").unwrap()];
-        assert!(read.contains("Ok(tafs_core::access::reported(&runs, text))"));
+        assert!(read.contains("Ok(tafs_core::access::reported(&runs, report.text))"));
         assert!(!read.contains("error: None"));
     }
 }

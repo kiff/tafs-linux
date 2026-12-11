@@ -377,7 +377,18 @@ fn start_call(p: &Rc<Page>) {
             .await
             .unwrap_or(false);
         let sent = if mic_ok {
-            Some(crate::ai_consent::send(&w, &source, "POST", path, Some(body)).await)
+            // At most 15 s, as the iPhone's: a start over a line that dropped gives Talk back then.
+            Some(
+                crate::ai_consent::send_within(
+                    &w,
+                    &source,
+                    "POST",
+                    path,
+                    Some(body),
+                    Some(tafs_core::voice::START_WITHIN),
+                )
+                .await,
+            )
         } else {
             None
         };
@@ -570,7 +581,8 @@ fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
 }
 
 /// End call, Esc, or the chat going away: the relay is told, the screen goes, and the chat is
-/// where the results are, at its latest (`Jump::call_ended`), as Android and the iPhone land.
+/// where the results are, at its latest (`Jump::call_ended`), as Android and the iPhone land:
+/// read again from tafs cloud then, so what the call sent and its answer are there at once.
 fn end_call(p: &Rc<Page>) {
     if let Some(link) = p.link.borrow_mut().take() {
         link.hangup();
@@ -582,6 +594,12 @@ fn end_call(p: &Rc<Page>) {
         if p.talk.is_mapped() {
             p.talk.grab_focus();
         }
+        let page = p.clone();
+        glib::spawn_future_local(async move {
+            if page.open() {
+                page.load_now().await;
+            }
+        });
     }
 }
 
@@ -2906,4 +2924,42 @@ fn door_stamp(words: &str, from_owner: bool, failed: bool) -> gtk::Label {
     l.set_xalign(if from_owner { 1.0 } else { 0.0 });
     l.update_property(&[gtk::accessible::Property::Label(&words.to_lowercase())]);
     l
+}
+
+#[cfg(test)]
+mod tests {
+    /// The body of `fn name` in this file, to its closing brace at the start of a line.
+    fn body(name: &str) -> &'static str {
+        let src = include_str!("taf_chat.rs");
+        let start = src.find(&format!("\nfn {name}(")).expect(name);
+        let end = src[start..].find("\n}\n").expect("its end");
+        &src[start..start + end]
+    }
+
+    #[test]
+    fn a_call_s_start_waits_at_most_its_15_s() {
+        let start = body("start_call");
+        assert!(start.contains("crate::ai_consent::send_within("));
+        assert!(start.contains("Some(tafs_core::voice::START_WITHIN)"));
+        assert!(!start.contains("crate::ai_consent::send(&w"));
+        // Any answer or none clears `starting`, so Talk can be tapped again.
+        let sent = start.find("send_within(").unwrap();
+        assert!(start[sent..].contains("p.starting.set(false);"));
+    }
+
+    #[test]
+    fn a_call_s_end_reads_the_chat_again_once_its_screen_is_gone() {
+        let end = body("end_call");
+        let gone = end.find("remove_overlay").expect("the screen goes");
+        let jump = end
+            .find("call_ended()")
+            .expect("the chat lands at its latest");
+        let read = end
+            .find("load_now().await")
+            .expect("the chat is read again");
+        assert!(gone < jump && jump < read);
+        // Only when a call was on screen: Esc with no call reads nothing.
+        let on_screen = end.find("if let Some(screen) = screen").unwrap();
+        assert!(on_screen < read);
+    }
 }

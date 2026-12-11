@@ -174,14 +174,26 @@ pub fn read_runs(body: &[u8]) -> Option<Vec<Run>> {
         .collect()
 }
 
-/// `GET /v1/tafs/{id}/runs/{session}`: the report's status and text.
-pub fn read_report(body: &[u8]) -> Option<(String, String)> {
+/// A run's report, as `GET /v1/tafs/{id}/runs/{session}` answers it: its status, its text, and
+/// KIFF's count of what the Record holds for the run (`counted`, "From the Record — done: 1 ·
+/// refused: 1"), when tafs cloud sends one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub status: String,
+    pub text: String,
+    pub counted: Option<String>,
+}
+
+/// `GET /v1/tafs/{id}/runs/{session}`: the report's status and text, which it must have, and its
+/// `counted` line when that is a string (anything else reads as none).
+pub fn read_report(body: &[u8]) -> Option<Report> {
     let v: Value = serde_json::from_slice(body).ok()?;
     let r = v.get("report")?;
-    Some((
-        r.get("status")?.as_str()?.to_string(),
-        r.get("text")?.as_str()?.to_string(),
-    ))
+    Some(Report {
+        status: r.get("status")?.as_str()?.to_string(),
+        text: r.get("text")?.as_str()?.to_string(),
+        counted: r.get("counted").and_then(Value::as_str).map(str::to_string),
+    })
 }
 
 pub fn runs_path(taf: &str) -> String {

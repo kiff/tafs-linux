@@ -19,7 +19,7 @@ pub struct Kiff {
 /// (`HTTPS_PROXY`, as GNOME's own apps do) and trusts this computer's certificate authorities, so
 /// a network that requires a proxy reaches KIFF too.
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .redirects(0)
@@ -204,6 +204,19 @@ pub fn cloud_send(
     path: &str,
     body: Option<&[u8]>,
 ) -> Result<Answer, KiffError> {
+    cloud_send_within(token, languages, method, path, body, None)
+}
+
+/// [`cloud_send`], waiting at most `within` for the whole answer where given (a call's start,
+/// `voice::START_WITHIN`); past it, the send reads as offline.
+pub fn cloud_send_within(
+    token: &str,
+    languages: &[&str],
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    within: Option<Duration>,
+) -> Result<Answer, KiffError> {
     let url = format!("{}{path}", tafs_core::home::TAFS_CLOUD);
     // What the device signs at tafs cloud is never sent from here, whatever builds its path.
     if !may_send_to(&url)
@@ -220,6 +233,10 @@ pub fn cloud_send(
         .set("Accept-Language", &accept_language(languages))
         .set("X-Time-Zone", &tafs_core::account_time::local_identifier())
         .set("Authorization", &format!("Bearer {token}"));
+    let request = match within {
+        Some(w) => request.timeout(w),
+        None => request,
+    };
     Kiff::read(match body {
         Some(b) => request
             .set("Content-Type", "application/json")
@@ -598,7 +615,7 @@ pub fn upload(to: &tafs_core::attach::Upload, data: &[u8]) -> Result<u16, KiffEr
     if !to.sendable() {
         return Err(KiffError::Unreadable);
     }
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
         .redirects(0)
@@ -628,7 +645,7 @@ pub fn download_at_most(url: &str, most: u64) -> Result<Answer, KiffError> {
     if !tafs_core::attach::storage_address(url) {
         return Err(KiffError::Unreadable);
     }
-    let response = match ureq::AgentBuilder::new()
+    let response = match crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
         .redirects(0)
@@ -672,7 +689,7 @@ pub fn download_to(
     if !tafs_core::data_export::safe_link(url) || !keep_going() {
         return false;
     }
-    let Ok(response) = ureq::AgentBuilder::new()
+    let Ok(response) = crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         // A big download takes as long as it takes; a stall doesn't.
         .timeout_read(Duration::from_secs(60))
@@ -995,7 +1012,7 @@ pub fn cloud_stream(
     if !tafs_core::stream::may_stream_to(method, &url) {
         return Err(KiffError::Unreadable);
     }
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(900))
         .timeout_write(Duration::from_secs(30))
@@ -1054,6 +1071,47 @@ fn read_stream(from: impl Read, events: &async_channel::Sender<tafs_core::stream
 mod tests {
     use super::*;
     use tafs_core::stream::Event;
+
+    /// A call's start waits at most `within`: a server that takes the request and never answers
+    /// reads as offline then, not after the agent's 30 s; `cloud_send` itself keeps no such cut.
+    #[test]
+    fn a_send_with_a_wait_gives_up_at_it_as_offline() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let silent = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        let asked = std::time::Instant::now();
+        // Straight to the local server, not through a proxy the environment names.
+        let local = crate::app_build::builder()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30))
+            .build();
+        let got = Kiff::read(
+            local
+                .post(&format!("http://127.0.0.1:{port}/v1/tafs/t/voice/session"))
+                .timeout(Duration::from_millis(300))
+                .send_bytes(b"{}"),
+        );
+        assert!(matches!(got, Err(KiffError::Offline)), "{got:?}");
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            asked.elapsed()
+        );
+        silent.join().unwrap();
+        // The source: a wait given is applied to the whole request, and only where given.
+        let src = include_str!("kiff.rs");
+        let within = &src[src.find("pub fn cloud_send_within(").unwrap()..];
+        let within = &within[..within.find("\n}\n").unwrap()];
+        assert!(within.contains("Some(w) => request.timeout(w),"));
+        assert!(src.contains("cloud_send_within(token, languages, method, path, body, None)"));
+        assert_eq!(tafs_core::voice::START_WITHIN, Duration::from_secs(15));
+    }
 
     fn read(bytes: &[u8]) -> Vec<Event> {
         let (tx, rx) = async_channel::unbounded();
@@ -1195,9 +1253,11 @@ mod tests {
             src[at..end].to_string()
         };
         let zone = r#".set("X-Time-Zone", &tafs_core::account_time::local_identifier())"#;
-        for f in ["cloud_send", "cloud_stream"] {
+        for f in ["cloud_send_within", "cloud_stream"] {
             assert!(body(f).contains(zone), "{f}");
         }
+        // Every send goes through the one that carries it.
+        assert!(body("cloud_send").contains("cloud_send_within("));
         // A read sends none: on a new account, `GET /v1/setup`'s zone would set the account's
         // (docs/coach.md), and this computer changes nothing there.
         assert!(!body("get_with").contains("X-Time-Zone"));

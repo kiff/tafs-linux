@@ -206,7 +206,17 @@ In the iPad's order, in a column at most 720 wide:
 - **After a call:** End call, Esc, or a call that ends by itself brings back the chat at its newest,
   following, even if it was read back before Talk, as Android and the iPhone land. A message pinned
   before the call lets go, and one sent just before it doesn't take the top when it comes
-  (`Pin::call_ended`).
+  (`Pin::call_ended`). The thread is read again from tafs cloud then, so what the call sent and the
+  taf's answer are there at once (`end_call`).
+- **A sender this build doesn't know:** a message whose `from` is neither `owner` nor `taf` (a
+  call's voice, `voice`) is left out of the thread, never drawn as the taf's, and never fails the
+  read (`coach::messages`, in a taf's chat and Coach's). A message with no `from`, or one that
+  isn't words, still fails it. This build asks for no call's turns: it never sends
+  `spoken_turns=1`.
+- **This build, to tafs cloud:** every request to tafs cloud and to its stream host, reads
+  included, carries `X-Tafs-App: linux/<version>` (`app_build`, three numbers from Cargo), so tafs
+  cloud serves only what this build can show. Nothing else gets it: not KIFF, GitHub or storage.
+  Every agent the app makes comes from `app_build::builder`, whose middleware adds it once.
 - **A call's zone and its microphone's counts:** a call's start carries this computer's IANA zone
   (`time_zone` in its body, `voice::start_body`), and every send to tafs cloud and every stream
   carry it as `X-Time-Zone` (`kiff::cloud_send`, `kiff::cloud_stream`), as the phones send it, so a
@@ -214,7 +224,12 @@ In the iPad's order, in a column at most 720 wide:
   carries none (Coach's above). While a call is open, every 5 s, the socket sends `{type: mic}` with
   the counts so far, whole numbers only (`voice_socket::mic`): the microphone's buffers, the ones
   that were whole PCM and their bytes, the loudest sample, the audio sent, and the capture's mono at
-  24 kHz with no voice processing (`processed` 0). No audio and no words are in it.
+  24 kHz with no voice processing (`processed` 0), and the taf's voice: frames the speaker wrote
+  (`played`) and frames it didn't (`play_dropped`: no speaker, a write that failed, or the call
+  already over), so the relay's end says whether the taf was heard here. No audio and no words are
+  in it. A call's start waits at most 15 s for tafs cloud (`voice::START_WITHIN`,
+  `kiff::cloud_send_within`), as the iPhone's: one sent over a line that dropped says why then, and
+  Talk can be tapped again.
 - **The box:** "Message Rae", or "Write the next message" while it works; Send on the brand sweep, its
   label "Send to Rae while it works" then; Stop in the ink. Ctrl+Enter sends.
 
