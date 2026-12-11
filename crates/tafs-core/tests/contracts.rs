@@ -407,8 +407,13 @@ fn a_tafs_runs_and_its_report_read_as_the_ipad_reads_them() {
         runs[1].error.as_deref(),
         Some("The taf stopped before it finished: the app didn't answer.")
     );
-    let (status, text) = read_report(&contract("taf-run-report.json")).expect("the report reads");
-    assert_eq!(status, "idle");
+    let report = read_report(&contract("taf-run-report.json")).expect("the report reads");
+    assert_eq!(report.status, "idle");
+    assert_eq!(
+        report.counted.as_deref(),
+        Some("From the Record — done: 5 · waiting for you: 1 · refused: 2")
+    );
+    let text = report.text;
     // The Overview's last result is the report's first line.
     let cloud = overview::CloudRun {
         report: Some(text),
@@ -429,10 +434,21 @@ fn a_run_that_stopped_on_an_error_says_why_on_its_card() {
     let runs = read_runs(&contract("taf-runs.json")).expect("taf-runs.json reads");
     let stopped = &runs[1..];
     assert_eq!(latest_session(stopped), Ok("sess1".into()));
-    let (status, text) =
+    let stopped_report =
         read_report(&contract("taf-run-report-terminated.json")).expect("the report reads");
-    assert_eq!((status.as_str(), text.as_str()), ("terminated", ""));
-    let report = reported(stopped, text);
+    assert_eq!(
+        (
+            stopped_report.status.as_str(),
+            stopped_report.text.as_str(),
+            stopped_report.counted.as_deref()
+        ),
+        (
+            "terminated",
+            "",
+            Some("From the Record — done: 1 · refused: 1 · failed: 1")
+        )
+    );
+    let report = reported(stopped, stopped_report.text);
     let why = "The taf stopped before it finished: the app didn't answer.";
     assert_eq!(report.error.as_deref(), Some(why));
     let cloud = overview::CloudRun {
@@ -442,7 +458,9 @@ fn a_run_that_stopped_on_an_error_says_why_on_its_card() {
     };
     assert_eq!(overview::last_result(&en(), Some(&cloud)).unwrap(), why);
     // The newest that started ended with no error: none, and its answer stands.
-    let (_, answer) = read_report(&contract("taf-run-report.json")).expect("the report reads");
+    let answer = read_report(&contract("taf-run-report.json"))
+        .expect("the report reads")
+        .text;
     let fine = reported(&runs, answer);
     assert_eq!(fine.error, None);
     assert_eq!(

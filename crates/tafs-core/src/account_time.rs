@@ -78,14 +78,22 @@ pub fn zoned_short_time<T: TimeZone>(at: &DateTime<T>) -> String {
 /// This computer's zone by its identifier (`TimeZone.current.identifier`): `TZ` when it names
 /// one, else what `/etc/localtime` links to, else UTC.
 pub fn local_identifier() -> String {
-    if let Ok(tz) = std::env::var("TZ") {
-        let tz = tz.trim_start_matches(':');
+    identifier_from(
+        std::env::var("TZ").ok().as_deref(),
+        std::fs::read_link("/etc/localtime").ok().as_deref(),
+    )
+}
+
+/// `local_identifier`'s choice, from `TZ` and where `/etc/localtime` links: `TZ` when it names an
+/// IANA zone (a leading `:` dropped), else the zone the link names under a `zoneinfo/` folder,
+/// else UTC. A name that isn't a zone is never sent.
+pub fn identifier_from(tz: Option<&str>, localtime: Option<&std::path::Path>) -> String {
+    if let Some(tz) = tz.map(|t| t.trim_start_matches(':')) {
         if tz.parse::<Tz>().is_ok() {
             return tz.to_string();
         }
     }
-    std::fs::read_link("/etc/localtime")
-        .ok()
+    localtime
         .and_then(|p| {
             let p = p.to_string_lossy().to_string();
             p.split_once("zoneinfo/").map(|(_, id)| id.to_string())
@@ -97,6 +105,46 @@ pub fn local_identifier() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_computers_zone_falls_back_from_tz_to_the_link_to_utc() {
+        use std::path::Path;
+        let link = Path::new("/usr/share/zoneinfo/Europe/Paris");
+        // TZ first, with or without its leading colon.
+        assert_eq!(
+            identifier_from(Some("Asia/Tokyo"), Some(link)),
+            "Asia/Tokyo"
+        );
+        assert_eq!(
+            identifier_from(Some(":Asia/Tokyo"), Some(link)),
+            "Asia/Tokyo"
+        );
+        // A TZ that isn't a zone name (a POSIX rule, a typo, empty): the link.
+        for tz in ["CET-1CEST", "Europe/Pariss", "", ":"] {
+            assert_eq!(
+                identifier_from(Some(tz), Some(link)),
+                "Europe/Paris",
+                "{tz:?}"
+            );
+        }
+        // No TZ: the link, wherever its zoneinfo folder is.
+        assert_eq!(identifier_from(None, Some(link)), "Europe/Paris");
+        assert_eq!(
+            identifier_from(
+                None,
+                Some(Path::new("../usr/share/zoneinfo/America/Sao_Paulo"))
+            ),
+            "America/Sao_Paulo"
+        );
+        // A link outside zoneinfo, or to no zone, and no link at all: UTC, never a guess.
+        assert_eq!(identifier_from(None, Some(Path::new("/etc/clock"))), "UTC");
+        assert_eq!(
+            identifier_from(None, Some(Path::new("/usr/share/zoneinfo/posixrules"))),
+            "UTC"
+        );
+        assert_eq!(identifier_from(Some("nowhere"), None), "UTC");
+        assert_eq!(identifier_from(None, None), "UTC");
+    }
 
     #[test]
     fn the_accounts_zone_draws_every_time() {

@@ -3666,9 +3666,9 @@ fn taf_reads(w: &WordBook, token: &str, languages: &[&'static str], home: &Home)
                     .words(w)
                     .unwrap_or_default());
             }
-            let (_, text) = read_report(&a.body)
+            let report = read_report(&a.body)
                 .ok_or_else(|| tafs_core::signin::plain_words(w, 200).unwrap_or_default())?;
-            Ok(tafs_core::access::reported(&runs, text))
+            Ok(tafs_core::access::reported(&runs, report.text))
         };
         reports.insert(t.key.clone(), read().unwrap_or_else(not_loaded));
     }
