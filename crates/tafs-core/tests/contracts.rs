@@ -508,6 +508,7 @@ fn home_with_steps_and_coachs_waits() {
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
+        held_unread: None,
         empty: Some(("Nothing is waiting.".into(), String::new())),
     };
     let lines = with_waits(empty, &home, false, &|_| false);
@@ -538,6 +539,7 @@ fn did_this_happen_beside_the_rest() {
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
+        held_unread: None,
         empty: Some(("Nothing is waiting.".into(), String::new())),
     };
     // A call KIFF can't prove waits too: "Nothing is waiting." goes.
@@ -577,6 +579,7 @@ fn card_unit_requests_from_home() {
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
+        held_unread: None,
         empty: Some(("Nothing is waiting.".into(), String::new())),
     };
     // Someone who may use Coach and manages the taf: its Coach button; and "Nothing is waiting." goes.
@@ -655,6 +658,7 @@ fn knocks_at_a_tafs_doors() {
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
+        held_unread: None,
         empty: Some(("Nothing is waiting.".into(), String::new())),
     };
     let tafs = |rae: i64, sam: i64| {
@@ -1832,6 +1836,7 @@ fn needs_you_draws_refusals_for_someone_who_may_use_coach() {
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
+        held_unread: None,
         empty: Some(("Nothing is waiting.".into(), String::new())),
     };
     let lines = with_waits(empty(), &home, true, &|_| false);

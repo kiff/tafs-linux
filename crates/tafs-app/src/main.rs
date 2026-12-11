@@ -100,6 +100,8 @@ use tafs_core::words::{WordBook, SHIPPED};
 struct Cloud {
     home: Home,
     held: Vec<CardException>,
+    /// KIFF's held calls this app couldn't read, left out of `held`: counted in Needs you.
+    held_unread: usize,
     /// The account's connections from planque, as this computer read them.
     grants: Vec<tafs_core::connections::Grant>,
     /// The KIFF account (`GET /v1/me`), once read.
@@ -1021,6 +1023,8 @@ fn activate(app: &adw::Application, o: &Options) {
         Some(home) => Rc::new(Cloud {
             home,
             held: held_file(o.held.as_deref()),
+            // A screenshot's held file is read whole, or not at all: none left out to count.
+            held_unread: 0,
             // A screenshot reads no connection from planque.
             grants: vec![],
             account: o.me.as_deref().map(|path| {
@@ -2745,6 +2749,12 @@ impl App {
             .unwrap_or_else(|e| fail(e)),
             None => needs_you,
         };
+        // KIFF's held calls this app couldn't read: how many, and never "Nothing is waiting.".
+        let needs_you = match &cloud {
+            Some(c) => tafs_core::needs_you::with_unread(needs_you, words, c.held_unread)
+                .unwrap_or_else(|e| fail(e)),
+            None => needs_you,
+        };
         // Knocks at the tafs' doors, in the tafs' own order, after the held calls.
         let needs_you = match &cloud {
             Some(c) => {
@@ -3444,20 +3454,20 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     };
     // KIFF's held calls: none read, none shown, and Home still is. Each is read on its own: one
     // this app can't read is left out and counted here (no content), never the others.
-    let held = match held
+    let (held, held_unread) = match held
         .filter(|a| a.status == 200)
         .and_then(|a| tafs_core::held::read_held_each(&a.body))
     {
         Some(read) => {
             if read.unread > 0 {
                 eprintln!(
-                    "KIFF's held calls: {} of a shape this app doesn't read were left out of Needs you",
+                    "KIFF's held calls: {} of a shape this app doesn't read, counted in Needs you",
                     read.unread
                 );
             }
-            read.calls
+            (read.calls, read.unread)
         }
-        None => vec![],
+        None => (vec![], 0),
     };
     // KIFF's activity: none read, an empty Record, and the rest still is.
     let activity = activity
@@ -3529,6 +3539,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         balance,
         home,
         held,
+        held_unread,
         account,
         activity,
         call_refs,
@@ -3982,5 +3993,18 @@ mod tests {
         let read = &read[..read.find("\n}\n").unwrap()];
         assert!(read.contains("Ok(tafs_core::access::reported(&runs, report.text))"));
         assert!(!read.contains("error: None"));
+    }
+
+    /// KIFF's held calls this app couldn't read reach Needs you as a count (`with_unread`), never
+    /// only the log: with every held call unread, Needs you never says nothing is waiting.
+    #[test]
+    fn held_calls_this_app_cant_read_are_counted_in_needs_you() {
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        assert!(main.contains("(read.calls, read.unread)"));
+        assert!(main.contains("        held_unread,\n"));
+        assert!(main.contains("tafs_core::needs_you::with_unread(needs_you, words, c.held_unread)"));
+        let page = include_str!("needs_you.rs");
+        assert!(page.contains("if let Some(unread) = &n.held_unread {"));
     }
 }

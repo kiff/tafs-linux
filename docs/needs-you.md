@@ -153,10 +153,12 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
 - **Its taf:** the one Home lists for the KIFF agent it's held for, else "A taf".
 - Each held call is read on its own, as strictly as the iPad's decoder (`heldRead`,
   `held::read_held_each`): a call lacking a field it requires, or with one of the wrong type, is
-  left out and counted, and every other call shows, in KIFF's order. The count goes to the app's
-  log (standard error), as a number only, never the call's content. A call left out is never
-  drawn, so nothing offers to approve it; it still waits in KIFF. A line on Needs you saying a call
-  couldn't be shown comes with the words every app shares; until then it isn't said here.
+  left out and counted, and every other call shows, in KIFF's order. A call left out is never
+  drawn, so nothing offers to approve it; it still waits in KIFF. Needs you says how many, above
+  the calls it could read, and that none goes ahead without the person's approval
+  (`needs_you.held_unread`, `needs_you::with_unread`), as every app does; so it never says nothing
+  is waiting while KIFF holds one. The count also goes to the app's log (standard error), as a
+  number only, never the call's content.
 - **Read only in part** (`held_mail::partly_read`, the same field list on every app, from KIFF's
   `withHeldWords`): something the owner must see before saying yes was sent but doesn't read here.
   That is KIFF's line for the call (`summary`), the amount or its text, an argument line

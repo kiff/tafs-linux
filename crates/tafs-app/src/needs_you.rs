@@ -88,6 +88,13 @@ pub fn page(
         p.append(&text(hint, 14, 400, &["tafs-soft"]));
         column.append(&p);
     }
+    // KIFF's held calls this app couldn't read: how many, above those it could, never silent.
+    if let Some(unread) = &n.held_unread {
+        let p = panel(true);
+        p.set_widget_name("needs-you.held-unread");
+        p.append(&text(unread, 14, 600, &["tafs-ink"]));
+        column.append(&p);
+    }
     for card in &n.cards {
         let c = held_card(&w, card);
         by_id.push((card.id.clone(), c.clone().upcast()));
