@@ -8,9 +8,6 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 **Needs you counts held calls it can't show; on accounts with Talk, the call made small with Mute and a call's turns in the chat**
 - Needs you never says nothing is waiting while a held call is one this app can't read: a panel counts them
   (`needs_you.held_unread`), and none of them goes ahead without the person's approval.
-- Every request to tafs cloud says which build sent it (`X-Tafs-App: linux/<version>`), only to the cloud and stream
-  hosts, over https.
-- A chat message from a sender this build doesn't know is left out, and the rest of the thread still reads.
 - Talk, on the accounts it's offered to:
   - a call can be made small: a bar over the taf's chat with the status over the call's time, Mute and End call; a
     click on the bar opens the call again;
@@ -19,8 +16,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
     voice", each under "Said in a call"; Coach leaves them out;
   - Talk's button is the Calling mascot, still, with no rings and no bounce, and it's hidden while a call is on;
   - a chat opened at its newest keeps its last message above Talk;
-  - the voice's own note carries its label;
-  - a call's start gives up at 15 s, and Talk comes back; the microphone's counts gain `played` and `play_dropped`.
+  - the voice's own note carries its label.
 - The shared pin is at tafs `cb75675`: the call's `mute` message and the chevron's words.
 - The call bar's screenshots are at the mockup's time, 0:42 made small and 0:58 muted.
 
@@ -44,6 +40,12 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - A taf card's pictures are decoded at the size they're shown, off the main loop, and one that claims more than 64 Mi
   pixels is never decoded (`picture_size::fits`).
 - For the release itself: a new push cancels only the run of the head it replaced.
+- Also in this build, merged after these notes were written:
+  - every request to tafs cloud says which build sent it (`X-Tafs-App: linux/<version>`), only to the cloud and stream
+    hosts, over https;
+  - a chat message from a sender this build doesn't know is left out, and the rest of the thread still reads;
+  - when a call ends, the chat is read again, so what was said on the call shows;
+  - a call's start gives up at 15 s, and Talk comes back; the microphone's counts gain `played` and `play_dropped`.
 
 ## v1.2.6
 
