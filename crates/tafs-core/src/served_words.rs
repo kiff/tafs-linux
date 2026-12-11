@@ -193,14 +193,10 @@ impl HeldList {
             || self.keys.contains(key)
     }
 
-    /// The build's own `held.json` in `strings_root`; none when the build has no such file. One
-    /// that can't be read holds everything: no served line is taken.
+    /// The build's own `held.json` in `strings_root`. One that is missing or can't be read holds
+    /// everything: no served line is taken, as the reference's `load_held` refuses a missing file.
     pub fn read(strings_root: &Path) -> HeldList {
-        let file = strings_root.join("held.json");
-        if !file.exists() {
-            return HeldList::default();
-        }
-        let parsed = std::fs::read(&file)
+        let parsed = std::fs::read(strings_root.join("held.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         let Some(Value::Object(o)) = parsed else {

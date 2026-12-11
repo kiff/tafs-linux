@@ -91,6 +91,15 @@ fn a_line_that_isnt_the_builds_shape_keeps_the_builds_line() {
         ("home.whose", json!("{name} tafs"), WrongPlaceholders),
         ("home.hello", json!("Hi \u{200f}{name}"), NewControl),
         ("home.hello", json!("Hi\n{name}"), NewControl),
+        // Tag characters (U+E0001, U+E0020..U+E007F) hide text a reader never sees.
+        ("home.hello", json!("Hi {name}\u{E0001}"), NewControl),
+        ("home.hello", json!("Hi {name}\u{E0020}"), NewControl),
+        (
+            "home.hello",
+            json!("Hi \u{E0041}\u{E0042}{name}"),
+            NewControl,
+        ),
+        ("home.hello", json!("Hi {name}\u{E007F}"), NewControl),
         ("home.hello", json!("Hi <b>{name}</b>"), NewMarkup),
         (
             "home.hello",
@@ -194,7 +203,7 @@ fn an_address_in_another_case_is_another_address() {
 }
 
 #[test]
-fn a_held_list_that_cant_be_read_holds_everything() {
+fn a_held_list_that_is_missing_or_cant_be_read_holds_everything() {
     let root = build("held-bad");
     std::fs::write(root.join("held.json"), "{not json").unwrap();
     let (_, said) = serve(&root, json!({ "home.hello": "Hi {name}" }));
@@ -203,12 +212,17 @@ fn a_held_list_that_cant_be_read_holds_everything() {
     let (_, said) = serve(&root, json!({ "home.mail": "Write to help@tafs.bot" }));
     assert_eq!(said["home.mail"], Verdict::Held);
     std::fs::remove_file(root.join("held.json")).unwrap();
-    let (_, said) = serve(&root, json!({ "approval.sign": "Approve the Card" }));
+    let (book, said) = serve(
+        &root,
+        json!({ "approval.sign": "Approve the Card", "home.hello": "Hi {name}" }),
+    );
     assert_eq!(
         said["approval.sign"],
-        Verdict::Taken,
-        "no held.json holds nothing"
+        Verdict::Held,
+        "a missing held.json holds everything"
     );
+    assert_eq!(said["home.hello"], Verdict::Held);
+    assert_eq!(book.raw("home.hello"), Some(&json!("Hello {name}")));
 }
 
 const FR_V7: &str = r#"{"lang": "fr", "version": "v7", "lines": {"home.title": "Accueil"}}"#;
@@ -244,6 +258,19 @@ fn a_304_and_a_refusal_leave_the_kept_pack_as_it_is() {
         served_words::answered(&folder, "fr", 503, br#"{"error": "busy"}"#),
         Outcome::Refused
     );
+    // A pack for the language asked, but not a 200: never kept.
+    for status in [201, 203, 206, 301, 404, 500] {
+        assert_eq!(
+            served_words::answered(
+                &folder,
+                "fr",
+                status,
+                br#"{"lang": "fr", "version": "v9", "lines": {"home.title": "Maison"}}"#
+            ),
+            Outcome::Refused,
+            "status {status}"
+        );
+    }
     assert_eq!(
         served_words::answered(
             &folder,

@@ -151,6 +151,6 @@ already shown. A screenshot draws the build's own lines.
 
 Each served line is checked key by key against the build's (`served_words::check`, the patterns of the shared
 `app/strings/served.py`): the key in the build, its placeholders token for token, its plural forms, and no hidden character,
-markup, link, address or phone number the build's line lacks. A key the build's `held.json` holds is never taken. A line that
+markup, link, address or phone number the build's line lacks. A key the build's `held.json` holds is never taken, and a build with no `held.json`, or one that can't be read, takes no served line at all. A line that
 fails keeps the build's line for that key alone. `shared/vectors/served-words.json` runs case by case in
 `crates/tafs-core/tests/served_words.rs`.
