@@ -378,7 +378,9 @@ fn play(mut speaker: impl Sink + Send + 'static) -> Speaker {
 
 /// The call on an open socket: the hello first, then frames and messages both ways, and every
 /// `mic_every` the microphone's and the socket's counts (`mic`), whole numbers only. Returns why
-/// it closed where the relay didn't say.
+/// it closed where the relay didn't say. The app calls `run_muted`; the tests call this for a
+/// call that is never muted.
+#[cfg(test)]
 fn run<S: Read + Write>(
     ws: WebSocket<S>,
     start: &VoiceStart,
@@ -392,7 +394,7 @@ fn run<S: Read + Write>(
     run_muted(ws, start, mic, speaker, asked, mic_every, tell, &never)
 }
 
-/// `run`, and Mute: each time `muted` changes, the relay is told (`{type: mute, on}`), so a muted
+/// The call, and Mute: each time `muted` changes, the relay is told (`{type: mute, on}`), so a muted
 /// call isn't ended for being quiet; the frames themselves go as silence from the recorder.
 #[allow(clippy::too_many_arguments)]
 fn run_muted<S: Read + Write>(
