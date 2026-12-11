@@ -1,0 +1,50 @@
+{
+  "about": "Synthetic: GET /v1/tafs/{id}/conversation?spoken_turns=1 after a call, shaped as tafs cloud's voice-call-turns.json: the person's spoken words (from owner, spoken), the voice's own (from voice, spoken), what the call sent to the taf as a typed message, and the taf's answer. For the screenshot beside design/voice-f-mockup's call-turns frames.",
+  "answer": {
+    "messages": [
+      {
+        "id": "call1.t1",
+        "at": "2026-12-11T16:04:00.000Z",
+        "from": "owner",
+        "kind": "message",
+        "text": "What came in this afternoon?",
+        "session": "call_1",
+        "spoken": true
+      },
+      {
+        "id": "call1.t2",
+        "at": "2026-12-11T16:04:10.000Z",
+        "from": "voice",
+        "kind": "message",
+        "text": "Three new emails: a refund request from Acme and two invoices.",
+        "session": "call_1",
+        "spoken": true
+      },
+      {
+        "id": "call1.t3",
+        "at": "2026-12-11T16:05:00.000Z",
+        "from": "owner",
+        "kind": "message",
+        "text": "Draft a reply to Acme",
+        "session": "call_1",
+        "spoken": true
+      },
+      {
+        "id": "run7.in",
+        "at": "2026-12-11T16:05:20.000Z",
+        "from": "owner",
+        "kind": "message",
+        "text": "Draft a reply to Acme",
+        "session": "sesn_7"
+      },
+      {
+        "id": "run7.2",
+        "at": "2026-12-11T16:06:00.000Z",
+        "from": "taf",
+        "kind": "message",
+        "text": "Drafted a reply to Acme: the refund goes back to their card within 5 days. It waits for your yes in Needs you.",
+        "session": "sesn_7"
+      }
+    ]
+  }
+}
