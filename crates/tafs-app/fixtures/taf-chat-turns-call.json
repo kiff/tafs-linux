@@ -1,0 +1,37 @@
+{
+  "about": "Synthetic: GET /v1/tafs/{id}/conversation?spoken_turns=1 during a call, made small, for the screenshot beside design/voice-f-mockup's \"During the call, made small\" frame: the turns said so far (the person's words, the voice's, the person's next), each landed once said in full; voice available, so Talk is there to be tapped (and hidden once the call is on).",
+  "answer": {
+    "messages": [
+      {
+        "id": "call1.t1",
+        "at": "2026-12-11T16:04:00.000Z",
+        "from": "owner",
+        "kind": "message",
+        "text": "What came in this afternoon?",
+        "session": "call_1",
+        "spoken": true
+      },
+      {
+        "id": "call1.t2",
+        "at": "2026-12-11T16:04:10.000Z",
+        "from": "voice",
+        "kind": "message",
+        "text": "Three new emails: a refund request from Acme and two invoices.",
+        "session": "call_1",
+        "spoken": true
+      },
+      {
+        "id": "call1.t3",
+        "at": "2026-12-11T16:05:00.000Z",
+        "from": "owner",
+        "kind": "message",
+        "text": "Draft a reply to Acme",
+        "session": "call_1",
+        "spoken": true
+      }
+    ],
+    "voice": {
+      "available": true
+    }
+  }
+}

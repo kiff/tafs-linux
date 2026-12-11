@@ -50,11 +50,11 @@ mod imp {
         pub ring_wanted: Cell<f64>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
         pub animations: RefCell<Option<glib::SignalHandlerId>>,
-        /// The chat's Talk button: Success goes back to Idle after its bounce, and what changed
-        /// while it was unseen shows its still (`chat_button.while_unseen`).
+        /// The chat's Talk button: unseen, it rests, and its motion isn't replayed when it's seen
+        /// again (`chat_button.while_unseen`).
         pub chat: Cell<bool>,
-        /// What the chat's Talk shows once Success has bounced, or was missed: the taf's state.
-        pub after_success: Cell<State>,
+        /// Calling draws no rings: Talk's button. The call's mascot draws them.
+        pub no_rings: Cell<bool>,
     }
 
     impl Default for Mascot {
@@ -72,7 +72,7 @@ mod imp {
                 tick: RefCell::new(None),
                 animations: RefCell::new(None),
                 chat: Cell::new(false),
-                after_success: Cell::new(State::Idle),
+                no_rings: Cell::new(false),
             }
         }
     }
@@ -163,7 +163,7 @@ mod imp {
 
             // Calling: rings from 0.9 × d to 1.25 × d across, fading out.
             let stroke = t.ring_stroke(d) as f32;
-            for ring in &f.rings {
+            for ring in f.rings.iter().filter(|_| !self.no_rings.get()) {
                 let r = (d * ring.scale / 2.0) as f32;
                 let rect = graphene::Rect::new(cx as f32 - r, cy as f32 - r, 2.0 * r, 2.0 * r);
                 let rounded = gsk::RoundedRect::from_rect(rect, r);
@@ -252,10 +252,7 @@ impl Mascot {
     fn rest(&self) {
         let imp = self.imp();
         let t = mascot_motion::timing();
-        let state = match imp.state.get() {
-            State::Success if imp.chat.get() => imp.after_success.get(),
-            missed => mascot_motion::when_seen_again(missed),
-        };
+        let state = mascot_motion::when_seen_again(imp.state.get());
         imp.state.set(state);
         imp.start.set(None);
         imp.elapsed.set(match state {
@@ -266,9 +263,10 @@ impl Mascot {
         });
     }
 
-    /// What the chat's Talk shows after Success: the taf's state as it is now.
-    pub fn set_after_success(&self, state: State) {
-        self.imp().after_success.set(state);
+    /// Calling with no rings: Talk's button.
+    pub fn without_rings(&self) {
+        self.imp().no_rings.set(true);
+        self.queue_draw();
     }
 
     pub fn state(&self) -> State {
@@ -346,10 +344,6 @@ impl Mascot {
                     m.queue_draw();
                     if m.settled() {
                         imp.tick.take();
-                        // The chat's Success bounces once, then it shows the taf's state again.
-                        if imp.chat.get() && imp.state.get() == State::Success {
-                            m.set_state(imp.after_success.get());
-                        }
                         return glib::ControlFlow::Break;
                     }
                     glib::ControlFlow::Continue

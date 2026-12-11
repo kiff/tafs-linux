@@ -211,6 +211,9 @@ pub struct NeedsYouLines {
     pub card_units: Vec<CardUnitLines>,
     /// Tafs with knocks at their doors, after the held calls: each opens its taf's Activity.
     pub knocks: Vec<KnockLines>,
+    /// KIFF's held calls this app couldn't read, left out of `cards`: how many, and that none goes
+    /// ahead without the person's approval (`needs_you.held_unread`), never "Nothing is waiting.".
+    pub held_unread: Option<String>,
     /// With nothing waiting: "Nothing is waiting." and its hint.
     pub empty: Option<(String, String)>,
 }
@@ -350,6 +353,7 @@ pub fn lines(
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
+        held_unread: None,
         empty: held
             .is_empty()
             .then(|| -> Result<_, WordsError> {
@@ -439,9 +443,47 @@ pub fn with_unproven(
     Ok(lines)
 }
 
+/// KIFF's held calls this app couldn't read (`read_held_each`'s `unread`), beside the rest: a line
+/// says how many and that none goes ahead without the person's approval, and "Nothing is waiting."
+/// never shows while one does (docs/approvals.md, as every app).
+pub fn with_unread(
+    mut lines: NeedsYouLines,
+    w: &WordBook,
+    unread: usize,
+) -> Result<NeedsYouLines, WordsError> {
+    if unread == 0 {
+        return Ok(lines);
+    }
+    let n = i64::try_from(unread).unwrap_or(i64::MAX);
+    lines.held_unread = Some(w.count("needs_you.held_unread", n, &[("count", &n.to_string())])?);
+    lines.empty = None;
+    Ok(lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One held call this app can't read keeps Needs you from its empty line, and says how many; none
+    /// leaves the lines as they were.
+    #[test]
+    fn a_held_call_this_app_cant_read_is_never_nothing_waiting() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let empty = lines(&w, &[], &[], true, true, false, chrono::Local::now()).unwrap();
+        assert!(empty.empty.is_some());
+        assert_eq!(with_unread(empty.clone(), &w, 0).unwrap(), empty);
+        let one = with_unread(empty.clone(), &w, 1).unwrap();
+        assert_eq!(one.empty, None);
+        assert_eq!(
+            one.held_unread.as_deref(),
+            Some("1 held call can't be shown here. It doesn't go ahead without your approval.")
+        );
+        let three = with_unread(empty, &w, 3).unwrap();
+        assert!(three
+            .held_unread
+            .unwrap()
+            .starts_with("3 held calls can't be shown here."));
+    }
 
     #[test]
     fn the_answer_page_is_kiffs() {

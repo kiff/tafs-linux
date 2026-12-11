@@ -1084,6 +1084,7 @@ impl Jump {
             scroller.vadjustment().connect_changed(move |adj| {
                 if let Some(j) = jw.upgrade() {
                     j.place_wanted(adj);
+                    j.keep_following();
                     j.refresh();
                 }
             });
@@ -1348,6 +1349,32 @@ impl Jump {
             let again = place.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(ms), again);
         }
+    }
+
+    /// The thread grew while following, with no pin waiting for its place: back to its foot. Its
+    /// length changes without a scroll when something under the last line takes room after the
+    /// view landed (Talk's room, once the voice read is in), and the latest would then sit under it.
+    /// It runs once the layout that changed the length is done: a value set during that layout
+    /// moves the adjustment but not the thread, which stays drawn where it was until the next one.
+    fn keep_following(self: &std::rc::Rc<Self>) {
+        let j = std::rc::Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(j) = j.upgrade() else { return };
+            if j.held.get() || !j.following.get() || j.wanted.get().is_some() {
+                return;
+            }
+            if j.pin.borrow().pinned().is_some() {
+                return;
+            }
+            let adj = j.scroller.vadjustment();
+            let end = (adj.upper() - adj.page_size()).max(0.0);
+            j.held.set(true);
+            adj.set_value(end);
+            j.held.set(false);
+            if let Some(view) = j.scroller.child() {
+                view.queue_allocate();
+            }
+        });
     }
 
     /// The pin's place, once the thread is long enough for it (`wanted`).

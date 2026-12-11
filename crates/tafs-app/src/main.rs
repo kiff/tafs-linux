@@ -73,6 +73,7 @@ mod update;
 mod usage;
 mod versions;
 mod voice_audio;
+mod voice_bar;
 mod voice_call;
 mod voice_consent;
 mod voice_link;
@@ -99,6 +100,8 @@ use tafs_core::words::{WordBook, SHIPPED};
 struct Cloud {
     home: Home,
     held: Vec<CardException>,
+    /// KIFF's held calls this app couldn't read, left out of `held`: counted in Needs you.
+    held_unread: usize,
     /// The account's connections from planque, as this computer read them.
     grants: Vec<tafs_core::connections::Grant>,
     /// The KIFF account (`GET /v1/me`), once read.
@@ -283,7 +286,7 @@ struct Options {
 }
 
 const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]]
-     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
+     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
     let mut o = Options::default();
@@ -339,6 +342,8 @@ fn options() -> Result<Options, String> {
             "--chat" => o.chat = Some(value()?),
             "--voice" => voice_consent::use_file(&value()?),
             "--voice-call" => voice_consent::use_call_file(&value()?),
+            "--call-small" => voice_consent::make_small(false),
+            "--call-small=muted" => voice_consent::make_small(true),
             "--chat-stream" => o.chat_stream = Some(value()?),
             "--pin-check" => crate::chat::PIN_CHECK.with(|c| c.set(true)),
             "--strip-check" => crate::calendar::STRIP_CHECK.with(|c| c.set(true)),
@@ -1018,6 +1023,8 @@ fn activate(app: &adw::Application, o: &Options) {
         Some(home) => Rc::new(Cloud {
             home,
             held: held_file(o.held.as_deref()),
+            // A screenshot's held file is read whole, or not at all: none left out to count.
+            held_unread: 0,
             // A screenshot reads no connection from planque.
             grants: vec![],
             account: o.me.as_deref().map(|path| {
@@ -2742,6 +2749,12 @@ impl App {
             .unwrap_or_else(|e| fail(e)),
             None => needs_you,
         };
+        // KIFF's held calls this app couldn't read: how many, and never "Nothing is waiting.".
+        let needs_you = match &cloud {
+            Some(c) => tafs_core::needs_you::with_unread(needs_you, words, c.held_unread)
+                .unwrap_or_else(|e| fail(e)),
+            None => needs_you,
+        };
         // Knocks at the tafs' doors, in the tafs' own order, after the held calls.
         let needs_you = match &cloud {
             Some(c) => {
@@ -3441,20 +3454,20 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     };
     // KIFF's held calls: none read, none shown, and Home still is. Each is read on its own: one
     // this app can't read is left out and counted here (no content), never the others.
-    let held = match held
+    let (held, held_unread) = match held
         .filter(|a| a.status == 200)
         .and_then(|a| tafs_core::held::read_held_each(&a.body))
     {
         Some(read) => {
             if read.unread > 0 {
                 eprintln!(
-                    "KIFF's held calls: {} of a shape this app doesn't read were left out of Needs you",
+                    "KIFF's held calls: {} of a shape this app doesn't read, counted in Needs you",
                     read.unread
                 );
             }
-            read.calls
+            (read.calls, read.unread)
         }
-        None => vec![],
+        None => (vec![], 0),
     };
     // KIFF's activity: none read, an empty Record, and the rest still is.
     let activity = activity
@@ -3526,6 +3539,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         balance,
         home,
         held,
+        held_unread,
         account,
         activity,
         call_refs,
@@ -3979,5 +3993,18 @@ mod tests {
         let read = &read[..read.find("\n}\n").unwrap()];
         assert!(read.contains("Ok(tafs_core::access::reported(&runs, report.text))"));
         assert!(!read.contains("error: None"));
+    }
+
+    /// KIFF's held calls this app couldn't read reach Needs you as a count (`with_unread`), never
+    /// only the log: with every held call unread, Needs you never says nothing is waiting.
+    #[test]
+    fn held_calls_this_app_cant_read_are_counted_in_needs_you() {
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        assert!(main.contains("(read.calls, read.unread)"));
+        assert!(main.contains("        held_unread,\n"));
+        assert!(main.contains("tafs_core::needs_you::with_unread(needs_you, words, c.held_unread)"));
+        let page = include_str!("needs_you.rs");
+        assert!(page.contains("if let Some(unread) = &n.held_unread {"));
     }
 }

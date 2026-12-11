@@ -28,7 +28,7 @@ From the top:
   and what it's doing (13, dim), one line each. The mascot is its state's cut-out still, bare: no
   panel, tile or line behind it, as the voice design's validated "Home, ten tafs" frame draws
   each row (`widgets::taf_face`, `TafRow.face`): Working while tafs cloud says the taf runs, Needs you while
-  it waits, else Idle, the same mapping as Talk's face (`mascot_motion::talk_face`), with the
+  it waits, else Idle (`mascot_motion::talk_face`), with the
   doors' rim round it while a door is open. It never moves in a list: the open taf's Talk and the
   call are the mascots that move. A taf being set up and a trial's own row show Idle. A screen
   reader skips it, since the row says the taf. Other screens keep the coloured initial; Success in
