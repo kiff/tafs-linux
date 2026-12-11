@@ -39,7 +39,10 @@ fn chat_of(json: &str) -> TafChat {
 
 #[test]
 fn the_conversation_is_the_live_chat_s() {
-    assert_eq!(conversation_path("taf 1"), "/v1/tafs/taf%201/conversation");
+    assert_eq!(
+        conversation_path("taf 1"),
+        "/v1/tafs/taf%201/conversation?spoken_turns=1"
+    );
     // A taf's message goes into its live chat: no session, no new chat.
     let body: Value =
         serde_json::from_slice(&message_body("Hi", &ChatTarget::default(), &[], None)).unwrap();
@@ -2244,7 +2247,7 @@ fn the_conversation_contracts_carry_voice_where_tafs_cloud_puts_it() {
 }
 
 #[test]
-fn a_call_s_voice_line_is_left_out_and_the_thread_reads() {
+fn a_call_s_turns_read_beside_typed_words_and_the_thread_reads() {
     // As tafs cloud's voice-call-turns contract serves a call's turns: the person's spoken words
     // as `owner`, the voice's own as `voice`, both marked spoken.
     let json = format!(
@@ -2253,15 +2256,173 @@ fn a_call_s_voice_line_is_left_out_and_the_thread_reads() {
         taf("Done", "2026-12-06T09:01:00Z", "sess1"),
     );
     let t = thread(&json).expect("the thread reads");
-    let texts: Vec<&str> = t.messages.iter().map(|m| m.text.as_str()).collect();
-    assert_eq!(texts, ["Plan my week", "Hello!", "Done"]);
-    assert!(t.messages.iter().all(|m| m.text != "Hi, I'm Rae."));
-    assert_eq!(t.messages[1].from, From::Owner);
-    // Not drawn as the taf's: the taf's only line is its own.
-    assert_eq!(t.messages.iter().filter(|m| m.from == From::Taf).count(), 1);
-    // A message it can't read still fails the thread: a sender that isn't words.
+    let read: Vec<(&str, From)> = t
+        .messages
+        .iter()
+        .map(|m| (m.text.as_str(), m.from))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("Plan my week", From::Owner),
+            ("Hello!", From::OwnerSpoken),
+            ("Hi, I'm Rae.", From::Voice),
+            ("Done", From::Taf)
+        ]
+    );
+    // A message it can't read still fails the thread: a sender that isn't words, or none.
     let broken = json.replace(r#""from":"voice""#, r#""from":5"#);
     assert!(thread(&broken).is_none());
     let none = json.replace(r#","from":"voice""#, "");
     assert!(thread(&none).is_none());
+}
+
+fn said(by: &str, text: &str, at_: &str, session: &str) -> String {
+    format!(
+        r#"{{"at":"{at_}","from":"{by}","kind":"message","text":"{text}","session":"{session}","spoken":true}}"#
+    )
+}
+
+#[test]
+fn a_call_s_turns_are_read_as_said_never_as_typed_or_as_the_taf_s() {
+    let t = thread(&format!(
+        r#"{{"messages":[{},{},{},{}]}}"#,
+        said("owner", "Hello!", "2026-12-06T09:00:00.000Z", "sess1"),
+        said("voice", "Hi, I'm Rae.", "2026-12-06T09:00:01.000Z", "sess1"),
+        // The voice's words are said in a call, marked or not.
+        r#"{"at":"2026-12-06T09:00:02.000Z","from":"voice","kind":"message","text":"On it.","session":"sess1"}"#,
+        // A sender this build doesn't know is still left out, never the thread.
+        r#"{"at":"2026-12-06T09:00:03.000Z","from":"echo","kind":"message","text":"x","session":"sess1"}"#
+    ))
+    .expect("the thread");
+    let from: Vec<_> = t.messages.iter().map(|m| m.from).collect();
+    assert_eq!(from, [From::OwnerSpoken, From::Voice, From::Voice]);
+    assert!(t.messages.iter().all(|m| m.from.spoken()));
+    // A typed message stays the owner's; `spoken` is only ever `true`.
+    let t = thread(&format!(
+        r#"{{"messages":[{},{}]}}"#,
+        owner("Typed", "2026-12-06T09:00:00Z", "s"),
+        r#"{"at":"2026-12-06T09:00:01Z","from":"owner","kind":"message","text":"T","session":"s","spoken":"yes"}"#
+    ))
+    .unwrap();
+    assert!(t.messages.iter().all(|m| m.from == From::Owner));
+    // A call's turn is never a run's start, and never the same message as typed words.
+    let t = thread(&format!(
+        r#"{{"messages":[{},{}]}}"#,
+        r#"{"at":"2026-12-06T09:00:00Z","from":"voice","kind":"kickoff","text":"Go","session":"s","spoken":true}"#,
+        r#"{"at":"2026-12-06T09:00:00Z","from":"owner","kind":"kickoff","text":"Go","session":"s","spoken":true}"#
+    ))
+    .unwrap();
+    assert!(t.messages.iter().all(|m| m.kind == MessageKind::Message));
+    let typed = thread(&format!(
+        r#"{{"messages":[{}]}}"#,
+        owner("Go", "2026-12-06T09:00:00Z", "s")
+    ))
+    .unwrap();
+    assert_ne!(typed.messages[0].id(), t.messages[1].id());
+    assert_ne!(t.messages[0].id(), t.messages[1].id());
+    // With tafs cloud's own ids: a said turn is never the typed message or the voice's turn with that id.
+    let t = thread(
+        r#"{"messages":[
+        {"id":"m1","at":"2026-12-06T09:00:00Z","from":"owner","kind":"message","text":"Go","session":"s"},
+        {"id":"m1","at":"2026-12-06T09:00:00Z","from":"owner","kind":"message","text":"Go","session":"s","spoken":true},
+        {"id":"m1","at":"2026-12-06T09:00:00Z","from":"voice","kind":"message","text":"Go","session":"s","spoken":true}]}"#,
+    )
+    .unwrap();
+    let ids: Vec<_> = t.messages.iter().map(|m| m.id()).collect();
+    assert_eq!(ids, ["s|owner|m1", "s|said|owner|m1", "s|said|voice|m1"]);
+}
+
+#[test]
+fn a_call_s_turns_never_start_or_end_the_wait_for_the_taf_s_answer() {
+    // Typed, then said in the call: the taf still owes its answer.
+    let c = chat_of(&format!(
+        r#"{{"messages":[{},{},{}]}}"#,
+        owner("Refund order 12", "2026-11-16T09:00:00Z", "s"),
+        said("owner", "and tell them", "2026-11-16T09:00:01Z", "s"),
+        said("voice", "Sure.", "2026-11-16T09:00:02Z", "s")
+    ));
+    assert!(c.awaiting_reply());
+    // Answered, then said in the call: nothing is owed.
+    let c = chat_of(&format!(
+        r#"{{"messages":[{},{},{}]}}"#,
+        owner("Hi", "2026-11-16T09:00:00Z", "s"),
+        taf("Hello", "2026-11-16T09:00:03Z", "s"),
+        said("owner", "thanks", "2026-11-16T09:00:04Z", "s")
+    ));
+    assert!(!c.awaiting_reply());
+    assert_eq!(c.to_follow(), None);
+    // Only said: no wait.
+    let c = chat_of(&format!(
+        r#"{{"messages":[{}]}}"#,
+        said("owner", "hello", "2026-11-16T09:00:00Z", "s")
+    ));
+    assert!(!c.awaiting_reply());
+}
+
+#[test]
+fn a_call_s_turns_draw_as_said_the_voice_under_its_own_name() {
+    let w = en();
+    let c = chat_of(&format!(
+        r#"{{"messages":[{},{},{}]}}"#,
+        said("owner", "Hello!", "2026-11-16T09:00:00Z", "s"),
+        said("voice", "Hi, I'm Rae.", "2026-11-16T09:00:01Z", "s"),
+        taf("Done.", "2026-11-16T09:00:05Z", "s")
+    ));
+    let l = lines(
+        &w,
+        &c,
+        &Whose {
+            name: Some("Rae"),
+            ask_coach: true,
+        },
+        &[],
+        at("2026-11-16T10:00:00Z"),
+    )
+    .unwrap();
+    let said: Vec<_> = l
+        .lines
+        .iter()
+        .filter_map(|x| match x {
+            Line::Said {
+                voice,
+                by,
+                text,
+                mark,
+                sent,
+            } => Some((
+                *voice,
+                by.clone(),
+                text.clone(),
+                mark.clone(),
+                sent.is_some(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (false, None, "Hello!".into(), "Said in a call".into(), true),
+            (
+                true,
+                Some("The voice".into()),
+                "Hi, I'm Rae.".into(),
+                "Said in a call".into(),
+                true
+            ),
+        ]
+    );
+    // Only the taf's own answer is the taf's; no said line is the owner's, or held by the pin.
+    let tafs: Vec<_> = l
+        .lines
+        .iter()
+        .filter_map(|x| match x {
+            Line::Taf { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tafs, ["Done."]);
+    assert!(!l.lines.iter().any(|x| matches!(x, Line::Owner { .. })));
+    assert!(l.pins.is_empty());
 }

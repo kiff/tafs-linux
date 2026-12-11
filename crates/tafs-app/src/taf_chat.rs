@@ -2564,6 +2564,13 @@ impl Page {
                     }
                     v.upcast()
                 }
+                Line::Said {
+                    voice,
+                    by,
+                    text: words,
+                    mark,
+                    ..
+                } => crate::chat::said(*voice, by.as_deref(), words, mark),
                 Line::Held(key) => match self.held.borrow().iter().find(|h| &h.record == key) {
                     Some(card) => {
                         let c = crate::needs_you::held_card(&self.w, card);
@@ -2622,6 +2629,11 @@ impl Page {
             let row = match line {
                 Line::Owner { sent: Some(at), .. } => crate::chat::with_sent_time(row, at, true),
                 Line::Taf { sent: Some(at), .. } => crate::chat::with_sent_time(row, at, false),
+                Line::Said {
+                    voice,
+                    sent: Some(at),
+                    ..
+                } => crate::chat::with_sent_time(row, at, !voice),
                 _ => row,
             };
             // What the pin can hold: the owner's message, by its id.
