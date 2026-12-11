@@ -140,3 +140,17 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
 - **Captions** set monospaced and spaced out (the eyebrows, the Record's days, a Card's
   environment, the dial's kicker) take the plain face with no spacing when written in Hangul,
   kana, Han or Arabic (`words::ideographic`, `Eyebrow.ideographic`).
+
+## Served words
+
+tafs cloud serves the apps' words for one language (`GET /v1/app/words?lang=`, no session; `shared/contracts/app-words.json`),
+so a line can be fixed without a build. The app asks at its window's first activation and each time it is active again, at
+most once an hour, with the kept version as `If-None-Match`; a 304 keeps the pack. A new pack is kept in
+`$XDG_CACHE_HOME/tafs/words` and laid over the built-in lines at the next launch, before the window is made, never under a page
+already shown. A screenshot draws the build's own lines.
+
+Each served line is checked key by key against the build's (`served_words::check`, the patterns of the shared
+`app/strings/served.py`): the key in the build, its placeholders token for token, its plural forms, and no hidden character,
+markup, link, address or phone number the build's line lacks. A key the build's `held.json` holds is never taken, and a build with no `held.json`, or one that can't be read, takes no served line at all. A line that
+fails keeps the build's line for that key alone. `shared/vectors/served-words.json` runs case by case in
+`crates/tafs-core/tests/served_words.rs`.

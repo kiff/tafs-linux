@@ -56,6 +56,7 @@ mod report_sheet;
 mod runs_panel;
 mod sample_setup;
 mod scheme;
+mod served_words_ask;
 mod setup_pane;
 mod share;
 mod sheet;
@@ -631,7 +632,15 @@ fn activate(app: &adw::Application, o: &Options) {
             .into_iter()
             .filter(|l| *l != first),
     );
-    let words = match WordBook::load(&WordBook::default_root(), lang) {
+    let root = WordBook::default_root();
+    let words = match WordBook::load(&root, lang) {
+        // tafs cloud's served words, as kept from the last ask, laid over the built-in lines
+        // before anything shows. A screenshot draws the build's own.
+        Ok(w) if o.screenshot.is_none() => Rc::new(tafs_core::served_words::at_open(
+            w,
+            &served_words_ask::folder(),
+            &root,
+        )),
         Ok(w) => Rc::new(w),
         Err(e) => {
             // No words, no screen: never a line in another language or a {hole}.
@@ -675,6 +684,16 @@ fn activate(app: &adw::Application, o: &Options) {
         .title(words.line("app.name").unwrap_or_default())
         .build();
     window.set_size_request(tafs_core::window::MIN.0, tafs_core::window::MIN.1);
+    // tafs cloud's served words asked again at each activation, at most once an hour, for the
+    // next launch.
+    if !screenshot {
+        let asked_in = words.language().to_string();
+        window.connect_is_active_notify(move |w| {
+            if w.is_active() {
+                served_words_ask::ask_if_due(&asked_in);
+            }
+        });
+    }
     // The mascot's states, on their own: nothing else of the app is read or shown.
     if let Some(page) = o
         .page
