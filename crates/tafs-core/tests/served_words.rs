@@ -176,11 +176,21 @@ fn markup_or_an_address_the_built_line_already_has_may_stay() {
     let root = build("stay");
     let (b, said) = serve(
         &root,
-        json!({ "home.help": "Read [the guide](https://tafs.bot/help)", "home.mail": "Mail HELP@Tafs.bot" }),
+        json!({ "home.help": "Read [the guide](https://tafs.bot/help)", "home.mail": "Mail help@tafs.bot" }),
     );
     assert_eq!(said["home.help"], Verdict::Taken);
     assert_eq!(said["home.mail"], Verdict::Taken);
-    assert_eq!(b.line("home.mail").unwrap(), "Mail HELP@Tafs.bot");
+    assert_eq!(b.line("home.mail").unwrap(), "Mail help@tafs.bot");
+}
+
+/// An e-mail address is compared as written: the build's address in another case is another
+/// address, and the build's line stays.
+#[test]
+fn an_address_in_another_case_is_another_address() {
+    let root = build("case");
+    let (b, said) = serve(&root, json!({ "home.mail": "Mail HELP@Tafs.bot" }));
+    assert_eq!(said["home.mail"], Verdict::NewAddress);
+    assert_eq!(b.line("home.mail").unwrap(), "Write to help@tafs.bot");
 }
 
 #[test]
@@ -307,4 +317,59 @@ fn each_language_keeps_its_own_file_and_its_path_is_escaped() {
         "/v1/app/words?lang=a%26b%3Dc"
     );
     assert_eq!(served_words::if_none_match(None), None);
+}
+
+/// Every case of tafs's shared vector (`vectors/served-words.json`): the served line is shown, or
+/// the build's kept, exactly as the case says.
+#[test]
+fn every_case_of_the_shared_vector_is_shown_or_kept_as_it_says() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let vector: Value = serde_json::from_slice(
+        &std::fs::read(format!("{root}/../../shared/vectors/served-words.json"))
+            .expect("the vector at the pin (tools/sync.sh)"),
+    )
+    .unwrap();
+    let cases = vector["cases"].as_array().unwrap();
+    assert!(cases.len() >= 40, "{} cases", cases.len());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let key = case["key"].as_str().unwrap();
+        let mut held = HeldList::default();
+        if case["held"].as_bool().unwrap_or(false) {
+            held.keys.insert(key.to_string());
+        }
+        let built = Some(&case["built"]).filter(|b| !b.is_null());
+        let verdict = served_words::check(key, &case["served"], built, &held);
+        assert_eq!(
+            verdict == Verdict::Taken,
+            case["use"].as_bool().unwrap(),
+            "{name}: {verdict:?}"
+        );
+    }
+}
+
+/// What's compared is what a person could follow, not how it's written: placeholders in another
+/// order, the build's domain in another case, and its phone number spaced another way are all
+/// the build's own.
+#[test]
+fn the_builds_own_placeholders_domain_and_phone_written_another_way_are_taken() {
+    let none = HeldList::default();
+    let check = |built: &str, served: &str| {
+        served_words::check("home.x", &json!(served), Some(&json!(built)), &none)
+    };
+    assert_eq!(check("{a} sent {b}", "{b} was sent by {a}"), Verdict::Taken);
+    assert_eq!(check("Visit tafs.bot", "Go to TAFS.Bot"), Verdict::Taken);
+    assert_eq!(
+        check("Call +33 1 23 45 67 89", "Ring +33 (1) 23-45-67-89"),
+        Verdict::Taken
+    );
+    // And another number, or another domain, isn't.
+    assert_eq!(
+        check("Call +33 1 23 45 67 89", "Ring +33 1 23 45 67 80"),
+        Verdict::NewAddress
+    );
+    assert_eq!(
+        check("Visit tafs.bot", "Visit tafs.biz"),
+        Verdict::NewAddress
+    );
 }

@@ -32,19 +32,38 @@ pub enum Verdict {
     NewAddress,
 }
 
-/// `{name}` or `{name|form}`: the whole token, modifier included, is what's compared.
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\w+(?:\|\w+)?\}").unwrap());
-/// A markdown link, a tag (opening or closing), or an entity.
-static MARKUP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)|</?[A-Za-z][^>]*>|&#?\w+;").unwrap());
-/// A URL, a web or mail address, a domain, or a phone number.
-static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+// The patterns are tafs's app/strings/served.py's, the reference every app's reader runs
+// vectors/served-words.json against.
+
+/// Anything in braces, `{name}` or `{name|form}`: the whole token, modifier included, is what's
+/// compared.
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{[^{}]*\}").unwrap());
+/// A markdown link, a tag (opening, closing or unclosed, a comment or doctype included), or an
+/// entity.
+static MARKUP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)[a-z][a-z0-9+.-]*://\S+|www\.\S+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b|\+?\d[\d ().-]{6,}\d",
+        r"\[[^\]]*\]\([^)]*\)|<\s*/?\s*[A-Za-z!][^>]*>?|&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);",
     )
     .unwrap()
 });
-static PHONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\+?\d[\d ().-]{6,}\d$").unwrap());
+/// A web address: a scheme's, or one starting `www.`.
+static URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)[^\s<>()\[\]]+").unwrap()
+});
+/// An e-mail address.
+static EMAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^\s@<>()\[\]]+@[^\s@<>()\[\]]+\.[^\s@<>()\[\]]+").unwrap());
+/// A bare domain, read once web and e-mail addresses are taken out. It looks behind and ahead, so
+/// it's a `fancy_regex`, with the reference's backtracking.
+static DOMAIN: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+    fancy_regex::Regex::new(
+        r"(?<![\w@.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,24}(?![\w@-])",
+    )
+    .unwrap()
+});
+/// A phone number: seven digits or more, with spaces, dots, dashes or brackets between.
+static PHONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\+?\d(?:[\s().-]*\d){6,}").unwrap());
+static DIGIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d").unwrap());
 
 /// The served line for `key` checked against the build's (`built`: the raw line, a string or a
 /// count's forms; none when the build has no such key).
@@ -86,7 +105,7 @@ pub fn check(key: &str, served: &Value, built: Option<&Value>, held: &HeldList) 
 }
 
 fn compare(built: &str, served: &str) -> Verdict {
-    // Blank, or only spaces and direction marks: a label or a refusal is never served empty.
+    // Blank, or only spaces and hidden characters: a label or a refusal is never served empty.
     if served.chars().all(|c| c.is_whitespace() || invisible(c)) {
         return Verdict::Empty;
     }
@@ -97,14 +116,22 @@ fn compare(built: &str, served: &str) -> Verdict {
     if served.chars().any(|c| invisible(c) && !had.contains(&c)) {
         return Verdict::NewControl;
     }
-    let had: BTreeSet<&str> = MARKUP.find_iter(built).map(|m| m.as_str()).collect();
-    if MARKUP.find_iter(served).any(|m| !had.contains(m.as_str())) {
+    let have = links(built);
+    let added: Vec<String> = links(served)
+        .into_iter()
+        .filter(|l| !have.contains(l))
+        .collect();
+    if added.is_empty() {
+        return Verdict::Taken;
+    }
+    if added.iter().any(|l| {
+        MARKUP
+            .find(l)
+            .is_some_and(|m| m.start() == 0 && m.end() == l.len())
+    }) {
         return Verdict::NewMarkup;
     }
-    if !addresses(served).is_subset(&addresses(built)) {
-        return Verdict::NewAddress;
-    }
-    Verdict::Taken
+    Verdict::NewAddress
 }
 
 /// A control, format (direction marks, zero widths) or line or paragraph separator character.
@@ -125,22 +152,28 @@ fn tokens(text: &str) -> Vec<&str> {
     t
 }
 
-/// Each address as compared: a phone number by its digits, anything else in lower case.
-fn addresses(text: &str) -> BTreeSet<String> {
-    ADDRESS
+/// What in a line could take a person somewhere: its markup, web and e-mail addresses as written,
+/// and, outside those, its domains in lower case and its phone numbers by their digits.
+fn links(text: &str) -> BTreeSet<String> {
+    let mut found: BTreeSet<String> = MARKUP
         .find_iter(text)
-        .map(|m| {
-            let a = m.as_str();
-            if PHONE.is_match(a) {
-                format!(
-                    "tel:{}",
-                    a.chars().filter(char::is_ascii_digit).collect::<String>()
-                )
-            } else {
-                a.to_lowercase()
-            }
-        })
-        .collect()
+        .map(|m| m.as_str().to_owned())
+        .collect();
+    found.extend(URL.find_iter(text).map(|m| m.as_str().to_owned()));
+    found.extend(EMAIL.find_iter(text).map(|m| m.as_str().to_owned()));
+    let bare = EMAIL
+        .replace_all(&URL.replace_all(text, " "), " ")
+        .into_owned();
+    // A failed match (the backtracking limit) can't happen with this pattern; were it to, the
+    // domain is taken as found, so the line is refused.
+    for m in DOMAIN.find_iter(&bare) {
+        found.insert(m.map_or_else(|_| "\u{0}".to_owned(), |m| m.as_str().to_lowercase()));
+    }
+    for m in PHONE.find_iter(&bare) {
+        let digits: String = DIGIT.find_iter(m.as_str()).map(|d| d.as_str()).collect();
+        found.insert(format!("tel:{digits}"));
+    }
+    found
 }
 
 /// A `held.json` (`{files, prefixes, keys}`): a key is held when its feature (the part before the
