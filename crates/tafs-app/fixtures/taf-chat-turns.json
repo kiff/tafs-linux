@@ -42,7 +42,7 @@
         "at": "2026-12-11T16:06:00.000Z",
         "from": "taf",
         "kind": "message",
-        "text": "Drafted a reply to Acme: the refund goes back to their card within 5 days. It waits for your yes in Needs you.",
+        "text": "Drafted a reply to Acme. It waits for your yes in Needs you.",
         "session": "sesn_7"
       }
     ]
