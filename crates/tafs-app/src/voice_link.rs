@@ -735,7 +735,10 @@ mod tests {
         let mut loud = vec![0u8; 4800];
         loud[10..12].copy_from_slice(&(-12_345i16).to_le_bytes());
         loud[20..22].copy_from_slice(&(9_000i16).to_le_bytes());
-        for f in [vec![0u8; 4800], vec![1u8; 3], loud] {
+        // A quieter frame after the loud one: the peak is the loudest so far, not the last.
+        let mut quiet = vec![0u8; 4800];
+        quiet[10..12].copy_from_slice(&(100i16).to_le_bytes());
+        for f in [vec![0u8; 4800], vec![1u8; 3], loud, quiet] {
             mic_tx.send(f).unwrap();
         }
         let (_ask_tx, ask_rx) = mpsc::channel();
@@ -761,8 +764,8 @@ mod tests {
         assert_eq!(
             *last,
             serde_json::json!({
-                "type": "mic", "buffers": 3, "converted": 2, "failed": 1, "bytes": 9600,
-                "channels": 1, "rate": 24000, "sent": 2, "send_failed": 0, "processed": 0,
+                "type": "mic", "buffers": 4, "converted": 3, "failed": 1, "bytes": 14400,
+                "channels": 1, "rate": 24000, "sent": 3, "send_failed": 0, "processed": 0,
                 "peak": 12345,
             })
         );
