@@ -238,6 +238,22 @@ In the iPad's order, in a column at most 720 wide:
   in it. A call's start waits at most 15 s for tafs cloud (`voice::START_WITHIN`,
   `kiff::cloud_send_within`), as the iPhone's: one sent over a line that dropped says why then, and
   Talk can be tapped again.
+- **The call made small** (`design/voice-f-mockup`, "During the call, made small"): the chevron at
+  the top of the call screen, on the start side of the taf's name (`voice.call.minimize`, drawn
+  only with its line), puts the screen aside and lays the call bar over the chat (`voice_bar`):
+  the mascot, the status as on the call screen, the call's time (`voice_socket::call_time`), Mute
+  and End call. The bar itself is one button, "Open the call with Rae" (`voice.call.bar_label`),
+  and opens the same call's screen again (`open_full`). Each time the call changes sides
+  (`voice_socket::turn_ended`), the chat under it is read again, so whole turns land as they're
+  said. Talk is hidden while a call is on, the screen's or the bar's. Typing stays on: a typed line
+  goes as a typed message. There's no dictation mic here to turn off (see "No mic").
+- **Mute** (the bar's mic, `voice.call.mute`; **Unmute** when muted, a struck mic in a light
+  circle): each frame the microphone hears goes to the relay as silence of the same length
+  (`voice_socket::silence`, `Link::set_muted`), so the voice hears nothing and the call keeps its
+  pace; the status reads **Muted** (`voice.call.muted`) until Unmute, on the bar and the call
+  screen. A mute tapped before the socket opened holds once it does.
+- **The voice's note** on the call screen is drawn under its label, "The voice's note · not sent
+  to your taf" (`voice.call.note_label`), upright, then the note in italics (`note_markup`).
 - **The box:** "Message Rae", or "Write the next message" while it works; Send on the brand sweep, its
   label "Send to Rae while it works" then; Stop in the ink. Ctrl+Enter sends.
 
