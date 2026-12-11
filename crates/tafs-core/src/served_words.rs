@@ -269,6 +269,39 @@ pub enum Outcome {
 /// The most a kept or served pack may weigh; past it, it isn't read or kept.
 pub const MOST_BYTES: usize = 4 * 1024 * 1024;
 
+/// How long a running app waits before it asks again: the first activation asks, then at most
+/// once an hour.
+pub const ASK_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Whether to ask tafs cloud now: never asked in this run, or an hour gone since the last ask (a
+/// clock set back asks too, so a wrong clock never stops the asking).
+pub fn due(last_asked: Option<std::time::SystemTime>, now: std::time::SystemTime) -> bool {
+    match last_asked {
+        None => true,
+        Some(last) => now
+            .duration_since(last)
+            .map_or(true, |gone| gone >= ASK_EVERY),
+    }
+}
+
+/// The book the app opens with: `built`, with the pack kept for its language laid over it key by
+/// key (`WordBook::with_served`, held keys from the build's own `held.json` in `strings_root`);
+/// the built book as it is when nothing is kept, or what's kept can't be read.
+pub fn at_open(
+    built: crate::words::WordBook,
+    folder: &Path,
+    strings_root: &Path,
+) -> crate::words::WordBook {
+    match load(folder, built.language()) {
+        Some(kept) => {
+            built
+                .with_served(&kept.lines, &HeldList::read(strings_root))
+                .0
+        }
+        None => built,
+    }
+}
+
 pub fn file_name(lang: &str) -> String {
     format!("words-{lang}.json")
 }

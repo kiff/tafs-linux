@@ -373,3 +373,46 @@ fn the_builds_own_placeholders_domain_and_phone_written_another_way_are_taken() 
         Verdict::NewAddress
     );
 }
+
+#[test]
+fn an_ask_is_due_at_the_first_activation_then_once_an_hour() {
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_796_979_600);
+    let minutes = |m: u64| std::time::Duration::from_secs(m * 60);
+    assert!(served_words::due(None, at));
+    assert!(!served_words::due(Some(at), at));
+    assert!(!served_words::due(Some(at), at + minutes(59)));
+    assert!(served_words::due(Some(at), at + minutes(60)));
+    // A clock set back never stops the asking.
+    assert!(served_words::due(Some(at), at - minutes(5)));
+}
+
+#[test]
+fn the_open_lays_the_kept_pack_over_the_build_and_never_a_held_key() {
+    let root = build("open");
+    let kept = scratch("open-kept");
+    let built = WordBook::load(&root, "en").unwrap();
+    let same = served_words::at_open(built.clone(), &kept, &root);
+    assert_eq!(
+        same.get("home.hello", &[("name", "Rae")]).unwrap(),
+        "Hello Rae"
+    );
+
+    let pack = json!({"lang": "en", "version": "v8", "lines": {
+        "home.hello": "Hi {name}", "approval.sign": "Sign"
+    }});
+    assert_eq!(
+        served_words::answered(&kept, "en", 200, pack.to_string().as_bytes()),
+        Outcome::Kept
+    );
+    let opened = served_words::at_open(built.clone(), &kept, &root);
+    assert_eq!(
+        opened.get("home.hello", &[("name", "Rae")]).unwrap(),
+        "Hi Rae"
+    );
+    assert_eq!(opened.line("home.plain").unwrap(), "Your tafs");
+    assert_eq!(opened.line("approval.sign").unwrap(), "Approve this Card");
+    assert_eq!(
+        built.get("home.hello", &[("name", "Rae")]).unwrap(),
+        "Hello Rae"
+    );
+}
