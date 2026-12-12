@@ -206,8 +206,11 @@ with a spinner.
 - **Saving again:** "Ready: tafs-chats.json, tafs-chats.txt. Share again" then saves them again.
   These are the iPad's words.
 - **When it fails,** why shows in red and the row says Try again:
-  - an answer that wasn't read, or isn't what tafs cloud sends: "Your chats weren't exported.
-    Check your connection and try again.";
+  - a refusal that carries tafs cloud's `words` (too many chats to export at once, say): those
+    words, in the person's language, as the iPad's `TafsCloud.refusal`; its English `error` is
+    never shown (`export_chats::refused_words`);
+  - an answer that wasn't read, a refusal with no words, or a 2xx that isn't what tafs cloud
+    sends: "Your chats weren't exported. Check your connection and try again.";
   - files that couldn't be saved: "…this computer couldn't save the files."
 - **The answer can be up to 32 MB**, as for receipts.
 - **The files are the person's alone:** they're written with mode 0600, whatever the umask, so

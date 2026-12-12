@@ -3,6 +3,19 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.9
+
+**Delete a Coach chat for good, Export my chats says tafs cloud's reason, and each release says whether it's signed**
+- Coach's Previous conversations and Archived lists offer Delete, for good, only in tafs cloud's words (the button, its question,
+  what goes and what stays, and the line for a delete that didn't go through), all five or no Delete. A confirmed
+  delete is `DELETE /v1/tafs/{id}/chats/{session}`; taken or 404, the chat leaves the lists and the files opened from
+  it go from this computer; a 409 shows tafs cloud's own words (`coach_send::delete_outcome`).
+- When tafs cloud refuses an export, Export my chats shows the refusal's `words`, in the person's language, instead of
+  the connection line (`export_chats::refused_words`).
+- Each release carries a `release.json` saying whether `SHA256SUMS.asc` is a good signature by the release key, which
+  kiff.dev's download page reads (`tools/release-json.sh`); a bad signature fails the job.
+- The public-text check takes the shared list of names, pinned by its count and digest.
+
 ## v1.2.8
 
 **Needs you counts held calls it can't show; on accounts with Talk, the call made small with Mute and a call's turns in the chat**

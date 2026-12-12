@@ -77,7 +77,9 @@ fn export(w: &WordBook, source: &ExportSource) -> Result<tafs_core::export_chats
     let a = crate::kiff::cloud_file(&source.token, &source.languages, export_chats::PATH)
         .map_err(|_| not_read())?;
     if !(200..300).contains(&a.status) {
-        return Err(not_read());
+        // tafs cloud's refusal in the person's language (too many chats to export at once, say),
+        // else the app's own line.
+        return Err(export_chats::refused_words(a.status, &a.body).unwrap_or_else(not_read));
     }
     export_chats::split(&a.body).ok_or_else(not_read)
 }

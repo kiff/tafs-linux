@@ -16,13 +16,18 @@ fi
 python3 - "$@" <<'PY'
 import hashlib, os, re, subprocess, sys
 
+# The shared list, the same in every public repository: 29 names, then one checked in a pull request's text only
+# elsewhere (an infrastructure id there) and everywhere here, since no file here uses it.
 NAMES = set("""
-3c32e58c6fc3cf62 20cca48ece26c362 f5068c4b858ead38 fe9c6bd7a66301f4 50077b782480811e
-be896ac583d76627 afb42e3f1a4bce7e d419916f176e52d3 bd184cdc7aea9ef8 ab63a9b276c86bec
-2ad06b22b301f873 3c00d0a9d4c2eb08 018a7f9527b114ab 94c6cdf43ac3f929 4a25962615e31ac6
-d184eb5cf606a3eb d1cac6ef5a9ddbd1 a74b534355e685fc ea0edce134693c74 cb722454717333e5
-6ce2da740ecd217f 0344d07edb285217
+018a7f9527b114ab 0344d07edb285217 20cca48ece26c362 21f4f8f2bc86bc89 2ad06b22b301f873 3726111e555e250c
+3c00d0a9d4c2eb08 3c32e58c6fc3cf62 4a25962615e31ac6 50077b782480811e 53dd1be914bd441c 6ce2da740ecd217f
+94c6cdf43ac3f929 a74b534355e685fc ab63a9b276c86bec afb42e3f1a4bce7e b19bcb7210dc28b5 bd184cdc7aea9ef8
+be896ac583d76627 cb722454717333e5 d184eb5cf606a3eb d1cac6ef5a9ddbd1 d419916f176e52d3 ea0edce134693c74
+f5068c4b858ead38 f66e74c6b8883a1f f7e70b38b6f58885 fd4341df4c430ac6 fe9c6bd7a66301f4
 """.split())
+TEXT_NAMES = set("6661e32e60209123".split())
+# Pinned: the SHA-256 of the sorted list, one per line, so a name dropped or changed in one repository fails its check.
+SHARED = {"names": "9d1998ed546a9365", "text": "6661e32e60209123"}
 # Reviewer logins: named only where GitHub reads them, in CODEOWNERS.
 LOGINS = set("53dd1be914bd441c f66e74c6b8883a1f 3726111e555e250c".split())
 MONTH = r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*"
@@ -46,7 +51,7 @@ def named(path, line):
         return True
     for w in WORD.finditer(line.lower()):
         h = hashlib.sha256(w.group().encode()).hexdigest()[:16]
-        if path != OWNERS and (h in NAMES or h in LOGINS):
+        if path != OWNERS and (h in NAMES or h in LOGINS or h in TEXT_NAMES):
             return True
     return False
 
@@ -82,6 +87,18 @@ PLANTED = [  # (path, line, whether it must fail)
     ("a.rs", "let session_id = 3;", False),
 ]
 wrong = [p for p in PLANTED if named(p[0], p[1]) != p[2]]
+pinned = hashlib.sha256("".join(n + "\n" for n in sorted(NAMES)).encode()).hexdigest()[:16]
+if len(NAMES) != 29 or pinned != SHARED["names"] or TEXT_NAMES != {SHARED["text"]} or not LOGINS <= NAMES:
+    print(f"The public-text names aren't the shared list: {len(NAMES)} names, digest {pinned}; copy the shared list as it is.")
+    sys.exit(2)
+# A name in TEXT_NAMES is matched too, not only listed: a made-up word, there alone, must fail.
+made = hashlib.sha256(b"planted-text-name").hexdigest()[:16]
+TEXT_NAMES.add(made)
+caught = named("a.md", "as planted-text-name's table has it")
+TEXT_NAMES.discard(made)
+if not caught or named("a.md", "as planted-text-name's table has it"):
+    print("The public-text check itself is broken: a name in TEXT_NAMES isn't matched.")
+    sys.exit(2)
 if wrong:
     print("The public-text check itself is broken: these planted lines came out wrong:")
     print("\n".join(f"{p}: {l} (should {'fail' if f else 'pass'})" for p, l, f in wrong))
