@@ -155,30 +155,11 @@ pub fn kept_line(w: &WordBook, state: Option<&State>) -> Result<Option<String>, 
     }
 }
 
-/// A download's size as people read it: KB under a megabyte, MB under a gigabyte, then GB, its
-/// number written as the language writes numbers ("5,5 MB" in French); one decimal under 10.
+/// A download's size as the person's own system writes a file's: decimal units (GNOME's Files writes
+/// 48,300,000 bytes as "48.3 MB"), in the language's own short units and numbers, as the files list
+/// writes a file's size (`files::size`).
 pub fn size(bytes: u64, language: &str) -> String {
-    const K: f64 = 1024.0;
-    const M: f64 = K * 1024.0;
-    const G: f64 = M * 1024.0;
-    let b = bytes as f64;
-    let one = |v: f64| {
-        if v < 10.0 {
-            crate::locale::number((v * 10.0).round() as i64, 1, language)
-        } else {
-            crate::locale::number(v.round() as i64, 0, language)
-        }
-    };
-    if b < M {
-        format!(
-            "{} KB",
-            crate::locale::number((b / K).round().max(1.0) as i64, 0, language)
-        )
-    } else if b < G {
-        format!("{} MB", one(b / M))
-    } else {
-        format!("{} GB", one(b / G))
-    }
+    crate::files::size(language, i64::try_from(bytes).unwrap_or(i64::MAX))
 }
 
 /// The file's name, `tafs-data-{date}.zip`, for the day it was asked on this computer's clock:
@@ -331,10 +312,10 @@ mod tests {
             Some(w.line("export.download_failed").unwrap().as_str())
         );
         let mut ready = State::of(Status::Ready, None);
-        ready.size = Some(48 * 1024 * 1024);
+        ready.size = Some(48_300_000);
         assert_eq!(
             line(&w, Some(&ready)).unwrap().as_deref(),
-            Some("Ready · 48 MB")
+            Some("Ready · 48.3 MB")
         );
         // With no size, the line ends at its word, not at a dangling dot.
         ready.size = None;
@@ -355,20 +336,19 @@ mod tests {
     }
 
     #[test]
-    fn a_size_reads_as_people_read_it_in_their_language() {
+    fn a_size_reads_as_the_persons_system_writes_a_files() {
         for (bytes, said) in [
-            (0, "1 KB"),
-            (512, "1 KB"),
-            (300 * 1024, "300 KB"),
-            (1024 * 1024, "1.0 MB"),
-            (5 * 1024 * 1024 + 512 * 1024, "5.5 MB"),
-            (48 * 1024 * 1024, "48 MB"),
-            (3 * 1024 * 1024 * 1024, "3.0 GB"),
+            (48_300_000, "48.3 MB"),
+            (300_000, "300 kB"),
+            (1_000_000, "1 MB"),
+            (5_500_000, "5.5 MB"),
+            (3_000_000_000, "3 GB"),
+            (512, "512 byte"),
         ] {
             assert_eq!(size(bytes, "en"), said, "{bytes}");
         }
-        assert_eq!(size(5 * 1024 * 1024 + 512 * 1024, "fr"), "5,5 MB");
-        assert_eq!(size(3 * 1024 * 1024 * 1024, "de"), "3,0 GB");
+        assert_eq!(size(5_500_000, "fr"), "5,5 Mo");
+        assert_eq!(size(1_250_000, "de"), "1,3 MB");
     }
 
     #[test]
