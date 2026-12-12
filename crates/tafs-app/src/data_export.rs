@@ -145,15 +145,8 @@ fn start_with(
 /// that didn't finish removes its `.part` and leaves whatever was at `path` as it was (a file the
 /// person picked to replace stays theirs until the new one is whole).
 fn save_now(link: &str, path: &std::path::Path, session: u64) -> bool {
-    use std::os::unix::fs::OpenOptionsExt;
     let part = part_of(path);
-    let Ok(mut file) = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&part)
-    else {
+    let Ok(mut file) = open_part(&part) else {
         return false;
     };
     let saved = {
@@ -168,6 +161,23 @@ fn save_now(link: &str, path: &std::path::Path, session: u64) -> bool {
     }
     let _ = std::fs::remove_file(&part);
     false
+}
+
+/// The `.part` opened new, 0600: anything already at that name (a part left by a crash, a file
+/// or a link another program put there) is removed first, and the open never reuses or follows
+/// one, so the person's data is never written with another file's mode or through a link.
+fn open_part(part: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::remove_file(part) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(part)
 }
 
 /// Where a save is written until it's whole: the picked file's name with `.part` added, beside it.
@@ -612,6 +622,35 @@ mod tests {
         let _ = std::fs::remove_file(&fresh);
         assert!(!save_now("https://storage.example/x.zip", &fresh, ended));
         assert!(!fresh.exists() && !part_of(&fresh).exists());
+    }
+
+    /// A `.part` already at that name, left 0644 with old bytes in it, is replaced by a new empty
+    /// one, 0600; a link planted there is removed, and the file it pointed at is left untouched.
+    #[test]
+    fn a_part_left_at_that_name_is_replaced_new_0600_and_a_link_there_is_never_followed() {
+        use std::os::unix::fs::PermissionsExt;
+        let part = scratch("left.zip.part");
+        std::fs::write(&part, b"old bytes").unwrap();
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let file = open_part(&part).unwrap();
+        let meta = file.metadata().unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(meta.len(), 0);
+        drop(file);
+        let target = scratch("someone-elses.txt");
+        std::fs::write(&target, b"theirs").unwrap();
+        let linked = scratch("linked.zip.part");
+        let _ = std::fs::remove_file(&linked);
+        std::os::unix::fs::symlink(&target, &linked).unwrap();
+        let file = open_part(&linked).unwrap();
+        drop(file);
+        assert!(!std::fs::symlink_metadata(&linked)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
+        let mode = std::fs::metadata(&linked).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     /// The part file sits beside the picked one, under its name with `.part` added.
