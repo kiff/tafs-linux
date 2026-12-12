@@ -244,7 +244,7 @@ chats stays, and Delete account keeps its `export_first` line.
   one replaces it." The size is KB, MB or GB, with its number written in the app language's
   format ("5,5 MB" in French). A ready answer with no plain https link (a host, and no user or
   password) is read as failed.
-- **Save** first asks where, in a save dialog named `tafs-data-{day it was asked}.zip`. It then
+- **Save** first asks where, in a save dialog named `tafs-data-{day it was asked, on this computer's clock}.zip`. It then
   reads a fresh link, because the link lasts a minute, and streams the .zip into the file as it
   comes, never holding it whole.
   - The file is written with mode 0600.

@@ -181,9 +181,17 @@ pub fn size(bytes: u64, language: &str) -> String {
     }
 }
 
-/// The file's name, as tafs cloud names the download: `tafs-data-{date}.zip`, from when it was
-/// asked.
+/// The file's name, `tafs-data-{date}.zip`, for the day it was asked on this computer's clock:
+/// the person's own day, as the Mac and iPhone name it, not tafs cloud's UTC day.
 pub fn file_name(state: &State) -> String {
+    file_name_in(state, &chrono::Local)
+}
+
+/// The file's name for the day it was asked in `zone`.
+pub fn file_name_in<Z: chrono::TimeZone>(state: &State, zone: &Z) -> String
+where
+    Z::Offset: std::fmt::Display,
+{
     state
         .at
         .as_deref()
@@ -191,7 +199,7 @@ pub fn file_name(state: &State) -> String {
         .map(|at| {
             format!(
                 "tafs-data-{}.zip",
-                at.with_timezone(&chrono::Utc).format("%Y-%m-%d")
+                at.with_timezone(zone).format("%Y-%m-%d")
             )
         })
         .unwrap_or_else(|| "tafs-data.zip".into())
@@ -364,14 +372,49 @@ mod tests {
     }
 
     #[test]
-    fn the_file_is_named_for_the_day_it_was_asked() {
-        let mut s = State::of(Status::Ready, Some("2026-12-08T23:40:00+02:00".into()));
-        assert_eq!(file_name(&s), "tafs-data-2026-12-08.zip");
+    fn the_file_is_named_for_the_local_day_it_was_asked() {
+        let paris = chrono_tz::Europe::Paris;
+        let la = chrono_tz::America::Los_Angeles;
+        // 00:30 in Paris on 12 Dec is still 11 Dec in UTC and in Los Angeles.
+        let mut s = State::of(Status::Ready, Some("2026-12-11T23:30:00.000Z".into()));
+        assert_eq!(file_name_in(&s, &paris), "tafs-data-2026-12-12.zip");
+        assert_eq!(file_name_in(&s, &chrono::Utc), "tafs-data-2026-12-11.zip");
+        assert_eq!(file_name_in(&s, &la), "tafs-data-2026-12-11.zip");
+        // 17:00 in Los Angeles on 11 Dec is already 12 Dec in UTC.
+        s.at = Some("2026-12-12T01:00:00Z".into());
+        assert_eq!(file_name_in(&s, &la), "tafs-data-2026-12-11.zip");
+        assert_eq!(file_name_in(&s, &paris), "tafs-data-2026-12-12.zip");
+        // An offset in the answer doesn't decide the day: the computer's zone does.
         s.at = Some("2026-12-09T00:30:00+02:00".into());
-        assert_eq!(file_name(&s), "tafs-data-2026-12-08.zip");
+        assert_eq!(file_name_in(&s, &paris), "tafs-data-2026-12-08.zip");
+        assert_eq!(
+            file_name_in(&s, &chrono_tz::Asia::Tokyo),
+            "tafs-data-2026-12-09.zip"
+        );
         s.at = Some("soon".into());
-        assert_eq!(file_name(&s), "tafs-data.zip");
+        assert_eq!(file_name_in(&s, &paris), "tafs-data.zip");
         s.at = None;
         assert_eq!(file_name(&s), "tafs-data.zip");
+    }
+
+    /// Run in a child with `TZ` set, so this sandbox's UTC clock can't hide a UTC name.
+    #[test]
+    fn the_app_names_it_by_this_computers_zone() {
+        if std::env::var_os("TAFS_ZONE_CHILD").is_some() {
+            let s = State::of(Status::Ready, Some("2026-12-11T23:30:00Z".into()));
+            assert_eq!(file_name(&s), "tafs-data-2026-12-12.zip");
+            return;
+        }
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "data_export::tests::the_app_names_it_by_this_computers_zone",
+            ])
+            .env("TAFS_ZONE_CHILD", "1")
+            .env("TZ", "Asia/Tokyo")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && out.contains("1 passed"), "{out}");
     }
 }
