@@ -238,9 +238,18 @@ In the iPad's order, in a column at most 720 wide:
   in it. A call's start waits at most 15 s for tafs cloud (`voice::START_WITHIN`,
   `kiff::cloud_send_within`), as the iPhone's: one sent over a line that dropped says why then, and
   Talk can be tapped again.
-- **Talk's face** is the Calling still, the one the call shows, floating slowly, whatever the
-  taf's state (`mascot_motion::TALK_BUTTON_FACE`), with no rings (`Mascot::without_rings`) and no
-  bounce: what the design draws for the button, and nothing more. The taf's state stays on its row.
+- **Talk's face** is the Calling mascot, the one the call shows, whatever the taf's state
+  (`mascot_motion::TALK_BUTTON_FACE`), with no rings (`Mascot::without_rings`): what the design
+  draws for the button, and nothing more. The taf's state stays on its row.
+- **The mascot's motion** is the shared `body` (tafs `vectors/mascot-motion.json`), every frame the
+  screen draws: the state's body still (`docs/brand/mascot/body/`, no floating pieces) moved,
+  scaled and turned clockwise about its pivot (`mascot_motion::pose`, tafs's
+  `scripts/mascot_body.py`, held to the file's samples). Idle breathes and floats, Calling bobs,
+  Working wiggles, Needs you hops, Success jumps once with a twist and lands with a squish.
+  Calling's rings, Working's dots and Needs you's glow stay round it, centred where the still sits
+  at rest. Idle rests on its whole still after three breaths (9.6 s, ending exactly at rest), and
+  Success after its one 2 s jump; with the desktop's animations off, or tafs cloud's `still`, it's
+  the whole still, unmoved. It moves only on screen.
 - **Talk's room**: the thread keeps Talk's height and a gap under its last line while Talk shows
   (`talk_state`), inside what it scrolls, so its newest ends above Talk. The room comes once the
   voice read is in, after the chat landed at its newest: a thread that follows goes back to its
