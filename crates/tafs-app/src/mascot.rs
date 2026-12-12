@@ -1,6 +1,7 @@
-//! The mascot in a taf's state, as `simple` moves it: its cut-out still for the state, floating
-//! and breathing, with Calling's rings, Working's dots, Needs you's glow or Success's one bounce
-//! (`tafs_core::mascot_motion`, every number from the shared timing file). It moves only while it's
+//! The mascot in a taf's state, as `simple` moves it: its body for the state, moved, scaled and
+//! turned about its pivot every frame (the shared `body`: Idle breathes and floats, Calling bobs,
+//! Working wiggles, Needs you hops, Success jumps once), with Calling's rings, Working's dots and
+//! Needs you's glow around it (`tafs_core::mascot_motion`, every number from the shared file). It moves only while it's
 //! on screen and the desktop animates (GTK's `gtk-enable-animations`); otherwise it's the still.
 //! A screen reader skips the picture: whatever holds it (the Talk button) says what it is in words.
 
@@ -11,17 +12,20 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 use tafs_core::mascot_motion::{self, Motion, State};
 
-fn still(state: State) -> gdk::Texture {
+/// The state's still: its whole drawing (`body` false: at rest, and under reduced motion), or its
+/// body without the floating pieces, which the motion moves (`body` true).
+fn still(state: State, body: bool) -> gdk::Texture {
     thread_local! {
-        static STILLS: RefCell<Vec<(State, gdk::Texture)>> = const { RefCell::new(Vec::new()) };
+        static STILLS: RefCell<Vec<(State, bool, gdk::Texture)>> = const { RefCell::new(Vec::new()) };
     }
     STILLS.with(|s| {
         let mut s = s.borrow_mut();
-        if let Some((_, t)) = s.iter().find(|(k, _)| *k == state) {
+        if let Some((_, _, t)) = s.iter().find(|(k, b, _)| *k == state && *b == body) {
             return t.clone();
         }
-        let t = gdk::Texture::from_resource(&format!("/dev/kiff/tafs/mascot/{}", state.still()));
-        s.push((state, t.clone()));
+        let dir = if body { "mascot/body" } else { "mascot" };
+        let t = gdk::Texture::from_resource(&format!("/dev/kiff/tafs/{dir}/{}", state.still()));
+        s.push((state, body, t.clone()));
         t
     })
 }
@@ -127,7 +131,6 @@ mod imp {
             let f = mascot_motion::frame(
                 self.state.get(),
                 shown,
-                d,
                 self.elapsed.get(),
                 self.ring_period.get(),
             );
@@ -171,13 +174,19 @@ mod imp {
                 snapshot.append_border(&rounded, &[stroke; 4], &[c, c, c, c]);
             }
 
-            // The still, moved and scaled about its centre.
+            // The still, centred, and moving: moved by (dx, dy) × d, then scaled and turned
+            // (clockwise) about its pivot, every frame the screen draws.
             snapshot.save();
-            snapshot.translate(&point(cx, cy + f.dy));
-            snapshot.scale(f.scale as f32, f.scale as f32);
+            let p = f.pose;
+            snapshot.translate(&point(cx + p.dx * d, cy + p.dy * d));
+            let pivot = point((f.pivot.0 - 0.5) * d, (f.pivot.1 - 0.5) * d);
+            snapshot.translate(&pivot);
+            snapshot.rotate(p.rot.to_degrees() as f32);
+            snapshot.scale(p.sx as f32, p.sy as f32);
+            snapshot.translate(&point(-(f.pivot.0 - 0.5) * d, -(f.pivot.1 - 0.5) * d));
             let half = (d / 2.0) as f32;
             snapshot.append_scaled_texture(
-                &still(self.state.get()),
+                &still(self.state.get(), f.body),
                 gsk::ScalingFilter::Trilinear,
                 &graphene::Rect::new(-half, -half, 2.0 * half, 2.0 * half),
             );
@@ -256,8 +265,8 @@ impl Mascot {
         imp.state.set(state);
         imp.start.set(None);
         imp.elapsed.set(match state {
-            State::Idle => t.idle_settle_loops * t.float_period_ms,
-            State::Success => t.bounce_ms,
+            State::Idle => t.idle_settle_loops * mascot_motion::IDLE_BREATH_MS,
+            State::Success => t.body_loop_ms[State::Success.index()],
             // Calling, Working and Needs you move for as long as they last.
             _ => 0.0,
         });
@@ -309,7 +318,6 @@ impl Mascot {
         mascot_motion::frame(
             imp.state.get(),
             shown,
-            imp.drawn.get(),
             imp.elapsed.get(),
             imp.ring_period.get(),
         )
