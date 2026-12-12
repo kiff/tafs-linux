@@ -76,6 +76,23 @@ fn read_now(w: &WordBook, token: &str, languages: &[&'static str], session: u64)
     })
 }
 
+/// What Save says when the fresh read after the pick isn't a ready download with its link. A
+/// download no longer kept (none: its 24 hours are over, or it was removed) says so, as the
+/// phones and the Mac do (`export.download_gone`): it was made, so it's never "couldn't be
+/// prepared" or nothing at all. A preparing or failed one says nothing more: the row it takes
+/// already shows it. A read that failed says why; anything else is on our side.
+fn save_refused(w: &WordBook, read: &Read) -> Option<String> {
+    match read {
+        Read::State(State {
+            status: Status::None,
+            ..
+        }) => Some(w.line("export.download_gone").unwrap_or_default()),
+        Read::State(_) => None,
+        Read::Why(why) => Some(why.clone()),
+        Read::Off => Some(w.line("error.ours").unwrap_or_default()),
+    }
+}
+
 /// planque's part, signed by this computer at the tap: the person's own, and the account's for
 /// whoever may export it. None for a view-only session, or one KIFF doesn't name this computer
 /// for: tafs cloud then leaves planque's part out, and README.txt says so.
@@ -366,13 +383,11 @@ impl Row {
                     ..
                 }) => link.clone(),
                 other => {
+                    let said = save_refused(&w, &other);
                     if matches!(other, Read::State(_)) {
                         me.took(other);
-                    } else {
-                        let said = match other {
-                            Read::Why(why) => why,
-                            _ => w.line("error.ours").unwrap_or_default(),
-                        };
+                    }
+                    if let Some(said) = said {
                         *me.why.borrow_mut() = Some(said);
                         me.draw();
                     }
@@ -542,6 +557,40 @@ pub fn section(w: &Rc<WordBook>, export: Option<Rc<ExportSource>>, chats: gtk::W
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Save's fresh read after the pick: a download no longer kept says so in the shared line, never
+    /// nothing; one preparing or failed leaves it to its row; a failed read says why.
+    #[test]
+    fn save_says_a_download_no_longer_kept_is_gone() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let state = |status| {
+            Read::State(State {
+                status,
+                at: Some("2026-12-11T10:00:00Z".into()),
+                size: None,
+                url: None,
+                expires: None,
+            })
+        };
+        let gone = w.line("export.download_gone").unwrap();
+        assert!(gone.contains("no longer kept"), "{gone}");
+        assert_eq!(save_refused(&w, &state(Status::None)), Some(gone.clone()));
+        assert_eq!(save_refused(&w, &state(Status::Preparing)), None);
+        assert_eq!(save_refused(&w, &state(Status::Failed)), None);
+        assert_eq!(
+            save_refused(&w, &Read::Why("No connection".into())),
+            Some("No connection".into())
+        );
+        assert_eq!(save_refused(&w, &Read::Off), w.line("error.ours").ok());
+        // In every language the app ships, the line is the catalog's own, never empty.
+        for lang in tafs_core::words::SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            assert!(
+                save_refused(&w, &state(Status::None)).is_some_and(|s| !s.is_empty()),
+                "{lang}"
+            );
+        }
+    }
 
     /// A session that ended before the tap, or between its signing and its POST, sends nothing:
     /// neither the last account's token nor its proofs.
