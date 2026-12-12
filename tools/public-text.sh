@@ -49,10 +49,15 @@ SELF, OWNERS = "tools/public-text.sh", ".github/CODEOWNERS"
 def named(path, line):
     if SAID.search(line):
         return True
+    # Every run of a word's "-"-joined parts counts: a name inside a longer hyphenated word ("<name>-like",
+    # "pre-<name>") is still that name, as the merge's own check and tafs' public_text.py read it.
     for w in WORD.finditer(line.lower()):
-        h = hashlib.sha256(w.group().encode()).hexdigest()[:16]
-        if path != OWNERS and (h in NAMES or h in LOGINS or h in TEXT_NAMES):
-            return True
+        parts = w.group().split("-")
+        for i in range(len(parts)):
+            for j in range(i + 1, len(parts) + 1):
+                h = hashlib.sha256("-".join(parts[i:j]).encode()).hexdigest()[:16]
+                if path != OWNERS and (h in NAMES or h in LOGINS or h in TEXT_NAMES):
+                    return True
     return False
 
 
@@ -68,6 +73,10 @@ PLANTED = [  # (path, line, whether it must fail)
     ("a.md", "the owner, 3 December", True),
     ("a.md", "tafs cloud's words, read at 4:30 PM", False),
     ("a.md", "planted-laneway and replanted-lane are other words", False),
+    ("a.md", "a planted-lane-like layout", True),
+    ("a.md", "the pre-planted-lane table", True),
+    ("a.md", "an x-planted-lane-y table", True),
+    ("a.md", "a planted-app layout and a lane-like one", False),
     (OWNERS, "* @planted-lane", False),
     ("a.md", "as the PM 20:12 said", True),
     ("a.md", "(its read on #12)", True),
