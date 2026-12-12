@@ -65,6 +65,19 @@ pub fn not_read(w: &WordBook) -> Result<String, WordsError> {
     w.line("connect.chats_were_not_exported_check")
 }
 
+/// A refusal's own words (`TafsCloud.refusal`): tafs cloud's `words`, in the person's language,
+/// trimmed, from an answer that isn't a 2xx; none when it sent none, or blank, or another shape.
+/// The English `error` beside them is never shown, and a 2xx that isn't an export says
+/// `not_read`, as before.
+pub fn refused_words(status: u16, body: &[u8]) -> Option<String> {
+    if (200..300).contains(&status) {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let words = v.get("words")?.as_str()?.trim();
+    (!words.is_empty()).then(|| words.to_string())
+}
+
 pub fn not_saved(w: &WordBook) -> Result<String, WordsError> {
     let device = w.line("device.linux")?;
     w.get("chat.chats_were_not_exported_could", &[("device", &device)])
@@ -113,5 +126,31 @@ mod tests {
             not_read(&w).unwrap();
             not_saved(&w).unwrap();
         }
+    }
+
+    #[test]
+    fn a_refusal_says_tafs_clouds_words_never_its_english_error() {
+        let cap = br#"{"error":"export_too_many_chats","message":"Too many chats","words":"  Trop de chats pour un seul export.  "}"#;
+        assert_eq!(
+            refused_words(503, cap).as_deref(),
+            Some("Trop de chats pour un seul export.")
+        );
+        // Any refusal with words says them, as the iPad's `TafsCloud.refusal`.
+        assert_eq!(
+            refused_words(409, br#"{"words":"Halted"}"#).as_deref(),
+            Some("Halted")
+        );
+        // No words, blank words, another shape, or not JSON: the app's own line.
+        for body in [
+            &br#"{"error":"export_too_many_chats"}"#[..],
+            br#"{"words":"   "}"#,
+            br#"{"words":{"line":"x"}}"#,
+            br#"["words"]"#,
+            b"<html>",
+        ] {
+            assert_eq!(refused_words(503, body), None);
+        }
+        // A 2xx is never a refusal, whatever it carries.
+        assert_eq!(refused_words(200, br#"{"words":"Done"}"#), None);
     }
 }
