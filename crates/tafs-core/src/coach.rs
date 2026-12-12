@@ -1652,6 +1652,13 @@ mod tests {
         assert_eq!(chats.len(), 1);
         assert_eq!(chats[0].title, "Set up refunds for my shop");
         assert_eq!(newest(&chats).unwrap().session, "sess1");
+        // Delete's words come with the list, all five.
+        let words = crate::coach_send::delete_words(&body).unwrap();
+        assert_eq!(words.item, "Delete conversation");
+        assert_eq!(words.confirm_title, "Delete this conversation?");
+        assert_eq!(words.confirm_button, "Delete");
+        assert!(words.confirm_body.contains("for good"));
+        assert!(words.failed.starts_with("It wasn't deleted."));
         // One chat it can't read fails the list.
         assert!(chats_of(json!({"chats": [{"session": "s"}]})).is_none());
         let two = chats_of(json!({"chats": [
