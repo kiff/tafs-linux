@@ -14,7 +14,7 @@ if [[ "${1:-}" == --text ]]; then
 	export PUBLIC_TEXT_IN
 fi
 python3 - "$@" <<'PY'
-import hashlib, os, re, subprocess, sys
+import hashlib, os, re, subprocess, sys, time
 
 # The shared list, the same in every public repository: 29 names, then one checked in a pull request's text only
 # elsewhere (an infrastructure id there) and everywhere here, since no file here uses it.
@@ -46,6 +46,11 @@ WORD = re.compile(r"(?:^|(?<=[^\w-]))[a-z0-9]+(?:-[a-z0-9]+)*(?=[^\w-]|$)")
 SELF, OWNERS = "tools/public-text.sh", ".github/CODEOWNERS"
 
 
+# A name has at most this many "-"-joined parts, so runs are tried only that long: a word anyone can write, of
+# thousands of parts, costs a few times its length, never its square (a check held red past its timeout).
+MAX_PARTS = 8
+
+
 def named(path, line):
     if SAID.search(line):
         return True
@@ -54,7 +59,7 @@ def named(path, line):
     for w in WORD.finditer(line.lower()):
         parts = w.group().split("-")
         for i in range(len(parts)):
-            for j in range(i + 1, len(parts) + 1):
+            for j in range(i + 1, min(len(parts), i + MAX_PARTS) + 1):
                 h = hashlib.sha256("-".join(parts[i:j]).encode()).hexdigest()[:16]
                 if path != OWNERS and (h in NAMES or h in LOGINS or h in TEXT_NAMES):
                     return True
@@ -107,6 +112,14 @@ caught = named("a.md", "as planted-text-name's table has it")
 TEXT_NAMES.discard(made)
 if not caught or named("a.md", "as planted-text-name's table has it"):
     print("The public-text check itself is broken: a name in TEXT_NAMES isn't matched.")
+    sys.exit(2)
+# A word of 20,000 parts, as anyone could write in a review, is read in well under a second, and a name deep in it
+# is still found.
+started = time.monotonic()
+plain = named("a.md", "-".join(["a"] * 20000))
+deep = named("a.md", "-".join(["a"] * 10000 + ["planted", "lane"] + ["a"] * 10000))
+if plain or not deep or time.monotonic() - started > 2:
+    print("The public-text check itself is broken: a long hyphenated word is read too slowly or wrongly.")
     sys.exit(2)
 if wrong:
     print("The public-text check itself is broken: these planted lines came out wrong:")
