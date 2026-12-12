@@ -714,7 +714,7 @@ thread_local! {
 fn title_check(t: &gtk::Label, words: &str) {
     let (t, words) = (t.clone(), words.to_string());
     gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
-        // Whole, and on at most three lines beside the arrows.
+        // Whole, and on at most three lines on its row.
         let lines = t.layout().line_count();
         let cut = t.layout().is_ellipsized() || lines > 3;
         if cut {
