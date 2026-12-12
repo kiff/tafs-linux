@@ -250,10 +250,12 @@ chats stays, and Delete account keeps its `export_first` line.
 - **Save** first asks where, in a save dialog named `tafs-data-{day it was asked}.zip`. It then
   reads a fresh link, because the link lasts a minute, and streams the .zip into the file as it
   comes, never holding it whole.
-  - The file is written with mode 0600.
+  - It's written beside the picked file, as `<name>.part` with mode 0600, and moved onto the
+    picked file only once the download is whole and its session is still the one that started
+    it. So a file the person agreed to replace stays as it was until the new one is complete.
   - The link is read bare: no session or other header, and no redirect followed.
-  - A save that doesn't finish is removed, and so is one whose session ends (sign-out stops it
-    between parts).
+  - A save that doesn't finish removes its `.part`, and so does one whose session ends (sign-out
+    stops it between parts). The picked file is left as it was.
 - **Failed** shows "Your data couldn't be prepared." in red, and the row says Try again. Why a
   read, a tap or a save didn't go shows under the section in red.
 - **Under it:** "Your chats and notes, your approvals and devices, and what your role lets you
