@@ -331,7 +331,16 @@ fn header(ctx: &Ctx, into: &gtk::Box, compact: bool) {
     let t = if compact {
         text(&title_words, 16, 700, &["tafs-ink"])
     } else {
-        one_line(&title_words, 20, 700, &["tafs-ink"])
+        // On its own row over the arrows, as the compact title: beside them, a week across months or
+        // years ("28 de dezembro de 2026 – 3 de janeiro de 2027") lost its year to an ellipsis at the
+        // default window, and wrapped there it took up to seven lines. Here it wraps, whole.
+        let t = text(&title_words, 20, 700, &["tafs-ink"]);
+        t.set_wrap(true);
+        t.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        if TITLE_CHECK.with(|c| c.replace(false)) {
+            title_check(&t, &title_words);
+        }
+        t
     };
     let nav = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     // Today: a pill as wide as its word; with today shown it does nothing, readable, never faded.
@@ -361,9 +370,6 @@ fn header(ctx: &Ctx, into: &gtk::Box, compact: bool) {
     ] {
         let (show, s) = (ctx.show.clone(), step(ctx.state, n));
         nav.append(&chevron(icon, &ctx.l(key), move || show(s.clone())));
-    }
-    if !compact {
-        nav.append(&t);
     }
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
@@ -405,6 +411,7 @@ fn header(ctx: &Ctx, into: &gtk::Box, compact: bool) {
         into.append(&nav);
         into.append(&modes);
     } else {
+        into.append(&t);
         into.append(&nav);
         modes.set_size_request(320, -1);
         modes.set_halign(gtk::Align::Start);
@@ -696,6 +703,27 @@ thread_local! {
     /// `--strip-check`: the first compact strip drawn checks itself, then the app quits with the
     /// outcome (`tools/strip-check.sh`).
     pub static STRIP_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `--title-check`: the first wide title drawn checks itself, then the app quits with the
+    /// outcome (`tools/title-check.sh`).
+    pub static TITLE_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The wide calendar's title as the person sees it, a second and a half after it's drawn: whole,
+/// never ended in an ellipsis (pt-BR's week lost its year at the default window), and on at most
+/// three lines. Prints what it saw and quits: 0 when it held, 1 when it didn't.
+fn title_check(t: &gtk::Label, words: &str) {
+    let (t, words) = (t.clone(), words.to_string());
+    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+        // Whole, and on at most three lines beside the arrows.
+        let lines = t.layout().line_count();
+        let cut = t.layout().is_ellipsized() || lines > 3;
+        if cut {
+            println!("title-check FAILED: {words:?} is cut or too tall, on {lines} lines");
+        } else {
+            println!("title-check ok: {words:?} whole, on {lines} lines");
+        }
+        std::process::exit(i32::from(cut));
+    });
 }
 
 /// The compact strip as the person sees it, a second and a half after it's drawn (tafs-linux#199,
