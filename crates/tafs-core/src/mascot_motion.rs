@@ -71,6 +71,11 @@ impl State {
         }
     }
 
+    /// Its place in `State::ALL`.
+    pub fn index(self) -> usize {
+        State::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
     /// The still's file name, as the shared file lists it (only Needs you's has a dash).
     pub fn still(self) -> &'static str {
         match self {
@@ -114,11 +119,18 @@ pub struct Timing {
     pub button_face_pt: f64,
     pub call_frame_pt: f64,
     pub call_drawn_pt: f64,
+    /// `body`: each state's pivot (fractions of the still's width and height) and loop, by
+    /// `State::ALL`'s order.
+    pub body_pivot: [(f64, f64); 5],
+    pub body_loop_ms: [f64; 5],
 }
 
 fn num(v: &serde_json::Value, path: &[&str]) -> f64 {
     path.iter()
-        .fold(v, |v, k| &v[*k])
+        .fold(v, |v, k| match k.parse::<usize>() {
+            Ok(i) if v.is_array() => &v[i],
+            _ => &v[*k],
+        })
         .as_f64()
         .unwrap_or_else(|| panic!("mascot-motion.json has no number at {}", path.join(".")))
 }
@@ -173,6 +185,13 @@ pub fn timing() -> &'static Timing {
             button_face_pt: num(&v, &["sizes", "button_face_pt"]),
             call_frame_pt: num(&v, &["sizes", "call_frame_pt"]),
             call_drawn_pt: num(&v, &["sizes", "call_drawn_pt"]),
+            body_pivot: State::ALL.map(|s| {
+                (
+                    num(&v, &["body", "states", s.key(), "pivot", "0"]),
+                    num(&v, &["body", "states", s.key(), "pivot", "1"]),
+                )
+            }),
+            body_loop_ms: State::ALL.map(|s| num(&v, &["body", "states", s.key(), "loop_ms"])),
         }
     })
 }
@@ -222,13 +241,123 @@ pub struct Ring {
     pub opacity: f64,
 }
 
+/// The body's pose at one moment (`body`'s units): `dx` and `dy` as fractions of the drawn still's
+/// width (y down, so a negative `dy` is up); `sx` and `sy` scale about the pivot; `rot` in radians,
+/// clockwise, about the pivot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    pub dx: f64,
+    pub dy: f64,
+    pub sx: f64,
+    pub sy: f64,
+    pub rot: f64,
+}
+
+impl Pose {
+    pub const REST: Pose = Pose {
+        dx: 0.0,
+        dy: 0.0,
+        sx: 1.0,
+        sy: 1.0,
+        rot: 0.0,
+    };
+}
+
+/// The drawings' own width, in which the body's amplitudes were set (`scripts/mascot_body.py`).
+const U: f64 = 1024.0;
+/// Idle's breath: from rest and back each 3.2 s, so `idle_settle_loops` breaths end exactly on the
+/// still.
+pub const IDLE_BREATH_MS: f64 = 3200.0;
+
+fn bump(q: f64) -> f64 {
+    (q * PI).sin()
+}
+
+/// `state`'s body pose `s` seconds after it began: tafs's `scripts/mascot_body.py`, the functions
+/// the shared file's samples were taken from, so this app moves as every other does.
+pub fn pose(state: State, s: f64) -> Pose {
+    let at = |dx: f64, dy: f64, sx: f64, sy: f64, rot: f64| Pose {
+        dx,
+        dy,
+        sx,
+        sy,
+        rot,
+    };
+    match state {
+        State::Idle => {
+            let b = (s * 2.0 * PI / 3.2).sin();
+            at(
+                0.0,
+                -8.0 * (1.0 - (s * 2.0 * PI / 3.2).cos()) / U,
+                1.0 + 0.015 * b,
+                1.0 - 0.015 * b,
+                0.02 * (s * 2.0 * PI / 6.4).sin(),
+            )
+        }
+        State::Calling => {
+            let h = bump(s.rem_euclid(1.2) / 1.2);
+            at(
+                0.0,
+                -26.0 * h / U,
+                1.0 - 0.03 * h,
+                1.0 + 0.03 * h,
+                0.05 * (s * 2.0 * PI / 2.4).sin(),
+            )
+        }
+        State::Working => {
+            let w = (s * 2.0 * PI / 0.7).sin();
+            at(8.0 * w / U, 0.0, 1.0, 1.0, 0.07 * w)
+        }
+        State::NeedsYou => {
+            let p = s.rem_euclid(1.6) / 1.6;
+            if p < 0.12 {
+                let k = bump(p / 0.12);
+                at(0.0, 0.0, 1.0 + 0.06 * k, 1.0 - 0.06 * k, 0.0)
+            } else if p < 0.5 {
+                let k = bump((p - 0.12) / 0.38);
+                at(0.0, -60.0 * k / U, 1.0 - 0.03 * k, 1.0 + 0.03 * k, 0.0)
+            } else if p < 0.6 {
+                let k = bump((p - 0.5) / 0.1);
+                at(0.0, 0.0, 1.0 + 0.05 * k, 1.0 - 0.05 * k, 0.0)
+            } else {
+                Pose::REST
+            }
+        }
+        State::Success => {
+            let p = s.rem_euclid(2.0) / 2.0;
+            if p < 0.1 {
+                let k = bump(p / 0.1);
+                at(0.0, 0.0, 1.0 + 0.08 * k, 1.0 - 0.08 * k, 0.0)
+            } else if p < 0.55 {
+                let q = (p - 0.1) / 0.45;
+                let k = bump(q);
+                at(
+                    0.0,
+                    -120.0 * k / U,
+                    1.0 - 0.05 * k,
+                    1.0 + 0.05 * k,
+                    0.12 * (q * 2.0 * PI).sin(),
+                )
+            } else if p < 0.68 {
+                let k = bump((p - 0.55) / 0.13);
+                at(0.0, 0.0, 1.0 + 0.1 * k, 1.0 - 0.1 * k, 0.0)
+            } else {
+                Pose::REST
+            }
+        }
+    }
+}
+
 /// What to draw at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
-    /// The still's vertical move in points, up negative.
-    pub dy: f64,
-    /// The still's scale around its centre.
-    pub scale: f64,
+    /// The body's pose about `pivot`; `Pose::REST` when it rests.
+    pub pose: Pose,
+    /// The state's pivot, as fractions of the still's width and height.
+    pub pivot: (f64, f64),
+    /// Moving: the body's still (`body`'s stills, no floating pieces) is drawn, posed. At rest, the
+    /// state's own still.
+    pub body: bool,
     /// Calling's rings, oldest first; empty in every other state.
     pub rings: Vec<Ring>,
     /// Working's dots: the first dot's angle in radians, clockwise from the top; None otherwise.
@@ -243,8 +372,9 @@ pub struct Frame {
 impl Frame {
     fn rest() -> Frame {
         Frame {
-            dy: 0.0,
-            scale: 1.0,
+            pose: Pose::REST,
+            pivot: (0.5, 0.5),
+            body: false,
             rings: Vec::new(),
             dots_turn: None,
             glow: None,
@@ -253,67 +383,29 @@ impl Frame {
     }
 }
 
-/// ease-in-out over one period: 0 at the ends, 1 in the middle.
-fn wave(t: f64, period: f64) -> f64 {
-    let p = (t.rem_euclid(period)) / period;
-    0.5 - 0.5 * (2.0 * PI * p).cos()
-}
-
-/// CSS's `cubic-bezier(x1, y1, x2, y2)` at progress `x` (0 to 1): the curve's y where its x is `x`.
-pub fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
-    let x = x.clamp(0.0, 1.0);
-    let bez = |a: f64, b: f64, t: f64| {
-        let u = 1.0 - t;
-        3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
-    };
-    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
-    for _ in 0..60 {
-        let mid = (lo + hi) / 2.0;
-        if bez(x1, x2, mid) < x {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    bez(y1, y2, (lo + hi) / 2.0)
-}
-
-/// The Success bounce's height as a share of its full height, `t` ms in: it rises for the first
-/// half on `cubic-bezier(.3,1.6,.5,1)` (a small overshoot), then falls on `cubic-bezier(.42,0,1,1)`.
-fn bounce(t: f64, total: f64) -> f64 {
-    let half = total / 2.0;
-    if t < half {
-        cubic_bezier(0.3, 1.6, 0.5, 1.0, t / half)
-    } else {
-        1.0 - cubic_bezier(0.42, 0.0, 1.0, 1.0, (t - half) / half)
-    }
-}
-
-/// The frame for `state` drawn `d` points wide, `t` ms after it was shown, under `motion` as
-/// shown (`Motion::shown`). `ring_period` is Calling's current period (`ring_period_for`).
-pub fn frame(state: State, motion: Motion, d: f64, t: f64, ring_period: f64) -> Frame {
+/// The frame for `state`, `t` ms after it was shown, under `motion` as shown (`Motion::shown`):
+/// `body`'s pose, with Calling's rings, Working's dots and Needs you's glow drawn around it as
+/// before. `ring_period` is Calling's current period (`ring_period_for`). Idle rests on its still
+/// after `idle_settle_loops` breaths, and Success after its one loop; the others move while they
+/// last. Under `body` the older float, breathe and Success bounce aren't drawn.
+pub fn frame(state: State, motion: Motion, t: f64, ring_period: f64) -> Frame {
     let tm = timing();
     if motion == Motion::Still {
         return Frame::rest();
     }
     let t = t.max(0.0);
-    match state {
-        State::Idle if t >= tm.idle_settle_loops * tm.float_period_ms => return Frame::rest(),
-        State::Success => {
-            if t >= tm.bounce_ms {
-                return Frame::rest();
-            }
-            return Frame {
-                dy: -tm.bounce_px(d) * bounce(t, tm.bounce_ms),
-                settled: false,
-                ..Frame::rest()
-            };
-        }
-        _ => {}
+    let ends = match state {
+        State::Idle => Some(tm.idle_settle_loops * IDLE_BREATH_MS),
+        State::Success => Some(tm.body_loop_ms[State::Success.index()]),
+        _ => None,
+    };
+    if ends.is_some_and(|end| t >= end) {
+        return Frame::rest();
     }
     let mut f = Frame {
-        dy: -tm.float_px(d) * wave(t, tm.float_period_ms),
-        scale: 1.0 + (tm.breathe_scale - 1.0) * wave(t, tm.breathe_period_ms),
+        pose: pose(state, t / 1000.0),
+        pivot: tm.body_pivot[state.index()],
+        body: true,
         rings: Vec::new(),
         dots_turn: None,
         glow: None,
@@ -342,6 +434,12 @@ pub fn frame(state: State, motion: Motion, d: f64, t: f64, ring_period: f64) -> 
         State::Idle | State::Success => {}
     }
     f
+}
+
+/// ease-in-out over one period: 0 at the ends, 1 in the middle (Needs you's glow).
+fn wave(t: f64, period: f64) -> f64 {
+    let p = (t.rem_euclid(period)) / period;
+    0.5 - 0.5 * (2.0 * PI * p).cos()
 }
 
 /// The state the chat's Talk button shows when it comes back into view after `missed`, the
@@ -459,33 +557,43 @@ mod tests {
         assert_eq!(Motion::Rich.shown(true), Motion::Simple);
         assert_eq!(Motion::Still.shown(true), Motion::Still);
         for s in State::ALL {
-            assert_eq!(frame(s, Motion::Still, 46.0, 1234.0, 1600.0), Frame::rest());
+            assert_eq!(frame(s, Motion::Still, 1234.0, 1600.0), Frame::rest());
         }
     }
 
     #[test]
-    fn idle_floats_three_loops_then_rests() {
-        let p = timing().float_period_ms;
-        let top = frame(State::Idle, Motion::Simple, 46.0, p / 2.0, 1600.0);
-        assert!(close(top.dy, -3.0));
-        assert!(close(top.scale, 1.03));
-        assert!(!top.settled);
-        let start = frame(State::Idle, Motion::Simple, 46.0, 0.0, 1600.0);
-        assert!(close(start.dy, 0.0) && close(start.scale, 1.0));
-        assert!(!frame(State::Idle, Motion::Simple, 46.0, 3.0 * p - 1.0, 1600.0).settled);
-        assert!(frame(State::Idle, Motion::Simple, 46.0, 3.0 * p, 1600.0).settled);
+    fn idle_breathes_three_times_then_rests_on_its_still() {
+        let end = timing().idle_settle_loops * IDLE_BREATH_MS;
+        let mid = frame(State::Idle, Motion::Simple, IDLE_BREATH_MS / 2.0, 1600.0);
+        assert!(mid.body && !mid.settled);
+        // Half a breath in, it's at its top: 16/1024 of its width up.
+        assert!(close(mid.pose.dy, -16.0 / 1024.0));
+        assert!(!frame(State::Idle, Motion::Simple, end - 1.0, 1600.0).settled);
+        let rest = frame(State::Idle, Motion::Simple, end, 1600.0);
+        assert!(rest.settled && !rest.body && rest.pose == Pose::REST);
+        // The third breath ends exactly at rest, so the still takes over with no jump.
+        let last = pose(State::Idle, end / 1000.0);
+        for (a, b) in [
+            (last.dx, 0.0),
+            (last.dy, 0.0),
+            (last.sx, 1.0),
+            (last.sy, 1.0),
+            (last.rot, 0.0),
+        ] {
+            assert!(close(a, b), "{last:?}");
+        }
     }
 
     #[test]
     fn calling_pulses_two_staggered_rings_and_never_settles() {
-        let f = frame(State::Calling, Motion::Simple, 200.0, 0.0, 1600.0);
+        let f = frame(State::Calling, Motion::Simple, 0.0, 1600.0);
         assert_eq!(f.rings.len(), 1);
         assert!(close(f.rings[0].scale, 0.9) && close(f.rings[0].opacity, 0.55));
-        let f = frame(State::Calling, Motion::Simple, 200.0, 1200.0, 1600.0);
+        let f = frame(State::Calling, Motion::Simple, 1200.0, 1600.0);
         assert_eq!(f.rings.len(), 2);
         assert!(close(f.rings[0].scale, 0.9 + 0.35 * 0.75));
         assert!(close(f.rings[1].scale, 0.9 + 0.35 * 0.25));
-        assert!(!frame(State::Calling, Motion::Simple, 200.0, 60_000.0, 1600.0).settled);
+        assert!(!frame(State::Calling, Motion::Simple, 60_000.0, 1600.0).settled);
         let t = timing();
         assert_eq!(t.ring_period_for(0.0), 1600.0);
         assert_eq!(t.ring_period_for(0.5), 1250.0);
@@ -494,10 +602,10 @@ mod tests {
 
     #[test]
     fn working_turns_once_in_its_period() {
-        let f = frame(State::Working, Motion::Simple, 46.0, 600.0, 1600.0);
+        let f = frame(State::Working, Motion::Simple, 600.0, 1600.0);
         assert!(close(f.dots_turn.unwrap(), PI / 2.0));
         assert!(close(
-            frame(State::Working, Motion::Simple, 46.0, 2400.0, 1600.0)
+            frame(State::Working, Motion::Simple, 2400.0, 1600.0)
                 .dots_turn
                 .unwrap(),
             0.0
@@ -506,42 +614,100 @@ mod tests {
 
     #[test]
     fn needs_you_glows_between_its_two_opacities() {
-        let lo = frame(State::NeedsYou, Motion::Simple, 46.0, 0.0, 1600.0)
+        let lo = frame(State::NeedsYou, Motion::Simple, 0.0, 1600.0)
             .glow
             .unwrap();
-        let hi = frame(State::NeedsYou, Motion::Simple, 46.0, 1500.0, 1600.0)
+        let hi = frame(State::NeedsYou, Motion::Simple, 1500.0, 1600.0)
             .glow
             .unwrap();
         assert!(close(lo, 0.25) && close(hi, 0.5));
     }
 
     #[test]
-    fn success_bounces_once_with_an_overshoot_then_rests() {
+    fn success_jumps_once_then_rests_on_its_still() {
         let t = timing();
-        let mid = frame(
-            State::Success,
-            Motion::Simple,
-            200.0,
-            t.bounce_ms / 2.0,
-            1600.0,
-        );
-        assert!(close(mid.dy, -14.0));
-        assert!(mid.rings.is_empty() && mid.glow.is_none() && mid.dots_turn.is_none());
-        // The rise overshoots its top before it settles there.
-        let peak = (1..350)
-            .map(|ms| -frame(State::Success, Motion::Simple, 200.0, ms as f64, 1600.0).dy)
-            .fold(0.0, f64::max);
-        assert!(peak > 14.0);
-        assert!(frame(State::Success, Motion::Simple, 200.0, t.bounce_ms, 1600.0).settled);
+        let loop_ms = t.body_loop_ms[State::Success.index()];
+        let jump = frame(State::Success, Motion::Simple, 650.0, 1600.0);
+        assert!(jump.body && !jump.settled && jump.pose.dy < 0.0);
+        assert!(jump.rings.is_empty() && jump.glow.is_none() && jump.dots_turn.is_none());
+        assert!(!frame(State::Success, Motion::Simple, loop_ms - 1.0, 1600.0).settled);
+        assert!(frame(State::Success, Motion::Simple, loop_ms, 1600.0).settled);
         assert_eq!(when_seen_again(State::Success), State::Idle);
         assert_eq!(when_seen_again(State::Working), State::Working);
     }
 
+    /// Every app's test: each state's pose at the shared file's sample times is the file's own,
+    /// and each pivot and loop is the file's.
     #[test]
-    fn cubic_bezier_is_cssess() {
-        assert!(close(cubic_bezier(0.42, 0.0, 1.0, 1.0, 0.0), 0.0));
-        assert!(close(cubic_bezier(0.42, 0.0, 1.0, 1.0, 1.0), 1.0));
-        // linear when the handles sit on the diagonal
-        assert!((cubic_bezier(1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.3) - 0.3).abs() < 1e-6);
+    fn the_body_moves_as_the_shared_samples_say() {
+        let v: serde_json::Value = serde_json::from_str(VECTOR).unwrap();
+        let t = timing();
+        for s in State::ALL {
+            let spec = &v["body"]["states"][s.key()];
+            assert_eq!(t.body_loop_ms[s.index()], spec["loop_ms"].as_f64().unwrap());
+            assert_eq!(
+                t.body_pivot[s.index()].0,
+                spec["pivot"][0].as_f64().unwrap()
+            );
+            assert_eq!(
+                t.body_pivot[s.index()].1,
+                spec["pivot"][1].as_f64().unwrap()
+            );
+            let samples = spec["samples"].as_array().unwrap();
+            assert!(samples.len() >= 8, "{}", s.key());
+            for row in samples {
+                let r: Vec<f64> = row
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_f64().unwrap())
+                    .collect();
+                let p = pose(s, r[0] / 1000.0);
+                for (got, want) in [p.dx, p.dy, p.sx, p.sy, p.rot].iter().zip(&r[1..]) {
+                    assert!(
+                        (got - want).abs() < 2e-6,
+                        "{} at {} ms: {p:?} against {r:?}",
+                        s.key(),
+                        r[0]
+                    );
+                }
+            }
+            // At rest at its start.
+            assert_eq!(pose(s, 0.0), Pose::REST, "{}", s.key());
+            // Its body's still is the file's.
+            assert_eq!(
+                v["body"]["stills"][s.key()].as_str().unwrap(),
+                format!("docs/brand/mascot/body/{}", s.still())
+            );
+        }
+        assert_eq!(
+            v["body"]["drawn_under"],
+            serde_json::json!(["simple", "rich"])
+        );
+    }
+
+    /// The app bundles the pinned stills, body and whole, byte for byte.
+    #[test]
+    fn the_app_s_stills_are_the_pinned_ones() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for s in State::ALL {
+            for (dir, assets) in [
+                ("docs/brand/mascot", "mascot"),
+                ("docs/brand/mascot/body", "mascot/body"),
+            ] {
+                let shared = std::fs::read(root.join("shared").join(dir).join(s.still())).unwrap();
+                let bundled = std::fs::read(
+                    root.join("crates/tafs-app/assets")
+                        .join(assets)
+                        .join(s.still()),
+                )
+                .unwrap();
+                assert!(
+                    shared == bundled,
+                    "{assets}/{} isn't the pinned one",
+                    s.still()
+                );
+            }
+        }
     }
 }
