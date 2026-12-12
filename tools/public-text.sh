@@ -91,6 +91,14 @@ pinned = hashlib.sha256("".join(n + "\n" for n in sorted(NAMES)).encode()).hexdi
 if len(NAMES) != 29 or pinned != SHARED["names"] or TEXT_NAMES != {SHARED["text"]} or not LOGINS <= NAMES:
     print(f"The public-text names aren't the shared list: {len(NAMES)} names, digest {pinned}; copy the shared list as it is.")
     sys.exit(2)
+# A name in TEXT_NAMES is matched too, not only listed: a made-up word, there alone, must fail.
+made = hashlib.sha256(b"planted-text-name").hexdigest()[:16]
+TEXT_NAMES.add(made)
+caught = named("a.md", "as planted-text-name's table has it")
+TEXT_NAMES.discard(made)
+if not caught or named("a.md", "as planted-text-name's table has it"):
+    print("The public-text check itself is broken: a name in TEXT_NAMES isn't matched.")
+    sys.exit(2)
 if wrong:
     print("The public-text check itself is broken: these planted lines came out wrong:")
     print("\n".join(f"{p}: {l} (should {'fail' if f else 'pass'})" for p, l, f in wrong))
