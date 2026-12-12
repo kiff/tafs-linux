@@ -88,6 +88,73 @@ pub fn archived(body: &[u8]) -> Option<bool> {
         .as_bool()
 }
 
+/// `DELETE /v1/tafs/{id}/chats/{session}` (`deleteSetupChat`): the chat deleted for good, its
+/// messages and the files added to it with it. Unsigned: the chat is the person's own.
+pub fn delete_path(taf: &str, session: &str) -> String {
+    format!("/v1/tafs/{}/chats/{}", segment(taf), segment(session))
+}
+
+/// Delete's words, tafs cloud's (each chats-list read's `delete`): the item, the question, what
+/// goes and what stays, its button, and the line when it wasn't deleted. All of them, or none:
+/// Delete shows only in tafs cloud's words, as on the iPhone and Windows, with no stand-ins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteWords {
+    pub item: String,
+    pub confirm_title: String,
+    pub confirm_body: String,
+    pub confirm_button: String,
+    pub failed: String,
+}
+
+/// A chats list's Delete words, read from its answer; none when one is missing or blank.
+pub fn delete_words(body: &[u8]) -> Option<DeleteWords> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let d = v.get("delete")?.as_object()?;
+    let t = |k: &str| {
+        d.get(k)?
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    Some(DeleteWords {
+        item: t("item")?,
+        confirm_title: t("confirm_title")?,
+        confirm_body: t("confirm_body")?,
+        confirm_button: t("confirm_button")?,
+        failed: t("failed")?,
+    })
+}
+
+/// What a delete did (`ChatDeleted`): gone from the lists, or it stays with why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Deleted {
+    Gone,
+    Stays(String),
+}
+
+/// Delete's answer, as Windows' `DeleteAsync` and the iPhone's `deleteSetupChat`: tafs cloud
+/// decides, the app follows. Taken (2xx): gone. 404, not this person's or already gone: gone too,
+/// with nothing said. 409, its run works or waits on a card: it stays, with the refusal's own
+/// words. Any other answer, or none (`None`, the network): it stays, with tafs cloud's `failed`
+/// line from the list, which is on this computer when the network is what failed.
+pub fn delete_outcome(status: Option<u16>, body: &[u8], words: &DeleteWords) -> Deleted {
+    match status {
+        Some(s) if (200..300).contains(&s) || s == 404 => Deleted::Gone,
+        Some(409) => {
+            let r = Refusal::read(409, body);
+            Deleted::Stays(
+                r.words
+                    .or(r.error)
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| words.failed.clone()),
+            )
+        }
+        _ => Deleted::Stays(words.failed.clone()),
+    }
+}
+
 /// Which chat a message goes into (`ChatTarget`): the live one, one the owner reopened, or a new
 /// one; and whether the app follows a new chat tafs cloud starts after a hand-over.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1519,6 +1586,12 @@ impl Conversation {
         shown
     }
 
+    /// A chat deleted for good: out of the lists, as an archived one, and the one shown gives way
+    /// to a new conversation. True when it was the one shown.
+    pub fn deleted(&mut self, session: &str) -> bool {
+        self.archived(session)
+    }
+
     /// A new conversation (`newSetupChat`): an empty chat, and the next message starts it.
     pub fn new_chat(&mut self) {
         self.generation += 1;
@@ -2279,6 +2352,87 @@ mod tests {
         c.open_chat("sess2");
         assert_eq!(c.chat.as_deref(), Some("sess2"));
         assert!(!c.fresh);
+    }
+
+    fn delete_words_en() -> DeleteWords {
+        delete_words(DELETE_LIST).unwrap()
+    }
+
+    const DELETE_LIST: &[u8] = br#"{"chats":[],"delete":{"item":"Delete conversation","confirm_title":"Delete this conversation?","confirm_body":"Its messages and the files you added to it are deleted now, for good.","confirm_button":"Delete","failed":"It wasn't deleted. Check that you're online and try again."}}"#;
+
+    #[test]
+    fn a_chat_deleted_for_good_goes_by_tafs_clouds_answer() {
+        assert_eq!(
+            delete_path("taf-1", "sess 1"),
+            "/v1/tafs/taf-1/chats/sess%201"
+        );
+        // Never signed, unlike deleting a taf (`DELETE /v1/tafs/{id}`).
+        assert!(!crate::signed::signed_at_cloud(
+            "DELETE",
+            &delete_path("taf-1", "sess1")
+        ));
+        let words = delete_words_en();
+        assert_eq!(words.item, "Delete conversation");
+        assert_eq!(words.confirm_button, "Delete");
+        // All of them, or none.
+        for gone in [
+            "item",
+            "confirm_title",
+            "confirm_body",
+            "confirm_button",
+            "failed",
+        ] {
+            let mut v: Value = serde_json::from_slice(DELETE_LIST).unwrap();
+            v["delete"].as_object_mut().unwrap().remove(gone);
+            assert_eq!(delete_words(v.to_string().as_bytes()), None, "{gone}");
+            v["delete"][gone] = json!("  ");
+            assert_eq!(delete_words(v.to_string().as_bytes()), None, "{gone} blank");
+            v["delete"][gone] = json!(1);
+            assert_eq!(
+                delete_words(v.to_string().as_bytes()),
+                None,
+                "{gone} a number"
+            );
+        }
+        assert_eq!(delete_words(br#"{"chats":[]}"#), None);
+        assert_eq!(delete_words(br#"{"chats":[],"delete":"Delete"}"#), None);
+        // Taken, or not this person's or already gone: it leaves the lists.
+        let taken = br#"{"session":"sess1","deleted":true}"#;
+        assert_eq!(delete_outcome(Some(200), taken, &words), Deleted::Gone);
+        assert_eq!(delete_outcome(Some(204), b"", &words), Deleted::Gone);
+        assert_eq!(
+            delete_outcome(Some(404), br#"{"error":"no such chat"}"#, &words),
+            Deleted::Gone
+        );
+        // Still working or waiting: tafs cloud's own words.
+        let busy = br#"{"error":"This conversation is still working or waiting for you. Stop it or answer it first, then delete it."}"#;
+        assert_eq!(
+            delete_outcome(Some(409), busy, &words),
+            Deleted::Stays(
+                "This conversation is still working or waiting for you. Stop it or answer it first, then delete it."
+                    .into()
+            )
+        );
+        // A 409 with no words, any other failure, or no answer: the list's failed line.
+        let failed = Deleted::Stays(words.failed.clone());
+        assert_eq!(delete_outcome(Some(409), b"", &words), failed);
+        assert_eq!(
+            delete_outcome(Some(409), br#"{"error":" "}"#, &words),
+            failed
+        );
+        assert_eq!(
+            delete_outcome(Some(503), br#"{"error":"x"}"#, &words),
+            failed
+        );
+        assert_eq!(delete_outcome(Some(400), b"", &words), failed);
+        assert_eq!(delete_outcome(Some(0), b"", &words), failed);
+        assert_eq!(delete_outcome(None, b"", &words), failed);
+        // Gone, the one shown gives way to a new conversation; another leaves it as it is.
+        let mut c = conversation();
+        assert!(!c.deleted("other"));
+        assert!(!c.fresh);
+        assert!(c.deleted("sess1"));
+        assert!(c.fresh && c.is_empty());
     }
 
     #[test]

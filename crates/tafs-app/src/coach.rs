@@ -144,6 +144,8 @@ struct Page {
     /// Coach's tools as tafs cloud last read them (`coachTools`), and their row above the
     /// conversation (`CoachToolsRow`).
     coach_tools: RefCell<Option<CoachTools>>,
+    /// Delete's words, tafs cloud's, from the last chats list read (`delete`): none, no Delete.
+    delete_words: RefCell<Option<coach_send::DeleteWords>>,
     tools_row: gtk::Button,
     /// `coach.improve_no_files`, under the tray while Coach improves a taf and files wait.
     files_wait: gtk::Label,
@@ -335,6 +337,7 @@ pub fn page(
         composer,
         wide: Cell::new(false),
         coach_tools: RefCell::new(None),
+        delete_words: RefCell::new(None),
         tools_row,
         attach,
         files_wait,
@@ -447,12 +450,14 @@ pub fn page(
                         glib::idle_add_local_once(move || p.open_tools());
                     }
                     if let Some(chats) = chats {
-                        page.conv.borrow_mut().chats = std::fs::read(&chats)
+                        let body = std::fs::read(&chats)
                             .ok()
                             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-                            .and_then(|v| serde_json::to_vec(v.get("answer").unwrap_or(&v)).ok())
-                            .and_then(|b| coach::chats(&b))
-                            .unwrap_or_default();
+                            .and_then(|v| serde_json::to_vec(v.get("answer").unwrap_or(&v)).ok());
+                        page.conv.borrow_mut().chats =
+                            body.as_deref().and_then(coach::chats).unwrap_or_default();
+                        *page.delete_words.borrow_mut() =
+                            body.as_deref().and_then(coach_send::delete_words);
                         let p = page.clone();
                         glib::idle_add_local_once(move || p.previous());
                     }
@@ -933,6 +938,121 @@ impl Page {
             return None;
         };
         Some(crate::chat::post(&self.w, &kept.token, languages, path, body).await)
+    }
+
+    /// A delete at tafs cloud as the session, off the main thread. None for a screenshot.
+    async fn delete(&self, path: String) -> Option<Sent> {
+        let CoachSource::Cloud {
+            kept, languages, ..
+        } = &self.source
+        else {
+            return None;
+        };
+        Some(crate::chat::delete(&self.w, &kept.token, languages, path).await)
+    }
+
+    /// A chats list read, its Delete words kept as it's taken: the chats, or none.
+    async fn read_chats(&self, path: String) -> Option<Vec<coach::Chat>> {
+        let body = self.get(path).await?;
+        let chats = coach::chats(&body)?;
+        *self.delete_words.borrow_mut() = coach_send::delete_words(&body);
+        Some(chats)
+    }
+
+    /// Delete on a chat's row, in tafs cloud's words, when the last list read sent them; `gone`
+    /// runs once it's deleted, before the list is filled again.
+    fn delete_button(
+        self: &Rc<Self>,
+        dialog: &adw::Dialog,
+        session: &str,
+        note: Rc<RefCell<Option<String>>>,
+        fill: Option<Fill>,
+        gone: Rc<dyn Fn(&str)>,
+    ) -> Option<gtk::Button> {
+        let words = self.delete_words.borrow().clone()?;
+        let b = gtk::Button::with_label(&words.confirm_button);
+        b.add_css_class("tafs-unsent-act");
+        b.set_valign(gtk::Align::Center);
+        b.set_tooltip_text(Some(&words.item));
+        b.update_property(&[gtk::accessible::Property::Label(&words.item)]);
+        b.set_widget_name("coach-chat-delete");
+        let (p, dialog, session) = (Rc::downgrade(self), dialog.downgrade(), session.to_string());
+        b.connect_clicked(move |_| {
+            let (Some(p), Some(dialog)) = (p.upgrade(), dialog.upgrade()) else {
+                return;
+            };
+            p.ask_delete(
+                &dialog,
+                &session,
+                words.clone(),
+                note.clone(),
+                fill.clone(),
+                gone.clone(),
+            );
+        });
+        Some(b)
+    }
+
+    /// Delete's question, in tafs cloud's words, then the delete (`deleteSetupChat`): gone, it
+    /// leaves the lists, the one shown gives way to a new conversation, and the files opened from
+    /// a chat go from this computer, as on Windows and the iPhone; not deleted, why is said in the
+    /// list: the 409's own words, else tafs cloud's line from the list.
+    fn ask_delete(
+        self: &Rc<Self>,
+        dialog: &adw::Dialog,
+        session: &str,
+        words: coach_send::DeleteWords,
+        note: Rc<RefCell<Option<String>>>,
+        fill: Option<Fill>,
+        gone: Rc<dyn Fn(&str)>,
+    ) {
+        let ask = adw::AlertDialog::new(Some(&words.confirm_title), Some(&words.confirm_body));
+        ask.add_response("cancel", &self.w.line("common.cancel").unwrap_or_default());
+        ask.add_response("delete", &words.confirm_button);
+        ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        ask.set_default_response(Some("cancel"));
+        ask.set_close_response("cancel");
+        let (p, session) = (self.clone(), session.to_string());
+        ask.connect_response(None, move |_, response| {
+            if response != "delete" {
+                return;
+            }
+            let (p, session, words, note, fill, gone) = (
+                p.clone(),
+                session.clone(),
+                words.clone(),
+                note.clone(),
+                fill.clone(),
+                gone.clone(),
+            );
+            glib::spawn_future_local(async move {
+                *note.borrow_mut() = None;
+                let Some(setup) = p.conv.borrow().setup.clone() else {
+                    return;
+                };
+                let (status, body) = match p.delete(coach_send::delete_path(&setup, &session)).await
+                {
+                    None => return,
+                    Some(Ok(a)) if a.status == 401 => return p.signed_out(),
+                    Some(Ok(a)) => (Some(a.status), a.body),
+                    Some(Err(_)) => (None, Vec::new()),
+                };
+                match coach_send::delete_outcome(status, &body, &words) {
+                    coach_send::Deleted::Gone => {
+                        crate::attach::clear_opened();
+                        gone(&session);
+                        if p.conv.borrow_mut().deleted(&session) {
+                            p.redraw_from_nothing();
+                        }
+                    }
+                    coach_send::Deleted::Stays(why) => *note.borrow_mut() = Some(why),
+                }
+                if let Some(f) = fill {
+                    refill(&f);
+                }
+            });
+        });
+        ask.present(Some(dialog));
     }
 
     /// Coach's answer's menu (`reportable(_:in: nil)`): Report this answer, by Coach's taf.
@@ -4259,6 +4379,17 @@ impl Page {
                         });
                     }
                     h.1.append(&archive);
+                    let gone: Rc<dyn Fn(&str)> = Rc::new(|_: &str| {});
+                    if let Some(delete) =
+                        p.delete_button(&dialog, &row.session, note.clone(), fill.upgrade(), gone)
+                    {
+                        h.1.append(&delete);
+                        // `--page coach-delete`: the first chat's question, for its screenshot.
+                        if OPEN_DELETE.with(|o| o.replace(false)) {
+                            let d = delete.clone();
+                            glib::idle_add_local_once(move || d.emit_clicked());
+                        }
+                    }
                     list.append(&h.1);
                 }
                 let to_archived = gtk::Button::new();
@@ -4315,11 +4446,7 @@ impl Page {
             let Some(setup) = p.conv.borrow().setup.clone() else {
                 return;
             };
-            let Some(chats) = p
-                .get(coach::chats_path(&setup))
-                .await
-                .and_then(|b| coach::chats(&b))
-            else {
+            let Some(chats) = p.read_chats(coach::chats_path(&setup)).await else {
                 return;
             };
             p.conv.borrow_mut().chats = chats;
@@ -4673,6 +4800,15 @@ impl Page {
                         });
                     }
                     h.1.append(&back);
+                    let gone: Rc<dyn Fn(&str)> = {
+                        let chats = chats.clone();
+                        Rc::new(move |s: &str| chats.borrow_mut().retain(|c| c.session != s))
+                    };
+                    if let Some(delete) = dialog.upgrade().and_then(|d| {
+                        p.delete_button(&d, &row.session, note.clone(), fill.upgrade(), gone)
+                    }) {
+                        h.1.append(&delete);
+                    }
                     list.append(&h.1);
                 }
             })
@@ -4695,11 +4831,7 @@ impl Page {
                 let Some(setup) = p.conv.borrow().setup.clone() else {
                     return;
                 };
-                if let Some(read) = p
-                    .get(coach_send::archived_path(&setup))
-                    .await
-                    .and_then(|b| coach::chats(&b))
-                {
+                if let Some(read) = p.read_chats(coach_send::archived_path(&setup)).await {
                     *chats.borrow_mut() = read;
                     refill(&fill);
                 }
@@ -4779,6 +4911,8 @@ thread_local! {
     pub static WATCH_FILE: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     /// `--page coach-watch-day`: the first watch day opens once drawn.
     pub static OPEN_WATCH_DAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `--page coach-delete`: Previous conversations opens on its first chat's Delete question.
+    pub static OPEN_DELETE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The screenshots' answer: `days` for the list, else `turns`'s for `date`.
@@ -4791,4 +4925,49 @@ fn read_watch_file(path: &std::path::Path, date: Option<&str>) -> Option<Vec<u8>
     (!a.is_null())
         .then(|| serde_json::to_vec(&a).ok())
         .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    fn src() -> &'static str {
+        let s = include_str!("coach.rs");
+        &s[..s.find("\n#[cfg(test)]\nmod tests").unwrap()]
+    }
+
+    fn body_of<'a>(s: &'a str, start: &str) -> &'a str {
+        let f = &s[s.find(start).unwrap()..];
+        &f[..f.find("\n    }\n").unwrap()]
+    }
+
+    /// Delete is drawn only in tafs cloud's words, on both lists, and asks in them; what it does
+    /// is `delete_outcome`'s answer, and a chat that's gone takes the files opened from a chat
+    /// with it before the lists change.
+    #[test]
+    fn delete_asks_in_tafs_clouds_words_and_follows_its_answer() {
+        let s = src();
+        let button = body_of(s, "    fn delete_button(");
+        assert!(button.contains("let words = self.delete_words.borrow().clone()?;"));
+        assert!(button.contains("gtk::Button::with_label(&words.confirm_button)"));
+        let ask = body_of(s, "    fn ask_delete(");
+        assert!(ask.contains(
+            "adw::AlertDialog::new(Some(&words.confirm_title), Some(&words.confirm_body))"
+        ));
+        assert!(ask.contains(r#"ask.add_response("delete", &words.confirm_button)"#));
+        assert!(ask.contains(r#"ask.set_close_response("cancel")"#));
+        assert!(ask.contains("coach_send::delete_path(&setup, &session)"));
+        assert!(ask.contains("Some(Ok(a)) if a.status == 401 => return p.signed_out()"));
+        assert!(ask.contains("coach_send::delete_outcome(status, &body, &words)"));
+        let gone = &ask[ask.find("coach_send::Deleted::Gone =>").unwrap()..];
+        let gone = &gone[..gone.find("coach_send::Deleted::Stays").unwrap()];
+        let clear = gone.find("crate::attach::clear_opened();").unwrap();
+        assert!(clear < gone.find("gone(&session);").unwrap());
+        assert!(gone.contains("p.conv.borrow_mut().deleted(&session)"));
+        // Each list read keeps its words, or none: a list without them draws no Delete.
+        let read = body_of(s, "    async fn read_chats(");
+        assert!(read.contains("*self.delete_words.borrow_mut() = coach_send::delete_words(&body);"));
+        // Previous conversations and Archived both offer it, and both lists' reads keep its words.
+        assert_eq!(s.matches("p.delete_button(").count(), 2);
+        assert!(s.contains("p.read_chats(coach::chats_path(&setup))"));
+        assert!(s.contains("p.read_chats(coach_send::archived_path(&setup))"));
+    }
 }
