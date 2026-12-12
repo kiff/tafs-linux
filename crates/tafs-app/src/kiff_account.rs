@@ -282,7 +282,12 @@ fn delete_sheet(w: &WordBook, parent: &impl IsA<gtk::Widget>) {
     first.set_margin_start(16);
     first.set_margin_end(16);
     column.append(&first);
-    let heading = text(&d.what_goes.to_uppercase(), 13, 400, &["tafs-dim"]);
+    let heading = text(
+        &tafs_core::words::upper(&d.what_goes),
+        13,
+        400,
+        &["tafs-dim"],
+    );
     heading.set_margin_start(16);
     column.append(&heading);
     let goes = group();

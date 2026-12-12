@@ -632,6 +632,8 @@ fn activate(app: &adw::Application, o: &Options) {
             .flatten()
             .unwrap_or_else(|| language::app_language(&preferred)),
     };
+    // Every capital the window draws follows its language (`words::upper`): "KİM" in Azerbaijani.
+    tafs_core::words::set_capitals_language(lang);
     // KIFF knows a language by its code ("pt-BR" is "pt"), the words' one first.
     let first = language::kiff_code(lang);
     let mut languages = vec![first];

@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Local};
 
-use crate::words::{upper, WordBook, WordsError};
+use crate::words::{upper_in, WordBook, WordsError};
 
 /// What the sidebar opens beside it (`HomeSelection`, the cases a sidebar row picks).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -380,8 +380,8 @@ impl SidebarModel {
                 )?,
             });
         }
-        let held_label =
-            (!held.is_empty()).then(|| upper(&w.line("needs_you.title").unwrap_or_default()));
+        let held_label = (!held.is_empty())
+            .then(|| upper_in(w.language(), &w.line("needs_you.title").unwrap_or_default()));
 
         // As one sidebar for the whole app, only the tafs relevant now: all of them are on the
         // Overview. Theirs, then the ones shared with them (`tafSections`); someone with only
@@ -419,7 +419,7 @@ impl SidebarModel {
             held_label,
             held,
             your_tafs_label: shows
-                .then(|| w.line("home.your_tafs").map(|s| upper(&s)))
+                .then(|| w.line("home.your_tafs").map(|s| upper_in(w.language(), &s)))
                 .transpose()?,
             your_tafs: if shows { relevant } else { vec![] },
             setting_up: if shows {
@@ -429,11 +429,17 @@ impl SidebarModel {
             },
             no_tafs: if shows { no_tafs } else { None },
             shared_label: (!shared.is_empty())
-                .then(|| w.line("home.shared_you").map(|s| upper(&s)))
+                .then(|| {
+                    w.line("home.shared_you")
+                        .map(|s| upper_in(w.language(), &s))
+                })
                 .transpose()?,
             shared,
             others_label: (!self.others.is_empty())
-                .then(|| w.line("home.other_agents").map(|s| upper(&s)))
+                .then(|| {
+                    w.line("home.other_agents")
+                        .map(|s| upper_in(w.language(), &s))
+                })
                 .transpose()?,
             others: self.others.clone(),
             plan: match (&self.plan, self.mode) {
@@ -577,6 +583,41 @@ mod tests {
             finish: Default::default(),
             unreachable: None,
         }
+    }
+
+    /// The section headings are in capitals by the words' own language, whatever the window last
+    /// set: Azerbaijani and Turkish with the dotted İ, Georgian as written with Card still in capitals.
+    #[test]
+    fn section_headings_take_capitals_by_their_language() {
+        let mut m = signed_in(vec![(row("a"), true), (row("b"), true)]);
+        m.shared = ["b".to_string()].into();
+        m.others = vec![row("x")];
+        let heads = |lang: &str| {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            let l = m.lines(&w).unwrap();
+            (l.shared_label.unwrap(), l.others_label.unwrap())
+        };
+        assert_eq!(
+            heads("az"),
+            (
+                "SİZİNLƏ PAYLAŞILIB".into(),
+                "CARD-I OLAN DİGƏR AGENTLƏR".into()
+            )
+        );
+        assert_eq!(
+            heads("tr"),
+            (
+                "SİZİNLE PAYLAŞILAN".into(),
+                "CARD'I OLAN DİĞER AJANLAR".into()
+            )
+        );
+        assert_eq!(
+            heads("ka"),
+            (
+                "გაზიარებულია თქვენთან".into(),
+                "სხვა აგენტები CARD-ებით".into()
+            )
+        );
     }
 
     #[test]

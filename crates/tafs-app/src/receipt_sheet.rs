@@ -88,7 +88,7 @@ fn timeline(steps: &[Step]) -> gtk::Box {
         let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let mut c = step.words.chars();
         let words = match c.next() {
-            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+            Some(f) => tafs_core::words::upper(&f.to_string()) + c.as_str(),
             None => String::new(),
         };
         v.append(&text(&words, 14, 400, &["tafs-ink"]));

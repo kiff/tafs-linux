@@ -319,7 +319,7 @@ fn hit_row(
 ) -> gtk::Box {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let name = text(
-        &hit.taf_name.to_uppercase(),
+        &tafs_core::words::upper(&hit.taf_name),
         11,
         500,
         &["tafs-dim", "tafs-mono"],
