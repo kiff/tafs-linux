@@ -369,14 +369,68 @@ pub fn list(language: &str, names: &[String]) -> String {
     crate::locale::list(language, names)
 }
 
-/// Text in capitals by the language's own rules, as the iPad's `Eyebrow` (`uppercased()`).
+/// The language the app's capitals follow: the window's own, set when it's drawn
+/// (`set_capitals_language`). Empty until then, which capitalises as Rust does.
+static CAPITALS: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// Sets the language `upper` follows: the one the window is drawn in.
+pub fn set_capitals_language(language: &str) {
+    if let Ok(mut l) = CAPITALS.write() {
+        *l = language.to_string();
+    }
+}
+
+/// Text in capitals by the app's language's own rules, as the iPad's `Eyebrow` (`Eyebrow.caps`).
 pub fn upper(text: &str) -> String {
-    text.to_uppercase()
+    let language = CAPITALS.read().map(|l| l.clone()).unwrap_or_default();
+    upper_in(&language, text)
+}
+
+/// [text] in capitals by [language]'s own rules, not Rust's locale-free ones: Turkish and
+/// Azerbaijani capitalise "i" as "İ" ("KİM", "İSTİFADƏ"), and "ı" as "I". Georgian letters stay as
+/// written (Mkhedruli, never Mtavruli, which Georgian text isn't written in); a Latin name among
+/// them (KIFF, Card) still goes to capitals.
+pub fn upper_in(language: &str, text: &str) -> String {
+    let dotted = matches!(language.split('-').next(), Some("tr" | "az"));
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if georgian(c) {
+            out.push(c);
+        } else if dotted && c == 'i' {
+            out.push('İ');
+        } else {
+            out.extend(c.to_uppercase());
+        }
+    }
+    out
+}
+
+/// Georgian script: Mkhedruli and Asomtavruli (U+10A0–10FF), Mtavruli (U+1C90–1CBF), Nuskhuri
+/// (U+2D00–2D2F).
+fn georgian(c: char) -> bool {
+    matches!(c as u32, 0x10A0..=0x10FF | 0x1C90..=0x1CBF | 0x2D00..=0x2D2F)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Capitals follow the language: Turkish and Azerbaijani take the dotted İ, Georgian stays as
+    /// written with a Latin name in it still capitalised, and every other language as before.
+    #[test]
+    fn capitals_follow_the_language() {
+        assert_eq!(
+            upper_in("az", "Dondurmanı kim saxlayır"),
+            "DONDURMANI KİM SAXLAYIR"
+        );
+        assert_eq!(upper_in("az", "istifadə"), "İSTİFADƏ");
+        assert_eq!(upper_in("tr", "İzin ver: ışık"), "İZİN VER: IŞIK");
+        assert_eq!(upper_in("ka", "გელოდებათ"), "გელოდებათ");
+        assert_eq!(upper_in("ka", "თქვენი taf-ები"), "თქვენი TAF-ები");
+        assert_eq!(upper_in("en", "kim and straße"), "KIM AND STRASSE");
+        assert_eq!(upper_in("de", "Ihre tafs"), "IHRE TAFS");
+        assert_eq!(upper_in("", "kim"), "KIM");
+    }
 
     #[test]
     fn possessive_follows_the_language() {
