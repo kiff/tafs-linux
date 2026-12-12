@@ -6,7 +6,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 ## v1.2.9
 
 **Delete a Coach chat for good, Export my chats says tafs cloud's reason, and each release says whether it's signed**
-- Coach's Previous and Archived lists offer Delete, for good, only in tafs cloud's words (the button, its question,
+- Coach's Previous conversations and Archived lists offer Delete, for good, only in tafs cloud's words (the button, its question,
   what goes and what stays, and the line for a delete that didn't go through), all five or no Delete. A confirmed
   delete is `DELETE /v1/tafs/{id}/chats/{session}`; taken or 404, the chat leaves the lists and the files opened from
   it go from this computer; a 409 shows tafs cloud's own words (`coach_send::delete_outcome`).
