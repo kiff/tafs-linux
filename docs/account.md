@@ -244,8 +244,9 @@ chats stays, and Delete account keeps its `export_first` line.
   It'll be here when it's ready." under the section. It's read again every 5 s while the row is
   on screen.
 - **Ready** shows "✓ Ready · {size}" and Save, then "The download is kept for 24 hours. A new
-  one replaces it." The size is KB, MB or GB, with its number written in the app language's
-  format ("5,5 MB" in French). A ready answer with no plain https link (a host, and no user or
+  one replaces it." The size is in decimal units (1 MB is 1,000,000 bytes), as GNOME's Files
+  writes a file's, with the app language's own short units and number format, as the files list
+  writes a file's size ("48.3 MB" in English, "5,5 Mo" in French). A ready answer with no plain https link (a host, and no user or
   password) is read as failed.
 - **Save** first asks where, in a save dialog named `tafs-data-{day it was asked, on this computer's clock}.zip`. It then
   reads a fresh link, because the link lasts a minute, and streams the .zip into the file as it
