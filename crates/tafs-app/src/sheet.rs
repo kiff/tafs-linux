@@ -72,7 +72,7 @@ pub fn new(title: &str, cancel: &str, confirm: Option<&str>, width: i32) -> Shee
 
 /// An inset group's header over it (13, dim, upper case), as the iPad's list draws a section's.
 pub fn header(words: &str) -> gtk::Label {
-    let h = crate::widgets::text(&words.to_uppercase(), 13, 400, &["tafs-dim"]);
+    let h = crate::widgets::text(&tafs_core::words::upper(words), 13, 400, &["tafs-dim"]);
     h.set_margin_start(16);
     h.set_margin_top(8);
     h

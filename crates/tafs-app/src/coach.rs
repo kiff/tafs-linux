@@ -2666,7 +2666,12 @@ fn recipe_rows(page: &Rc<Page>, recipes: &tafs_core::recipes::Recipes, v: &gtk::
         .line("coach.puts_words_message_box")
         .unwrap_or_default();
     for (category, list) in recipes.by_category() {
-        let head = text(&category.title.to_uppercase(), 12, 600, &["tafs-dim"]);
+        let head = text(
+            &tafs_core::words::upper(&category.title),
+            12,
+            600,
+            &["tafs-dim"],
+        );
         head.set_margin_top(6);
         head.set_accessible_role(gtk::AccessibleRole::Heading);
         v.append(&head);
