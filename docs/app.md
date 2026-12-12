@@ -231,5 +231,12 @@ gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
   job, so the signing is known to work before the real key exists. Then `tools/verify-signature.sh`
   must refuse that signature, since it's another key's, and must take the latest published
   release's own `SHA256SUMS.asc` (only those two small files are downloaded).
+- **`release.json`**, attached beside them, tells kiff.dev's download page whether this release
+  is signed, and by which key: `{"signed": true, "signer": "<the fingerprint above>"}` only when
+  `SHA256SUMS.asc` is a good signature by the release key, else `{"signed": false, "signer":
+  null}` (`tools/release-json.sh`, run before the draft). A bad signature fails the job, so no
+  release says it's signed when it isn't. The page reads a release without the file (v1.2.8 and
+  earlier) as unsigned. CI checks it with v1.2.8's own `SHA256SUMS` and `SHA256SUMS.asc`
+  (`tests/fixtures/release-v1.2.8`).
 - **The download page's text** for kiff.dev is drafted in [download-page.md](download-page.md),
   from these facts; it changes when they do.

@@ -71,6 +71,31 @@ jobs:
           for b in bad: print(b)
           sys.exit(1 if bad else 0)
           PY
+      - name: A release's release.json says signed only for a good signature by the release key
+        # tools/release-json.sh, which the AppImage workflow runs before its draft: v1.2.8's own
+        # SHA256SUMS and SHA256SUMS.asc (tests/fixtures/release-v1.2.8) say signed, by the key's
+        # fingerprint as the README writes it; no .asc says unsigned; a changed SHA256SUMS, or an .asc
+        # by another key, fails and leaves no release.json.
+        run: |
+          fixture=tests/fixtures/release-v1.2.8
+          d=$(mktemp -d); cp "$fixture"/SHA256SUMS "$fixture"/SHA256SUMS.asc "$d"/
+          tools/release-json.sh "$d"
+          [ "$(cat "$d/release.json")" = '{"signed": true, "signer": "73BC 9445 0F18 1366 FE44  3DCB 2845 162C 93DB BCA1"}' ]
+          grep -qF "73BC 9445 0F18 1366 FE44  3DCB 2845 162C 93DB BCA1" README.md
+          d=$(mktemp -d); cp "$fixture"/SHA256SUMS "$d"/
+          tools/release-json.sh "$d"
+          [ "$(cat "$d/release.json")" = '{"signed": false, "signer": null}' ]
+          d=$(mktemp -d); cp "$fixture"/SHA256SUMS "$fixture"/SHA256SUMS.asc "$d"/; sed -i 's/^5/6/' "$d/SHA256SUMS"
+          echo '{"signed": true}' > "$d/release.json"
+          if tools/release-json.sh "$d"; then echo "a changed SHA256SUMS was taken"; exit 1; fi
+          [ ! -e "$d/release.json" ] || { echo "a release.json was left"; exit 1; }
+          d=$(mktemp -d); cp "$fixture"/SHA256SUMS "$d"/
+          export GNUPGHOME=$(mktemp -d)
+          gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key 'not the release key <x@invalid>' ed25519 sign 1d
+          gpg --batch --quiet --armor --detach-sign --output "$d/SHA256SUMS.asc" "$d/SHA256SUMS"
+          unset GNUPGHOME
+          if tools/release-json.sh "$d"; then echo "another key's signature was taken"; exit 1; fi
+          [ ! -e "$d/release.json" ] || { echo "a release.json was left"; exit 1; }
       - name: Format
         run: cargo fmt --all --check
       - name: Lint

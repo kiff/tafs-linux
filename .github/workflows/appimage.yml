@@ -12,6 +12,7 @@ on:
       - tools/check-appimage.sh
       - tools/sign.sh
       - tools/verify-signature.sh
+      - tools/release-json.sh
       - tools/release-version.sh
       - packaging/**
       - .github/workflows/appimage.yml
@@ -164,6 +165,10 @@ jobs:
           TAFS_SIGNING_KEY: ${{ secrets.TAFS_SIGNING_KEY }}
           TAFS_SIGNING_PASSPHRASE: ${{ secrets.TAFS_SIGNING_PASSPHRASE }}
         run: tools/sign.sh SHA256SUMS
+      - name: release.json, whether this release is signed, for kiff.dev's download page
+        # From the files themselves (tools/release-json.sh): signed only for a good signature by
+        # the release key; a bad one fails here, before any draft.
+        run: tools/release-json.sh .
       - name: A draft release, never published from here
         env:
           GH_TOKEN: ${{ github.token }}
@@ -177,6 +182,6 @@ jobs:
           else
             set -- --notes "The AppImage for Ubuntu 24.04 and newer (x86_64), with its SHA-256. A draft until the owner says yes."
           fi
-          gh release create "$VERSION" tafs-*-x86_64.AppImage SHA256SUMS $signature \
+          gh release create "$VERSION" tafs-*-x86_64.AppImage SHA256SUMS $signature release.json \
             --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
             --title "tafs for Linux $VERSION" "$@"
