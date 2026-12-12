@@ -140,16 +140,19 @@ fn start_with(
     )
 }
 
-/// The .zip streamed into `path` (0600), stopping when the session ends. One that didn't finish
-/// is removed.
+/// The .zip streamed into `path` (0600), stopping when the session ends. It's written to
+/// `<path>.part` and moved onto `path` only once it's whole, as the phones and the Mac do: a save
+/// that didn't finish removes its `.part` and leaves whatever was at `path` as it was (a file the
+/// person picked to replace stays theirs until the new one is whole).
 fn save_now(link: &str, path: &std::path::Path, session: u64) -> bool {
     use std::os::unix::fs::OpenOptionsExt;
+    let part = part_of(path);
     let Ok(mut file) = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .open(path)
+        .open(&part)
     else {
         return false;
     };
@@ -158,11 +161,23 @@ fn save_now(link: &str, path: &std::path::Path, session: u64) -> bool {
         let keep_going = move || SESSION.load(Ordering::SeqCst) == session;
         crate::kiff::download_to(link, &mut to, &keep_going) && to.into_inner().is_ok()
     } && file.sync_all().is_ok();
-    if !saved {
-        drop(file);
-        let _ = std::fs::remove_file(path);
+    drop(file);
+    // A session that ended as the last bytes came keeps nothing either.
+    if saved && SESSION.load(Ordering::SeqCst) == session && std::fs::rename(&part, path).is_ok() {
+        return true;
     }
-    saved
+    let _ = std::fs::remove_file(&part);
+    false
+}
+
+/// Where a save is written until it's whole: the picked file's name with `.part` added, beside it.
+fn part_of(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".part");
+    path.with_file_name(name)
 }
 
 struct Row {
@@ -562,10 +577,10 @@ mod tests {
         dir.join(name)
     }
 
-    /// A link Save mustn't read: nothing saved, and no file left where it was to go, even over
-    /// one that was there.
+    /// A link Save mustn't read: nothing saved, no `.part` left, and a file the person picked to
+    /// replace is left as it was.
     #[test]
-    fn a_save_from_a_link_that_isnt_plain_https_leaves_no_file() {
+    fn a_save_from_a_link_that_isnt_plain_https_leaves_the_picked_file_as_it_was() {
         for (n, link) in [
             "http://storage.example/x.zip",
             "https://a:b@storage.example/x.zip",
@@ -578,18 +593,35 @@ mod tests {
             let path = scratch(&format!("bad-{n}.zip"));
             std::fs::write(&path, b"bytes").unwrap();
             assert!(!save_now(link, &path, session()), "{link}");
-            assert!(!path.exists(), "{link}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"bytes", "{link}");
+            assert!(!part_of(&path).exists(), "{link}");
         }
     }
 
-    /// A save for a session that has ended stops before reading anything, and leaves no file.
+    /// A save for a session that has ended stops before reading anything: no `.part` is left,
+    /// and nothing new is at the path (a file the person had there stays theirs).
     #[test]
-    fn a_save_for_an_ended_session_leaves_no_file() {
+    fn a_save_for_an_ended_session_leaves_no_part_and_the_picked_file_as_it_was() {
         let path = scratch("ended.zip");
         std::fs::write(&path, b"bytes").unwrap();
         let ended = session().wrapping_sub(1);
         assert!(!save_now("https://storage.example/x.zip", &path, ended));
-        assert!(!path.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), b"bytes");
+        assert!(!part_of(&path).exists());
+        let fresh = scratch("ended-fresh.zip");
+        let _ = std::fs::remove_file(&fresh);
+        assert!(!save_now("https://storage.example/x.zip", &fresh, ended));
+        assert!(!fresh.exists() && !part_of(&fresh).exists());
+    }
+
+    /// The part file sits beside the picked one, under its name with `.part` added.
+    #[test]
+    fn a_save_is_written_beside_the_picked_file_until_its_whole() {
+        let p = std::path::Path::new("/home/ana/Downloads/tafs-data-2026-12-12.zip");
+        assert_eq!(
+            part_of(p),
+            std::path::Path::new("/home/ana/Downloads/tafs-data-2026-12-12.zip.part")
+        );
     }
 
     /// What the app keeps to, read from its source: a view-only session signs nothing, the tap
@@ -624,7 +656,8 @@ mod tests {
         let read = &this[this.find("fn read_now(").unwrap()..];
         let check = "if self::session() != session {\n        return None;\n    }";
         assert!(read[..read.find("crate::kiff::cloud(").unwrap()].contains(check));
-        assert!(this.contains("let _ = std::fs::remove_file(path);"));
+        assert!(this.contains("let _ = std::fs::remove_file(&part);"));
+        assert!(this.contains("std::fs::rename(&part, path).is_ok()"));
         let download = &kiff[kiff.find("pub fn download_to(").unwrap()..];
         let download = &download[..download.find("\n}\n").unwrap()];
         assert!(download.contains(".redirects(0)"));
