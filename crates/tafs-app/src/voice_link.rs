@@ -1,8 +1,9 @@
 //! A call's socket with the relay (`contracts/voice-call-socket.json`), on threads of its own: TLS
 //! to the start's `wss://` address with the system's roots, the hello first, then the microphone's
 //! frames out and the voice's frames in, and the relay's messages handed to the call screen as
-//! they come. An `ended`, or a message the contract doesn't name, closes the socket, the
-//! microphone and the speaker. The ticket and the session go only in the hello.
+//! they come. An `ended`, or a message that isn't one (not JSON, no type, or a named type not as
+//! the contract says), closes the socket, the microphone and the speaker; a type the contract
+//! doesn't name is left, never a hang-up. The ticket and the session go only in the hello.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -480,6 +481,11 @@ fn run_muted<S: Read + Write>(
             Ok(Message::Text(t)) => {
                 let text = t.as_str().to_string();
                 let read = FromRelay::read(&text);
+                // A type the contract doesn't name is left here: not handed on, and not the end
+                // of the call.
+                if matches!(read, Some(FromRelay::Other(_))) {
+                    continue;
+                }
                 if read == Some(FromRelay::Flush) {
                     if let Some(s) = &speaker {
                         s.flush();
@@ -489,7 +495,7 @@ fn run_muted<S: Read + Write>(
                     return None;
                 }
                 match read {
-                    // The relay said why; a message the contract doesn't name ends it here.
+                    // The relay said why; a message that isn't one ends it here.
                     Some(FromRelay::Ended(_)) => {
                         let _ = ws.close(None);
                         let _ = ws.flush();
@@ -790,12 +796,10 @@ mod tests {
     }
 
     #[test]
-    fn a_message_the_contract_doesnt_name_ends_the_call() {
+    fn a_named_message_not_as_the_contract_says_ends_the_call() {
         let (url, relay) = relay(|ws| {
-            ws.send(Message::text(
-                r#"{"type":"open_url","url":"https://example.test"}"#,
-            ))
-            .unwrap();
+            ws.send(Message::text(r#"{"type":"held","id":"c-1"}"#))
+                .unwrap();
             ws.send(Message::text(r#"{"type":"state","state":"listening"}"#))
                 .unwrap();
         });
@@ -805,9 +809,35 @@ mod tests {
         // Nothing after it is taken.
         assert_eq!(
             heard,
-            vec![Heard::Text(
-                r#"{"type":"open_url","url":"https://example.test"}"#.into()
-            )]
+            vec![Heard::Text(r#"{"type":"held","id":"c-1"}"#.into())]
+        );
+    }
+
+    /// A type the contract doesn't name is left: not handed on, and the call goes on until the
+    /// relay ends it.
+    #[test]
+    fn a_type_the_contract_doesnt_name_keeps_the_call() {
+        let (url, relay) = relay(|ws| {
+            for m in [
+                r#"{"type":"state","state":"listening"}"#,
+                r#"{"type":"minutes","included_seconds_left":120}"#,
+                r#"{"type":"open_url","url":"https://example.test"}"#,
+                r#"{"type":"state","state":"speaking"}"#,
+                r#"{"type":"ended","reason":"hangup"}"#,
+            ] {
+                ws.send(Message::text(m)).unwrap();
+            }
+        });
+        let (why, heard, _) = call(&url, vec![], None);
+        relay.join().unwrap();
+        assert_eq!(why, None);
+        assert_eq!(
+            heard,
+            vec![
+                Heard::Text(r#"{"type":"state","state":"listening"}"#.into()),
+                Heard::Text(r#"{"type":"state","state":"speaking"}"#.into()),
+                Heard::Text(r#"{"type":"ended","reason":"hangup"}"#.into()),
+            ]
         );
     }
 

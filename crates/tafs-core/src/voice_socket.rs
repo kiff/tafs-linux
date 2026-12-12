@@ -1,7 +1,8 @@
 //! A voice call's socket with the relay (`contracts/voice-call-socket.json`): the hello first,
-//! then 16-bit PCM at 24 kHz mono both ways, and the relay's messages, read strictly. A text the
-//! contract doesn't name ends the call; audio that isn't whole 16-bit PCM of at most 16 KB is
-//! dropped. The app decides nothing, masks nothing and holds no key: it shows what the relay says.
+//! then 16-bit PCM at 24 kHz mono both ways, and the relay's messages, read strictly. A text that
+//! isn't a message, or a named type not as the contract says, ends the call; a type the contract
+//! doesn't name is left, so a type the relay adds later can't end a call on an older app. Audio
+//! that isn't whole 16-bit PCM of at most 16 KB is dropped. The app decides nothing, masks nothing and holds no key: it shows what the relay says.
 
 use serde_json::Value;
 
@@ -195,14 +196,35 @@ pub enum FromRelay {
     /// A call held for the person: its card's id.
     Held(String),
     Ended(String),
+    /// A message whose type the contract doesn't name: read and left, never shown and
+    /// never a hang-up, so a type the relay adds later can't end a call on an app built
+    /// before it.
+    Other(String),
 }
 
+/// The types the contract names. Any other type is `FromRelay::Other`.
+const NAMED: [&str; 8] = [
+    "state",
+    "flush",
+    "words",
+    "note",
+    "sent",
+    "cancelled",
+    "held",
+    "ended",
+];
+
 impl FromRelay {
-    /// None for anything the contract doesn't name: the call ends.
+    /// None for what isn't a message (not JSON, or no type) or a named type that isn't as
+    /// the contract says: the call ends. A type the contract doesn't name is `Other`.
     pub fn read(text: &str) -> Option<FromRelay> {
         let v: Value = serde_json::from_str(text).ok()?;
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
-        Some(match s("type")?.as_str() {
+        let kind = s("type")?;
+        if !NAMED.contains(&kind.as_str()) {
+            return Some(FromRelay::Other(kind));
+        }
+        Some(match kind.as_str() {
             "state" => FromRelay::State(match s("state")?.as_str() {
                 "listening" => Doing::Listening,
                 "heard" => Doing::Heard,
@@ -259,7 +281,8 @@ pub enum Then {
 }
 
 impl Call {
-    /// A message's text from the relay. One the contract doesn't name ends the call (`error`).
+    /// A message's text from the relay. One that isn't a message, or a named type not as the
+    /// contract says, ends the call (`error`); a type the contract doesn't name changes nothing.
     pub fn take_text(&mut self, text: &str) -> Then {
         match FromRelay::read(text) {
             Some(m) => self.take(m),
@@ -292,6 +315,7 @@ impl Call {
                 self.ended = Some(why);
                 return Then::End;
             }
+            FromRelay::Other(_) => {}
         }
         Then::Show
     }
@@ -496,6 +520,31 @@ mod tests {
         assert_eq!(call.doing, Some(Doing::Listening));
     }
 
+    /// A type the contract doesn't name is read and left: the call goes on as it was, so a type
+    /// the relay adds later can't end a call on an app built before it.
+    #[test]
+    fn a_type_the_contract_doesnt_name_keeps_the_call() {
+        for other in [
+            r#"{"type":"minutes","included_seconds_left":120}"#,
+            r#"{"type":"nudge","on":true}"#,
+            r#"{"type":"low_credit","left_seconds":90,"credits_per_minute":10}"#,
+            r#"{"type":"open_url","url":"https://example.test"}"#,
+            r#"{"type":"surprise"}"#,
+        ] {
+            assert!(
+                matches!(FromRelay::read(other), Some(FromRelay::Other(_))),
+                "{other}"
+            );
+            let mut call = Call::default();
+            call.take_text(r#"{"type":"words","turn":"t1","text":"Book the dentist"}"#);
+            call.take_text(r#"{"type":"state","state":"listening"}"#);
+            let before = call.clone();
+            assert_eq!(call.take_text(other), Then::Show, "{other}");
+            assert_eq!(call, before, "{other}");
+            assert_eq!(call.take_text(r#"{"type":"flush"}"#), Then::StopPlaying);
+        }
+    }
+
     #[test]
     fn what_the_contract_doesnt_name_ends_the_call() {
         for bad in [
@@ -504,7 +553,8 @@ mod tests {
             r#"{"type":"state","state":"dancing"}"#,
             r#"{"type":"state","state":"sending"}"#,
             r#"{"type":"words","text":"no turn"}"#,
-            r#"{"type":"open_url","url":"https://example.test"}"#,
+            r#"{"type":5}"#,
+            r#"{"type":"held","id":"c-1"}"#,
         ] {
             let mut call = Call::default();
             assert_eq!(call.take_text(bad), Then::End, "{bad}");
