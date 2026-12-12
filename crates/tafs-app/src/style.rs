@@ -225,6 +225,7 @@ button.tafs-unsent-act.tafs-coach-tint { color: @tafs_coach; font-size: 17px; }
 button.tafs-bar-icon:hover, menubutton.tafs-bar-icon > button:hover { background-color: alpha(@tafs_ink, 0.06); }
 /* Previous conversations: each chat on the panel, the one shown on the raised colour. */
 .tafs-chat-line { background-color: @tafs_panel; border-radius: 12px; padding: 0 14px 0 0; }
+.tafs-chat-line:dir(rtl) { padding: 0 0 0 14px; }
 .tafs-chat-line.shown { background-color: @tafs_raised; }
 button.tafs-chat-row { background: none; border: none; box-shadow: none; padding: 10px 14px; border-radius: 12px; }
 button.tafs-chat-row:hover { background-color: alpha(@tafs_ink, 0.04); }

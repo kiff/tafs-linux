@@ -31,6 +31,17 @@ pub async fn post(
     .unwrap_or_else(|_| Err(String::new()))
 }
 
+/// A delete at tafs cloud as the session, off the main thread, with no body.
+pub async fn delete(w: &WordBook, token: &str, languages: &[&'static str], path: String) -> Sent {
+    let (words, token, languages) = (w.clone(), token.to_string(), languages.to_vec());
+    gtk::gio::spawn_blocking(move || {
+        crate::kiff::cloud_send(&token, &languages, "DELETE", &path, None)
+            .map_err(|e| e.words(&words).unwrap_or_default())
+    })
+    .await
+    .unwrap_or_else(|_| Err(String::new()))
+}
+
 /// The steps of a chat's pin check: send the message, take one of its stream's events, and end
 /// the run as tafs cloud's reload does (its copy of the message, and the answer recorded).
 pub struct PinSteps {

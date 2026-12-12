@@ -118,6 +118,15 @@ out, as every other read does.
   ("Archive this conversation?") and then `POST /v1/tafs/{id}/chats/{session}/archive`; the one
   shown gives way to a new conversation. Archived (`GET /v1/tafs/{id}/chats/archived`) opens one,
   or puts it back (`POST …/unarchive`). A refusal is said at the top of the list.
+- **Delete, for good** (`deleteSetupChat`): beside Archive and Put back, in both lists, only in
+  tafs cloud's words, which each list read sends as `delete` (the button, its question, what goes
+  and what stays, and the line for a delete that didn't go through), all five or no Delete. Once
+  confirmed, `DELETE /v1/tafs/{id}/chats/{session}`, unsigned (the chat is the person's own):
+  taken, or 404 (already gone, or not theirs), it leaves the lists, the one shown gives way to a
+  new conversation, and the files opened from a chat go from this computer
+  (`attach::clear_opened`), as on Windows and the iPhone. A 409 (its run still works or waits on a
+  card) stays with tafs cloud's own words; any other failure, the network's included, with the
+  list's `failed` line, which is on this computer already (`coach_send::delete_outcome`).
 - **Coach on a taf** (`improveTaf`, `askCoachAbout`): from a tafs cloud taf's page (Improve in
   Coach, a next step's Ask Coach, its work's fix, Reconnect it in Coach), its chat's Ask Coach card
   and a Card unit request's Discuss, Coach opens on a new conversation on that taf, with the words
@@ -427,7 +436,8 @@ chat), `coach-recipes` (the same, with `crates/tafs-app/fixtures/recipes.json`'s
 cloud's talks-first start, the box at once), `coach-tools-elsewhere` (`setup-coach.json` with
 `tools.approves_here: false` over `coach-asks.json`: the row given on another device) and
 `coach-chats` (`--coach-chats shared/contracts/coach-chats.json`: Previous conversations open over
-the contract's conversation). `--coach-drafts <answers.json>` gives KIFF's answers to the drafts
+the contract's conversation), `coach-delete` (the same, `--page coach-delete`: its first chat's
+Delete question). `--coach-drafts <answers.json>` gives KIFF's answers to the drafts
 by id (`{"status", "answer"}`), never read: `coach-draft`
 (`crates/tafs-app/fixtures/coach-card.json` with `coach-drafts.json`: an approval with its Card
 read) and `coach-draft-refused` (`coach-drafts-refused.json`: KIFF's refusal, with Try again).
