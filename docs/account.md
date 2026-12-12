@@ -256,6 +256,11 @@ chats stays, and Delete account keeps its `export_first` line.
   - The link is read bare: no session or other header, and no redirect followed.
   - A save that doesn't finish removes its `.part`, and so does one whose session ends (sign-out
     stops it between parts). The picked file is left as it was.
+  - If that fresh read finds the download no longer kept (its 24 hours are over, or a new one
+    replaced it), the row shows Download my data again with the shared line "This download is no
+    longer kept. Start a new one from Download my data." (`export.download_gone`), as the phones
+    and the Mac say. A preparing or failed one is left to its row, and a read that fails says why
+    (`save_refused`).
 - **Failed** shows "Your data couldn't be prepared." in red, and the row says Try again. Why a
   read, a tap or a save didn't go shows under the section in red.
 - **Under it:** "Your chats and notes, your approvals and devices, and what your role lets you
