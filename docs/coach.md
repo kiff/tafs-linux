@@ -342,7 +342,7 @@ Android's and the iPhone's `ToolKinds`): Reads, Changes, Can't be undone, Delete
 with how it runs ("always allowed", "on its own, for this job", "asks you each time", "closed",
 "asks you every time"), then its tools.
 
-- **Only from KIFF's drafted grants.** A grant's kind is its own `kind`, else its `tool_class`; a
+- **Only from KIFF's drafted grants.** A grant's kind is its own `kind` when it's at or above `kind_floor`, else its `tool_class`; a
   grant KIFF sends no class for isn't drawn. Nothing is worked out from a tool's name here. The
   fields are read leniently: text only as text, and `kind_known` and `kind_unknown` only as a JSON
   `true`. A field of another shape is left out and never fails the draft's read.
