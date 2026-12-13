@@ -11,7 +11,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
   (`held::back_to`). An approval made in the chat or on the taf's page stays there.
 - Save my data replaces the picked file only once the download is whole, and a download no longer kept says it's gone.
 - A relay message of a type the contract doesn't name is left, not a hang-up.
-- The mascot moves its body as the shared spec says.
+- The mascot floats, breathes and bounces its state's own still under `simple`, every app's
+  default, as before; the body motion is drawn only under `rich`, and a test holds that line.
 - The calendar's week title is whole in every language, on its own row.
 - Capitals follow the app's language, and a download's size is in decimal units.
 - A count is in the language's own digits, grouped as on the iPad (Nepali, Bengali).
