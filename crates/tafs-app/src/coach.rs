@@ -692,6 +692,8 @@ impl Page {
             self.read_drafts(wanted).await;
             self.draw();
         }
+        // What a re-ask of Setup's reads shows: Setup's read Card by kind, from KIFF's preview.
+        self.read_setup_reads().await;
         // What a dial card shows: its taf's dial, read again once the card's version is newer.
         let knobs = self.conv.borrow().knobs_to_read();
         if !knobs.is_empty() {
@@ -892,6 +894,49 @@ impl Page {
                 Err(Fail::Why(why)) => self.conv.borrow_mut().took_draft(&id, Err(why)),
             }
         }
+    }
+
+    /// KIFF's preview of Setup's read Card for each re-ask an approval card waits on
+    /// (`drafts::setup_reads_preview`), unsigned, as the session: its kinds are drawn on the card,
+    /// with "It only reads" pointed to the phone. One that isn't read draws no kinds; the card
+    /// still says what it does.
+    async fn read_setup_reads(self: &Rc<Self>) {
+        let CoachSource::Cloud {
+            kept, languages, ..
+        } = self.source.clone()
+        else {
+            return;
+        };
+        let wanted = self.conv.borrow().setup_reads_to_read();
+        if wanted.is_empty() {
+            return;
+        }
+        let generation = self.conv.borrow().generation;
+        for (grant, ask) in wanted {
+            let Some(call) = tafs_core::drafts::setup_reads_preview(&grant, &ask.tools) else {
+                continue;
+            };
+            let (token, languages) = (kept.token.clone(), languages.clone());
+            let read = gtk::gio::spawn_blocking(move || {
+                crate::kiff::kiff_get(&token, &languages, call.path())
+            })
+            .await;
+            if !self.open() || self.conv.borrow().generation != generation {
+                return;
+            }
+            match read {
+                Ok(Ok(a)) if a.status == 401 => return self.signed_out(),
+                Ok(Ok(a)) if (200..300).contains(&a.status) => {
+                    if let Some(card) = tafs_core::drafts::setup_reads_card(&a.body, &grant) {
+                        self.conv
+                            .borrow_mut()
+                            .took_setup_reads(&grant, &ask.digest, card);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.draw();
     }
 
     /// The person says a tool KIFF doesn't know only reads, or takes it back (`pickKind`): KIFF's
@@ -2271,6 +2316,7 @@ impl Page {
             *p.grants.borrow_mut() = grants;
             p.draw_shape();
             p.draw();
+            p.read_setup_reads().await;
         });
     }
 
@@ -3928,6 +3974,12 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     }
     if let Some(r) = &a.request {
         p.append(&request_shown(page, r));
+    }
+    // Setup's reads asked again: what Setup's read Card may do, by kind, no pick offered here.
+    if let Some(k) = &a.setup_reads {
+        let s = kinds_section(page, "", k);
+        s.set_widget_name("approval.setup-reads");
+        p.append(&s);
     }
     if let Some(d) = &a.draft {
         p.append(&draft_shown(page, d));

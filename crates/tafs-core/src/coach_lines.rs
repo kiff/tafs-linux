@@ -157,6 +157,10 @@ pub struct ApprovalLines {
     pub connected: Option<String>,
     /// planque's request, while it waits: its words, its terms and KIFF's words for its profile.
     pub request: Option<Box<RequestShown>>,
+    /// Setup's reads asked again on a connected grant, while the re-ask waits: what Setup's read
+    /// Card may do, by kind, from KIFF's preview, with no pick offered here. "It only reads" is
+    /// said on the phone's approval (`tool_kinds::lines_on_phone`).
+    pub setup_reads: Option<crate::tool_kinds::KindLines>,
     /// Decline, beside where Approve would be, while the card asks.
     pub decline: Option<Refuse>,
 }
@@ -1287,7 +1291,27 @@ fn approval_lines(
         ),
         None => (None, None),
     };
+    // A connected grant whose Setup reads planque asks again: the card waits for the re-ask's
+    // approve, so it draws Setup's read Card by kind, from KIFF's preview for exactly that re-ask,
+    // with "It only reads" pointed to the phone, whose approval key alone signs a pick.
+    let setup_reads = match grant {
+        Some(g) if !replaced && state == CardState::NeedsYou && g.connected() => {
+            match (&g.setup_reads_ask, drafts.kinds) {
+                (Some(ask), Some(conv)) => match conv.setup_reads_card(&g.id, ask) {
+                    Some(card) => crate::tool_kinds::lines_on_phone(
+                        w,
+                        &crate::tool_kinds::rows(std::slice::from_ref(card)),
+                        &vendor,
+                    )?,
+                    None => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
+    };
     Ok(ApprovalLines {
+        setup_reads,
         decline: if asks {
             Some(Refuse {
                 kind: Kind::Approval,
@@ -3855,6 +3879,63 @@ mod tests {
             ),
             CardState::Failed(None)
         );
+    }
+
+    /// KIFF's preview of Setup's read Card for g1's re-ask: the balance read KIFF doesn't know, on
+    /// a read floor above its class, and a lookup whose class is already a read.
+    const SETUP_READS_PREVIEW: &str = r#"{"id":"setup-reads-g1","subject":"setup","grants":[
+        {"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},
+        {"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_unknown":true}],
+        "lines":["Setup may read Stripe: up to 50 reads a day"]}"#;
+
+    #[test]
+    fn a_reask_of_setups_reads_draws_its_card_by_kind_and_says_only_reads_on_the_phone() {
+        let ask = json!({"setup_reads_ask": {"tools": ["stripe_get_balance", "stripe_lookup"], "digest": "sha256:ask1"}});
+        let mut c = grant_thread(None);
+        c.grants = Some(vec![grant("connected", ask.clone())]);
+        // KIFF hasn't answered: nothing by kind yet, and the card still waits.
+        let a = approval_of(&c);
+        assert_eq!(a.setup_reads, None);
+        assert_eq!(a.eyebrow_tone, Tone::Amber);
+        // A preview read for another re-ask is never drawn.
+        let card = crate::drafts::setup_reads_card(SETUP_READS_PREVIEW.as_bytes(), "g1").unwrap();
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:old".into(), card.clone()));
+        assert_eq!(approval_of(&c).setup_reads, None);
+        // For this re-ask: by kind, with no "It only reads" here.
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:ask1".into(), card));
+        let k = approval_of(&c).setup_reads.expect("the re-ask's kinds");
+        let row = |a: &str| {
+            k.groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .find(|r| r.action == a)
+                .unwrap()
+                .clone()
+        };
+        let balance = row("stripe_get_balance");
+        assert_eq!(
+            balance.say_reads, None,
+            "no pick is signed on this computer"
+        );
+        assert!(!balance.picked);
+        assert_eq!(
+            balance.why.as_deref(),
+            Some("KIFF doesn't know what this tool does, so it asks you each time. Gmail marks it as read-only: if it only reads, you can say so when you approve on your phone or iPad.")
+        );
+        // The lookup's class is a read: no pick on any device, so it just asks each time.
+        assert_eq!(
+            row("stripe_lookup").why.as_deref(),
+            Some("KIFF doesn't know what this tool does, so it asks you each time.")
+        );
+        // Answered, or with no re-ask on the grant: no kinds.
+        c.grants = Some(vec![grant("connected", json!({}))]);
+        assert_eq!(approval_of(&c).setup_reads, None);
+        let mut answered = grant_thread(Some("approved"));
+        answered.grants = Some(vec![grant("connected", ask)]);
+        answered.setup_reads_cards = c.setup_reads_cards.clone();
+        assert_eq!(approval_of(&answered).setup_reads, None);
     }
 
     #[test]

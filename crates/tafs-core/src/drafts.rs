@@ -45,6 +45,43 @@ pub fn draft_picked_read(
     Unsigned::new("GET", format!("{}?{query}", draft_path(id)), Vec::new())
 }
 
+/// KIFF's preview of Setup's read Card for a connection's re-ask (cloud's `previewSetupReads`):
+/// the unsigned `GET /v1/me/setup-reads/preview?grant=<grant>&tool=<name>…`, every tool the re-ask
+/// names, form-encoded. It issues nothing. No `kind`: this computer signs no pick, so it reads
+/// the Card as the approve without picks would issue it. None with no
+/// tools or more than KIFF takes (10).
+pub fn setup_reads_preview(grant: &str, tools: &[String]) -> Option<Unsigned> {
+    if grant.is_empty() || tools.is_empty() || tools.len() > 10 {
+        return None;
+    }
+    let query = std::iter::once(format!("grant={}", query_part(grant)))
+        .chain(tools.iter().map(|t| format!("tool={}", query_part(t))))
+        .collect::<Vec<_>>()
+        .join("&");
+    Unsigned::new(
+        "GET",
+        format!("/v1/me/setup-reads/preview?{query}"),
+        Vec::new(),
+    )
+}
+
+/// Setup's read Card for `grant` (`setup-reads-<grant>`) as KIFF's preview answers it: the Card
+/// itself, or the Card of that id in its `cards`. None when it isn't one, or is another Card.
+pub fn setup_reads_card(body: &[u8], grant: &str) -> Option<DraftCard> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let id = format!("setup-reads-{grant}");
+    let card = match v.get("cards") {
+        Some(Value::Array(cs)) => cs
+            .iter()
+            .find(|c| c.get("id").and_then(Value::as_str) == Some(id.as_str()))?,
+        Some(_) => return None,
+        None => &v,
+    };
+    draft_card(card)
+        .ok()
+        .filter(|c| c.card_id.as_deref() == Some(id.as_str()))
+}
+
 /// A query value as a form encodes it: unreserved characters as they are, a space as `+`, and
 /// every other byte as `%XX`.
 fn query_part(s: &str) -> String {
@@ -533,6 +570,42 @@ impl DraftCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setups_read_card_is_previewed_for_every_tool_the_reask_names_with_no_pick() {
+        let tools = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let r = setup_reads_preview("g 1", &tools(&["stripe_get_balance", "a tool/x"])).unwrap();
+        assert_eq!(r.method(), "GET");
+        assert_eq!(
+            r.path(),
+            "/v1/me/setup-reads/preview?grant=g+1&tool=stripe_get_balance&tool=a+tool%2Fx"
+        );
+        assert!(!r.path().contains("kind="), "this computer signs no pick");
+        assert!(setup_reads_preview("g1", &[]).is_none());
+        assert!(setup_reads_preview("", &tools(&["a"])).is_none());
+        let eleven: Vec<String> = (0..11).map(|i| format!("t{i}")).collect();
+        assert!(
+            setup_reads_preview("g1", &eleven).is_none(),
+            "KIFF takes 1 to 10"
+        );
+        assert!(setup_reads_preview("g1", &eleven[..10]).is_some());
+    }
+
+    #[test]
+    fn setups_read_card_is_read_from_kiffs_preview_only_as_that_grants() {
+        let one = r#"{"id":"setup-reads-g1","grants":[{"action":"stripe_get_balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true}],"lines":["Setup may read Stripe"]}"#;
+        let c = setup_reads_card(one.as_bytes(), "g1").unwrap();
+        assert_eq!(c.card_id.as_deref(), Some("setup-reads-g1"));
+        assert_eq!(c.grants.as_ref().unwrap().len(), 1);
+        // In a list of Cards, that grant's alone.
+        let list = format!(r#"{{"cards":[{{"id":"setup-reads-g2","grants":[]}},{one}]}}"#);
+        assert_eq!(setup_reads_card(list.as_bytes(), "g1"), Some(c));
+        // Another grant's Card, none named, or not JSON: none.
+        assert_eq!(setup_reads_card(one.as_bytes(), "g2"), None);
+        assert_eq!(setup_reads_card(br#"{"grants":[]}"#, "g1"), None);
+        assert_eq!(setup_reads_card(br#"{"cards":{}}"#, "g1"), None);
+        assert_eq!(setup_reads_card(b"nope", "g1"), None);
+    }
 
     fn words(lang: &str) -> WordBook {
         WordBook::load(&WordBook::default_root(), lang).unwrap()
