@@ -1156,7 +1156,8 @@ pub(crate) fn go_on(
             )
         });
         let (said, chat) = said;
-        if let (Some(back), Some(chat)) = (back, chat) {
+        // Only the call's own taf: a chat named on another stays here.
+        if let (Some(back), Some(chat)) = (back, chat.filter(|c| c.taf == taf)) {
             back(tafs_core::sidebar::Selection::Taf(chat.taf));
         }
         let Some((ended, said)) = said else {
