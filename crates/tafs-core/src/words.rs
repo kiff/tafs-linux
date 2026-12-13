@@ -174,7 +174,15 @@ impl WordBook {
         self.get(key, &[])
     }
 
-    /// A count: the form the language gives `n`, with `{count}` and its values filled.
+    /// A count's number as the language writes it, as the iPad's `Words.number`: its own digits
+    /// (Nepali and Bengali write theirs, as CLDR does, the same as their money and times), its
+    /// grouping (1,000, 1.000, 1 000).
+    pub fn number<N: TryInto<i64>>(&self, n: N) -> String {
+        crate::locale::number(n.try_into().unwrap_or(i64::MAX), 0, &self.language)
+    }
+
+    /// A count: the form the language gives `n`, with `{count}` (in the language's digits) and
+    /// its values filled.
     pub fn count(&self, key: &str, n: i64, values: &[(&str, &str)]) -> Result<String, WordsError> {
         let forms = match self.lines.get(key) {
             Some(Value::Object(o)) => o,
@@ -189,7 +197,7 @@ impl WordBook {
                 key: key.to_string(),
                 form,
             })?;
-        let number = n.to_string();
+        let number = self.number(n);
         let mut all: Vec<(&str, &str)> = vec![("count", number.as_str())];
         all.extend_from_slice(values);
         fill(key, line, &all, &self.language)
@@ -632,5 +640,26 @@ mod tests {
             "Choose Solo Plus · €49 a month"
         );
         assert!(en.raw("billing.tier_on_web").is_some());
+    }
+
+    #[test]
+    fn a_count_takes_the_language_s_own_digits_and_grouping() {
+        let root = WordBook::default_root();
+        let ascii = |s: &str| s.chars().any(|c| c.is_ascii_digit());
+        let held = |lang: &str, n: i64| {
+            WordBook::load(&root, lang)
+                .unwrap()
+                .count("needs_you.held_unread", n, &[])
+                .unwrap()
+        };
+        // Nepali and Bengali write their own digits, as their money and times do: no line mixes two.
+        let ne = held("ne", 12);
+        assert!(ne.contains("१२") && !ascii(&ne), "{ne}");
+        let bn = held("bn", 12);
+        assert!(bn.contains("১২টি") && !ascii(&bn), "{bn}");
+        // Hindi and Arabic write Latin digits (CLDR's, and the iPad's nu-latn); English groups.
+        assert!(held("hi", 12).contains("12"));
+        assert!(held("ar", 12).contains("12"));
+        assert!(held("en", 1200).starts_with("1,200 held calls"));
     }
 }
