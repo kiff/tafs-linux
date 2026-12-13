@@ -3553,6 +3553,7 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             title,
             next_words,
             lines,
+            kinds,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
             v.add_css_class("tafs-card-words");
@@ -3571,6 +3572,9 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             };
             for line in lines {
                 v.append(&text(line, 12, 400, &[tone, "tafs-mono"]));
+            }
+            if let Some(k) = kinds {
+                v.append(&kinds_section(k));
             }
             v.upcast()
         }
@@ -3598,6 +3602,56 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
         }
         DraftShown::Reading(words) => text(words, 13, 400, &["tafs-dim"]).upcast(),
     }
+}
+
+/// What this taf may do, by kind, under the Card being approved (`ToolKindsSection`): each kind
+/// with how it runs, then its tools; a tool KIFF is sure of, guessed, or doesn't know is marked,
+/// and the mark, pressed, says why in KIFF's terms. Nothing here changes the Card.
+fn kinds_section(k: &tafs_core::tool_kinds::KindLines) -> gtk::Widget {
+    use tafs_core::tool_kinds::Sureness;
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    v.set_widget_name("approval.kinds");
+    v.set_margin_top(6);
+    v.append(&eyebrow(&k.heading, false));
+    if let Some(n) = &k.unknown_count {
+        v.append(&text(n, 12, 500, &["tafs-amber-text"]));
+    }
+    for g in &k.groups {
+        let group = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        group.append(&text(&g.heading, 13, 600, &["tafs-ink"]));
+        for r in &g.rows {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row.set_widget_name(&format!("kinds.row.{}", r.action));
+            let title = text(&r.title, 13, 400, &["tafs-ink"]);
+            title.set_hexpand(true);
+            row.append(&title);
+            let why = r.why.as_ref().map(|w| {
+                let l = text(w, 12, 400, &["tafs-soft"]);
+                l.set_visible(false);
+                l
+            });
+            if let Some(mark) = &r.mark {
+                let tone = match r.sureness {
+                    Sureness::Known => "tafs-ok",
+                    _ => "tafs-amber-text",
+                };
+                let b = gtk::Button::with_label(mark);
+                b.add_css_class("flat");
+                b.add_css_class(tone);
+                if let Some(why) = &why {
+                    let why = why.clone();
+                    b.connect_clicked(move |_| why.set_visible(!why.is_visible()));
+                }
+                row.append(&b);
+            }
+            group.append(&row);
+            if let Some(why) = why {
+                group.append(&why);
+            }
+        }
+        v.append(&group);
+    }
+    v.upcast()
 }
 
 /// `SetupShapePanel`: "Taking shape", the taf's name or the plan's title, then the plan with

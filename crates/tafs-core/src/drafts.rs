@@ -57,6 +57,14 @@ pub struct Grant {
     pub opens: Option<Vec<Opening>>,
     /// It carries a purchase rule (`purchase`), which only KIFF's lines can word.
     pub purchase: bool,
+    /// KIFF's kind for the tool (`tool_class`), the kind the grant signs when it isn't the class
+    /// (`kind`), the least strict kind the person may pick (`kind_floor`), and whether review
+    /// covers the tool (`kind_known`): what this taf may do, by kind (`tool_kinds`). Read
+    /// leniently, never failing the draft: text only as text, and known only as a JSON true.
+    pub tool_class: Option<String>,
+    pub kind: Option<String>,
+    pub kind_floor: Option<String>,
+    pub kind_known: bool,
 }
 
 /// `DraftCard.Grant.Opening`: what a grant opens, a class (`money`, `delete`…), or a category
@@ -221,7 +229,21 @@ fn grant(v: &Value) -> Read<Grant> {
         next_steps: array_if(o, "next_steps", strings)?,
         opens: array_if(o, "opens", opening)?,
         purchase: field(o, "purchase").is_some_and(|v| !v.is_null()),
+        tool_class: lenient_text(o, "tool_class"),
+        kind: lenient_text(o, "kind"),
+        kind_floor: lenient_text(o, "kind_floor"),
+        kind_known: field(o, "kind_known") == Some(&Value::Bool(true)),
     })
+}
+
+/// A field's text, or none when it's missing or of another shape: what a grant may do, by kind,
+/// is drawn only from what KIFF sent as it should, and never fails the draft's read.
+fn lenient_text(o: &Map<String, Value>, key: &str) -> Option<String> {
+    field(o, key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 fn opening(v: &Value) -> Read<Opening> {

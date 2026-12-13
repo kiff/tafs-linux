@@ -101,6 +101,7 @@ pub mod taf_page;
 pub mod taf_result;
 pub mod talks_first;
 pub mod theme;
+pub mod tool_kinds;
 pub mod unproven;
 pub mod update;
 pub mod usage;

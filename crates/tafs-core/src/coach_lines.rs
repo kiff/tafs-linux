@@ -193,6 +193,9 @@ pub enum DraftShown {
         title: Option<String>,
         next_words: Option<String>,
         lines: Vec<String>,
+        /// What this taf may do, by kind, under the Card being approved (`tool_kinds`): none for
+        /// the one approved next, and none when KIFF sent no class for its grants.
+        kinds: Option<crate::tool_kinds::KindLines>,
     },
     /// KIFF wouldn't give it: its reason, and Try again, which reads draft `id` again.
     NotRead {
@@ -1198,6 +1201,15 @@ fn approval_lines(
         (Some(d), _) if d.cards.is_some() && !(next && next_words.is_none()) => {
             Some(DraftShown::Card {
                 title: if next { None } else { Some(d.card_title(w)?) },
+                kinds: if next {
+                    None
+                } else {
+                    crate::tool_kinds::lines(
+                        w,
+                        &crate::tool_kinds::rows(d.cards.as_deref().unwrap_or_default()),
+                        &vendor,
+                    )?
+                },
                 next_words: if next { next_words } else { None },
                 lines: d.lines(w)?,
             })
@@ -2860,6 +2872,7 @@ mod tests {
                 title: Some("Refunds' Card".into()),
                 next_words: None,
                 lines: vec!["Refund a payment: up to €5 each".into()],
+                kinds: None,
             })
         );
         assert!(a.gate.is_some(), "Approve stays the phone's");
@@ -2872,6 +2885,43 @@ mod tests {
         // Confirmed, it isn't read again.
         c.took_draft("drf_s1", Ok(draft("confirmed")));
         assert!(c.drafts_to_read().is_empty());
+    }
+
+    #[test]
+    fn the_card_being_approved_says_what_it_may_do_by_kind() {
+        let mut c = approval_thread(None);
+        let classed = AgentDraft::read(
+            json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1",
+                   "label": "Refunds", "cards": [{"lines": ["Refund a payment: up to €5 each"],
+                   "grants": [
+                       {"action": "list_charges", "title": "Look up payments", "tool_class": "read", "kind_known": true},
+                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read"},
+                       {"action": "refund", "title": "Refund a payment", "tool_class": "money"}]}]})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        c.took_draft("drf_s1", Ok(classed));
+        let Some(DraftShown::Card { kinds: Some(k), .. }) = approval_of(&c).draft else {
+            panic!("the kinds are drawn under the Card being approved");
+        };
+        assert_eq!(k.heading, "What this taf may do");
+        let heads: Vec<_> = k.groups.iter().map(|g| g.heading.as_str()).collect();
+        assert_eq!(
+            heads,
+            [
+                "Reads · always allowed",
+                "Can't be undone · asks you each time",
+                "Money · asks you every time"
+            ]
+        );
+        assert_eq!(k.unknown_count.as_deref(), Some("1 tool KIFF doesn't know"));
+        // A draft with no classes draws none.
+        c.took_draft("drf_s1", Ok(draft("draft")));
+        assert!(matches!(
+            approval_of(&c).draft,
+            Some(DraftShown::Card { kinds: None, .. })
+        ));
     }
 
     #[test]
@@ -2907,6 +2957,7 @@ mod tests {
                 title: None,
                 next_words: Some("Next, you approve Refunds' Card.".into()),
                 lines: vec!["Refund a payment: up to €5 each".into()],
+                kinds: None,
             })
         );
         // Marked next with no words, it isn't drawn.
