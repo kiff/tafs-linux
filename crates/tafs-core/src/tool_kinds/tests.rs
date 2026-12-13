@@ -282,3 +282,15 @@ fn every_kind_has_its_words_in_every_app_language() {
         assert!(lines(&w, &rows, "Stripe").unwrap().is_some(), "{lang}");
     }
 }
+
+#[test]
+fn a_signed_kind_below_kiffs_floor_is_drawn_at_the_class() {
+    let rows = rows(&cards(concat!(
+        r#"{"action":"gmail_send","tool_class":"write","kind_floor":"write","kind":"read"},"#,
+        r#"{"action":"stripe_get_balance","tool_class":"irreversible","kind_floor":"read","kind":"read"}"#,
+    )));
+    // Below the floor: KIFF refuses it, so it's never drawn as a read.
+    assert_eq!(rows[0].kind, ToolKind::Write);
+    // At the floor: the person's lowered kind stands.
+    assert_eq!(rows[1].kind, ToolKind::Read);
+}

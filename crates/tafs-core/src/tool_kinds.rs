@@ -92,8 +92,11 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
         if !seen.insert(g.action.clone()) {
             continue;
         }
-        let kind = ToolKind::of(g.kind.as_deref()).unwrap_or(class);
         let floor = ToolKind::of(g.kind_floor.as_deref()).unwrap_or(class);
+        // A signed kind below KIFF's floor is one KIFF refuses: drawn at the class instead.
+        let kind = ToolKind::of(g.kind.as_deref())
+            .filter(|k| *k >= floor)
+            .unwrap_or(class);
         let sureness = if g.kind_known {
             Sureness::Known
         } else if g.kind_unknown {
