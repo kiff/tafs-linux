@@ -283,7 +283,7 @@ fn send_goes_now_or_to_the_run_at_work() {
     assert_eq!(c.submit(&w, &long, now).unwrap(), Submit::Stay);
     assert_eq!(
         c.error.as_deref(),
-        Some("That's longer than 2000 characters. Say it in fewer words.")
+        Some("That's longer than 2,000 characters. Say it in fewer words.")
     );
     let Submit::Send(d) = c.submit(&w, " Refund 4410 ", now).unwrap() else {
         panic!("a message")

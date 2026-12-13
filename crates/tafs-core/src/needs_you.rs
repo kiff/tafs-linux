@@ -455,7 +455,7 @@ pub fn with_unread(
         return Ok(lines);
     }
     let n = i64::try_from(unread).unwrap_or(i64::MAX);
-    lines.held_unread = Some(w.count("needs_you.held_unread", n, &[("count", &n.to_string())])?);
+    lines.held_unread = Some(w.count("needs_you.held_unread", n, &[])?);
     lines.empty = None;
     Ok(lines)
 }

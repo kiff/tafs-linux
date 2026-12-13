@@ -64,7 +64,10 @@ mn, ne, km, lo) from tafs#1710. Greek waits until tafs ships it.
 - **Dates, weekdays, relative times, "and" lists, plural forms and numbers** come from CLDR,
   through ICU4X compiled into the app (`tafs-core/src/locale.rs`): the data the iPad's formatters
   read. Arabic writes Latin digits and the Gregorian calendar (`IOS_LOCALE`'s `nu-latn`); Thai
-  counts years in the Buddhist era, and Nepali and Bengali write their own digits, as CLDR does. A plural form is kept to those
+  counts years in the Buddhist era, and Nepali and Bengali write their own digits, as CLDR does. A
+  count's `{count}` and the Card's calls figure are written that way too, grouped (`WordBook::number`,
+  the iPad's `Words.number`): १२, ১২টি, 1,200. Other figures a line fills (progress, versions, minutes)
+  are written in Latin digits, as the iPad fills them. A plural form is kept to those
   `generate.py`'s `PLURALS` gives the language (Vietnamese has only `other`).
 - **Ordinals and currency symbols** (`held::ordinal`, `money::symbol`) are ICU's
   digits-ordinal rules and standard symbols, written out: ICU4X has neither.
