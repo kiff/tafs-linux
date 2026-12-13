@@ -64,15 +64,40 @@ fn why(w: &WordBook, e: &KiffError) -> String {
     e.words(w).unwrap_or_default()
 }
 
+/// A read tafs cloud refused (a 401, or a 403): the session is gone or isn't let in, so reading
+/// again with it says nothing new. A read that only failed (no connection, a 5xx, an answer that
+/// couldn't be read) is read again, as the phones' and the Mac's rows do.
+fn refused(e: &KiffError) -> bool {
+    matches!(
+        e,
+        KiffError::Unauthorized
+            | KiffError::Server {
+                status: 401 | 403,
+                ..
+            }
+    )
+}
+
+/// Whether the row reads again in 5 s: only while it's preparing, and never after a refusal,
+/// which stays said under the row until a read goes through (the screen opened again).
+fn keeps_reading(status: Option<Status>, refused: bool) -> bool {
+    status == Some(Status::Preparing) && !refused
+}
+
 /// Where it stands (`GET /v1/me/data-export`), for the session `session` only: none once it has
-/// ended, and nothing sent.
-fn read_now(w: &WordBook, token: &str, languages: &[&'static str], session: u64) -> Option<Read> {
+/// ended, and nothing sent. With it, whether tafs cloud refused the read (`refused`).
+fn read_now(
+    w: &WordBook,
+    token: &str,
+    languages: &[&'static str],
+    session: u64,
+) -> Option<(Read, bool)> {
     if self::session() != session {
         return None;
     }
     Some(match crate::kiff::cloud(token, languages, de::PATH) {
-        Ok(a) => de::read(w, &a),
-        Err(e) => Read::Why(why(w, &e)),
+        Ok(a) => (de::read(w, &a), false),
+        Err(e) => (Read::Why(why(w, &e)), refused(&e)),
     })
 }
 
@@ -265,6 +290,8 @@ struct Row {
     why: RefCell<Option<String>>,
     busy: Cell<bool>,
     polling: Cell<bool>,
+    /// The last read was refused: said under the row, and not read again (`keeps_reading`).
+    refused: Cell<bool>,
 }
 
 impl Row {
@@ -290,6 +317,7 @@ impl Row {
             Read::State(s) => {
                 *self.state.borrow_mut() = Some(s);
                 *self.why.borrow_mut() = None;
+                self.refused.set(false);
             }
             Read::Why(why) => *self.why.borrow_mut() = Some(why),
         }
@@ -318,15 +346,16 @@ impl Row {
                 .await
                 .ok()
                 .flatten();
-            if let Some(read) = read.filter(|_| me.current()) {
+            if let Some((read, refused)) = read.filter(|_| me.current()) {
+                me.refused.set(refused);
                 me.took(read);
             }
         });
     }
 
-    /// Read every 5 s while it's preparing, while the row is on screen.
+    /// Read every 5 s while it's preparing, while the row is on screen, until a read is refused.
     fn poll(self: &Rc<Self>) {
-        if self.polling.get() || self.status() != Some(Status::Preparing) {
+        if self.polling.get() || !keeps_reading(self.status(), self.refused.get()) {
             return;
         }
         self.polling.set(true);
@@ -335,7 +364,10 @@ impl Row {
             let Some(me) = me.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            if !me.current() || me.data.root().is_none() || me.status() != Some(Status::Preparing) {
+            if !me.current()
+                || me.data.root().is_none()
+                || !keeps_reading(me.status(), me.refused.get())
+            {
                 me.polling.set(false);
                 return glib::ControlFlow::Break;
             }
@@ -417,7 +449,7 @@ impl Row {
                 .await
                 .ok()
                 .flatten();
-            let Some(read) = read.filter(|_| me.current()) else {
+            let Some((read, _)) = read.filter(|_| me.current()) else {
                 return;
             };
             let link = match read {
@@ -585,6 +617,7 @@ pub fn section(w: &Rc<WordBook>, export: Option<Rc<ExportSource>>, chats: gtk::W
         why: RefCell::new(None),
         busy: Cell::new(false),
         polling: Cell::new(false),
+        refused: Cell::new(false),
         source,
     });
     match row.source.canned.clone() {
@@ -601,6 +634,54 @@ pub fn section(w: &Rc<WordBook>, export: Option<Rc<ExportSource>>, chats: gtk::W
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A read tafs cloud refuses while the download is preparing (the session signed out on
+    /// another device, or expired) is said under the row in the signed-out line, and the row stops
+    /// reading with that session. A read that only failed is read again in 5 s, as before.
+    #[test]
+    fn a_read_refused_while_preparing_is_said_and_stops_the_poll() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let server = |status| KiffError::Server {
+            status,
+            message: String::new(),
+        };
+        assert!(refused(&KiffError::Unauthorized));
+        assert!(refused(&server(401)));
+        assert!(refused(&server(403)));
+        for failed in [
+            KiffError::Offline,
+            KiffError::Unreadable,
+            server(500),
+            server(503),
+        ] {
+            assert!(!refused(&failed), "{failed:?} only failed: read it again");
+        }
+        assert_eq!(
+            why(&w, &KiffError::Unauthorized),
+            w.line("error.signed_out").unwrap()
+        );
+        assert!(keeps_reading(Some(Status::Preparing), false));
+        assert!(!keeps_reading(Some(Status::Preparing), true));
+        for other in [Status::None, Status::Ready, Status::Failed] {
+            assert!(!keeps_reading(Some(other), false));
+        }
+        assert!(!keeps_reading(None, false));
+
+        // The row: a read's refusal is kept beside it, the poll asks `keeps_reading` before it
+        // starts and before each read, and a read that goes through clears the refusal.
+        let this = include_str!("data_export.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        assert!(this.contains("Err(e) => (Read::Why(why(w, &e)), refused(&e)),"));
+        assert!(this.contains("me.refused.set(refused);\n                me.took(read);"));
+        let poll = &this[this.find("fn poll(").unwrap()..];
+        let poll = &poll[..poll.find("\n    }\n").unwrap()];
+        assert_eq!(poll.matches("keeps_reading(").count(), 2);
+        assert!(!poll.contains("Some(Status::Preparing)"));
+        let took = &this[this.find("fn took(").unwrap()..];
+        let took = &took[..took.find("\n    }\n").unwrap()];
+        assert!(took
+            .contains("*self.why.borrow_mut() = None;\n                self.refused.set(false);"));
+    }
 
     /// Save's fresh read after the pick: a download no longer kept says so in the shared line, never
     /// nothing; one preparing or failed leaves it to its row; a failed read says why.
