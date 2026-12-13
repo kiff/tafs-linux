@@ -142,7 +142,11 @@ the iPad. The dials and the drawn boards keep their screen angles (kiff/tafs
   sentence around.
 - **Captions** set monospaced and spaced out (the eyebrows, the Record's days, a Card's
   environment, the dial's kicker) take the plain face with no spacing when written in Hangul,
-  kana, Han or Arabic (`words::ideographic`, `Eyebrow.ideographic`).
+  kana, Han, Arabic, Devanagari, Bengali, Thai, Lao or Khmer (`words::ideographic`,
+  `Eyebrow.ideographic`). So does every other monospaced line written in those scripts: a
+  Card's face title, facts and rule summaries, Needs you's countdown and lines, and a chat's
+  door stamp (`widgets::plain_if_ideographic`). Lines only ever in Latin letters (a code, a
+  time, a link) stay monospaced.
 
 ## Served words
 
