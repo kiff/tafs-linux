@@ -442,7 +442,8 @@ fn the_briefs_needs_you_count_reads_in_every_language() {
         let w = book(lang);
         for n in [1, 2, 5, 22] {
             let line = w.count("needs_you.count", n, &[]).unwrap();
-            // A form may write its number as a word (Arabic's one and two): the file says so.
+            // A form may write its number as a word (Arabic's one and two): the file says so. The
+            // number is the language's own (Bengali's ১টি), as the iPad's `Words.number`.
             let form = tafs_core::words::plural_form(lang, n);
             let says_count = w
                 .raw("needs_you.count")
@@ -450,7 +451,7 @@ fn the_briefs_needs_you_count_reads_in_every_language() {
                 .and_then(|v| v.as_str())
                 .is_some_and(|t| t.contains("{count}"));
             assert!(
-                !says_count || line.contains(&n.to_string()),
+                !says_count || line.contains(&w.number(n)),
                 "{lang} {n}: {line}"
             );
             assert!(

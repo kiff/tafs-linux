@@ -161,7 +161,7 @@ impl Card {
         if let Some(c) = &self.calls {
             return Ok(Some(match c.used {
                 None => (
-                    c.limit.to_string(),
+                    w.number(c.limit),
                     w.get(
                         "card.hero.calls_use_unavailable",
                         &[("window", &c.window.label)],
@@ -170,14 +170,11 @@ impl Card {
                 Some(used) => {
                     let left = (c.limit - used).max(0);
                     (
-                        left.to_string(),
+                        w.number(left),
                         w.count(
                             "card.hero.calls_left_of",
                             left,
-                            &[
-                                ("window", &c.window.current),
-                                ("limit", &c.limit.to_string()),
-                            ],
+                            &[("window", &c.window.current), ("limit", &w.number(c.limit))],
                         )?,
                     )
                 }
@@ -260,6 +257,22 @@ mod tests {
                 .unwrap()
                 .map(|(f, w)| format!("{f} {w}"))
         );
+    }
+
+    #[test]
+    fn the_hero_writes_its_calls_in_the_language_s_own_digits() {
+        let ascii = |s: &str| s.chars().any(|c| c.is_ascii_digit());
+        let ne = WordBook::load(&WordBook::default_root(), "ne").unwrap();
+        // The big figure and the line under it, as the iPad's `Words.number`: १,०००, never 1000.
+        let (left, line) = calls(1_000, Some(12), "आज").hero(&ne).unwrap().unwrap();
+        assert_eq!(left, "९८८");
+        assert!(line.contains("१,०००") && !ascii(&line), "{line}");
+        let (limit, _) = calls(1_000, None, "आज").hero(&ne).unwrap().unwrap();
+        assert_eq!(limit, "१,०००");
+        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let (left, line) = calls(1_000, Some(12), "today").hero(&en).unwrap().unwrap();
+        assert_eq!(left, "988");
+        assert!(line.contains("1,000"), "{line}");
     }
 
     #[test]
