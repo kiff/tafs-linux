@@ -468,3 +468,84 @@ fn a_tool_kiff_doesnt_know_whose_class_is_a_read_is_never_offered_it_only_reads(
     assert_eq!(l.groups[0].rows[0].say_reads, None);
     assert_eq!(l.groups[0].rows[0].mark.as_deref(), Some("not known"));
 }
+
+// Real example (cases batch 48), the same in every app: a refunds desk's draft for Stripe. KIFF doesn't know the balance read
+// (on a read floor, class irreversible), knows the charge list as a read, doesn't know a lookup whose class is a read, doesn't
+// know a customer update on a write floor, and a refund is money.
+const REFUNDS_DESK: &str = concat!(
+    r#"{"id":"drf_refunds","agent_id":"agt_desk","status":"draft","version":"v7","cards":[{"id":"crd_refunds","grants":["#,
+    r#"{"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
+    r#"{"action":"stripe_list_charges","title":"List charges","tool_class":"read","kind_floor":"read"},"#,
+    r#"{"action":"stripe_create_refund","title":"Refund a charge","tool_class":"money"},"#,
+    r#"{"action":"stripe_update_customer","title":"Update a customer","tool_class":"write","kind_floor":"write","kind_unknown":true},"#,
+    r#"{"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_unknown":true}"#,
+    r#"]}]}"#
+);
+
+#[test]
+fn a_refunds_desk_draft_offers_it_only_reads_on_the_balance_alone_and_signs_it_with_kiffs_preview()
+{
+    let w = en();
+    let d = draft(REFUNDS_DESK);
+    let rows = rows(d.cards.as_deref().unwrap());
+    let l = lines(&w, &rows, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
+    let groups: Vec<(ToolKind, Vec<&str>)> = l
+        .groups
+        .iter()
+        .map(|g| (g.kind, g.rows.iter().map(|r| r.action.as_str()).collect()))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            (ToolKind::Read, vec!["stripe_list_charges", "stripe_lookup"]),
+            (ToolKind::Write, vec!["stripe_update_customer"]),
+            (ToolKind::Irreversible, vec!["stripe_get_balance"]),
+            (ToolKind::Money, vec!["stripe_create_refund"]),
+        ]
+    );
+    let offered: Vec<&str> = l
+        .groups
+        .iter()
+        .flat_map(|g| g.rows.iter())
+        .filter(|r| r.say_reads.is_some())
+        .map(|r| r.action.as_str())
+        .collect();
+    assert_eq!(
+        offered,
+        ["stripe_get_balance"],
+        "only the unknown above a read floor's class"
+    );
+    for a in [
+        "stripe_list_charges",
+        "stripe_create_refund",
+        "stripe_update_customer",
+        "stripe_lookup",
+    ] {
+        assert_eq!(say_reads(&rows, &BTreeMap::new(), a), None, "{a}");
+    }
+    let picks = say_reads(&rows, &BTreeMap::new(), "stripe_get_balance").expect("offered");
+    // KIFF's preview for the pick, and the confirm it signs.
+    assert_eq!(
+        crate::drafts::draft_picked_read("drf_refunds", &picks).map(|u| u.path().to_string()),
+        Some("/v1/me/agent-drafts/drf_refunds?kind=stripe_get_balance%3Aread".to_string())
+    );
+    let preview = draft(&REFUNDS_DESK.replace(
+        r#""id":"crd_refunds","#,
+        r#""id":"crd_refunds","kinds_said":"ks_r7","#,
+    ));
+    let picked =
+        to_confirm(&d, Some(&picks), Some(&(picks.clone(), preview))).expect("held to the preview");
+    let act = crate::signed::Act::confirm_draft(&d, false)
+        .unwrap()
+        .with_kinds(picked);
+    assert_eq!(
+        act.request(),
+        Some((
+            "POST",
+            "/v1/me/agent-drafts/drf_refunds/confirm".to_string(),
+            br#"{"kinds":{"stripe_get_balance":"read"},"kinds_said":{"crd_refunds":"ks_r7"},"version":"v7"}"#.to_vec()
+        ))
+    );
+}
