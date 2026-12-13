@@ -102,6 +102,11 @@ pub fn written(s: &str, size: u32, weight: u16, classes: &[&str]) -> gtk::Label 
     for c in classes {
         l.add_css_class(c);
     }
+    // A monospaced line in a script a monospaced face pulls apart takes the plain face, as an
+    // eyebrow does (`Eyebrow.ideographic`).
+    if classes.contains(&"tafs-mono") {
+        plain_if_ideographic(&l, s);
+    }
     at_layout_start(&l);
     l
 }
@@ -443,6 +448,73 @@ pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
 
 #[cfg(test)]
 mod tests {
+    /// A monospaced line in Devanagari, Bengali, Arabic or any script a monospaced face pulls apart
+    /// takes the plain face, as an eyebrow does: `written` gives every `tafs-mono` label the check,
+    /// the style turns `.tafs-mono.ideographic` back to the plain face, and a label given the class
+    /// by hand takes the check on the next line, unless it only ever holds code, a web address or
+    /// a time (in Latin letters and digits in every language).
+    #[test]
+    fn a_monospaced_line_in_a_script_it_pulls_apart_takes_the_plain_face() {
+        let this = include_str!("widgets.rs");
+        let body =
+            &this[this.find("pub fn written(").unwrap()..this.find("pub fn one_line(").unwrap()];
+        assert!(
+            body.contains(
+                "if classes.contains(&\"tafs-mono\") {\n        plain_if_ideographic(&l, s);"
+            ),
+            "written checks a monospaced line's script"
+        );
+        let style = include_str!("style.rs");
+        let plain = style
+            .lines()
+            .find(|l| l.contains(".tafs-eyebrow.ideographic"))
+            .unwrap();
+        assert!(
+            plain.contains(".tafs-mono.ideographic") && plain.contains("font-family: inherit"),
+            "{plain}"
+        );
+        let dir = format!("{}/src", env!("CARGO_MANIFEST_DIR"));
+        // Labels that only ever hold code, a link or a time: (file, the label's name).
+        let latin = [
+            ("doors.rs", "code"),
+            ("receipt_sheet.rs", "t"),
+            ("record.rs", "time"),
+            ("sign_in.rs", "link"),
+            ("taf.rs", "time"),
+        ];
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if !name.ends_with(".rs") || name == "widgets.rs" {
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = code.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                let Some(at) = line.find(".add_css_class(\"tafs-mono\")") else {
+                    continue;
+                };
+                seen += 1;
+                let label = line[..at].trim();
+                if latin.contains(&(name.as_str(), label)) {
+                    continue;
+                }
+                let next = lines.get(i + 1).copied().unwrap_or("");
+                assert!(
+                    next.contains(&format!("plain_if_ideographic(&{label}, ")),
+                    "{name}:{}: {label} is monospaced with no script check",
+                    i + 1
+                );
+            }
+        }
+        assert_eq!(
+            seen,
+            latin.len() + 3,
+            "a monospaced label was added or removed: say whether it holds words"
+        );
+    }
+
     /// A taf's row draws its state's still bare, as the validated "Home, ten tafs" frame: the
     /// cut-out fills its square, never moves, has nothing behind it, and leads every taf row.
     #[test]

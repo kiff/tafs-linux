@@ -22,6 +22,11 @@ fn trimmed(v: &Value, key: &str) -> String {
 pub struct YourStep {
     pub handoff: String,
     pub run: String,
+    /// The chat that asked (`session`), for an app to go back to once the step is answered on
+    /// Needs you: only the person's own chat with this taf. None for a step from another member's
+    /// run, a door's or a schedule's. Read, not yet used: this computer doesn't send a step's
+    /// answer (`Act::AnswerStep` signs nothing here), so there's no answer to go back after.
+    pub session: Option<String>,
     /// The taf it's on, by tafs cloud's id and name.
     pub taf: Option<(String, String)>,
     pub what: String,
@@ -47,6 +52,7 @@ impl<'de> Deserialize<'de> for YourStep {
         Ok(YourStep {
             handoff,
             run: text(&v, "run"),
+            session: Some(trimmed(&v, "session")).filter(|s| !s.is_empty()),
             taf: v
                 .get("taf")
                 .and_then(|t| Some((t.get("id")?.as_str()?.to_string(), text(t, "name")))),
@@ -216,6 +222,14 @@ mod tests {
         .unwrap();
         assert_eq!(s.open_link().unwrap().1, "dashboard.stripe.com");
         assert!(serde_json::from_str::<YourStep>(r#"{"what":"x"}"#).is_err());
+        // The chat that asked: only a named one. None (blank or missing) and the app stays on Needs you.
+        assert_eq!(s.session, None);
+        let asked: YourStep =
+            serde_json::from_str(r#"{"handoff":"h1","session":" s_9 ","what":"x"}"#).unwrap();
+        assert_eq!(asked.session.as_deref(), Some("s_9"));
+        let blank: YourStep =
+            serde_json::from_str(r#"{"handoff":"h1","session":"  ","what":"x"}"#).unwrap();
+        assert_eq!(blank.session, None);
         // A link that isn't https, or whose host isn't tafs cloud's, is no button.
         let bad = YourStep {
             link: Some("http://dashboard.stripe.com".into()),

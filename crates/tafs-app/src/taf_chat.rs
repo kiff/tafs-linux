@@ -2673,7 +2673,7 @@ impl Page {
                 } => crate::chat::said(*voice, by.as_deref(), words, mark),
                 Line::Held(key) => match self.held.borrow().iter().find(|h| &h.record == key) {
                     Some(card) => {
-                        let c = crate::needs_you::held_card(&self.w, card);
+                        let c = crate::needs_you::held_card(&self.w, card, None);
                         c.set_widget_name(&format!("held.{key}"));
                         c.upcast()
                     }
@@ -3031,6 +3031,7 @@ fn door_stamp(words: &str, from_owner: bool, failed: bool) -> gtk::Label {
         &[if failed { "tafs-no" } else { "tafs-blue" }],
     );
     l.add_css_class("tafs-mono");
+    crate::widgets::plain_if_ideographic(&l, words);
     l.set_lines(2);
     l.set_ellipsize(gtk::pango::EllipsizeMode::End);
     l.set_xalign(if from_owner { 1.0 } else { 0.0 });
