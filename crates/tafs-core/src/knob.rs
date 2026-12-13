@@ -964,7 +964,10 @@ pub fn next_run_line(
         Some(words) => words.clone(),
         None => w.get(
             "taf.next_run_at",
-            &[("time", &crate::account_time::zoned_short_time(next))],
+            &[(
+                "time",
+                &crate::account_time::zoned_short_time(w.language(), next),
+            )],
         )?,
     };
     Ok(Some(format!("{words} · {}", zone.unwrap_or("UTC"))))

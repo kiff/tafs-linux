@@ -549,7 +549,7 @@ pub fn chat_rows(
                 when: format!(
                     "{}, {}",
                     crate::home::long_date(w.language(), crate::account_time::day(&c.updated)),
-                    crate::account_time::short_time(&c.updated)
+                    crate::account_time::short_time(w.language(), &c.updated)
                 ),
                 shown: shown == Some(c.session.as_str()),
             })

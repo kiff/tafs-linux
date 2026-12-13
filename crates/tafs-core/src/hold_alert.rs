@@ -49,7 +49,7 @@ pub fn lines(w: &WordBook, hold: &CardException, taf: Option<&str>) -> Result<Li
                 ("why", &call.reason),
                 (
                     "zone",
-                    &crate::account_time::zoned_short_time(&call.expires_at),
+                    &crate::account_time::zoned_short_time(w.language(), &call.expires_at),
                 ),
             ],
         )?,

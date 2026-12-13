@@ -80,7 +80,7 @@ fn draw_notes(w: &Rc<WordBook>, key: &str, p: &gtk::Box, again: &Later) {
         let v = gtk::Box::new(gtk::Orientation::Vertical, 3);
         v.set_hexpand(true);
         v.append(&text(&note.content, 15, 400, &["tafs-ink"]));
-        let when = tafs_core::account_time::short_time(&note.updated_at);
+        let when = tafs_core::account_time::short_time(w.language(), &note.updated_at);
         v.append(&text(
             &format!("{} · {when}", note.title()),
             12,

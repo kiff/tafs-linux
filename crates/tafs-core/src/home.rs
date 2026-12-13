@@ -741,7 +741,7 @@ pub fn taf(w: &WordBook, h: &HomeTaf) -> Result<Taf, WordsError> {
             (Some(words), _) => words.clone(),
             (None, Some(t)) => w.get(
                 "taf.now.next_run",
-                &[("time", &crate::account_time::short_time(t))],
+                &[("time", &crate::account_time::short_time(w.language(), t))],
             )?,
             (None, None) => w.line("taf.now.running")?,
         },
@@ -893,7 +893,7 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
 pub fn ends_words(w: &WordBook, t: DateTime<Utc>) -> String {
     use crate::account_time::{day, local, short_time};
     if day(&t) == day(&Utc::now()) {
-        short_time(&t)
+        short_time(w.language(), &t)
     } else {
         crate::locale::date_time(w.language(), local(&t))
     }
@@ -980,7 +980,7 @@ pub fn relevant(t: &Taf, held: bool, now: DateTime<Local>) -> bool {
 }
 
 /// The Overview's line for a taf from Home.
-pub fn overview_taf(t: &Taf) -> OverviewTaf {
+pub fn overview_taf(language: &str, t: &Taf) -> OverviewTaf {
     OverviewTaf {
         rim: t.rim,
         key: t.key.clone(),
@@ -996,7 +996,9 @@ pub fn overview_taf(t: &Taf) -> OverviewTaf {
         cloud: t.cloud.then(|| CloudRun {
             report: None,
             error: None,
-            last_run: t.last_run.map(|x| crate::account_time::short_time(&x)),
+            last_run: t
+                .last_run
+                .map(|x| crate::account_time::short_time(language, &x)),
         }),
         used_by: String::new(),
         labels: t.labels.clone(),
@@ -1185,7 +1187,10 @@ pub fn lists(
             (r, relevant(t, holds(t), at))
         })
         .collect();
-    let overview = ordered.iter().map(|t| overview_taf(t)).collect();
+    let overview = ordered
+        .iter()
+        .map(|t| overview_taf(w.language(), t))
+        .collect();
     // `sharedWithMe`: KIFF's answer says use without manage; no answer yet is not "shared".
     let shared = tafs
         .iter()
@@ -1229,7 +1234,7 @@ mod finish_tests {
         let soon = Utc::now();
         assert_eq!(
             ends_words(&book("en"), soon),
-            crate::account_time::short_time(&soon)
+            crate::account_time::short_time("en", &soon)
         );
     }
 

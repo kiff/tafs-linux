@@ -1315,17 +1315,7 @@ fn notes_sheet(
                         let v = gtk::Box::new(gtk::Orientation::Vertical, 3);
                         v.set_hexpand(true);
                         v.append(&text(&note.content, 15, 400, &["tafs-ink"]));
-                        let when = note
-                            .updated_at
-                            .with_timezone(&chrono::Local)
-                            .format("%H:%M")
-                            .to_string();
-                        v.append(&text(
-                            &format!("{} · {when}", note.title()),
-                            12,
-                            400,
-                            &["tafs-soft"],
-                        ));
+                        v.append(&text(&note.byline(w.language()), 12, 400, &["tafs-soft"]));
                         row.append(&v);
                         let forget = gtk::Button::with_label(&l("taf.memory.forget"));
                         forget.add_css_class("tafs-plain");

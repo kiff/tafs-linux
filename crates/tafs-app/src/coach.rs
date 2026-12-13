@@ -4587,7 +4587,10 @@ impl Page {
                     .line("coach.chats.sent_from_your_watch")
                     .unwrap_or_default();
                 if let Some(at) = &turn.said_at {
-                    head = format!("{head} · {}", tafs_core::account_time::short_time(at));
+                    head = format!(
+                        "{head} · {}",
+                        tafs_core::account_time::short_time(w.language(), at)
+                    );
                 }
                 v.append(&text(&head, 12, 400, &["tafs-dim"]));
                 let said = text(&turn.said, 15, 400, &["tafs-ink"]);

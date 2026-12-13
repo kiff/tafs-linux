@@ -680,14 +680,17 @@ pub fn download_at_most(url: &str, most: u64) -> Result<Answer, KiffError> {
 /// Download my data's Save: the .zip at tafs cloud's minute's link, streamed straight into `file`
 /// as it comes, never held whole. The link is read bare: https with a host and no user or
 /// password, no session or other header, no redirect followed. `keep_going` is asked before each
-/// part, so a session that ends stops it. True only when every byte of a 200 is in the file.
+/// part, so a session that ends stops it. Ok only when every byte of a 200 is in the file;
+/// otherwise whether the download stopped (no answer, not a 200, a read that failed, a session
+/// that ended) or this computer couldn't write what came, so Save says which.
 pub fn download_to(
     url: &str,
     file: &mut impl std::io::Write,
     keep_going: &dyn Fn() -> bool,
-) -> bool {
+) -> Result<(), crate::data_export::SaveFailure> {
+    use crate::data_export::SaveFailure::{NotWritten, Stopped};
     if !tafs_core::data_export::safe_link(url) || !keep_going() {
-        return false;
+        return Err(Stopped);
     }
     let Ok(response) = crate::app_build::builder()
         .timeout_connect(Duration::from_secs(15))
@@ -700,26 +703,22 @@ pub fn download_to(
         .get(url)
         .call()
     else {
-        return false;
+        return Err(Stopped);
     };
     if response.status() != 200 {
-        return false;
+        return Err(Stopped);
     }
     let mut from = response.into_reader();
     let mut part = vec![0u8; 64 * 1024];
     loop {
         if !keep_going() {
-            return false;
+            return Err(Stopped);
         }
         match from.read(&mut part) {
-            Ok(0) => return file.flush().is_ok(),
-            Ok(n) => {
-                if file.write_all(&part[..n]).is_err() {
-                    return false;
-                }
-            }
+            Ok(0) => return file.flush().map_err(|_| NotWritten),
+            Ok(n) => file.write_all(&part[..n]).map_err(|_| NotWritten)?,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return false,
+            Err(_) => return Err(Stopped),
         }
     }
 }

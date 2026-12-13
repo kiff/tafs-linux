@@ -349,7 +349,7 @@ pub fn byline(w: &WordBook, v: &Version) -> Result<String, WordsError> {
     let when = format!(
         "{} {}",
         date(w, &v.created),
-        crate::account_time::short_time(&v.created)
+        crate::account_time::short_time(w.language(), &v.created)
     );
     let mut parts: Vec<String> = Vec::new();
     if let Some(by) = v.by_words.as_ref().filter(|b| !b.is_empty()) {
