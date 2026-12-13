@@ -755,6 +755,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
     head.append(&holder);
     let left = gtk::Label::new(Some(&c.remaining));
     left.add_css_class("tafs-mono");
+    crate::widgets::plain_if_ideographic(&left, &c.remaining);
     left.add_css_class("tafs-amber-text");
     left.add_css_class("tafs-countdown");
     head.append(&left);
@@ -819,6 +820,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
             l.set_selectable(true);
             l.set_wrap(true);
             l.add_css_class("tafs-mono");
+            crate::widgets::plain_if_ideographic(&l, line);
             l.add_css_class("tafs-soft");
             b.append(&l);
         }

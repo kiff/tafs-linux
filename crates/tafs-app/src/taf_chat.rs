@@ -3031,6 +3031,7 @@ fn door_stamp(words: &str, from_owner: bool, failed: bool) -> gtk::Label {
         &[if failed { "tafs-no" } else { "tafs-blue" }],
     );
     l.add_css_class("tafs-mono");
+    crate::widgets::plain_if_ideographic(&l, words);
     l.set_lines(2);
     l.set_ellipsize(gtk::pango::EllipsizeMode::End);
     l.set_xalign(if from_owner { 1.0 } else { 0.0 });
