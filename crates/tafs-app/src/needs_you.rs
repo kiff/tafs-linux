@@ -32,6 +32,16 @@ pub fn page(
     column.set_margin_end(16);
     column.set_margin_top(12);
     column.set_margin_bottom(12);
+    // Back to the chat that asked only while Needs you is still what's shown: someone who moved on
+    // during the round trip stays where they went.
+    let back: Back = {
+        let (shown, open) = (column.downgrade(), open.clone());
+        Rc::new(move |to| {
+            if shown.upgrade().is_some_and(|c| c.is_mapped()) {
+                open(to)
+            }
+        })
+    };
     let title = text(&n.title, 34, 700, &["tafs-ink"]);
     title.set_width_chars(16);
     column.append(&title);
@@ -99,7 +109,7 @@ pub fn page(
         column.append(&p);
     }
     for card in &n.cards {
-        let c = held_card(&w, card, Some(open.clone()));
+        let c = held_card(&w, card, Some(back.clone()));
         by_id.push((card.id.clone(), c.clone().upcast()));
         column.append(&c);
     }

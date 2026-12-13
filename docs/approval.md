@@ -259,7 +259,8 @@ from a screen recording or a clipboard manager's history.
 - **Then back to the chat that asked.** When the run went on and tafs cloud's answer names the
   chat (`chat: {taf, session}`, only for the person's own chat with that taf: not a trial, a job's
   run, a door's or another person's), an answer given on Needs you opens that taf, its chat, as
-  the iPad goes back to the chat that asked (`held::asking_chat`). With no `chat`, a 409, or
+  the iPad goes back to the chat that asked (`held::asking_chat`). Only while Needs you is still
+  shown: someone who moved on during the round trip stays where they went. With no `chat`, a 409, or
   `run_ended`, the app stays where it is. From the dial, or a card in the taf's own chat or page,
   it's already there, so nothing moves. Home's steps carry the same `session`
   (`YourStep::session`), read but not used: this computer doesn't send a step's Done or Skip it.
