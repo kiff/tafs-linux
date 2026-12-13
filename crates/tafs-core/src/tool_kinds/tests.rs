@@ -452,3 +452,19 @@ fn a_pick_is_held_to_the_signed_kind_not_the_class() {
     assert!(back.is_empty(), "the signed kind again takes the pick back");
     assert!(lowered(&rows, &back).is_empty());
 }
+
+#[test]
+fn a_tool_kiff_doesnt_know_whose_class_is_a_read_is_never_offered_it_only_reads() {
+    let w = en();
+    let rows = rows(&cards(
+        r#"{"action":"lookup","title":"Look up","tool_class":"read","kind_floor":"read","kind_unknown":true}"#,
+    ));
+    assert_eq!(rows[0].sureness, Sureness::Unknown);
+    assert!(!rows[0].says_reads(), "it reads already: nothing to say");
+    assert_eq!(say_reads(&rows, &BTreeMap::new(), "lookup"), None);
+    let l = lines(&w, &rows, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
+    assert_eq!(l.groups[0].rows[0].say_reads, None);
+    assert_eq!(l.groups[0].rows[0].mark.as_deref(), Some("not known"));
+}

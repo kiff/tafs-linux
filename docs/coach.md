@@ -364,7 +364,11 @@ with how it runs ("always allowed", "on its own, for this job", "asks you each t
 - **KIFF's preview.** With picks, the draft is read again with them written in
   (`drafts::draft_picked_read`: `GET /v1/me/agent-drafts/{id}?kind=<action>:<kind>`, once for
   each, form-encoded, in the actions' order), and the Card is drawn from that read, "You said…"
-  lines included. A preview read for other picks, at another version, or refused is never kept.
+  lines included. A preview is taken only for the picks it was read for, unchanged since (`kind_pick_seq`): a late
+  answer for picks since taken back and said again changes nothing. A refused preview, or one at another version,
+  drops the picks, as on the iPhone and the Mac, and the reason is said under the kinds (`kind_pick_why`: KIFF's, or
+  "the Card changed") until the person picks again. A tool KIFF doesn't know whose class is already a read is never
+  offered "It only reads".
 - **The confirm.** On the Card step, the confirm carries `kinds` (each pick by tool) and
   `kinds_said` (each Card's digest from the preview, by the Card's `id`) beside `version`
   (`tool_kinds::to_confirm`, `Act::with_kinds`). Picks with no preview read for exactly them ask

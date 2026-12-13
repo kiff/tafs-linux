@@ -841,6 +841,12 @@ pub struct Conversation {
             crate::drafts::AgentDraft,
         ),
     >,
+    /// Why KIFF's preview for the person's picks wasn't read, by the same key (`kindPickWhy`): the picks are dropped with it,
+    /// as on the iPhone and the Mac, and it's said under the kinds until the person picks again.
+    pub kind_pick_why: HashMap<String, String>,
+    /// Moved on by every change of the picks: a preview read is taken only at the count it was read for, so a late answer
+    /// for picks since taken back and said again never replaces or drops the current one.
+    pub kind_pick_seq: u64,
     /// planque's grants as this computer read them (`AppModel.grants`): None until read.
     pub grants: Option<Vec<crate::connections::Grant>>,
     /// Each dial card's taf's dial as tafs cloud read it, by tafs cloud's id (`knobs`).
@@ -1042,6 +1048,8 @@ impl Conversation {
             }
         };
         self.kind_previews.remove(&key);
+        self.kind_pick_why.remove(&key);
+        self.kind_pick_seq += 1;
         if next.is_empty() {
             self.kind_picks.remove(&key);
         } else {
@@ -1050,25 +1058,31 @@ impl Conversation {
         true
     }
 
-    /// A preview read for the picks under `key` (`readKindPreview`): kept only if the picks are
-    /// still those and the draft read is that id and version. A failed read keeps none.
+    /// A preview read for the picks under `key` (`readKindPreview`), taken only if the picks are still those, unchanged since
+    /// (`seq`, `kind_pick_seq` when it was asked for): a late answer for earlier picks changes nothing. Read at this id and version, it's kept and drawn. Refused, or read at another version,
+    /// the picks go with it, as on the iPhone and the Mac (`kindPickWhy`): `why` is KIFF's reason, or the Card changed.
     pub fn took_preview(
         &mut self,
         key: &str,
         read_for: std::collections::BTreeMap<String, crate::tool_kinds::ToolKind>,
-        read: Option<crate::drafts::AgentDraft>,
+        seq: u64,
+        read: Result<crate::drafts::AgentDraft, String>,
+        changed: &str,
     ) {
-        if self.kind_picks.get(key) != Some(&read_for) {
+        if seq != self.kind_pick_seq || self.kind_picks.get(key) != Some(&read_for) {
             return;
         }
-        match read.filter(|d| crate::tool_kinds::pick_key(d) == key) {
-            Some(d) => {
+        let why = match read {
+            Ok(d) if crate::tool_kinds::pick_key(&d) == key => {
                 self.kind_previews.insert(key.to_string(), (read_for, d));
+                return;
             }
-            None => {
-                self.kind_previews.remove(key);
-            }
-        }
+            Ok(_) => changed.to_string(),
+            Err(why) => why,
+        };
+        self.kind_picks.remove(key);
+        self.kind_previews.remove(key);
+        self.kind_pick_why.insert(key.to_string(), why);
     }
 
     /// The preview drawn for `draft`: only one read for exactly the picks kept now.

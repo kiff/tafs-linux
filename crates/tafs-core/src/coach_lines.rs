@@ -1225,6 +1225,14 @@ fn approval_lines(
                         &picks,
                         &vendor,
                     )?
+                    .map(|k| crate::tool_kinds::KindLines {
+                        refused: drafts.kinds.and_then(|c| {
+                            c.kind_pick_why
+                                .get(&crate::tool_kinds::pick_key(d))
+                                .cloned()
+                        }),
+                        ..k
+                    })
                 },
                 next_words: if next { next_words } else { None },
                 lines: shown.lines(w)?,
@@ -2989,24 +2997,24 @@ mod tests {
         assert_eq!(lines, ["Refund a payment: up to €5 each"]);
         assert!(said(&k).picked);
         assert_eq!(c.kinds_to_confirm(&d), Err(()));
-        // A preview for other picks, or another version, isn't kept.
+        // A late answer for other picks changes nothing.
         let key = crate::tool_kinds::pick_key(&d);
         c.took_preview(
             &key,
             std::collections::BTreeMap::new(),
-            Some(classed("v1", Some("ks_1"))),
-        );
-        c.took_preview(
-            &key,
-            c.kind_picks[&key].clone(),
-            Some(classed("v2", Some("ks_1"))),
+            c.kind_pick_seq,
+            Ok(classed("v1", Some("ks_1"))),
+            "changed",
         );
         assert_eq!(c.preview_of(&d), None);
+        assert!(said(&card(&c).1).picked);
         // KIFF's preview: its lines drawn, and its kinds_said confirmed.
         c.took_preview(
             &key,
             c.kind_picks[&key].clone(),
-            Some(classed("v1", Some("ks_1"))),
+            c.kind_pick_seq,
+            Ok(classed("v1", Some("ks_1"))),
+            "changed",
         );
         let (lines, _) = card(&c);
         assert_eq!(
@@ -3028,6 +3036,86 @@ mod tests {
         assert!(c.say_reads(&d, "api_details"));
         let v2 = classed("v2", None);
         assert_eq!(c.kinds_to_confirm(&v2), Ok(None));
+    }
+
+    #[test]
+    fn a_late_preview_for_earlier_picks_never_replaces_or_drops_the_current_one() {
+        let mut c = approval_thread(None);
+        let d = classed("v1", None);
+        c.took_draft("drf_s1", Ok(d.clone()));
+        let key = crate::tool_kinds::pick_key(&d);
+        // Said, taken back, said again: read 1 was for the first picks, read 2 is for these, the same picks.
+        assert!(c.say_reads(&d, "api_details"));
+        let (first, seq1) = (c.kind_picks[&key].clone(), c.kind_pick_seq);
+        assert!(c.say_reads(&d, "api_details"));
+        assert!(c.say_reads(&d, "api_details"));
+        let (now, seq2) = (c.kind_picks[&key].clone(), c.kind_pick_seq);
+        assert_eq!(first, now);
+        // Read 2 answers first, then read 1 answers late; separately, read 1 fails late.
+        c.took_preview(&key, now, seq2, Ok(classed("v1", Some("ks_2"))), "changed");
+        c.took_preview(
+            &key,
+            first.clone(),
+            seq1,
+            Ok(classed("v1", Some("ks_1"))),
+            "changed",
+        );
+        c.took_preview(&key, first, seq1, Err("KIFF is offline".into()), "changed");
+        assert_eq!(
+            c.kinds_to_confirm(&d).unwrap().unwrap().said["crd_1"],
+            "ks_2",
+            "read 2's preview stays drawn and confirmable"
+        );
+        // And a late answer for other picks changes nothing either.
+        let other = std::collections::BTreeMap::from([(
+            "refund".to_string(),
+            crate::tool_kinds::ToolKind::Read,
+        )]);
+        c.took_preview(&key, other, seq2, Err("KIFF is offline".into()), "changed");
+        assert_eq!(
+            c.kinds_to_confirm(&d).unwrap().unwrap().said["crd_1"],
+            "ks_2"
+        );
+        assert!(c.kind_pick_why.is_empty());
+    }
+
+    #[test]
+    fn a_refused_preview_or_one_at_another_version_drops_the_picks_and_says_why() {
+        let mut c = approval_thread(None);
+        let d = classed("v1", None);
+        c.took_draft("drf_s1", Ok(d.clone()));
+        let key = crate::tool_kinds::pick_key(&d);
+        let kinds = |c: &crate::coach_send::Conversation| match approval_of(c).draft {
+            Some(DraftShown::Card { kinds, .. }) => kinds.unwrap(),
+            other => panic!("{other:?}"),
+        };
+        assert!(c.say_reads(&d, "api_details"));
+        let picks = c.kind_picks[&key].clone();
+        c.took_preview(
+            &key,
+            picks,
+            c.kind_pick_seq,
+            Err("KIFF is offline".into()),
+            "changed",
+        );
+        assert!(c.kind_picks.is_empty() && c.kind_previews.is_empty());
+        assert_eq!(c.kinds_to_confirm(&d), Ok(None), "the confirm as before");
+        let k = kinds(&c);
+        assert_eq!(k.refused.as_deref(), Some("KIFF is offline"));
+        assert!(k.groups.iter().flat_map(|g| &g.rows).all(|r| !r.picked));
+        // Picking again clears the reason; a preview at another version drops it with the Card's words.
+        assert!(c.say_reads(&d, "api_details"));
+        assert_eq!(kinds(&c).refused, None);
+        let picks = c.kind_picks[&key].clone();
+        c.took_preview(
+            &key,
+            picks,
+            c.kind_pick_seq,
+            Ok(classed("v2", Some("ks_1"))),
+            "The Card changed",
+        );
+        assert!(c.kind_picks.is_empty());
+        assert_eq!(kinds(&c).refused.as_deref(), Some("The Card changed"));
     }
 
     #[test]

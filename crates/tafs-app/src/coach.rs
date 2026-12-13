@@ -909,6 +909,7 @@ impl Page {
         let Some(picks) = self.conv.borrow().kind_picks.get(&key).cloned() else {
             return;
         };
+        let seq = self.conv.borrow().kind_pick_seq;
         let CoachSource::Cloud {
             kept, languages, ..
         } = self.source.clone()
@@ -927,10 +928,19 @@ impl Page {
             if !p.open() {
                 return;
             }
-            match read {
+            // Refused: the picks go, with KIFF's reason (or the app's plain words), as on the iPhone and the Mac.
+            let read = match read {
                 Err(Fail::SignedOut) => return p.signed_out(),
-                read => p.conv.borrow_mut().took_preview(&key, picks, read.ok()),
-            }
+                Ok(d) => Ok(d),
+                Err(Fail::Why(why)) if !why.trim().is_empty() => Err(why),
+                Err(Fail::Why(_)) => {
+                    Err(tafs_core::signin::plain_words(&p.w, 200).unwrap_or_default())
+                }
+            };
+            let changed = p.w.line("version.out_of_date_card").unwrap_or_default();
+            p.conv
+                .borrow_mut()
+                .took_preview(&key, picks, seq, read, &changed);
             p.draw();
         });
     }
@@ -3695,6 +3705,11 @@ fn kinds_section(
     v.append(&eyebrow(&k.heading, false));
     if let Some(n) = &k.unknown_count {
         v.append(&text(n, 12, 500, &["tafs-amber-text"]));
+    }
+    if let Some(why) = &k.refused {
+        let l = text(why, 12, 400, &["tafs-no"]);
+        l.set_widget_name("kinds.refused");
+        v.append(&l);
     }
     for g in &k.groups {
         let group = gtk::Box::new(gtk::Orientation::Vertical, 4);

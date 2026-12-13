@@ -236,6 +236,8 @@ pub struct KindLines {
     /// "1 tool KIFF doesn't know", when there are any.
     pub unknown_count: Option<String>,
     pub groups: Vec<KindGroup>,
+    /// Why the person's picks were dropped: KIFF's preview for them was refused, or the Card changed.
+    pub refused: Option<String>,
 }
 
 /// One kind's tools: "Reads · always allowed", then each.
@@ -342,6 +344,7 @@ pub fn lines(
         heading: w.line("may_do.heading")?,
         unknown_count,
         groups: out,
+        refused: None,
     }))
 }
 
