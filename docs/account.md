@@ -257,6 +257,12 @@ chats stays, and Delete account keeps its `export_first` line.
   - The link is read bare: no session or other header, and no redirect followed.
   - A save that doesn't finish removes its `.part`, and so does one whose session ends (sign-out
     stops it between parts). The picked file is left as it was.
+  - A save that had its link and didn't finish says why, in the shared lines the phones and the
+    Mac say (`save_failed`): a download that stopped (a link run out, no network, a sign-out) is
+    "Your data didn't download. Check your connection and try again." (`export.download_stopped`),
+    and a file this computer couldn't write (a full disk, a folder it may not write) is "Your data
+    wasn't saved: this computer couldn't save the file…" (`export.download_not_saved`).
+    `kiff::download_to` keeps the two apart. Never `error.ours`: the server answered.
   - If that fresh read finds the download no longer kept (its 24 hours are over, or a new one
     replaced it), the row shows Download my data again with the shared line "This download is no
     longer kept. Start a new one from Download my data." (`export.download_gone`), as the phones

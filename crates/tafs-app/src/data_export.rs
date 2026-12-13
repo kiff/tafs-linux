@@ -161,23 +161,55 @@ fn start_with(
 /// `<path>.part` and moved onto `path` only once it's whole, as the phones and the Mac do: a save
 /// that didn't finish removes its `.part` and leaves whatever was at `path` as it was (a file the
 /// person picked to replace stays theirs until the new one is whole).
-fn save_now(link: &str, path: &std::path::Path, session: u64) -> bool {
+/// How a Save that had its link didn't finish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveFailure {
+    /// The download stopped: the link ran out, the network went, a session that ended.
+    Stopped,
+    /// This computer couldn't write the file: a full disk, or a place it may not write.
+    NotWritten,
+}
+
+/// What Save says when it had its link and didn't finish, in the shared lines the phones and the
+/// Mac say: a download that stopped asks to check the connection, and a file this computer
+/// couldn't write asks for space or another place. Never `error.ours`: the server answered.
+fn save_failed(w: &WordBook, how: SaveFailure) -> String {
+    match how {
+        SaveFailure::Stopped => w.line("export.download_stopped").unwrap_or_default(),
+        SaveFailure::NotWritten => {
+            let device = w.line("device.linux").unwrap_or_default();
+            w.get("export.download_not_saved", &[("device", &device)])
+                .unwrap_or_default()
+        }
+    }
+}
+
+fn save_now(link: &str, path: &std::path::Path, session: u64) -> Result<(), SaveFailure> {
     let part = part_of(path);
-    let Ok(mut file) = open_part(&part) else {
-        return false;
-    };
+    let mut file = open_part(&part).map_err(|_| SaveFailure::NotWritten)?;
     let saved = {
         let mut to = std::io::BufWriter::new(&mut file);
         let keep_going = move || SESSION.load(Ordering::SeqCst) == session;
-        crate::kiff::download_to(link, &mut to, &keep_going) && to.into_inner().is_ok()
-    } && file.sync_all().is_ok();
+        crate::kiff::download_to(link, &mut to, &keep_going).and_then(|()| {
+            to.into_inner()
+                .map(drop)
+                .map_err(|_| SaveFailure::NotWritten)
+        })
+    }
+    .and_then(|()| file.sync_all().map_err(|_| SaveFailure::NotWritten));
     drop(file);
     // A session that ended as the last bytes came keeps nothing either.
-    if saved && SESSION.load(Ordering::SeqCst) == session && std::fs::rename(&part, path).is_ok() {
-        return true;
+    let saved = saved.and_then(|()| {
+        if SESSION.load(Ordering::SeqCst) != session {
+            Err(SaveFailure::Stopped)
+        } else {
+            std::fs::rename(&part, path).map_err(|_| SaveFailure::NotWritten)
+        }
+    });
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&part);
     }
-    let _ = std::fs::remove_file(&part);
-    false
+    saved
 }
 
 /// The `.part` opened new, 0600: anything already at that name (a part left by a crash, a file
@@ -400,13 +432,13 @@ impl Row {
             let session = me.session;
             let saved = gio::spawn_blocking(move || save_now(&link, &path, session))
                 .await
-                .unwrap_or(false);
+                .unwrap_or(Err(SaveFailure::Stopped));
             me.busy.set(false);
             if !me.current() {
                 return;
             }
-            if !saved {
-                *me.why.borrow_mut() = Some(w.line("error.ours").unwrap_or_default());
+            if let Err(how) = saved {
+                *me.why.borrow_mut() = Some(save_failed(&w, how));
             }
             me.draw();
         });
@@ -651,7 +683,11 @@ mod tests {
         {
             let path = scratch(&format!("bad-{n}.zip"));
             std::fs::write(&path, b"bytes").unwrap();
-            assert!(!save_now(link, &path, session()), "{link}");
+            assert_eq!(
+                save_now(link, &path, session()),
+                Err(SaveFailure::Stopped),
+                "{link}"
+            );
             assert_eq!(std::fs::read(&path).unwrap(), b"bytes", "{link}");
             assert!(!part_of(&path).exists(), "{link}");
         }
@@ -664,12 +700,18 @@ mod tests {
         let path = scratch("ended.zip");
         std::fs::write(&path, b"bytes").unwrap();
         let ended = session().wrapping_sub(1);
-        assert!(!save_now("https://storage.example/x.zip", &path, ended));
+        assert_eq!(
+            save_now("https://storage.example/x.zip", &path, ended),
+            Err(SaveFailure::Stopped)
+        );
         assert_eq!(std::fs::read(&path).unwrap(), b"bytes");
         assert!(!part_of(&path).exists());
         let fresh = scratch("ended-fresh.zip");
         let _ = std::fs::remove_file(&fresh);
-        assert!(!save_now("https://storage.example/x.zip", &fresh, ended));
+        assert_eq!(
+            save_now("https://storage.example/x.zip", &fresh, ended),
+            Err(SaveFailure::Stopped)
+        );
         assert!(!fresh.exists() && !part_of(&fresh).exists());
     }
 
@@ -745,7 +787,7 @@ mod tests {
         let check = "if self::session() != session {\n        return None;\n    }";
         assert!(read[..read.find("crate::kiff::cloud(").unwrap()].contains(check));
         assert!(this.contains("let _ = std::fs::remove_file(&part);"));
-        assert!(this.contains("std::fs::rename(&part, path).is_ok()"));
+        assert!(this.contains("std::fs::rename(&part, path).map_err(|_| SaveFailure::NotWritten)"));
         let download = &kiff[kiff.find("pub fn download_to(").unwrap()..];
         let download = &download[..download.find("\n}\n").unwrap()];
         assert!(download.contains(".redirects(0)"));
@@ -774,5 +816,48 @@ mod tests {
             !after.contains(".state.borrow()"),
             "a link from the state shown before the pick"
         );
+    }
+
+    /// A Save that had its link and didn't finish says where it failed, in the shared lines the
+    /// phones and the Mac say: a download that stopped asks to check the connection; a file this
+    /// computer couldn't write asks for space or another place. Never `error.ours`.
+    #[test]
+    fn a_save_that_fails_says_whether_the_download_stopped_or_the_file_wasnt_written() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let stopped = save_failed(&w, SaveFailure::Stopped);
+        assert_eq!(stopped, w.line("export.download_stopped").unwrap());
+        assert!(stopped.contains("connection"));
+        assert_eq!(
+            save_failed(&w, SaveFailure::NotWritten),
+            "Your data wasn't saved: this computer couldn't save the file. Free up some \
+             space or choose another place, then try again."
+        );
+        let fr = WordBook::load(&WordBook::default_root(), "fr").unwrap();
+        let device = fr.line("device.linux").unwrap();
+        assert_eq!(
+            save_failed(&fr, SaveFailure::NotWritten),
+            fr.get("export.download_not_saved", &[("device", &device)])
+                .unwrap()
+        );
+        // A place this computer can't write (a folder that isn't there): not written, before
+        // anything is asked of the network.
+        let nowhere = scratch("no-such-folder").join("tafs.zip");
+        assert_eq!(
+            save_now("https://storage.example/x.zip", &nowhere, session()),
+            Err(SaveFailure::NotWritten)
+        );
+        // Save says it in those lines, never error.ours.
+        let this = include_str!("data_export.rs");
+        let save = &this[this.find("    fn save(self: &Rc<Self>").unwrap()..];
+        let save = &save[..save.find("\n    }\n").unwrap()];
+        let after = &save[save.find("save_now(").unwrap()..];
+        assert!(after.contains("Some(save_failed(&w, how))"));
+        assert!(!after.contains("error.ours"));
+        // The download keeps a write that fails apart from one that stopped.
+        let kiff = include_str!("kiff.rs");
+        let download = &kiff[kiff.find("pub fn download_to(").unwrap()..];
+        let download = &download[..download.find("\n}\n").unwrap()];
+        assert!(download.contains("Ok(n) => file.write_all(&part[..n]).map_err(|_| NotWritten)?,"));
+        assert!(download.contains("Ok(0) => return file.flush().map_err(|_| NotWritten),"));
     }
 }
