@@ -193,6 +193,11 @@ pub enum DraftShown {
         title: Option<String>,
         next_words: Option<String>,
         lines: Vec<String>,
+        /// What this taf may do, by kind, under the Card being approved (`tool_kinds`): none for
+        /// the one approved next, and none when KIFF sent no class for its grants.
+        kinds: Option<crate::tool_kinds::KindLines>,
+        /// KIFF's id for the draft, whose picks "It only reads" changes.
+        draft: String,
     },
     /// KIFF wouldn't give it: its reason, and Try again, which reads draft `id` again.
     NotRead {
@@ -218,6 +223,9 @@ pub struct Drafts<'a> {
     pub key_approves: bool,
     /// The card whose Card step is being approved now.
     pub approving: Option<&'a str>,
+    /// The person's kinds and KIFF's previews for them, by draft id and version (`kindPicks`,
+    /// `kindPreviews`): None where there are none to draw.
+    pub kinds: Option<&'a crate::coach_send::Conversation>,
 }
 
 impl<'a> Drafts<'a> {
@@ -1196,10 +1204,38 @@ fn approval_lines(
             try_again: w.line("common.try_again")?,
         }),
         (Some(d), _) if d.cards.is_some() && !(next && next_words.is_none()) => {
+            // The person's kinds on it, and KIFF's draft read with them written in: its lines, with
+            // "You said…", are what's drawn and signed. None read yet for these picks: the Card as
+            // drafted, and the confirm refuses until one is (`tool_kinds::to_confirm`).
+            let picks = drafts
+                .kinds
+                .and_then(|k| k.kind_picks.get(&crate::tool_kinds::pick_key(d)))
+                .cloned()
+                .unwrap_or_default();
+            let shown = drafts.kinds.and_then(|k| k.preview_of(d)).unwrap_or(d);
             Some(DraftShown::Card {
+                draft: d.id.clone(),
                 title: if next { None } else { Some(d.card_title(w)?) },
+                kinds: if next {
+                    None
+                } else {
+                    crate::tool_kinds::lines(
+                        w,
+                        &crate::tool_kinds::rows(d.cards.as_deref().unwrap_or_default()),
+                        &picks,
+                        &vendor,
+                    )?
+                    .map(|k| crate::tool_kinds::KindLines {
+                        refused: drafts.kinds.and_then(|c| {
+                            c.kind_pick_why
+                                .get(&crate::tool_kinds::pick_key(d))
+                                .cloned()
+                        }),
+                        ..k
+                    })
+                },
                 next_words: if next { next_words } else { None },
-                lines: d.lines(w)?,
+                lines: shown.lines(w)?,
             })
         }
         (None, Some(id)) if !replaced => Some(match drafts.errors.get(id) {
@@ -1995,6 +2031,7 @@ pub fn lines(
                 knobs: None,
                 key_approves: false,
                 approving: None,
+                kinds: None,
             },
             live: None,
             streaming: false,
@@ -2028,6 +2065,7 @@ pub fn conversation_lines(
                 knobs: Some(&c.knobs),
                 key_approves: c.key_approves,
                 approving: c.approving.as_deref(),
+                kinds: Some(c),
             },
             live: c.live.as_ref().map(|l| (l, &c.live_before)),
             streaming: !c.live_text().is_empty(),
@@ -2860,6 +2898,8 @@ mod tests {
                 title: Some("Refunds' Card".into()),
                 next_words: None,
                 lines: vec!["Refund a payment: up to €5 each".into()],
+                kinds: None,
+                draft: "drf_s1".into(),
             })
         );
         assert!(a.gate.is_some(), "Approve stays the phone's");
@@ -2872,6 +2912,210 @@ mod tests {
         // Confirmed, it isn't read again.
         c.took_draft("drf_s1", Ok(draft("confirmed")));
         assert!(c.drafts_to_read().is_empty());
+    }
+
+    #[test]
+    fn the_card_being_approved_says_what_it_may_do_by_kind() {
+        let mut c = approval_thread(None);
+        let classed = AgentDraft::read(
+            json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1",
+                   "label": "Refunds", "cards": [{"lines": ["Refund a payment: up to €5 each"],
+                   "grants": [
+                       {"action": "list_charges", "title": "Look up payments", "tool_class": "read", "kind_known": true},
+                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": true},
+                       {"action": "refund", "title": "Refund a payment", "tool_class": "money"}]}]})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        c.took_draft("drf_s1", Ok(classed));
+        let Some(DraftShown::Card { kinds: Some(k), .. }) = approval_of(&c).draft else {
+            panic!("the kinds are drawn under the Card being approved");
+        };
+        assert_eq!(k.heading, "What this taf may do");
+        let heads: Vec<_> = k.groups.iter().map(|g| g.heading.as_str()).collect();
+        assert_eq!(
+            heads,
+            [
+                "Reads · always allowed",
+                "Can't be undone · asks you each time",
+                "Money · asks you every time"
+            ]
+        );
+        assert_eq!(k.unknown_count.as_deref(), Some("1 tool KIFF doesn't know"));
+        // A draft with no classes draws none.
+        c.took_draft("drf_s1", Ok(draft("draft")));
+        assert!(matches!(
+            approval_of(&c).draft,
+            Some(DraftShown::Card { kinds: None, .. })
+        ));
+    }
+
+    fn classed(version: &str, said: Option<&str>) -> AgentDraft {
+        let mut card = json!({"id": "crd_1", "lines": ["Refund a payment: up to €5 each"],
+            "grants": [
+                {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": true},
+                {"action": "refund", "title": "Refund a payment", "tool_class": "money"}]});
+        if let Some(said) = said {
+            card["kinds_said"] = json!(said);
+            card["lines"] = json!([
+                "Refund a payment: up to €5 each",
+                "You said API details only reads"
+            ]);
+        }
+        AgentDraft::read(
+            json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": version,
+                   "label": "Refunds", "cards": [card]})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tool_said_to_only_read_is_drawn_from_kiffs_preview_and_confirmed_with_it() {
+        let mut c = approval_thread(None);
+        let d = classed("v1", None);
+        c.took_draft("drf_s1", Ok(d.clone()));
+        let card = |c: &crate::coach_send::Conversation| match approval_of(c).draft {
+            Some(DraftShown::Card { lines, kinds, .. }) => (lines, kinds.unwrap()),
+            other => panic!("{other:?}"),
+        };
+        let said = |k: &crate::tool_kinds::KindLines| {
+            k.groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .find(|r| r.action == "api_details")
+                .unwrap()
+                .clone()
+        };
+        assert!(said(&card(&c).1).say_reads.is_some());
+        assert!(!c.say_reads(&d, "refund"), "money is never lowered here");
+        assert!(c.say_reads(&d, "api_details"));
+        // Picked, with no preview yet: the Card as drafted, and the confirm refuses.
+        let (lines, k) = card(&c);
+        assert_eq!(lines, ["Refund a payment: up to €5 each"]);
+        assert!(said(&k).picked);
+        assert_eq!(c.kinds_to_confirm(&d), Err(()));
+        // A late answer for other picks changes nothing.
+        let key = crate::tool_kinds::pick_key(&d);
+        c.took_preview(
+            &key,
+            std::collections::BTreeMap::new(),
+            c.kind_pick_seq,
+            Ok(classed("v1", Some("ks_1"))),
+            "changed",
+        );
+        assert_eq!(c.preview_of(&d), None);
+        assert!(said(&card(&c).1).picked);
+        // KIFF's preview: its lines drawn, and its kinds_said confirmed.
+        c.took_preview(
+            &key,
+            c.kind_picks[&key].clone(),
+            c.kind_pick_seq,
+            Ok(classed("v1", Some("ks_1"))),
+            "changed",
+        );
+        let (lines, _) = card(&c);
+        assert_eq!(
+            lines,
+            [
+                "Refund a payment: up to €5 each",
+                "You said API details only reads"
+            ]
+        );
+        let picked = c.kinds_to_confirm(&d).unwrap().unwrap();
+        assert_eq!(picked.kinds["api_details"], "read");
+        assert_eq!(picked.said["crd_1"], "ks_1");
+        // Taken back: no picks, no preview, the confirm as before.
+        assert!(c.say_reads(&d, "api_details"));
+        assert!(c.kind_picks.is_empty() && c.kind_previews.is_empty());
+        assert_eq!(c.kinds_to_confirm(&d), Ok(None));
+        assert_eq!(card(&c).0, ["Refund a payment: up to €5 each"]);
+        // A changed Card asks again: picks are kept by id and version.
+        assert!(c.say_reads(&d, "api_details"));
+        let v2 = classed("v2", None);
+        assert_eq!(c.kinds_to_confirm(&v2), Ok(None));
+    }
+
+    #[test]
+    fn a_late_preview_for_earlier_picks_never_replaces_or_drops_the_current_one() {
+        let mut c = approval_thread(None);
+        let d = classed("v1", None);
+        c.took_draft("drf_s1", Ok(d.clone()));
+        let key = crate::tool_kinds::pick_key(&d);
+        // Said, taken back, said again: read 1 was for the first picks, read 2 is for these, the same picks.
+        assert!(c.say_reads(&d, "api_details"));
+        let (first, seq1) = (c.kind_picks[&key].clone(), c.kind_pick_seq);
+        assert!(c.say_reads(&d, "api_details"));
+        assert!(c.say_reads(&d, "api_details"));
+        let (now, seq2) = (c.kind_picks[&key].clone(), c.kind_pick_seq);
+        assert_eq!(first, now);
+        // Read 2 answers first, then read 1 answers late; separately, read 1 fails late.
+        c.took_preview(&key, now, seq2, Ok(classed("v1", Some("ks_2"))), "changed");
+        c.took_preview(
+            &key,
+            first.clone(),
+            seq1,
+            Ok(classed("v1", Some("ks_1"))),
+            "changed",
+        );
+        c.took_preview(&key, first, seq1, Err("KIFF is offline".into()), "changed");
+        assert_eq!(
+            c.kinds_to_confirm(&d).unwrap().unwrap().said["crd_1"],
+            "ks_2",
+            "read 2's preview stays drawn and confirmable"
+        );
+        // And a late answer for other picks changes nothing either.
+        let other = std::collections::BTreeMap::from([(
+            "refund".to_string(),
+            crate::tool_kinds::ToolKind::Read,
+        )]);
+        c.took_preview(&key, other, seq2, Err("KIFF is offline".into()), "changed");
+        assert_eq!(
+            c.kinds_to_confirm(&d).unwrap().unwrap().said["crd_1"],
+            "ks_2"
+        );
+        assert!(c.kind_pick_why.is_empty());
+    }
+
+    #[test]
+    fn a_refused_preview_or_one_at_another_version_drops_the_picks_and_says_why() {
+        let mut c = approval_thread(None);
+        let d = classed("v1", None);
+        c.took_draft("drf_s1", Ok(d.clone()));
+        let key = crate::tool_kinds::pick_key(&d);
+        let kinds = |c: &crate::coach_send::Conversation| match approval_of(c).draft {
+            Some(DraftShown::Card { kinds, .. }) => kinds.unwrap(),
+            other => panic!("{other:?}"),
+        };
+        assert!(c.say_reads(&d, "api_details"));
+        let picks = c.kind_picks[&key].clone();
+        c.took_preview(
+            &key,
+            picks,
+            c.kind_pick_seq,
+            Err("KIFF is offline".into()),
+            "changed",
+        );
+        assert!(c.kind_picks.is_empty() && c.kind_previews.is_empty());
+        assert_eq!(c.kinds_to_confirm(&d), Ok(None), "the confirm as before");
+        let k = kinds(&c);
+        assert_eq!(k.refused.as_deref(), Some("KIFF is offline"));
+        assert!(k.groups.iter().flat_map(|g| &g.rows).all(|r| !r.picked));
+        // Picking again clears the reason; a preview at another version drops it with the Card's words.
+        assert!(c.say_reads(&d, "api_details"));
+        assert_eq!(kinds(&c).refused, None);
+        let picks = c.kind_picks[&key].clone();
+        c.took_preview(
+            &key,
+            picks,
+            c.kind_pick_seq,
+            Ok(classed("v2", Some("ks_1"))),
+            "The Card changed",
+        );
+        assert!(c.kind_picks.is_empty());
+        assert_eq!(kinds(&c).refused.as_deref(), Some("The Card changed"));
     }
 
     #[test]
@@ -2907,6 +3151,8 @@ mod tests {
                 title: None,
                 next_words: Some("Next, you approve Refunds' Card.".into()),
                 lines: vec!["Refund a payment: up to €5 each".into()],
+                kinds: None,
+                draft: "drf_s1".into(),
             })
         );
         // Marked next with no words, it isn't drawn.

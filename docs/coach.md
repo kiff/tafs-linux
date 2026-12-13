@@ -335,6 +335,47 @@ takes the phone's approval key only), which a computer never does. Signing in at
 access, and a drive runs on the phone for KIFF's critical key. Those cards keep the can't-approve
 line where those buttons go.
 
+### What the Card may do, by kind
+
+Under the Card being approved, the approval says what this taf may do, by kind (`tool_kinds`, as
+Android's and the iPhone's `ToolKinds`): Reads, Changes, Can't be undone, Deletes and Money, each
+with how it runs ("always allowed", "on its own, for this job", "asks you each time", "closed",
+"asks you every time"), then its tools.
+
+- **Only from KIFF's drafted grants.** A grant's kind is its own `kind` when it's at or above `kind_floor`, else its `tool_class`; a
+  grant KIFF sends no class for isn't drawn. Nothing is worked out from a tool's name here. The
+  fields are read leniently: text only as text, and `kind_known` and `kind_unknown` only as a JSON
+  `true`. A field of another shape is left out and never fails the draft's read.
+- **How sure KIFF is:** "✓ known" where KIFF says review covers the tool (`kind_known`); "not
+  known" only where KIFF marks it so (`kind_unknown`), never worked out from the floor, with
+  "1 tool KIFF doesn't know" over the groups; "? guessed" where its floor is below its class
+  otherwise. Pressed, a mark says why in KIFF's terms: a tool KIFF doesn't know on a `read` floor
+  says its app marks it read-only, on any other floor only that it asks each time. A floor at the
+  class is unmarked.
+- **The kinds the person may pick** (for the change sheet that signs them): from `kind_floor` up to
+  Deletes, never into Money, and money stays money. On a `read` floor, "it only reads" or the
+  tool's class and stricter, never Changes (KIFF refuses `write` there).
+- **"It only reads"** is offered on one row only: a tool KIFF doesn't know (`kind_unknown`) on a
+  `read` floor above its class (`ToolKindRow::says_reads`). Pressed, KIFF's words for it
+  (`may_do.kind.you_say_reads`, naming the tool) are said first, and OK alone keeps the pick.
+  The row stays under its class, marked "you said it only reads", with its class's name to take
+  the pick back. Picks are kept by the draft's id and version (`tool_kinds::pick_key`), so a
+  changed Card asks again, and go with the conversation, at sign-out and at an account switch.
+- **KIFF's preview.** With picks, the draft is read again with them written in
+  (`drafts::draft_picked_read`: `GET /v1/me/agent-drafts/{id}?kind=<action>:<kind>`, once for
+  each, form-encoded, in the actions' order), and the Card is drawn from that read, "You said…"
+  lines included. A preview is taken only for the picks it was read for, unchanged since (`kind_pick_seq`): a late
+  answer for picks since taken back and said again changes nothing. A refused preview, or one at another version,
+  drops the picks, as on the iPhone and the Mac, and the reason is said under the kinds (`kind_pick_why`: KIFF's, or
+  "the Card changed") until the person picks again. A tool KIFF doesn't know whose class is already a read is never
+  offered "It only reads".
+- **The confirm.** On the Card step, the confirm carries `kinds` (each pick by tool) and
+  `kinds_said` (each Card's digest from the preview, by the Card's `id`) beside `version`
+  (`tool_kinds::to_confirm`, `Act::with_kinds`). Picks with no preview read for exactly them ask
+  nothing: the card says the Card changed (`version.out_of_date_card`). With no picks the body is
+  `{"version":…}` as before; a trial's confirm never carries kinds.
+- The Card marked as approved next draws no kinds.
+
 ### An approval's Card step, on the security key
 
 On an approval whose connection is already made (tafs cloud's `connection.done`), whose Card comes

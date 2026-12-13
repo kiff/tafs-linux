@@ -401,6 +401,7 @@ impl Opener {
                     draft: "d".into(),
                     version: "v".into(),
                     trial: true,
+                    kinds: None,
                 },
             )
     }

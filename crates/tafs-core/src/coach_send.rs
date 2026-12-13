@@ -826,6 +826,27 @@ pub struct Conversation {
     pub drafts: HashMap<String, crate::drafts::AgentDraft>,
     /// Why KIFF's draft wasn't read, by id, until a read gives it (`setupDraftErrors`).
     pub draft_errors: HashMap<String, String>,
+    /// The person's kinds on an approval's Card, by `tool_kinds::pick_key` (the draft's id and
+    /// version), so a changed Card asks again (`kindPicks`). Gone with the conversation, at
+    /// sign-out and at an account switch.
+    pub kind_picks:
+        HashMap<String, std::collections::BTreeMap<String, crate::tool_kinds::ToolKind>>,
+    /// The draft as KIFF answers it with those picks written in, by the same key, and the picks it
+    /// was read for (`kindPreviews`): its "You said…" lines are drawn, and its `kinds_said` go in
+    /// the confirm.
+    pub kind_previews: HashMap<
+        String,
+        (
+            std::collections::BTreeMap<String, crate::tool_kinds::ToolKind>,
+            crate::drafts::AgentDraft,
+        ),
+    >,
+    /// Why KIFF's preview for the person's picks wasn't read, by the same key (`kindPickWhy`): the picks are dropped with it,
+    /// as on the iPhone and the Mac, and it's said under the kinds until the person picks again.
+    pub kind_pick_why: HashMap<String, String>,
+    /// Moved on by every change of the picks: a preview read is taken only at the count it was read for, so a late answer
+    /// for picks since taken back and said again never replaces or drops the current one.
+    pub kind_pick_seq: u64,
     /// planque's grants as this computer read them (`AppModel.grants`): None until read.
     pub grants: Option<Vec<crate::connections::Grant>>,
     /// Each dial card's taf's dial as tafs cloud read it, by tafs cloud's id (`knobs`).
@@ -1006,6 +1027,89 @@ impl Conversation {
                 self.draft_errors.insert(id.to_string(), why);
             }
         }
+    }
+
+    /// The person says a tool KIFF doesn't know only reads, on the Card of `draft` (`pickKind`):
+    /// kept only where the row offers it, and any preview read for other picks is dropped, so the
+    /// confirm refuses until one is read for these. Picking it again takes it back. True when the
+    /// picks changed, so a preview is read.
+    pub fn say_reads(&mut self, draft: &crate::drafts::AgentDraft, action: &str) -> bool {
+        let key = crate::tool_kinds::pick_key(draft);
+        let rows = crate::tool_kinds::rows(draft.cards.as_deref().unwrap_or_default());
+        let now = self.kind_picks.get(&key).cloned().unwrap_or_default();
+        let next = if now.get(action) == Some(&crate::tool_kinds::ToolKind::Read) {
+            let mut n = now.clone();
+            n.remove(action);
+            n
+        } else {
+            match crate::tool_kinds::say_reads(&rows, &now, action) {
+                Some(n) => n,
+                None => return false,
+            }
+        };
+        self.kind_previews.remove(&key);
+        self.kind_pick_why.remove(&key);
+        self.kind_pick_seq += 1;
+        if next.is_empty() {
+            self.kind_picks.remove(&key);
+        } else {
+            self.kind_picks.insert(key, next);
+        }
+        true
+    }
+
+    /// A preview read for the picks under `key` (`readKindPreview`), taken only if the picks are still those, unchanged since
+    /// (`seq`, `kind_pick_seq` when it was asked for): a late answer for earlier picks changes nothing. Read at this id and version, it's kept and drawn. Refused, or read at another version,
+    /// the picks go with it, as on the iPhone and the Mac (`kindPickWhy`): `why` is KIFF's reason, or the Card changed.
+    pub fn took_preview(
+        &mut self,
+        key: &str,
+        read_for: std::collections::BTreeMap<String, crate::tool_kinds::ToolKind>,
+        seq: u64,
+        read: Result<crate::drafts::AgentDraft, String>,
+        changed: &str,
+    ) {
+        if seq != self.kind_pick_seq || self.kind_picks.get(key) != Some(&read_for) {
+            return;
+        }
+        let why = match read {
+            Ok(d) if crate::tool_kinds::pick_key(&d) == key => {
+                self.kind_previews.insert(key.to_string(), (read_for, d));
+                return;
+            }
+            Ok(_) => changed.to_string(),
+            Err(why) => why,
+        };
+        self.kind_picks.remove(key);
+        self.kind_previews.remove(key);
+        self.kind_pick_why.insert(key.to_string(), why);
+    }
+
+    /// The preview drawn for `draft`: only one read for exactly the picks kept now.
+    pub fn preview_of(
+        &self,
+        draft: &crate::drafts::AgentDraft,
+    ) -> Option<&crate::drafts::AgentDraft> {
+        let key = crate::tool_kinds::pick_key(draft);
+        let picks = self.kind_picks.get(&key)?;
+        self.kind_previews
+            .get(&key)
+            .filter(|(read_for, _)| read_for == picks)
+            .map(|(_, d)| d)
+    }
+
+    /// What the Card step's confirm of `draft` carries (`tool_kinds::to_confirm`).
+    #[allow(clippy::result_unit_err)]
+    pub fn kinds_to_confirm(
+        &self,
+        draft: &crate::drafts::AgentDraft,
+    ) -> Result<Option<crate::tool_kinds::Picked>, ()> {
+        let key = crate::tool_kinds::pick_key(draft);
+        crate::tool_kinds::to_confirm(
+            draft,
+            self.kind_picks.get(&key),
+            self.kind_previews.get(&key),
+        )
     }
 
     /// tafs cloud's thread read (`loadSetupThread`): with what was sent from here that it doesn't

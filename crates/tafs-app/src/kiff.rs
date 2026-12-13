@@ -1145,6 +1145,7 @@ mod tests {
             draft: "drf_1".into(),
             version: "v3".into(),
             trial: true,
+            kinds: None,
         };
         let (cm, cp, cb) = confirm.request().unwrap();
         assert_eq!(
