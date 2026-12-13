@@ -3938,6 +3938,67 @@ mod tests {
         assert_eq!(approval_of(&answered).setup_reads, None);
     }
 
+    /// A Shopify order desk, connected, whose Setup is asked again for four reads: the order list
+    /// KIFF knows is a read, a stock level KIFF doesn't know on a read floor under a write class,
+    /// a customer search whose class is already a read, and a fraud check KIFF doesn't know on a
+    /// write floor. From the grant as planque gives it to the lines drawn: one preview read with
+    /// every tool, and only the stock level says the person can say it only reads on the phone.
+    #[test]
+    fn a_shopify_order_desks_reask_names_the_phone_only_where_the_pick_is_offered() {
+        let tools = [
+            "shopify_list_orders",
+            "shopify_get_inventory_level",
+            "shopify_search_customers",
+            "shopify_order_risk",
+        ];
+        let ask = json!({"vendor": "Shopify", "setup_reads_ask": {"tools": tools, "digest": "sha256:shop-ask"}});
+        let g = grant("connected", ask);
+        let asked = g.setup_reads_ask.clone().expect("the re-ask");
+        assert_eq!(asked.digest, "sha256:shop-ask");
+        let preview = crate::drafts::setup_reads_preview("g1", &asked.tools).unwrap();
+        assert_eq!(preview.method(), "GET");
+        assert_eq!(
+            preview.path(),
+            "/v1/me/setup-reads/preview?grant=g1&tool=shopify_list_orders&tool=shopify_get_inventory_level&tool=shopify_search_customers&tool=shopify_order_risk"
+        );
+        let answer = r#"{"cards":[{"id":"setup-reads-g2","grants":[]},{"id":"setup-reads-g1","subject":"setup","grants":[
+            {"action":"shopify_list_orders","title":"List orders","tool_class":"read","kind":"read","kind_known":true},
+            {"action":"shopify_get_inventory_level","title":"Read a stock level","tool_class":"write","kind_floor":"read","kind_unknown":true},
+            {"action":"shopify_search_customers","title":"Search customers","tool_class":"read","kind_floor":"read","kind_unknown":true},
+            {"action":"shopify_order_risk","title":"Check an order's fraud risk","tool_class":"write","kind_floor":"write","kind_unknown":true}],
+            "lines":["Setup may read Shopify: up to 50 reads a day"]}]}"#;
+        let card = crate::drafts::setup_reads_card(answer.as_bytes(), "g1").expect("g1's Card");
+        let mut c = grant_thread(None);
+        c.grants = Some(vec![g]);
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:shop-ask".into(), card));
+        let k = approval_of(&c).setup_reads.expect("the re-ask's kinds");
+        let rows: Vec<_> = k.groups.iter().flat_map(|g| &g.rows).collect();
+        assert_eq!(rows.len(), 4);
+        let row = |a: &str| *rows.iter().find(|r| r.action == a).unwrap();
+        assert!(
+            rows.iter().all(|r| r.say_reads.is_none() && !r.picked),
+            "no pick on this computer"
+        );
+        assert_eq!(
+            row("shopify_list_orders").sureness,
+            crate::tool_kinds::Sureness::Known
+        );
+        assert_eq!(
+            row("shopify_get_inventory_level").why.as_deref(),
+            Some("KIFF doesn't know what this tool does, so it asks you each time. Shopify marks it as read-only: if it only reads, you can say so when you approve on your phone or iPad.")
+        );
+        let plain = "KIFF doesn't know what this tool does, so it asks you each time.";
+        assert_eq!(row("shopify_search_customers").why.as_deref(), Some(plain));
+        assert_eq!(row("shopify_order_risk").why.as_deref(), Some(plain));
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r.why.as_deref().is_some_and(|w| w.contains("iPad")))
+                .count(),
+            1
+        );
+    }
+
     #[test]
     fn a_dial_card_shows_its_draft_ring_by_ring() {
         let card = json!({
