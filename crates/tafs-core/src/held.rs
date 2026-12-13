@@ -1121,6 +1121,38 @@ pub enum GoneOn {
     Refused,
 }
 
+/// The chat a held call was asked in, as `continueHeld` names it (`chat: {taf, session}`): only
+/// when the run is the answering person's own chat with the taf (not a trial, a job's run, a
+/// door's or another person's). An app that took the answer on Needs you goes back to it; with
+/// none, it stays where it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskingChat {
+    /// The taf, by tafs cloud's id.
+    pub taf: String,
+    pub session: String,
+}
+
+/// `continueHeld`'s `chat`, from a run that went on (2xx) and names both its taf and its session.
+/// Anything else (another status, a blank id, no `chat`) is none.
+pub fn asking_chat(status: u16, body: &[u8]) -> Option<AskingChat> {
+    if !(200..=299).contains(&status) {
+        return None;
+    }
+    let v = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    let chat = v.get("chat")?;
+    let id = |k: &str| {
+        chat.get(k)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    Some(AskingChat {
+        taf: id("taf")?,
+        session: id("session")?,
+    })
+}
+
 /// `continueHeld`'s answer, by its status and body.
 pub fn read_gone_on(status: u16, body: &[u8]) -> GoneOn {
     #[derive(Deserialize, Default)]
@@ -1163,6 +1195,36 @@ mod tests {
             "POST",
             "/v1/tafs/depl_1/holds/ce_1/continue"
         ));
+    }
+
+    #[test]
+    fn a_run_asked_in_the_persons_own_chat_names_that_chat_to_go_back_to() {
+        let goes = br#"{"run":"r1","status":"PAUSED","chat":{"taf":"depl_1","session":"s_9"}}"#;
+        assert_eq!(
+            asking_chat(200, goes),
+            Some(AskingChat {
+                taf: "depl_1".into(),
+                session: "s_9".into()
+            })
+        );
+        // A run with no chat of the person's (a job's, a door's, another member's): none, and the
+        // app stays where it is.
+        assert_eq!(asking_chat(200, br#"{"run":"r1","status":"PAUSED"}"#), None);
+        assert_eq!(
+            asking_chat(200, br#"{"chat":{"taf":"depl_1","session":" "}}"#),
+            None
+        );
+        assert_eq!(
+            asking_chat(200, br#"{"chat":{"taf":"","session":"s_9"}}"#),
+            None
+        );
+        assert_eq!(asking_chat(200, br#"{"chat":null}"#), None);
+        assert_eq!(asking_chat(200, b"not json"), None);
+        // Only a run that went on names it.
+        assert_eq!(
+            asking_chat(409, br#"{"chat":{"taf":"depl_1","session":"s_9"}}"#),
+            None
+        );
     }
 
     #[test]

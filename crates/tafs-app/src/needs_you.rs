@@ -17,6 +17,9 @@ use tafs_core::words::WordBook;
 
 use crate::widgets::{avatar, outline, panel, primary, text, written};
 
+/// Where an answer that went goes back to: the chat that asked, by its taf.
+pub(crate) type Back = Rc<dyn Fn(tafs_core::sidebar::Selection)>;
+
 pub fn page(
     w: Rc<WordBook>,
     n: &NeedsYouLines,
@@ -96,7 +99,7 @@ pub fn page(
         column.append(&p);
     }
     for card in &n.cards {
-        let c = held_card(&w, card);
+        let c = held_card(&w, card, Some(open.clone()));
         by_id.push((card.id.clone(), c.clone().upcast()));
         column.append(&c);
     }
@@ -738,7 +741,9 @@ fn held_mail(w: &WordBook, mail: &tafs_core::held_mail::HeldMail) -> gtk::Box {
 
 /// `HeldCallCard`: an amber-edged panel with the taf, its countdown, the amount, what it asks,
 /// why it's held, the mail it would send, the taf's own words, its details, and what can be done.
-pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
+/// `back`: on Needs you, where an answer that went goes back to the chat that asked; None where
+/// the card sits in that chat or its taf's page already.
+pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Box {
     let p = panel(true);
     let face = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -875,9 +880,11 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
                     c.kiff_id.clone().unwrap_or_else(|| c.id.clone()),
                     w.clone(),
                 );
+                let back = back.clone();
                 b.connect_clicked(move |_| {
                     let card = card.clone();
-                    let (taf, call, w3) = (taf.clone(), call.clone(), w3.clone());
+                    let (taf, call, w3, back) =
+                        (taf.clone(), call.clone(), w3.clone(), back.clone());
                     crate::approval::refuse_then(
                         &w2,
                         tafs_core::sidebar::Mode::Kiff,
@@ -889,7 +896,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
                             if let Some(card) = card.upgrade() {
                                 card.set_visible(false);
                             }
-                            go_on(&w3, &taf, &call, say_on_card(card.clone()));
+                            go_on(&w3, &taf, &call, say_on_card(card.clone()), back.clone());
                         })),
                     );
                 });
@@ -908,9 +915,11 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
                     c.kiff_id.clone().unwrap_or_else(|| c.id.clone()),
                     w.clone(),
                 );
+                let back = back.clone();
                 b.connect_clicked(move |_| {
                     let card = card.clone();
-                    let (taf, call, w3) = (taf.clone(), call.clone(), w3.clone());
+                    let (taf, call, w3, back) =
+                        (taf.clone(), call.clone(), w3.clone(), back.clone());
                     crate::approval::refuse_then(
                         &w2,
                         tafs_core::sidebar::Mode::Kiff,
@@ -922,7 +931,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
                             if let Some(card) = card.upgrade() {
                                 card.set_visible(false);
                             }
-                            go_on(&w3, &taf, &call, say_on_card(card.clone()));
+                            go_on(&w3, &taf, &call, say_on_card(card.clone()), back.clone());
                         })),
                     );
                 });
@@ -950,10 +959,16 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
                         action: c.action.clone(),
                         accounting_version: c.accounting_version,
                     };
-                    let (w2, card, taf) = (w.clone(), p.downgrade(), c.taf.clone());
+                    let (w2, card, taf, back) =
+                        (w.clone(), p.downgrade(), c.taf.clone(), back.clone());
                     b.connect_clicked(move |b| {
-                        let (w3, card, taf, exception) =
-                            (w2.clone(), card.clone(), taf.clone(), exception.clone());
+                        let (w3, card, taf, exception, back) = (
+                            w2.clone(),
+                            card.clone(),
+                            taf.clone(),
+                            exception.clone(),
+                            back.clone(),
+                        );
                         // With "Let this one go out too" on, the call went with the Card: its card
                         // goes, and the run that paused on it goes on, as after Approve once.
                         let done: crate::allow_sheet::Done = Rc::new(move |sent| {
@@ -963,7 +978,13 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines) -> gtk::Box {
                             if let Some(card) = card.upgrade() {
                                 card.set_visible(false);
                             }
-                            go_on(&w3, &taf, &exception, say_on_card(card.clone()));
+                            go_on(
+                                &w3,
+                                &taf,
+                                &exception,
+                                say_on_card(card.clone()),
+                                back.clone(),
+                            );
                         });
                         crate::allow_sheet::open(
                             w2.clone(),
@@ -1070,7 +1091,13 @@ thread_local! {
 /// waits on the call any more (kiff/tafs#1812), tafs cloud's words that nothing ran are said
 /// (`say`), and the taf's chat ends with them and Retry (`runEndedAfterApproval`). Unreached, or
 /// refused otherwise, why is said, in tafs cloud's words or the app's: never swallowed.
-pub(crate) fn go_on(w: &Rc<WordBook>, taf: &str, call: &str, say: Rc<dyn Fn(&str)>) {
+pub(crate) fn go_on(
+    w: &Rc<WordBook>,
+    taf: &str,
+    call: &str,
+    say: Rc<dyn Fn(&str)>,
+    back: Option<Back>,
+) {
     use tafs_core::held::GoneOn;
     let Some(path) = tafs_core::held::continue_path(taf, call) else {
         return;
@@ -1088,25 +1115,38 @@ pub(crate) fn go_on(w: &Rc<WordBook>, taf: &str, call: &str, say: Rc<dyn Fn(&str
         let said = gio::spawn_blocking(move || {
             let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
             match crate::kiff::cloud_send(&kept.token, &languages, "POST", &path, None) {
-                Err(e) => Some((false, why(&words, &e))),
+                Err(e) => (Some((false, why(&words, &e))), None),
                 Ok(a) => match tafs_core::held::read_gone_on(a.status, &a.body) {
-                    GoneOn::Goes(_) | GoneOn::WentOn => None,
-                    GoneOn::RunEnded(said) => Some((true, said)),
-                    GoneOn::Refused => Some((
-                        false,
-                        why(&words, &tafs_core::signin::refusal(&a, Some(&words))),
-                    )),
+                    // Gone on: back to the chat that asked, when tafs cloud names it.
+                    GoneOn::Goes(_) | GoneOn::WentOn => {
+                        (None, tafs_core::held::asking_chat(a.status, &a.body))
+                    }
+                    GoneOn::RunEnded(said) => (Some((true, said)), None),
+                    GoneOn::Refused => (
+                        Some((
+                            false,
+                            why(&words, &tafs_core::signin::refusal(&a, Some(&words))),
+                        )),
+                        None,
+                    ),
                 },
             }
         })
         .await
         // The call's thread itself failed: said as the app's own fault, never dropped.
         .unwrap_or_else(|_| {
-            Some((
-                false,
-                why(&after, &tafs_core::signin::KiffError::Unreadable),
-            ))
+            (
+                Some((
+                    false,
+                    why(&after, &tafs_core::signin::KiffError::Unreadable),
+                )),
+                None,
+            )
         });
+        let (said, chat) = said;
+        if let (Some(back), Some(chat)) = (back, chat) {
+            back(tafs_core::sidebar::Selection::Taf(chat.taf));
+        }
         let Some((ended, said)) = said else {
             return;
         };

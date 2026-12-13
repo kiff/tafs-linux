@@ -256,6 +256,13 @@ from a screen recording or a clipboard manager's history.
   Unreached, or refused otherwise, why is said, in tafs cloud's words or the app's: never
   swallowed (`held::read_gone_on`, `needs_you::go_on`). A taf tafs cloud doesn't hold (KIFF's agent
   alone) sends nothing.
+- **Then back to the chat that asked.** When the run went on and tafs cloud's answer names the
+  chat (`chat: {taf, session}`, only for the person's own chat with that taf: not a trial, a job's
+  run, a door's or another person's), an answer given on Needs you opens that taf, its chat, as
+  the iPad goes back to the chat that asked (`held::asking_chat`). With no `chat`, a 409, or
+  `run_ended`, the app stays where it is. From the dial, or a card in the taf's own chat or page,
+  it's already there, so nothing moves. Home's steps carry the same `session`
+  (`YourStep::session`), read but not used: this computer doesn't send a step's Done or Skip it.
 - **A fill in the person's Chrome is the phone's alone** (kiff/tafs docs/chrome.md: "never an
   allowing answer without its release"). A held call whose `browser` block carries `sealed_fill`
   (a saved password or username) or `fill` needs the phone's release beside its answer, and this

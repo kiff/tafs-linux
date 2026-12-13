@@ -1203,7 +1203,7 @@ fn held_box(w: &Rc<WordBook>, held: &[tafs_core::needs_you::CardLines]) -> gtk::
             true,
         ));
         for card in held {
-            b.append(&crate::needs_you::held_card(w, card));
+            b.append(&crate::needs_you::held_card(w, card, None));
         }
     }
     b
