@@ -1146,7 +1146,7 @@ fn runs_page(
                         &[if run.counted { "tafs-ink" } else { "tafs-soft" }],
                     ));
                     row.append(&one_line(
-                        &tafs_core::account_time::short_time(&run.at),
+                        &tafs_core::account_time::short_time(w.language(), &run.at),
                         13,
                         400,
                         &["tafs-dim"],

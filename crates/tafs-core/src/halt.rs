@@ -148,7 +148,7 @@ pub fn explanation(w: &WordBook, h: &Halt, all: bool) -> Result<String, WordsErr
         State::Halted => match h.halted_at {
             Some(t) => w.get(
                 "halt.explain.halted_since",
-                &[("time", &crate::account_time::short_time(&t))],
+                &[("time", &crate::account_time::short_time(w.language(), &t))],
             ),
             None => w.line("halt.explain.halted"),
         },

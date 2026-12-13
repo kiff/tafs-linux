@@ -59,9 +59,11 @@ pub fn day<T: TimeZone>(at: &DateTime<T>) -> NaiveDate {
     local(at).date()
 }
 
-/// `shortTime`: the time of day, as 14:05, in the account's zone.
-pub fn short_time<T: TimeZone>(at: &DateTime<T>) -> String {
-    local(at).format("%H:%M").to_string()
+/// `shortTime`: the time of day in the account's zone, on the same clock as the chat's own stamps
+/// (`chat_time::time`): this computer's 12- or 24-hour setting, in the app's language and its own
+/// digits ("14:05", "2:05 PM", "১৪:০৫"), so a screen never shows two kinds of time side by side.
+pub fn short_time<T: TimeZone>(language: &str, at: &DateTime<T>) -> String {
+    crate::chat_time::time(language, at)
 }
 
 /// `AccountTime.label`: the zone's short name after a time (" CET") when the account's zone
@@ -71,8 +73,8 @@ pub fn label<T: TimeZone>(at: &DateTime<T>) -> String {
 }
 
 /// `zonedShortTime`: `short_time`, with the zone's short name when it isn't this computer's.
-pub fn zoned_short_time<T: TimeZone>(at: &DateTime<T>) -> String {
-    short_time(at) + &label(at)
+pub fn zoned_short_time<T: TimeZone>(language: &str, at: &DateTime<T>) -> String {
+    short_time(language, at) + &label(at)
 }
 
 /// This computer's zone by its identifier (`TimeZone.current.identifier`): `TZ` when it names
@@ -175,5 +177,25 @@ mod tests {
         // No account: this computer's zone, and no label.
         assert_eq!(local_in(None, &at), at.with_timezone(&Local).naive_local());
         assert_eq!(label_in(None, &at), "");
+    }
+
+    #[test]
+    fn a_time_of_day_is_in_the_language_s_own_digits_on_the_chat_s_clock() {
+        let at = Utc.with_ymd_and_hms(2026, 11, 15, 14, 5, 0).unwrap();
+        for language in ["en", "fr", "ne", "bn", "ar", "ja", "hi"] {
+            assert_eq!(
+                short_time(language, &at),
+                crate::chat_time::time(language, &at),
+                "{language}"
+            );
+        }
+        let latin = |s: &str| s.chars().any(|c| c.is_ascii_digit());
+        assert!(!latin(&short_time("bn", &at)), "{}", short_time("bn", &at));
+        assert!(!latin(&short_time("ne", &at)), "{}", short_time("ne", &at));
+        assert!(latin(&short_time("en", &at)));
+        assert_eq!(
+            zoned_short_time("bn", &at),
+            short_time("bn", &at) + &label(&at)
+        );
     }
 }

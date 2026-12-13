@@ -49,7 +49,7 @@ fn home_reads_as_the_ipad_reads_it() {
     let line = rae.card.as_ref().unwrap().line(&w).unwrap();
     assert_eq!(line.as_deref(), Some("€800 left today of €1,000"));
     // The Overview keeps what it's doing; its last result is when it last ran, else nothing yet.
-    let o = overview::lines(&w, &[home::overview_taf(&rae)], &[], 0, "").unwrap();
+    let o = overview::lines(&w, &[home::overview_taf(w.language(), &rae)], &[], 0, "").unwrap();
     assert_eq!(o.rows[0].now, "Next run Fri 12:30");
     assert_eq!(o.rows[0].last_result, "Nothing yet");
     // tafs cloud says it isn't relevant now (`relevant_now: false`): not in Your tafs, whatever
@@ -1160,7 +1160,7 @@ fn homes_labels_on_the_overview() {
     assert_eq!(none.labels_all(), None);
     let rae = home::taf(&w, &none.tafs[0]).unwrap();
     assert!(rae.labels.is_empty(), "missing is none");
-    let o = overview::lines(&w, &[home::overview_taf(&rae)], &[], 0, "").unwrap();
+    let o = overview::lines(&w, &[home::overview_taf(w.language(), &rae)], &[], 0, "").unwrap();
     let o = overview::with_labels(&w, o, none.labels(), None, None).unwrap();
     assert!(o.labels.is_empty() && o.rows[0].labels.is_empty());
     assert_eq!(o.labels_all, w.line("home.labels_all").unwrap());
@@ -1180,7 +1180,7 @@ fn homes_labels_on_the_overview() {
     let tafs: Vec<_> = h
         .tafs
         .iter()
-        .map(|t| home::overview_taf(&home::taf(&w, t).unwrap()))
+        .map(|t| home::overview_taf(w.language(), &home::taf(&w, t).unwrap()))
         .collect();
     let o = overview::lines(&w, &tafs, &[], 0, "").unwrap();
     let o = overview::with_labels(&w, o, h.labels(), h.labels_all().as_deref(), None).unwrap();
@@ -1503,7 +1503,7 @@ fn a_taf_with_a_door_open_has_its_rim() {
     });
     assert_eq!(t.rim, rim);
     assert_eq!(home::row(&t).rim, rim);
-    assert_eq!(home::overview_taf(&t).rim, rim);
+    assert_eq!(home::overview_taf(w.language(), &t).rim, rim);
     // Another shape is no rim, and Home still reads.
     answer["tafs"][0]["avatar_rim"] = serde_json::json!("open");
     let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
@@ -1889,7 +1889,7 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
         let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
         let t = home::taf(&w, &h.tafs[0]).unwrap();
         assert_eq!(home::row(&t).face, face, "{state}");
-        let o = overview::lines(&w, &[home::overview_taf(&t)], &[], 0, "").unwrap();
+        let o = overview::lines(&w, &[home::overview_taf(w.language(), &t)], &[], 0, "").unwrap();
         assert_eq!(o.rows[0].face, face, "{state}");
     }
 }
@@ -1981,4 +1981,56 @@ fn a_call_s_turns_read_as_said_and_draw_under_the_voice_s_own_name() {
         .lines
         .iter()
         .any(|x| matches!(x, Line::Taf { .. } | Line::Owner { .. })));
+}
+
+#[test]
+fn a_held_call_s_answer_by_time_is_in_the_language_s_own_digits() {
+    use tafs_core::held::{held, read_held};
+    use tafs_core::needs_you::{lines, Holder};
+    let bn = WordBook::load(&WordBook::default_root(), "bn").unwrap();
+    let body = br#"{"exceptions":[{"id":"exc_1","subject":"rae","action":"stripe_create_refund","entity_id":"tc_9","status":"held",
+        "breaches":[],"parameters":{},"reason":null,"units_unavailable":false,"next_steps":[],
+        "created_at":"2026-11-15T12:00:00Z","expires_at":"2026-11-15T12:10:00.000Z","accounting_version":3,
+        "title":"Refund a payment","arguments":{},"can_approve_once":true}]}"#;
+    let calls = read_held(body).expect("KIFF's held calls read");
+    let call = held(&bn, &calls[0], "taf-rae").unwrap();
+    let theirs = tafs_core::account_time::short_time("bn", &call.expires_at);
+    let latin = tafs_core::account_time::local(&call.expires_at)
+        .format("%H:%M")
+        .to_string();
+    assert!(!theirs.chars().any(|c| c.is_ascii_digit()), "{theirs}");
+    let rae = [Holder {
+        key: "taf-rae",
+        name: "Rae",
+        initial: "R",
+        color: 0,
+    }];
+    let n = lines(
+        &bn,
+        std::slice::from_ref(&call),
+        &rae,
+        true,
+        true,
+        false,
+        call.expires_at - chrono::Duration::seconds(577),
+    )
+    .unwrap();
+    let sentence = &n.cards[0].sentence;
+    assert!(
+        sentence.contains(&theirs) && !sentence.contains(&latin),
+        "{sentence}"
+    );
+    let h = Home::read(&contract("home.json")).expect("home.json reads");
+    let mut rae = home::taf(&bn, &h.tafs[0]).unwrap();
+    rae.key = "taf-rae".into();
+    let o = overview::lines(
+        &bn,
+        &[home::overview_taf(bn.language(), &rae)],
+        std::slice::from_ref(&call),
+        1,
+        "",
+    )
+    .unwrap();
+    let by = &o.held[0].answer_by;
+    assert!(by.contains(&theirs) && !by.contains(&latin), "{by}");
 }

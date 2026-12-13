@@ -374,7 +374,7 @@ impl SidebarModel {
                         ("why", &call.reason),
                         (
                             "time",
-                            &crate::account_time::zoned_short_time(&call.expires_at),
+                            &crate::account_time::zoned_short_time(w.language(), &call.expires_at),
                         ),
                     ],
                 )?,
@@ -492,9 +492,10 @@ fn item(selection: Selection, title: String, symbol: &'static str) -> ScreenItem
     }
 }
 
-/// `shortTime`: the time of day as 14:05, in the account's zone (`account_time`).
-pub fn short_time(at: DateTime<Local>) -> String {
-    crate::account_time::short_time(&at)
+/// `shortTime`: the time of day in the account's zone, in the app's language and clock
+/// (`account_time`).
+pub fn short_time(language: &str, at: DateTime<Local>) -> String {
+    crate::account_time::short_time(language, &at)
 }
 
 /// `AppModel.relevantNow`: a call of its waits, a step or a knock is open, or it ran or changed
@@ -775,7 +776,7 @@ mod tests {
 
     #[test]
     fn short_time_is_24_hour() {
-        assert_eq!(short_time(at(3, 2)), "03:02");
+        assert_eq!(short_time("en", at(3, 2)), "03:02");
         assert_eq!(initial("bill pay"), "B");
     }
 

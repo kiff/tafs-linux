@@ -226,7 +226,7 @@ pub fn next_line(w: &WordBook, h: &HomeTaf) -> Result<(String, bool), WordsError
     } else if let Some(t) = &h.next_run {
         w.get(
             "taf.next_run_at",
-            &[("time", &crate::account_time::short_time(t))],
+            &[("time", &crate::account_time::short_time(w.language(), t))],
         )?
     } else {
         w.line("taf.on_its_schedule")?

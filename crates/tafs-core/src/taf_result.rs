@@ -532,7 +532,7 @@ pub struct ResultLines {
 /// The card's lines, in the person's language. None for a done run with neither a result nor an
 /// answer: nothing to show.
 pub fn lines(w: &WordBook, r: &RunResult) -> Result<Option<ResultLines>, WordsError> {
-    let time = crate::account_time::short_time(&r.at);
+    let time = crate::account_time::short_time(w.language(), &r.at);
     let from = if r.from.is_empty() {
         time
     } else {

@@ -324,7 +324,10 @@ pub fn lines(
                     ("taf", &holder),
                     ("what", &what),
                     ("reason", &call.reason),
-                    ("time", &crate::account_time::short_time(&call.expires_at)),
+                    (
+                        "time",
+                        &crate::account_time::short_time(w.language(), &call.expires_at),
+                    ),
                     ("nothing_sent", &w.line("needs_you.nothing_sent")?),
                 ],
             )?,

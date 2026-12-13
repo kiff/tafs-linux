@@ -741,7 +741,7 @@ impl Page {
                 for day in days {
                     column.append(&eyebrow(&day.title, false));
                     for item in &day.items {
-                        column.append(&log_row(&l("mission.removed"), item));
+                        column.append(&log_row(self.w.language(), &l("mission.removed"), item));
                     }
                 }
             }
@@ -825,7 +825,7 @@ pub fn read_answer(body: &[u8], w: &WordBook) -> Option<Brief> {
 /// `LogRow`: an edge in its kind's colour (the line's once its taf is removed), who, "removed",
 /// its kind as a coloured word, the time; its words; its evidence and value. A removed taf's entry
 /// is at half strength.
-fn log_row(removed: &str, item: &brief::LogItem) -> gtk::Box {
+fn log_row(language: &str, removed: &str, item: &brief::LogItem) -> gtk::Box {
     let tint = item.tint();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     row.add_css_class("tafs-log-row");
@@ -857,7 +857,7 @@ fn log_row(removed: &str, item: &brief::LogItem) -> gtk::Box {
     head.append(&spacer);
     if let Some(at) = item.time() {
         head.append(&one_line(
-            &tafs_core::account_time::short_time(&at),
+            &tafs_core::account_time::short_time(language, &at),
             12,
             400,
             &["tafs-dim", "tafs-mono"],
