@@ -753,4 +753,26 @@ mod tests {
         assert!(!download.contains("Authorization"));
         assert!(download.contains("if !keep_going() {"));
     }
+
+    /// Save asks where first, and only then reads the minute's link, and saves from that read:
+    /// never from a link read before the pick, which can be out of date by the time it's picked.
+    #[test]
+    fn save_reads_its_link_after_the_pick() {
+        let this = include_str!("data_export.rs");
+        let save = &this[this.find("    fn save(self: &Rc<Self>").unwrap()..];
+        let save = &save[..save.find("\n    }\n").unwrap()];
+        let picked = save.find(".save_future(").unwrap();
+        let read = save.find("read_now(").unwrap();
+        assert!(picked < read, "the link is read before the pick");
+        let after = &save[read..];
+        assert!(after.contains("url: Some(ref link),"));
+        assert!(
+            !after.contains(".state\n"),
+            "a link from the state shown before the pick"
+        );
+        assert!(
+            !after.contains(".state.borrow()"),
+            "a link from the state shown before the pick"
+        );
+    }
 }
