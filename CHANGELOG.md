@@ -3,6 +3,23 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.10
+
+**An approval on Needs you goes back to the chat that asked; Save my data that never leaves half a file; the scripts and digits of every language**
+- An approval given on Needs you opens the chat of the taf that asked, when tafs cloud's
+  `continue` names that person's own chat on the held call's own taf and Needs you is still shown
+  (`held::back_to`). An approval made in the chat or on the taf's page stays there.
+- Save my data replaces the picked file only once the download is whole, and a download no longer kept says it's gone.
+- A relay message of a type the contract doesn't name is left, not a hang-up.
+- The mascot floats, breathes and bounces its state's own still under `simple`, every app's
+  default, as before; the body motion is drawn only under `rich`, and a test holds that line.
+- The calendar's week title is whole in every language, on its own row.
+- Capitals follow the app's language, and a download's size is in decimal units.
+- A count is in the language's own digits, grouped as on the iPad (Nepali, Bengali).
+- Small headings and monospaced lines in Devanagari, Bengali, Thai, Lao, Khmer, Arabic and the other scripts spacing
+  pulls apart take the plain face, with no letter spacing.
+- The shared pin is set to kiff/tafs main.
+
 ## v1.2.9
 
 **Delete a Coach chat for good, Export my chats says tafs cloud's reason, and each release says whether it's signed**

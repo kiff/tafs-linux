@@ -30,13 +30,13 @@ impl Motion {
     }
 
     /// What's drawn: the still when the desktop's animations are off (GTK's
-    /// `gtk-enable-animations`), or when tafs cloud says `still`. `rich` isn't built in this app,
-    /// so it moves as `simple`, its floor.
+    /// `gtk-enable-animations`), or when tafs cloud says `still`; otherwise what tafs cloud says.
+    /// `simple` floats the state's own still; only `rich` moves the body.
     pub fn shown(self, animations_on: bool) -> Motion {
-        if !animations_on || self == Motion::Still {
+        if !animations_on {
             Motion::Still
         } else {
-            Motion::Simple
+            self
         }
     }
 }
@@ -351,12 +351,13 @@ pub fn pose(state: State, s: f64) -> Pose {
 /// What to draw at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
-    /// The body's pose about `pivot`; `Pose::REST` when it rests.
+    /// The pose about `pivot`; `Pose::REST` when it rests. Under `simple`, the float, breathe and
+    /// Success bounce of the state's own still, about its centre; under `rich`, the body's pose.
     pub pose: Pose,
     /// The state's pivot, as fractions of the still's width and height.
     pub pivot: (f64, f64),
-    /// Moving: the body's still (`body`'s stills, no floating pieces) is drawn, posed. At rest, the
-    /// state's own still.
+    /// True only under `rich` while it moves: the body's still (`body`'s stills, no floating
+    /// pieces) is drawn, posed. Otherwise the state's own still.
     pub body: bool,
     /// Calling's rings, oldest first; empty in every other state.
     pub rings: Vec<Ring>,
@@ -383,34 +384,95 @@ impl Frame {
     }
 }
 
-/// The frame for `state`, `t` ms after it was shown, under `motion` as shown (`Motion::shown`):
-/// `body`'s pose, with Calling's rings, Working's dots and Needs you's glow drawn around it as
-/// before. `ring_period` is Calling's current period (`ring_period_for`). Idle rests on its still
-/// after `idle_settle_loops` breaths, and Success after its one loop; the others move while they
-/// last. Under `body` the older float, breathe and Success bounce aren't drawn.
-pub fn frame(state: State, motion: Motion, t: f64, ring_period: f64) -> Frame {
+/// CSS's `cubic-bezier(x1, y1, x2, y2)` at progress `x` (0 to 1): the curve's y where its x is `x`.
+pub fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    let bez = |a: f64, b: f64, t: f64| {
+        let u = 1.0 - t;
+        3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+    };
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    for _ in 0..60 {
+        let mid = (lo + hi) / 2.0;
+        if bez(x1, x2, mid) < x {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    bez(y1, y2, (lo + hi) / 2.0)
+}
+
+/// The Success bounce's height as a share of its full height, `t` ms in: it rises for the first
+/// half on `cubic-bezier(.3,1.6,.5,1)` (a small overshoot), then falls on `cubic-bezier(.42,0,1,1)`.
+fn bounce(t: f64, total: f64) -> f64 {
+    let half = total / 2.0;
+    if t < half {
+        cubic_bezier(0.3, 1.6, 0.5, 1.0, t / half)
+    } else {
+        1.0 - cubic_bezier(0.42, 0.0, 1.0, 1.0, (t - half) / half)
+    }
+}
+
+/// How long `state` moves under `motion` before it rests on its still: Idle after
+/// `idle_settle_loops` floats (breaths under `rich`), Success after its bounce (its body loop
+/// under `rich`); None for the states that move while they last.
+pub fn rests_after(state: State, motion: Motion) -> Option<f64> {
+    let tm = timing();
+    let rich = motion == Motion::Rich;
+    match state {
+        State::Idle if rich => Some(tm.idle_settle_loops * IDLE_BREATH_MS),
+        State::Idle => Some(tm.idle_settle_loops * tm.float_period_ms),
+        State::Success if rich => Some(tm.body_loop_ms[State::Success.index()]),
+        State::Success => Some(tm.bounce_ms),
+        _ => None,
+    }
+}
+
+/// The frame for `state` drawn `d` points wide, `t` ms after it was shown, under `motion` as
+/// shown (`Motion::shown`). `ring_period` is Calling's current period (`ring_period_for`).
+/// Under `simple` (every app's default) the state's own still floats and breathes, and Success
+/// bounces once; only under `rich` does the body move (`pose`). Calling's rings, Working's dots
+/// and Needs you's glow are drawn around either. Idle and Success rest on their still after
+/// `rests_after`; the others move while they last.
+pub fn frame(state: State, motion: Motion, d: f64, t: f64, ring_period: f64) -> Frame {
     let tm = timing();
     if motion == Motion::Still {
         return Frame::rest();
     }
     let t = t.max(0.0);
-    let ends = match state {
-        State::Idle => Some(tm.idle_settle_loops * IDLE_BREATH_MS),
-        State::Success => Some(tm.body_loop_ms[State::Success.index()]),
-        _ => None,
-    };
-    if ends.is_some_and(|end| t >= end) {
+    if rests_after(state, motion).is_some_and(|end| t >= end) {
         return Frame::rest();
     }
-    let mut f = Frame {
-        pose: pose(state, t / 1000.0),
-        pivot: tm.body_pivot[state.index()],
-        body: true,
-        rings: Vec::new(),
-        dots_turn: None,
-        glow: None,
-        settled: false,
+    let mut f = if motion == Motion::Rich {
+        Frame {
+            pose: pose(state, t / 1000.0),
+            pivot: tm.body_pivot[state.index()],
+            body: true,
+            ..Frame::rest()
+        }
+    } else {
+        // The float's and bounce's heights are in points; the pose's are shares of the width.
+        let d = d.max(1.0);
+        let (dy, scale) = if state == State::Success {
+            (-tm.bounce_px(d) * bounce(t, tm.bounce_ms) / d, 1.0)
+        } else {
+            (
+                -tm.float_px(d) * wave(t, tm.float_period_ms) / d,
+                1.0 + (tm.breathe_scale - 1.0) * wave(t, tm.breathe_period_ms),
+            )
+        };
+        Frame {
+            pose: Pose {
+                dy,
+                sx: scale,
+                sy: scale,
+                ..Pose::REST
+            },
+            ..Frame::rest()
+        }
     };
+    f.settled = false;
     match state {
         State::Calling => {
             for i in 0..tm.rings {
@@ -554,22 +616,74 @@ mod tests {
         assert_eq!(Motion::of(Some(" Rich ")), Motion::Rich);
         assert_eq!(Motion::of(Some("sparkly")), Motion::Simple);
         assert_eq!(Motion::Simple.shown(false), Motion::Still);
-        assert_eq!(Motion::Rich.shown(true), Motion::Simple);
+        assert_eq!(Motion::Rich.shown(false), Motion::Still);
+        assert_eq!(Motion::Simple.shown(true), Motion::Simple);
+        assert_eq!(Motion::Rich.shown(true), Motion::Rich);
         assert_eq!(Motion::Still.shown(true), Motion::Still);
         for s in State::ALL {
-            assert_eq!(frame(s, Motion::Still, 1234.0, 1600.0), Frame::rest());
+            assert_eq!(
+                frame(s, Motion::Still, 200.0, 1234.0, 1600.0),
+                Frame::rest()
+            );
+        }
+    }
+
+    /// The gate: under `simple`, every app's default, no state ever draws the body; it floats,
+    /// breathes and bounces the state's own still. The body moves only under `rich`.
+    #[test]
+    fn simple_never_draws_the_body_and_rich_does() {
+        for s in State::ALL {
+            for ms in (0..8000).step_by(50) {
+                let t = ms as f64;
+                let f = frame(s, Motion::Simple, 200.0, t, 1600.0);
+                assert!(
+                    !f.body,
+                    "{} at {ms} ms draws the body under simple",
+                    s.key()
+                );
+                assert!(close(f.pose.dx, 0.0) && close(f.pose.rot, 0.0), "{f:?}");
+                assert!(close(f.pose.sx, f.pose.sy), "{f:?}");
+                let r = frame(s, Motion::Rich, 200.0, t, 1600.0);
+                if !r.settled {
+                    assert!(r.body, "{} at {ms} ms", s.key());
+                    assert_eq!(r.pose, pose(s, t / 1000.0));
+                    assert_eq!(r.pivot, timing().body_pivot[s.index()]);
+                }
+            }
         }
     }
 
     #[test]
-    fn idle_breathes_three_times_then_rests_on_its_still() {
+    fn idle_floats_three_loops_then_rests_on_its_still() {
+        let p = timing().float_period_ms;
+        // Half a float in, at 46 wide, it's 3 up and breathed to 1.03.
+        let top = frame(State::Idle, Motion::Simple, 46.0, p / 2.0, 1600.0);
+        assert!(close(top.pose.dy * 46.0, -3.0));
+        assert!(close(top.pose.sx, 1.03) && close(top.pose.sy, 1.03));
+        assert!(!top.settled && !top.body);
+        assert_eq!(top.pivot, (0.5, 0.5));
+        let start = frame(State::Idle, Motion::Simple, 46.0, 0.0, 1600.0);
+        assert!(close(start.pose.dy, 0.0) && close(start.pose.sx, 1.0));
+        assert!(!frame(State::Idle, Motion::Simple, 46.0, 3.0 * p - 1.0, 1600.0).settled);
+        assert!(frame(State::Idle, Motion::Simple, 46.0, 3.0 * p, 1600.0).settled);
+        assert_eq!(rests_after(State::Idle, Motion::Simple), Some(3.0 * p));
+    }
+
+    #[test]
+    fn under_rich_idle_breathes_three_times_then_rests_on_its_still() {
         let end = timing().idle_settle_loops * IDLE_BREATH_MS;
-        let mid = frame(State::Idle, Motion::Simple, IDLE_BREATH_MS / 2.0, 1600.0);
+        let mid = frame(
+            State::Idle,
+            Motion::Rich,
+            200.0,
+            IDLE_BREATH_MS / 2.0,
+            1600.0,
+        );
         assert!(mid.body && !mid.settled);
         // Half a breath in, it's at its top: 16/1024 of its width up.
         assert!(close(mid.pose.dy, -16.0 / 1024.0));
-        assert!(!frame(State::Idle, Motion::Simple, end - 1.0, 1600.0).settled);
-        let rest = frame(State::Idle, Motion::Simple, end, 1600.0);
+        assert!(!frame(State::Idle, Motion::Rich, 200.0, end - 1.0, 1600.0).settled);
+        let rest = frame(State::Idle, Motion::Rich, 200.0, end, 1600.0);
         assert!(rest.settled && !rest.body && rest.pose == Pose::REST);
         // The third breath ends exactly at rest, so the still takes over with no jump.
         let last = pose(State::Idle, end / 1000.0);
@@ -586,14 +700,14 @@ mod tests {
 
     #[test]
     fn calling_pulses_two_staggered_rings_and_never_settles() {
-        let f = frame(State::Calling, Motion::Simple, 0.0, 1600.0);
+        let f = frame(State::Calling, Motion::Simple, 200.0, 0.0, 1600.0);
         assert_eq!(f.rings.len(), 1);
         assert!(close(f.rings[0].scale, 0.9) && close(f.rings[0].opacity, 0.55));
-        let f = frame(State::Calling, Motion::Simple, 1200.0, 1600.0);
+        let f = frame(State::Calling, Motion::Simple, 200.0, 1200.0, 1600.0);
         assert_eq!(f.rings.len(), 2);
         assert!(close(f.rings[0].scale, 0.9 + 0.35 * 0.75));
         assert!(close(f.rings[1].scale, 0.9 + 0.35 * 0.25));
-        assert!(!frame(State::Calling, Motion::Simple, 60_000.0, 1600.0).settled);
+        assert!(!frame(State::Calling, Motion::Simple, 200.0, 60_000.0, 1600.0).settled);
         let t = timing();
         assert_eq!(t.ring_period_for(0.0), 1600.0);
         assert_eq!(t.ring_period_for(0.5), 1250.0);
@@ -602,10 +716,10 @@ mod tests {
 
     #[test]
     fn working_turns_once_in_its_period() {
-        let f = frame(State::Working, Motion::Simple, 600.0, 1600.0);
+        let f = frame(State::Working, Motion::Simple, 200.0, 600.0, 1600.0);
         assert!(close(f.dots_turn.unwrap(), PI / 2.0));
         assert!(close(
-            frame(State::Working, Motion::Simple, 2400.0, 1600.0)
+            frame(State::Working, Motion::Simple, 200.0, 2400.0, 1600.0)
                 .dots_turn
                 .unwrap(),
             0.0
@@ -614,26 +728,60 @@ mod tests {
 
     #[test]
     fn needs_you_glows_between_its_two_opacities() {
-        let lo = frame(State::NeedsYou, Motion::Simple, 0.0, 1600.0)
+        let lo = frame(State::NeedsYou, Motion::Simple, 200.0, 0.0, 1600.0)
             .glow
             .unwrap();
-        let hi = frame(State::NeedsYou, Motion::Simple, 1500.0, 1600.0)
+        let hi = frame(State::NeedsYou, Motion::Simple, 200.0, 1500.0, 1600.0)
             .glow
             .unwrap();
         assert!(close(lo, 0.25) && close(hi, 0.5));
     }
 
     #[test]
-    fn success_jumps_once_then_rests_on_its_still() {
+    fn success_bounces_once_with_an_overshoot_then_rests() {
         let t = timing();
-        let loop_ms = t.body_loop_ms[State::Success.index()];
-        let jump = frame(State::Success, Motion::Simple, 650.0, 1600.0);
-        assert!(jump.body && !jump.settled && jump.pose.dy < 0.0);
-        assert!(jump.rings.is_empty() && jump.glow.is_none() && jump.dots_turn.is_none());
-        assert!(!frame(State::Success, Motion::Simple, loop_ms - 1.0, 1600.0).settled);
-        assert!(frame(State::Success, Motion::Simple, loop_ms, 1600.0).settled);
+        let mid = frame(
+            State::Success,
+            Motion::Simple,
+            200.0,
+            t.bounce_ms / 2.0,
+            1600.0,
+        );
+        assert!(close(mid.pose.dy * 200.0, -14.0) && !mid.body);
+        assert!(close(mid.pose.sx, 1.0));
+        assert!(mid.rings.is_empty() && mid.glow.is_none() && mid.dots_turn.is_none());
+        // The rise overshoots its top before it settles there.
+        let peak = (1..350)
+            .map(|ms| {
+                -frame(State::Success, Motion::Simple, 200.0, ms as f64, 1600.0)
+                    .pose
+                    .dy
+            })
+            .fold(0.0, f64::max);
+        assert!(peak * 200.0 > 14.0);
+        assert!(
+            !frame(
+                State::Success,
+                Motion::Simple,
+                200.0,
+                t.bounce_ms - 1.0,
+                1600.0
+            )
+            .settled
+        );
+        assert!(frame(State::Success, Motion::Simple, 200.0, t.bounce_ms, 1600.0).settled);
         assert_eq!(when_seen_again(State::Success), State::Idle);
         assert_eq!(when_seen_again(State::Working), State::Working);
+    }
+
+    #[test]
+    fn under_rich_success_jumps_once_then_rests_on_its_still() {
+        let t = timing();
+        let loop_ms = t.body_loop_ms[State::Success.index()];
+        let jump = frame(State::Success, Motion::Rich, 200.0, 650.0, 1600.0);
+        assert!(jump.body && !jump.settled && jump.pose.dy < 0.0);
+        assert!(!frame(State::Success, Motion::Rich, 200.0, loop_ms - 1.0, 1600.0).settled);
+        assert!(frame(State::Success, Motion::Rich, 200.0, loop_ms, 1600.0).settled);
     }
 
     /// Every app's test: each state's pose at the shared file's sample times is the file's own,
@@ -680,6 +828,8 @@ mod tests {
                 format!("docs/brand/mascot/body/{}", s.still())
             );
         }
+        // The file offers the body under both; this app, like every other for now, draws it
+        // under `rich` only (`simple_never_draws_the_body_and_rich_does`).
         assert_eq!(
             v["body"]["drawn_under"],
             serde_json::json!(["simple", "rich"])

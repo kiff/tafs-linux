@@ -1,8 +1,10 @@
-//! The mascot in a taf's state, as `simple` moves it: its body for the state, moved, scaled and
-//! turned about its pivot every frame (the shared `body`: Idle breathes and floats, Calling bobs,
-//! Working wiggles, Needs you hops, Success jumps once), with Calling's rings, Working's dots and
-//! Needs you's glow around it (`tafs_core::mascot_motion`, every number from the shared file). It moves only while it's
-//! on screen and the desktop animates (GTK's `gtk-enable-animations`); otherwise it's the still.
+//! The mascot in a taf's state. Under `simple`, every app's default, the state's own still floats
+//! and breathes (Idle three times, then it rests) and Success bounces once. Only under `rich` does
+//! its body move, scaled and turned about its pivot (the shared `body`: Idle breathes, Calling
+//! bobs, Working wiggles, Needs you hops, Success jumps once). Calling's rings, Working's dots and
+//! Needs you's glow are drawn around either (`tafs_core::mascot_motion`, every number from the
+//! shared file). It moves only while it's on screen and the desktop animates (GTK's
+//! `gtk-enable-animations`); otherwise it's the still.
 //! A screen reader skips the picture: whatever holds it (the Talk button) says what it is in words.
 
 use std::cell::{Cell, RefCell};
@@ -131,6 +133,7 @@ mod imp {
             let f = mascot_motion::frame(
                 self.state.get(),
                 shown,
+                d,
                 self.elapsed.get(),
                 self.ring_period.get(),
             );
@@ -175,7 +178,8 @@ mod imp {
             }
 
             // The still, centred, and moving: moved by (dx, dy) × d, then scaled and turned
-            // (clockwise) about its pivot, every frame the screen draws.
+            // (clockwise) about its pivot, every frame the screen draws. Under `simple` it's the
+            // state's own still, floated and breathed about its centre.
             snapshot.save();
             let p = f.pose;
             snapshot.translate(&point(cx + p.dx * d, cy + p.dy * d));
@@ -260,16 +264,14 @@ impl Mascot {
     /// The still of the state it would show when seen again, with no motion left to play.
     fn rest(&self) {
         let imp = self.imp();
-        let t = mascot_motion::timing();
         let state = mascot_motion::when_seen_again(imp.state.get());
         imp.state.set(state);
         imp.start.set(None);
-        imp.elapsed.set(match state {
-            State::Idle => t.idle_settle_loops * mascot_motion::IDLE_BREATH_MS,
-            State::Success => t.body_loop_ms[State::Success.index()],
-            // Calling, Working and Needs you move for as long as they last.
-            _ => 0.0,
-        });
+        // Idle and Success rest once their motion has played; Calling, Working and Needs you move
+        // for as long as they last.
+        let shown = imp.motion.get().shown(animations_on());
+        imp.elapsed
+            .set(mascot_motion::rests_after(state, shown).unwrap_or(0.0));
     }
 
     /// Calling with no rings: Talk's button.
@@ -318,6 +320,7 @@ impl Mascot {
         mascot_motion::frame(
             imp.state.get(),
             shown,
+            imp.drawn.get(),
             imp.elapsed.get(),
             imp.ring_period.get(),
         )
