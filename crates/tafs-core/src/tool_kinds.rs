@@ -58,8 +58,7 @@ impl ToolKind {
 pub enum Sureness {
     /// KIFF says review covers the tool (`kind_known`).
     Known,
-    /// No rule knows the tool and its app marks it read-only: KIFF's floor is `read` under a
-    /// stricter class, and the person may say it only reads.
+    /// No rule knows the tool: KIFF marks it `kind_unknown`, never worked out here from the floor.
     Unknown,
     /// KIFF's floor is below its class: it guessed from the name and lets the person lower it.
     Guessed,
@@ -97,7 +96,7 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
         let floor = ToolKind::of(g.kind_floor.as_deref()).unwrap_or(class);
         let sureness = if g.kind_known {
             Sureness::Known
-        } else if floor == ToolKind::Read && class > ToolKind::Read {
+        } else if g.kind_unknown {
             Sureness::Unknown
         } else if floor < class {
             Sureness::Guessed
@@ -257,7 +256,11 @@ pub struct KindRowLine {
 
 /// The section's words for these rows, `app` naming the vendor. None when there are no rows:
 /// nothing is drawn for a Card whose grants KIFF sent no class for.
-pub fn lines(w: &WordBook, rows: &[ToolKindRow], app: &str) -> Result<Option<KindLines>, WordsError> {
+pub fn lines(
+    w: &WordBook,
+    rows: &[ToolKindRow],
+    app: &str,
+) -> Result<Option<KindLines>, WordsError> {
     if rows.is_empty() {
         return Ok(None);
     }
@@ -281,9 +284,15 @@ pub fn lines(w: &WordBook, rows: &[ToolKindRow], app: &str) -> Result<Option<Kin
                         Some(format!("✓ {}", w.line("may_do.kind.known")?)),
                         Some(w.get("may_do.kind.known_why", &[("app", app)])?),
                     ),
+                    // "{app} marks it as read-only" only where KIFF's floor is a read: else it
+                    // just asks each time.
                     Sureness::Unknown => (
                         Some(w.line("may_do.kind.unknown")?),
-                        Some(w.get("may_do.kind.unknown_why", &[("app", app)])?),
+                        Some(if r.choices.first() == Some(&ToolKind::Read) {
+                            w.get("may_do.kind.unknown_why", &[("app", app)])?
+                        } else {
+                            w.line("may_do.kind.unknown_why_write")?
+                        }),
                     ),
                     Sureness::Guessed => (
                         Some(format!("? {}", w.line("may_do.kind.guessed")?)),

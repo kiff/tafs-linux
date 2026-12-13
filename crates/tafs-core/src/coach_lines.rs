@@ -2895,7 +2895,7 @@ mod tests {
                    "label": "Refunds", "cards": [{"lines": ["Refund a payment: up to €5 each"],
                    "grants": [
                        {"action": "list_charges", "title": "Look up payments", "tool_class": "read", "kind_known": true},
-                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read"},
+                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": true},
                        {"action": "refund", "title": "Refund a payment", "tool_class": "money"}]}]})
             .to_string()
             .as_bytes(),

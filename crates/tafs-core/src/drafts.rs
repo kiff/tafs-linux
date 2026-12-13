@@ -58,13 +58,15 @@ pub struct Grant {
     /// It carries a purchase rule (`purchase`), which only KIFF's lines can word.
     pub purchase: bool,
     /// KIFF's kind for the tool (`tool_class`), the kind the grant signs when it isn't the class
-    /// (`kind`), the least strict kind the person may pick (`kind_floor`), and whether review
-    /// covers the tool (`kind_known`): what this taf may do, by kind (`tool_kinds`). Read
-    /// leniently, never failing the draft: text only as text, and known only as a JSON true.
+    /// (`kind`), the least strict kind the person may pick (`kind_floor`), whether review covers
+    /// the tool (`kind_known`), and whether no rule knows it (`kind_unknown`): what this taf may
+    /// do, by kind (`tool_kinds`). Read leniently, never failing the draft: text only as text, and
+    /// known or unknown only as a JSON true.
     pub tool_class: Option<String>,
     pub kind: Option<String>,
     pub kind_floor: Option<String>,
     pub kind_known: bool,
+    pub kind_unknown: bool,
 }
 
 /// `DraftCard.Grant.Opening`: what a grant opens, a class (`money`, `delete`…), or a category
@@ -233,6 +235,7 @@ fn grant(v: &Value) -> Read<Grant> {
         kind: lenient_text(o, "kind"),
         kind_floor: lenient_text(o, "kind_floor"),
         kind_known: field(o, "kind_known") == Some(&Value::Bool(true)),
+        kind_unknown: field(o, "kind_unknown") == Some(&Value::Bool(true)),
     })
 }
 

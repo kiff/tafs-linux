@@ -344,12 +344,14 @@ with how it runs ("always allowed", "on its own, for this job", "asks you each t
 
 - **Only from KIFF's drafted grants.** A grant's kind is its own `kind`, else its `tool_class`; a
   grant KIFF sends no class for isn't drawn. Nothing is worked out from a tool's name here. The
-  fields are read leniently: text only as text, and `kind_known` only as a JSON `true`. A field of
-  another shape is left out and never fails the draft's read.
+  fields are read leniently: text only as text, and `kind_known` and `kind_unknown` only as a JSON
+  `true`. A field of another shape is left out and never fails the draft's read.
 - **How sure KIFF is:** "✓ known" where KIFF says review covers the tool (`kind_known`); "not
-  known" where its floor is `read` under a stricter class (no rule knows it, and its app marks it
-  read-only), with "1 tool KIFF doesn't know" over the groups; "? guessed" where its floor is below
-  its class otherwise. Pressed, a mark says why in KIFF's terms. A floor at the class is unmarked.
+  known" only where KIFF marks it so (`kind_unknown`), never worked out from the floor, with
+  "1 tool KIFF doesn't know" over the groups; "? guessed" where its floor is below its class
+  otherwise. Pressed, a mark says why in KIFF's terms: a tool KIFF doesn't know on a `read` floor
+  says its app marks it read-only, on any other floor only that it asks each time. A floor at the
+  class is unmarked.
 - **The kinds the person may pick** (for the change sheet that signs them): from `kind_floor` up to
   Deletes, never into Money, and money stays money. On a `read` floor, "it only reads" or the
   tool's class and stricter, never Changes (KIFF refuses `write` there). Nothing on this section
