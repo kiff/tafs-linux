@@ -259,7 +259,7 @@ from a screen recording or a clipboard manager's history.
 - **Then back to the chat that asked.** When the run went on and tafs cloud's answer names the
   chat (`chat: {taf, session}`, only for the person's own chat with that taf: not a trial, a job's
   run, a door's or another person's), an answer given on Needs you opens that taf, its chat, as
-  the iPad goes back to the chat that asked (`held::asking_chat`). Only while Needs you is still
+  the iPad goes back to the chat that asked (`held::asking_chat`, `held::back_to`). Only while Needs you is still
   shown: someone who moved on during the round trip stays where they went. And only to the call's
   own taf: a chat named on another stays here. With no `chat`, a 409, or
   `run_ended`, the app stays where it is. From the dial, or a card in the taf's own chat or page,

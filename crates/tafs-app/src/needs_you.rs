@@ -1123,15 +1123,16 @@ pub(crate) fn go_on(
     // every other read asks, so tafs cloud's words come in the language the screen is in.
     let languages = app_languages(w);
     let (taf, words, after) = (taf.to_string(), (**w).clone(), w.clone());
+    let own = taf.clone();
     glib::spawn_future_local(async move {
         let said = gio::spawn_blocking(move || {
             let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
             match crate::kiff::cloud_send(&kept.token, &languages, "POST", &path, None) {
                 Err(e) => (Some((false, why(&words, &e))), None),
                 Ok(a) => match tafs_core::held::read_gone_on(a.status, &a.body) {
-                    // Gone on: back to the chat that asked, when tafs cloud names it.
+                    // Gone on: back to the chat that asked, when tafs cloud names it on this taf.
                     GoneOn::Goes(_) | GoneOn::WentOn => {
-                        (None, tafs_core::held::asking_chat(a.status, &a.body))
+                        (None, tafs_core::held::back_to(a.status, &a.body, &own))
                     }
                     GoneOn::RunEnded(said) => (Some((true, said)), None),
                     GoneOn::Refused => (
@@ -1156,9 +1157,8 @@ pub(crate) fn go_on(
             )
         });
         let (said, chat) = said;
-        // Only the call's own taf: a chat named on another stays here.
-        if let (Some(back), Some(chat)) = (back, chat.filter(|c| c.taf == taf)) {
-            back(tafs_core::sidebar::Selection::Taf(chat.taf));
+        if let (Some(back), Some(chat)) = (back, chat) {
+            back(tafs_core::sidebar::Selection::Taf(chat));
         }
         let Some((ended, said)) = said else {
             return;

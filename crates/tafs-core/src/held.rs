@@ -1153,6 +1153,15 @@ pub fn asking_chat(status: u16, body: &[u8]) -> Option<AskingChat> {
     })
 }
 
+/// The taf to go back to after an answer given on Needs you went: the chat tafs cloud names
+/// (`asking_chat`), only on the held call's own taf (`taf`, by tafs cloud's id). A chat named on
+/// another taf, or none, keeps Needs you.
+pub fn back_to(status: u16, body: &[u8], taf: &str) -> Option<String> {
+    asking_chat(status, body)
+        .filter(|c| c.taf == taf)
+        .map(|c| c.taf)
+}
+
 /// `continueHeld`'s answer, by its status and body.
 pub fn read_gone_on(status: u16, body: &[u8]) -> GoneOn {
     #[derive(Deserialize, Default)]
@@ -1225,6 +1234,16 @@ mod tests {
             asking_chat(409, br#"{"chat":{"taf":"depl_1","session":"s_9"}}"#),
             None
         );
+    }
+
+    #[test]
+    fn back_goes_only_to_the_held_calls_own_taf() {
+        let named = br#"{"run":"r1","status":"PAUSED","chat":{"taf":"depl_1","session":"s_9"}}"#;
+        assert_eq!(back_to(200, named, "depl_1").as_deref(), Some("depl_1"));
+        assert_eq!(back_to(200, named, "depl_2"), None);
+        assert_eq!(back_to(200, named, ""), None);
+        assert_eq!(back_to(200, br#"{"run":"r1"}"#, "depl_1"), None);
+        assert_eq!(back_to(409, named, "depl_1"), None);
     }
 
     #[test]
