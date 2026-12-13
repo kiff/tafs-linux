@@ -427,3 +427,28 @@ fn preview_json_at(version: &str) -> String {
         .replace(r#""version":"v2""#, &format!(r#""version":"{version}""#))
         .replace(r#""id":"crd_1","#, r#""id":"crd_1","kinds_said":"ks_abc","#)
 }
+
+#[test]
+fn a_pick_is_held_to_the_signed_kind_not_the_class() {
+    // Class write, signed irreversible, on a write floor: the row's kind is irreversible.
+    let rows = rows(&cards(
+        r#"{"action":"send","tool_class":"write","kind_floor":"write","kind":"irreversible"}"#,
+    ));
+    assert_eq!(rows[0].kind, ToolKind::Irreversible);
+    let none = BTreeMap::new();
+    let lower = pick(&rows, &none, "send", ToolKind::Write).expect("offered");
+    assert_eq!(
+        lower.get("send"),
+        Some(&ToolKind::Write),
+        "a lowering, kept"
+    );
+    assert_eq!(
+        lowered(&rows, &lower).len(),
+        1,
+        "and said before the fingerprint"
+    );
+    assert_eq!(lowered(&rows, &lower)[0].1, ToolKind::Write);
+    let back = pick(&rows, &lower, "send", ToolKind::Irreversible).expect("offered");
+    assert!(back.is_empty(), "the signed kind again takes the pick back");
+    assert!(lowered(&rows, &back).is_empty());
+}
