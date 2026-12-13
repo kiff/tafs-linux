@@ -78,6 +78,17 @@ fn refused(e: &KiffError) -> bool {
     )
 }
 
+/// What a read of the row's state hands the row. A read that only failed (no connection, a 5xx,
+/// an answer that couldn't be read) hands it nothing: one missed read in a 5 s poll is noise, and
+/// words under "Preparing…" would read as the download failing. The poll goes on, and Save's own
+/// fresh read still says why. A refusal is said, and stops the poll (`keeps_reading`).
+fn polled(read: Read, refused: bool) -> Option<Read> {
+    match read {
+        Read::Why(_) if !refused => None,
+        read => Some(read),
+    }
+}
+
 /// Whether the row reads again in 5 s: only while it's preparing, and never after a refusal,
 /// which stays said under the row until a read goes through (the screen opened again).
 fn keeps_reading(status: Option<Status>, refused: bool) -> bool {
@@ -348,7 +359,9 @@ impl Row {
                 .flatten();
             if let Some((read, refused)) = read.filter(|_| me.current()) {
                 me.refused.set(refused);
-                me.took(read);
+                if let Some(read) = polled(read, refused) {
+                    me.took(read);
+                }
             }
         });
     }
@@ -672,7 +685,9 @@ mod tests {
         let this = include_str!("data_export.rs");
         let this = &this[..this.find("#[cfg(test)]").unwrap()];
         assert!(this.contains("Err(e) => (Read::Why(why(w, &e)), refused(&e)),"));
-        assert!(this.contains("me.refused.set(refused);\n                me.took(read);"));
+        assert!(this.contains(
+            "me.refused.set(refused);\n                if let Some(read) = polled(read, refused) {\n                    me.took(read);"
+        ));
         let poll = &this[this.find("fn poll(").unwrap()..];
         let poll = &poll[..poll.find("\n    }\n").unwrap()];
         assert_eq!(poll.matches("keeps_reading(").count(), 2);
@@ -681,6 +696,43 @@ mod tests {
         let took = &took[..took.find("\n    }\n").unwrap()];
         assert!(took
             .contains("*self.why.borrow_mut() = None;\n                self.refused.set(false);"));
+    }
+
+    /// A read that only failed while the row shows "Preparing…" says nothing under it, as on the
+    /// phones and the Mac: the row keeps its state and the poll reads again. A refusal is still said,
+    /// and a read that goes through is drawn.
+    #[test]
+    fn a_read_that_only_failed_while_preparing_says_nothing_and_the_poll_goes_on() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        for failed in [
+            KiffError::Offline,
+            KiffError::Unreadable,
+            KiffError::Server {
+                status: 503,
+                message: String::new(),
+            },
+        ] {
+            let read = Read::Why(why(&w, &failed));
+            assert!(
+                polled(read, refused(&failed)).is_none(),
+                "{failed:?} only failed: nothing under the row"
+            );
+            assert!(keeps_reading(Some(Status::Preparing), refused(&failed)));
+        }
+        let signed_out = Read::Why(why(&w, &KiffError::Unauthorized));
+        assert!(matches!(
+            polled(signed_out, refused(&KiffError::Unauthorized)),
+            Some(Read::Why(said)) if said == w.line("error.signed_out").unwrap()
+        ));
+        let ready = Read::State(State {
+            status: Status::Ready,
+            at: None,
+            size: None,
+            url: None,
+            expires: None,
+        });
+        assert!(matches!(polled(ready, false), Some(Read::State(_))));
+        assert!(matches!(polled(Read::Off, false), Some(Read::Off)));
     }
 
     /// Save's fresh read after the pick: a download no longer kept says so in the shared line, never
