@@ -156,7 +156,7 @@ New at the pin `f72a945`, or at an earlier pin and not counted then (AlertsPromp
   CreditsViews, CoachToolsStep, ShareViews, RecipeGallery, WorkLog) and **`chevron.left` →
   `chevron.backward`** (CoachMode): right to left, the arrow turns. Linux takes Adwaita's `-rtl`
   icons in a right-to-left window, so nothing changes here.
-- **TafKnobView:** the kicker's tracking, none in Hangul, kana, Han or Arabic: ported (`dial.rs`),
+- **TafKnobView:** the kicker's tracking, none in Hangul, kana, Han, Arabic, Devanagari, Bengali, Thai, Lao or Khmer: ported (`dial.rs`),
   with the tracking itself, which Linux didn't have.
 - **Batch (a):** OnboardingView and OnboardingCards ported; SignInView's raised age line (for an app whose onboarding is off: Linux's is always on) and its Account rows (How tafs works here; Chrome and Files with (d) and (c)); PairSignInView's terms changed.
 - **Batch (b):** RecordView's "Report this payment", ReportPaymentSheet, TafPresentationViews'

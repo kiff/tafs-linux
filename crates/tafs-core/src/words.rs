@@ -314,15 +314,18 @@ fn fill(
     Ok(out)
 }
 
-/// Whether a line is written in Hangul, kana, Han or Arabic script, which a monospaced face and
-/// letter-spacing only pull apart (Arabic's letters join, so spacing them breaks the word):
-/// `Eyebrow.ideographic`.
+/// Whether a line is written in Hangul, kana, Han, Arabic, Devanagari, Bengali, Thai, Lao or Khmer
+/// script, which a monospaced face and letter-spacing only pull apart (Arabic's letters join, and
+/// Devanagari's and Bengali's headstroke and Thai's, Lao's and Khmer's stacked marks run across the
+/// word, so spacing them breaks it): `Eyebrow.ideographic`.
 pub fn ideographic(text: &str) -> bool {
     text.chars().any(|c| {
         matches!(c as u32,
             0x1100..=0x11FF | 0x3040..=0x30FF | 0x3130..=0x318F | 0x3400..=0x4DBF
             | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0x0600..=0x06FF | 0x0750..=0x077F
-            | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF)
+            | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF
+            | 0x0900..=0x097F | 0x0980..=0x09FF | 0x0E00..=0x0E7F | 0x0E80..=0x0EFF
+            | 0x1780..=0x17FF)
     })
 }
 
@@ -549,6 +552,18 @@ mod tests {
         assert!(ideographic("等待你"));
         assert!(!ideographic("NEEDS YOU"));
         assert!(!ideographic("ЧАКА ВИ"));
+    }
+
+    #[test]
+    fn joined_and_stacked_scripts_drop_the_monospaced_face() {
+        assert!(ideographic("आपका इंतज़ार"));
+        assert!(ideographic("আপনার অপেক্ষায়"));
+        assert!(ideographic("รอคุณอยู่"));
+        assert!(ideographic("ລໍຖ້າທ່ານ"));
+        assert!(ideographic("កំពុងរង់ចាំអ្នក"));
+        assert!(!ideographic("NEEDS YOU"));
+        assert!(!ideographic("ՍՊԱՍՈՒՄ Է ՔԵԶ"));
+        assert!(!ideographic("გელოდებათ"));
     }
 
     /// The `{holes}` of a line.

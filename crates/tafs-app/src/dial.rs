@@ -537,7 +537,7 @@ impl Dial {
         v.set_width_request((FACE * 2.0 * k - 20.0 * k) as i32);
         v.set_valign(gtk::Align::Center);
         let kicker = sized(&lines.kicker, 10.0, gtk::pango::Weight::Bold);
-        // Tracked 1.2, but not in Hangul, kana, Han or Arabic (`Eyebrow.ideographic`).
+        // Tracked 1.2, but not in a script spacing pulls apart (`Eyebrow.ideographic`).
         if !tafs_core::words::ideographic(&lines.kicker) {
             if let Some(attrs) = kicker.attributes() {
                 attrs.insert(gtk::pango::AttrInt::new_letter_spacing(
