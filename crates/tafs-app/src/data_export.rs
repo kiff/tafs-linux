@@ -198,16 +198,28 @@ fn save_now(link: &str, path: &std::path::Path, session: u64) -> Result<(), Save
     }
     .and_then(|()| file.sync_all().map_err(|_| SaveFailure::NotWritten));
     drop(file);
-    // A session that ended as the last bytes came keeps nothing either.
+    finish(&part, path, saved, session, SESSION.load(Ordering::SeqCst))
+}
+
+/// What a save does once its download has ended: a whole download, for the session that is still
+/// [now], replaces the picked file; anything else removes the `.part` and keeps nothing. A session
+/// that ended as the last bytes came keeps nothing either: its export never reaches the disk.
+fn finish(
+    part: &std::path::Path,
+    path: &std::path::Path,
+    saved: Result<(), SaveFailure>,
+    session: u64,
+    now: u64,
+) -> Result<(), SaveFailure> {
     let saved = saved.and_then(|()| {
-        if SESSION.load(Ordering::SeqCst) != session {
+        if now != session {
             Err(SaveFailure::Stopped)
         } else {
-            std::fs::rename(&part, path).map_err(|_| SaveFailure::NotWritten)
+            std::fs::rename(part, path).map_err(|_| SaveFailure::NotWritten)
         }
     });
     if saved.is_err() {
-        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(part);
     }
     saved
 }
@@ -715,6 +727,34 @@ mod tests {
         assert!(!fresh.exists() && !part_of(&fresh).exists());
     }
 
+    /// A download that came whole for a session that ended before the rename keeps nothing: the
+    /// save stops, the `.part` goes, and the picked path is as it was (empty, or the person's own
+    /// file). For the session still current, the same whole `.part` becomes the picked file.
+    #[test]
+    fn a_whole_download_for_a_session_that_ended_before_the_rename_keeps_nothing() {
+        let path = scratch("ended-at-rename.zip");
+        let _ = std::fs::remove_file(&path);
+        let part = part_of(&path);
+        std::fs::write(&part, b"the whole export").unwrap();
+        assert_eq!(
+            finish(&part, &path, Ok(()), 7, 8),
+            Err(SaveFailure::Stopped)
+        );
+        assert!(!path.exists() && !part.exists());
+        std::fs::write(&path, b"theirs").unwrap();
+        std::fs::write(&part, b"the whole export").unwrap();
+        assert_eq!(
+            finish(&part, &path, Ok(()), 7, 8),
+            Err(SaveFailure::Stopped)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+        assert!(!part.exists());
+        std::fs::write(&part, b"the whole export").unwrap();
+        assert_eq!(finish(&part, &path, Ok(()), 8, 8), Ok(()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"the whole export");
+        assert!(!part.exists());
+    }
+
     /// A `.part` already at that name, left 0644 with old bytes in it, is replaced by a new empty
     /// one, 0600; a link planted there is removed, and the file it pointed at is left untouched.
     #[test]
@@ -786,8 +826,11 @@ mod tests {
         let read = &this[this.find("fn read_now(").unwrap()..];
         let check = "if self::session() != session {\n        return None;\n    }";
         assert!(read[..read.find("crate::kiff::cloud(").unwrap()].contains(check));
-        assert!(this.contains("let _ = std::fs::remove_file(&part);"));
-        assert!(this.contains("std::fs::rename(&part, path).map_err(|_| SaveFailure::NotWritten)"));
+        assert!(this.contains("let _ = std::fs::remove_file(part);"));
+        assert!(this.contains("std::fs::rename(part, path).map_err(|_| SaveFailure::NotWritten)"));
+        assert!(
+            this.contains("finish(&part, path, saved, session, SESSION.load(Ordering::SeqCst))")
+        );
         let download = &kiff[kiff.find("pub fn download_to(").unwrap()..];
         let download = &download[..download.find("\n}\n").unwrap()];
         assert!(download.contains(".redirects(0)"));
