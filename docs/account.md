@@ -242,7 +242,11 @@ chats stays, and Delete account keeps its `export_first` line.
     it before its GET.
 - **Preparing** shows "Preparing your data…" with a spinner, and "You can leave this screen.
   It'll be here when it's ready." under the section. It's read again every 5 s while the row is
-  on screen.
+  on screen. A read tafs cloud refuses (a 401, or a 403: the session signed out on another
+  device, or expired) says why under the row ("Signed out of KIFF. Sign in again.") and stops the
+  reads, since the same session would only be refused again; the row stays Preparing until the
+  screen is opened again. A read that only fails (no connection, a 5xx) is read again in 5 s, as
+  the phones' and the Mac's rows do (`data_export.rs` › `refused`, `keeps_reading`).
 - **Ready** shows "✓ Ready · {size}" and Save, then "The download is kept for 24 hours. A new
   one replaces it." The size is in decimal units (1 MB is 1,000,000 bytes), as GNOME's Files
   writes a file's, with the app language's own short units and number format, as the files list
