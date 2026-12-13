@@ -271,6 +271,10 @@ pub enum Act {
         draft: String,
         version: String,
         trial: bool,
+        /// The person's kinds on the setup's Card step (`confirmDraft(id:version:kinds:kindsSaid:)`):
+        /// each pick by tool, and each Card's `kinds_said`, from a preview read for exactly these
+        /// picks at this version (`tool_kinds::to_confirm`). None: the confirm as before.
+        kinds: Option<crate::tool_kinds::Picked>,
     },
     /// `confirmAllow` ("Allow this from now on"): KIFF's draft of the narrowest Card change,
     /// confirmed at the version this computer read, with the held call (its KIFF id and the
@@ -437,10 +441,29 @@ impl Act {
             | Act::EndTrial { .. } => empty(),
             // `confirmDraftAsTrial`'s and `confirmDraft`'s bodies: the draft version read, and
             // `as: trial` to start trying it.
-            Act::ConfirmDraft { version, trial, .. } => serde_json::to_vec(&if *trial {
-                serde_json::json!({ "as": "trial", "version": version })
-            } else {
-                serde_json::json!({ "version": version })
+            // With the person's kinds: `kinds` by tool and `kinds_said` by Card beside the version,
+            // in sorted keys. Never on a trial, and never one without the other.
+            Act::ConfirmDraft {
+                trial: true,
+                kinds: Some(_),
+                ..
+            } => return None,
+            Act::ConfirmDraft {
+                version,
+                trial,
+                kinds,
+                ..
+            } => serde_json::to_vec(&match (trial, kinds) {
+                (true, _) => serde_json::json!({ "as": "trial", "version": version }),
+                (false, Some(k)) if !k.kinds.is_empty() && !k.said.is_empty() => {
+                    serde_json::json!({
+                        "version": version,
+                        "kinds": k.kinds,
+                        "kinds_said": k.said,
+                    })
+                }
+                (false, Some(_)) => return None,
+                (false, None) => serde_json::json!({ "version": version }),
             })
             .ok()?,
             // `confirmDraft(id:version:hold:accountingVersion:)`'s body, or the plain confirm's.
@@ -768,7 +791,27 @@ impl Act {
             draft: d.id.clone(),
             version: d.version.clone(),
             trial,
+            kinds: None,
         })
+    }
+
+    /// The same confirm carrying the person's kinds (`to_confirm`'s `Picked`), signed with it under
+    /// the one approval. Any other act, a trial's confirm included, is left as it is.
+    pub fn with_kinds(self, picked: Option<crate::tool_kinds::Picked>) -> Act {
+        match self {
+            Act::ConfirmDraft {
+                draft,
+                version,
+                trial: false,
+                ..
+            } => Act::ConfirmDraft {
+                draft,
+                version,
+                trial: false,
+                kinds: picked,
+            },
+            other => other,
+        }
     }
 
     /// "Allow this from now on" for the Card change this computer read, at the version it read, with the held call
@@ -893,11 +936,13 @@ mod tests {
                 draft: "drf_t".into(),
                 version: "v3".into(),
                 trial: true,
+                kinds: None,
             },
             Act::ConfirmDraft {
                 draft: "drf_t".into(),
                 version: "v3".into(),
                 trial: false,
+                kinds: None,
             },
             Act::AllowFromNowOn {
                 draft: "drf_a".into(),
@@ -966,6 +1011,7 @@ mod tests {
             draft: "drf 1".into(),
             version: "v3".into(),
             trial: true,
+            kinds: None,
         };
         assert_eq!(
             start.request(),
@@ -981,11 +1027,42 @@ mod tests {
             draft: "drf_1".into(),
             version: "v3".into(),
             trial: false,
+            kinds: None,
         };
         assert_eq!(
             install.request().map(|r| r.2),
             Some(br#"{"version":"v3"}"#.to_vec())
         );
+        // With the person's kinds: each by tool, and each Card's kinds_said, beside the version.
+        let picked = crate::tool_kinds::Picked {
+            kinds: [("stripe_get_balance".to_string(), "read".to_string())].into(),
+            said: [("crd_1".to_string(), "ks_1".to_string())].into(),
+        };
+        let with = install.clone().with_kinds(Some(picked.clone()));
+        assert_eq!(
+            with.request(),
+            Some((
+                "POST",
+                "/v1/me/agent-drafts/drf_1/confirm".to_string(),
+                br#"{"kinds":{"stripe_get_balance":"read"},"kinds_said":{"crd_1":"ks_1"},"version":"v3"}"#
+                    .to_vec()
+            ))
+        );
+        assert_eq!(install.clone().with_kinds(None), install);
+        // Never on a trial, and never one without the other.
+        assert_eq!(start.clone().with_kinds(Some(picked.clone())), start);
+        let trial_with = Act::ConfirmDraft {
+            draft: "drf_1".into(),
+            version: "v3".into(),
+            trial: true,
+            kinds: Some(picked.clone()),
+        };
+        assert_eq!(trial_with.request(), None);
+        let half = crate::tool_kinds::Picked {
+            said: Default::default(),
+            ..picked
+        };
+        assert_eq!(install.clone().with_kinds(Some(half)).request(), None);
         // "Allow this from now on": the same confirm, with the held call when it goes too.
         let allow = |hold| Act::AllowFromNowOn {
             draft: "drf a".into(),

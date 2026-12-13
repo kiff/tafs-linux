@@ -354,8 +354,22 @@ with how it runs ("always allowed", "on its own, for this job", "asks you each t
   class is unmarked.
 - **The kinds the person may pick** (for the change sheet that signs them): from `kind_floor` up to
   Deletes, never into Money, and money stays money. On a `read` floor, "it only reads" or the
-  tool's class and stricter, never Changes (KIFF refuses `write` there). Nothing on this section
-  changes the Card.
+  tool's class and stricter, never Changes (KIFF refuses `write` there).
+- **"It only reads"** is offered on one row only: a tool KIFF doesn't know (`kind_unknown`) on a
+  `read` floor above its class (`ToolKindRow::says_reads`). Pressed, KIFF's words for it
+  (`may_do.kind.you_say_reads`, naming the tool) are said first, and OK alone keeps the pick.
+  The row stays under its class, marked "you said it only reads", with its class's name to take
+  the pick back. Picks are kept by the draft's id and version (`tool_kinds::pick_key`), so a
+  changed Card asks again, and go with the conversation, at sign-out and at an account switch.
+- **KIFF's preview.** With picks, the draft is read again with them written in
+  (`drafts::draft_picked_read`: `GET /v1/me/agent-drafts/{id}?kind=<action>:<kind>`, once for
+  each, form-encoded, in the actions' order), and the Card is drawn from that read, "You said…"
+  lines included. A preview read for other picks, at another version, or refused is never kept.
+- **The confirm.** On the Card step, the confirm carries `kinds` (each pick by tool) and
+  `kinds_said` (each Card's digest from the preview, by the Card's `id`) beside `version`
+  (`tool_kinds::to_confirm`, `Act::with_kinds`). Picks with no preview read for exactly them ask
+  nothing: the card says the Card changed (`version.out_of_date_card`). With no picks the body is
+  `{"version":…}` as before; a trial's confirm never carries kinds.
 - The Card marked as approved next draws no kinds.
 
 ### An approval's Card step, on the security key

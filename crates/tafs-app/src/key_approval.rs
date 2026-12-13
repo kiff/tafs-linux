@@ -792,6 +792,14 @@ mod tests {
                 // The report is started inside the key's `done`, which only hears once the sheet
                 // closed: after a try, `came`; cancelled, nothing is reported.
                 assert!(checked < act && act < came && came < reported && reported < approved);
+                // The person's kinds go on that one confirm, held to KIFF's preview first: picks
+                // with none read for them ask nothing.
+                let (held, kinds) = (
+                    at("c.kinds_to_confirm("),
+                    at(".map(|a| a.with_kinds(picked.clone()))"),
+                );
+                let refused = at("Some(Ok(p)) => p,");
+                assert!(held < refused && refused < checked && act < kinds && kinds < came);
                 let report = code.find("async fn report_card(").unwrap();
                 let at = |what: &str| report + code[report..].find(what).unwrap();
                 assert!(at("report_signature(") < at("setup_approval_report("));

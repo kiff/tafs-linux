@@ -646,6 +646,7 @@ impl Page {
                 draft: "-".into(),
                 version: "-".into(),
                 trial: false,
+                kinds: None,
             },
         );
         let read = gtk::gio::spawn_blocking(move || {
@@ -891,6 +892,47 @@ impl Page {
                 Err(Fail::Why(why)) => self.conv.borrow_mut().took_draft(&id, Err(why)),
             }
         }
+    }
+
+    /// The person says a tool KIFF doesn't know only reads, or takes it back (`pickKind`): KIFF's
+    /// draft is then read with the picks written in (`readKindPreview`), and the Card is drawn
+    /// from it. Until it's read, the Card step's confirm reads the Card again instead.
+    fn say_reads(self: &Rc<Self>, draft: &str, action: &str) {
+        let Some(d) = self.conv.borrow().drafts.get(draft).cloned() else {
+            return;
+        };
+        if !self.conv.borrow_mut().say_reads(&d, action) {
+            return;
+        }
+        self.draw();
+        let key = tafs_core::tool_kinds::pick_key(&d);
+        let Some(picks) = self.conv.borrow().kind_picks.get(&key).cloned() else {
+            return;
+        };
+        let CoachSource::Cloud {
+            kept, languages, ..
+        } = self.source.clone()
+        else {
+            return;
+        };
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            let words = (*p.w).clone();
+            let (token, read_for, id) = (kept.token.clone(), picks.clone(), d.id.clone());
+            let read = gtk::gio::spawn_blocking(move || {
+                read_picked_draft(&words, &token, &languages, &id, &read_for)
+            })
+            .await
+            .unwrap_or_else(|_| Err(Fail::Why(String::new())));
+            if !p.open() {
+                return;
+            }
+            match read {
+                Err(Fail::SignedOut) => return p.signed_out(),
+                read => p.conv.borrow_mut().took_preview(&key, picks, read.ok()),
+            }
+            p.draw();
+        });
     }
 
     /// `followSetup`: while the page is open and nothing streams, the thread read again as
@@ -1716,7 +1758,7 @@ impl Page {
         else {
             return;
         };
-        let (taf, generation, shown, version) = {
+        let (taf, generation, shown, version, picked) = {
             let c = self.conv.borrow();
             if c.approving.is_some() || !c.key_approves {
                 return;
@@ -1740,7 +1782,9 @@ impl Page {
                 .and_then(|d| c.drafts.get(d))
                 .filter(|d| !d.words_missing())
                 .cloned();
-            (taf, c.generation, shown, read)
+            // The person's kinds on it, held to KIFF's preview read for exactly those picks.
+            let picked = read.as_ref().map(|d| c.kinds_to_confirm(d));
+            (taf, c.generation, shown, read, picked)
         };
         let (Some(grant), Some(draft), Some(read)) = (
             shown.component.grant.clone(),
@@ -1748,6 +1792,14 @@ impl Page {
             version,
         ) else {
             return;
+        };
+        // Picks with no preview read for them yet are never signed unshown: the Card as it will
+        // read isn't on the screen, so nothing is asked.
+        let picked = match picked {
+            Some(Ok(p)) => p,
+            _ => {
+                return self.approved_card(id, self.w.line("version.out_of_date_card").ok());
+            }
         };
         let version = read.version.clone();
         let tenant = kept.tenant.clone().unwrap_or_default();
@@ -1802,7 +1854,9 @@ impl Page {
                 setup_approval::Decision::Sign { ask, session }
                     if setup_approval::signs_here(&ask, &draft, &version, &tenant) =>
                 {
-                    let Some(act) = tafs_core::signed::Act::confirm_draft(&read, false) else {
+                    let Some(act) = tafs_core::signed::Act::confirm_draft(&read, false)
+                        .map(|a| a.with_kinds(picked.clone()))
+                    else {
                         return p.approved_card(&id, p.w.line("approval.card_words_missing").ok());
                     };
                     let session = session.unwrap_or(shown.session.clone());
@@ -2530,6 +2584,27 @@ fn read_draft(
     id: &str,
 ) -> Result<tafs_core::drafts::AgentDraft, Fail> {
     let call = tafs_core::drafts::draft_read(id).ok_or(Fail::Why(String::new()))?;
+    read_draft_at(w, token, languages, &call)
+}
+
+/// `draftPicked`: KIFF's draft read with the person's kinds written in.
+fn read_picked_draft(
+    w: &WordBook,
+    token: &str,
+    languages: &[&'static str],
+    id: &str,
+    picks: &std::collections::BTreeMap<String, tafs_core::tool_kinds::ToolKind>,
+) -> Result<tafs_core::drafts::AgentDraft, Fail> {
+    let call = tafs_core::drafts::draft_picked_read(id, picks).ok_or(Fail::Why(String::new()))?;
+    read_draft_at(w, token, languages, &call)
+}
+
+fn read_draft_at(
+    w: &WordBook,
+    token: &str,
+    languages: &[&'static str],
+    call: &tafs_core::signed::Unsigned,
+) -> Result<tafs_core::drafts::AgentDraft, Fail> {
     let a = crate::kiff::kiff_get(token, languages, call.path())
         .map_err(|e| Fail::Why(e.words(w).unwrap_or_default()))?;
     if a.status == 401 {
@@ -3554,6 +3629,7 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             next_words,
             lines,
             kinds,
+            draft,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
             v.add_css_class("tafs-card-words");
@@ -3574,7 +3650,7 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
                 v.append(&text(line, 12, 400, &[tone, "tafs-mono"]));
             }
             if let Some(k) = kinds {
-                v.append(&kinds_section(k));
+                v.append(&kinds_section(page, draft, k));
             }
             v.upcast()
         }
@@ -3607,7 +3683,11 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
 /// What this taf may do, by kind, under the Card being approved (`ToolKindsSection`): each kind
 /// with how it runs, then its tools; a tool KIFF is sure of, guessed, or doesn't know is marked,
 /// and the mark, pressed, says why in KIFF's terms. Nothing here changes the Card.
-fn kinds_section(k: &tafs_core::tool_kinds::KindLines) -> gtk::Widget {
+fn kinds_section(
+    page: &Rc<Page>,
+    draft: &str,
+    k: &tafs_core::tool_kinds::KindLines,
+) -> gtk::Widget {
     use tafs_core::tool_kinds::Sureness;
     let v = gtk::Box::new(gtk::Orientation::Vertical, 8);
     v.set_widget_name("approval.kinds");
@@ -3642,6 +3722,49 @@ fn kinds_section(k: &tafs_core::tool_kinds::KindLines) -> gtk::Widget {
                     let why = why.clone();
                     b.connect_clicked(move |_| why.set_visible(!why.is_visible()));
                 }
+                row.append(&b);
+            }
+            // "It only reads", said back before OK keeps it: KIFF's draft is then read with it
+            // written in, and that is what's drawn and signed.
+            if let Some((say, said)) = &r.say_reads {
+                let b = gtk::Button::with_label(say);
+                b.add_css_class("tafs-coach-link");
+                b.add_css_class("small");
+                b.set_widget_name(&format!("kinds.say_reads.{}", r.action));
+                let (p, draft, action, said) = (
+                    Rc::downgrade(page),
+                    draft.to_string(),
+                    r.action.clone(),
+                    said.clone(),
+                );
+                b.connect_clicked(move |b| {
+                    let Some(p) = p.upgrade() else { return };
+                    let ask = adw::AlertDialog::new(None, Some(&said));
+                    ask.add_response("cancel", &p.w.line("common.cancel").unwrap_or_default());
+                    ask.add_response("ok", &p.w.line("common.ok").unwrap_or_default());
+                    ask.set_default_response(Some("cancel"));
+                    ask.set_close_response("cancel");
+                    let (p, draft, action) = (p.clone(), draft.clone(), action.clone());
+                    ask.connect_response(None, move |_, response| {
+                        if response == "ok" {
+                            p.say_reads(&draft, &action);
+                        }
+                    });
+                    ask.present(Some(b));
+                });
+                row.append(&b);
+            } else if let Some(back) = &r.take_back {
+                // The drafted kind, picked again, takes it back.
+                let b = gtk::Button::with_label(back);
+                b.add_css_class("tafs-coach-link");
+                b.add_css_class("small");
+                b.set_widget_name(&format!("kinds.unsay_reads.{}", r.action));
+                let (p, draft, action) = (Rc::downgrade(page), draft.to_string(), r.action.clone());
+                b.connect_clicked(move |_| {
+                    if let Some(p) = p.upgrade() {
+                        p.say_reads(&draft, &action);
+                    }
+                });
                 row.append(&b);
             }
             group.append(&row);

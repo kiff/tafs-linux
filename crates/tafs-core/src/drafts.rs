@@ -26,6 +26,41 @@ pub fn draft_read(id: &str) -> Option<Unsigned> {
     Unsigned::new("GET", draft_path(id), Vec::new())
 }
 
+/// The draft with the person's kinds written in, as the session (`draftPicked`): `GET
+/// …/agent-drafts/{id}?kind=<action>:<kind>`, once for each pick, in the actions' order. Its
+/// Cards' "You said…" lines and each Card's `kinds_said` are what a confirm with these picks is
+/// held to. None with no picks: that's the plain read.
+pub fn draft_picked_read(
+    id: &str,
+    picks: &std::collections::BTreeMap<String, crate::tool_kinds::ToolKind>,
+) -> Option<Unsigned> {
+    if picks.is_empty() {
+        return None;
+    }
+    let query = picks
+        .iter()
+        .map(|(a, k)| format!("kind={}", query_part(&format!("{a}:{}", k.wire()))))
+        .collect::<Vec<_>>()
+        .join("&");
+    Unsigned::new("GET", format!("{}?{query}", draft_path(id)), Vec::new())
+}
+
+/// A query value as a form encodes it: unreserved characters as they are, a space as `+`, and
+/// every other byte as `%XX`.
+fn query_part(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'*' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// `DraftCard.Grant.PerAction`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PerAction {
@@ -121,6 +156,12 @@ pub struct DraftCard {
     /// A draft's alone: how long a hold waits, and a revocation.
     pub hold_expiry: Option<String>,
     pub revoked_at: Option<String>,
+    /// A draft Card's own id, as the draft will issue it (`id`), and KIFF's digest of the lines the
+    /// person read for their kinds (`kinds_said`), on a draft read with their picks written in
+    /// (`draft_picked_read`): what a confirm with those picks carries, by this id. Read leniently,
+    /// never failing the draft, and never on a revision's `current`.
+    pub card_id: Option<String>,
+    pub kinds_said: Option<String>,
 }
 
 /// `AgentDraft`.
@@ -308,6 +349,8 @@ fn draft_card(v: &Value) -> Read<DraftCard> {
         unchanged: bool_if(o, "unchanged")?,
         hold_expiry: text_if(o, "hold_expiry")?,
         revoked_at: text_if(o, "revoked_at")?,
+        card_id: lenient_text(o, "id"),
+        kinds_said: lenient_text(o, "kinds_said"),
         ..terms(o)?
     })
 }
@@ -666,6 +709,39 @@ mod tests {
         ] {
             assert!(Unsigned::new(method, path.into(), vec![]).is_none());
         }
+    }
+
+    #[test]
+    fn a_preview_with_the_persons_kinds_is_an_unsigned_read_of_each_pick() {
+        use crate::tool_kinds::ToolKind;
+        use std::collections::BTreeMap;
+        assert!(draft_picked_read("drf_1", &BTreeMap::new()).is_none());
+        let picks = BTreeMap::from([
+            ("stripe_get_balance".to_string(), ToolKind::Read),
+            ("a tool/x".to_string(), ToolKind::Read),
+        ]);
+        let read = draft_picked_read("drf s/1", &picks).unwrap();
+        assert_eq!(read.method(), "GET");
+        assert_eq!(
+            read.path(),
+            "/v1/me/agent-drafts/drf%20s%2F1?kind=a+tool%2Fx%3Aread&kind=stripe_get_balance%3Aread"
+        );
+        assert!(read.body().is_empty());
+    }
+
+    #[test]
+    fn a_cards_id_and_kinds_said_are_read_leniently() {
+        let d = AgentDraft::read(
+            br#"{"id":"d","agent_id":"a","status":"draft","version":"1","cards":[{"id":"crd_1","kinds_said":"ks_1"},{"id":7,"kinds_said":["x"]}]}"#,
+        )
+        .expect("an odd id or digest never fails the draft");
+        let cards = d.cards.unwrap();
+        assert_eq!(cards[0].card_id.as_deref(), Some("crd_1"));
+        assert_eq!(cards[0].kinds_said.as_deref(), Some("ks_1"));
+        assert_eq!(
+            (cards[1].card_id.as_deref(), cards[1].kinds_said.as_deref()),
+            (None, None)
+        );
     }
 
     #[test]

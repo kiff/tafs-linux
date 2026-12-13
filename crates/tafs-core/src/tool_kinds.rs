@@ -255,6 +255,13 @@ pub struct KindRowLine {
     pub sureness: Sureness,
     pub mark: Option<String>,
     pub why: Option<String>,
+    /// The person said it only reads (`you_said_reads`): it stays under its class, marked so.
+    pub picked: bool,
+    /// "It only reads", offered on a row that `says_reads` and isn't picked, and the words said
+    /// before OK keeps the pick (`you_say_reads`).
+    pub say_reads: Option<(String, String)>,
+    /// On a picked row, the drafted kind's name: picking it takes the pick back, as on Android.
+    pub take_back: Option<String>,
 }
 
 /// The section's words for these rows, `app` naming the vendor. None when there are no rows:
@@ -262,6 +269,7 @@ pub struct KindRowLine {
 pub fn lines(
     w: &WordBook,
     rows: &[ToolKindRow],
+    picks: &BTreeMap<String, ToolKind>,
     app: &str,
 ) -> Result<Option<KindLines>, WordsError> {
     if rows.is_empty() {
@@ -282,7 +290,9 @@ pub fn lines(
         let rows = these
             .into_iter()
             .map(|r| {
+                let picked = r.says_reads() && picks.get(&r.action) == Some(&ToolKind::Read);
                 let (mark, why) = match r.sureness {
+                    _ if picked => (Some(w.line("may_do.kind.you_said_reads")?), None),
                     Sureness::Known => (
                         Some(format!("✓ {}", w.line("may_do.kind.known")?)),
                         Some(w.get("may_do.kind.known_why", &[("app", app)])?),
@@ -309,6 +319,16 @@ pub fn lines(
                     sureness: r.sureness,
                     mark,
                     why,
+                    picked,
+                    say_reads: if r.says_reads() && !picked {
+                        Some((
+                            w.line("may_do.kind.say_reads")?,
+                            w.get("may_do.kind.you_say_reads", &[("tool", &r.title)])?,
+                        ))
+                    } else {
+                        None
+                    },
+                    take_back: if picked { Some(name(w, r.kind)?) } else { None },
                 })
             })
             .collect::<Result<_, WordsError>>()?;
@@ -322,6 +342,83 @@ pub fn lines(
         heading: w.line("may_do.heading")?,
         unknown_count,
         groups: out,
+    }))
+}
+
+impl ToolKindRow {
+    /// KIFF doesn't know the tool and its app marks it read-only (`kind_floor: read` above a read
+    /// class, with KIFF's `kind_unknown` mark): the one row the person may say only reads, as on
+    /// Android and the iPhone.
+    pub fn says_reads(&self) -> bool {
+        self.sureness == Sureness::Unknown
+            && self.choices.first() == Some(&ToolKind::Read)
+            && self.tool_class > ToolKind::Read
+    }
+}
+
+/// The person's pick on the approval: "It only reads", and only on a row that `says_reads`. None
+/// for any other row or kind: nothing changes, and nothing is ever picked that KIFF wouldn't take.
+pub fn say_reads(
+    rows: &[ToolKindRow],
+    picks: &BTreeMap<String, ToolKind>,
+    action: &str,
+) -> Option<BTreeMap<String, ToolKind>> {
+    rows.iter()
+        .find(|r| r.action == action)
+        .filter(|r| r.says_reads())?;
+    pick(rows, picks, action, ToolKind::Read)
+}
+
+/// The key a draft's picks are kept by: its id and version, so a changed Card asks again.
+pub fn pick_key(d: &crate::drafts::AgentDraft) -> String {
+    format!("{}@{}", d.id, d.version)
+}
+
+/// What a setup confirm carries for the person's picks: each kind by tool, and each Card's
+/// `kinds_said` by the Card's id, from a preview read for exactly those picks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picked {
+    pub kinds: BTreeMap<String, String>,
+    pub said: BTreeMap<String, String>,
+}
+
+/// What a setup confirm of `draft` carries (`kindsToConfirm`):
+/// - `Ok(None)` with no picks: the confirm as before;
+/// - `Ok(Some(..))` with a preview read for exactly these picks, at this draft's id and version,
+///   whose Cards carry `kinds_said`;
+/// - `Err(())` otherwise: picks with no such preview are never signed unshown. The Card is read
+///   again first.
+#[allow(clippy::result_unit_err)]
+pub fn to_confirm(
+    draft: &crate::drafts::AgentDraft,
+    picks: Option<&BTreeMap<String, ToolKind>>,
+    preview: Option<&(BTreeMap<String, ToolKind>, crate::drafts::AgentDraft)>,
+) -> Result<Option<Picked>, ()> {
+    let Some(picks) = picks.filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    let Some((read_for, shown)) = preview else {
+        return Err(());
+    };
+    if read_for != picks || pick_key(shown) != pick_key(draft) {
+        return Err(());
+    }
+    let said: BTreeMap<String, String> = shown
+        .cards
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| Some((c.card_id.clone()?, c.kinds_said.clone()?)))
+        .collect();
+    if said.is_empty() {
+        return Err(());
+    }
+    Ok(Some(Picked {
+        kinds: picks
+            .iter()
+            .map(|(a, k)| (a.clone(), k.wire().to_string()))
+            .collect(),
+        said,
     }))
 }
 

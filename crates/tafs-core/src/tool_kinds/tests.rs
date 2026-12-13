@@ -220,7 +220,9 @@ fn the_section_says_each_kind_and_how_sure_kiff_is_in_the_shared_words() {
         r#"{"action":"export","title":"Export a report","tool_class":"irreversible","kind_unknown":true},"#,
         r#"{"action":"refund","title":"Refund a payment","tool_class":"money"}"#,
     )));
-    let l = lines(&w, &rows, "Stripe").unwrap().unwrap();
+    let l = lines(&w, &rows, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
     assert_eq!(l.heading, "What this taf may do");
     assert_eq!(
         l.unknown_count.as_deref(),
@@ -264,7 +266,7 @@ fn the_section_says_each_kind_and_how_sure_kiff_is_in_the_shared_words() {
     assert_eq!(row("refund").mark, None);
     assert_eq!(row("refund").why, None);
     // No class from KIFF: nothing drawn.
-    assert_eq!(lines(&w, &[], "Stripe").unwrap(), None);
+    assert_eq!(lines(&w, &[], &BTreeMap::new(), "Stripe").unwrap(), None);
 }
 
 #[test]
@@ -279,7 +281,12 @@ fn every_kind_has_its_words_in_every_app_language() {
             r#"{"action":"x","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
             r#"{"action":"y","tool_class":"write","kind_unknown":true}"#,
         )));
-        assert!(lines(&w, &rows, "Stripe").unwrap().is_some(), "{lang}");
+        assert!(
+            lines(&w, &rows, &BTreeMap::new(), "Stripe")
+                .unwrap()
+                .is_some(),
+            "{lang}"
+        );
     }
 }
 
@@ -293,4 +300,130 @@ fn a_signed_kind_below_kiffs_floor_is_drawn_at_the_class() {
     assert_eq!(rows[0].kind, ToolKind::Write);
     // At the floor: the person's lowered kind stands.
     assert_eq!(rows[1].kind, ToolKind::Read);
+}
+
+fn draft(body: &str) -> AgentDraft {
+    AgentDraft::read(body.as_bytes()).expect("a draft")
+}
+
+const UNKNOWN_READ_FLOOR: &str = concat!(
+    r#"{"id":"drf_1","agent_id":"a","status":"draft","version":"v2","cards":[{"id":"crd_1","grants":["#,
+    r#"{"action":"details","title":"API details","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
+    r#"{"action":"label","title":"Add a label","tool_class":"delete","kind_floor":"irreversible"},"#,
+    r#"{"action":"export","title":"Export","tool_class":"irreversible","kind_unknown":true},"#,
+    r#"{"action":"guess","title":"Balance","tool_class":"irreversible","kind_floor":"read"}"#,
+    r#"]}]}"#
+);
+
+#[test]
+fn only_a_tool_kiff_doesnt_know_on_a_read_floor_may_be_said_to_only_read() {
+    let d = draft(UNKNOWN_READ_FLOOR);
+    let rows = rows(d.cards.as_deref().unwrap());
+    let says: Vec<_> = rows
+        .iter()
+        .filter(|r| r.says_reads())
+        .map(|r| r.action.as_str())
+        .collect();
+    assert_eq!(
+        says,
+        ["details"],
+        "not a guess, nor an unknown off a read floor"
+    );
+    let none = BTreeMap::new();
+    assert_eq!(
+        say_reads(&rows, &none, "details"),
+        Some(BTreeMap::from([("details".to_string(), ToolKind::Read)]))
+    );
+    for a in ["label", "export", "guess", "nothing"] {
+        assert_eq!(say_reads(&rows, &none, a), None, "{a}");
+    }
+}
+
+#[test]
+fn a_picked_row_stays_under_its_class_and_says_the_person_said_it() {
+    let w = en();
+    let d = draft(UNKNOWN_READ_FLOOR);
+    let rows = rows(d.cards.as_deref().unwrap());
+    let row = |l: &KindLines, a: &str| {
+        let g = l
+            .groups
+            .iter()
+            .find(|g| g.rows.iter().any(|r| r.action == a))
+            .unwrap();
+        (
+            g.kind,
+            g.rows.iter().find(|r| r.action == a).unwrap().clone(),
+        )
+    };
+    let l = lines(&w, &rows, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
+    let (_, details) = row(&l, "details");
+    assert!(!details.picked);
+    assert_eq!(details.take_back, None);
+    let (say, said) = details.say_reads.expect("offered");
+    assert_eq!(say, "It only reads");
+    assert!(said.starts_with("KIFF doesn't know API details. You're saying it only reads"));
+    assert_eq!(row(&l, "export").1.say_reads, None);
+    assert_eq!(row(&l, "label").1.say_reads, None);
+
+    let picks = BTreeMap::from([("details".to_string(), ToolKind::Read)]);
+    let l = lines(&w, &rows, &picks, "Stripe").unwrap().unwrap();
+    let (kind, details) = row(&l, "details");
+    assert_eq!(
+        kind,
+        ToolKind::Irreversible,
+        "under its class, not moved to reads"
+    );
+    assert!(details.picked);
+    assert_eq!(details.mark.as_deref(), Some("you said it only reads"));
+    assert_eq!(details.why, None);
+    assert_eq!(details.say_reads, None);
+    assert_eq!(details.take_back.as_deref(), Some("Can't be undone"));
+    // A pick on a row that doesn't offer it is never drawn as said.
+    let odd = BTreeMap::from([("guess".to_string(), ToolKind::Read)]);
+    let l = lines(&w, &rows, &odd, "Stripe").unwrap().unwrap();
+    assert!(!row(&l, "guess").1.picked);
+}
+
+#[test]
+fn a_confirm_carries_picks_only_with_a_preview_read_for_them() {
+    let d = draft(UNKNOWN_READ_FLOOR);
+    let picks = BTreeMap::from([("details".to_string(), ToolKind::Read)]);
+    let preview = draft(
+        &UNKNOWN_READ_FLOOR.replace(r#""id":"crd_1","#, r#""id":"crd_1","kinds_said":"ks_abc","#),
+    );
+    assert_eq!(to_confirm(&d, None, None), Ok(None), "no picks: as before");
+    assert_eq!(to_confirm(&d, Some(&BTreeMap::new()), None), Ok(None));
+    assert_eq!(to_confirm(&d, Some(&picks), None), Err(()), "never unshown");
+    let other = BTreeMap::from([("details".to_string(), ToolKind::Delete)]);
+    assert_eq!(
+        to_confirm(&d, Some(&picks), Some(&(other, preview.clone()))),
+        Err(()),
+        "read for other picks"
+    );
+    let later = draft(&preview_json_at("v3"));
+    assert_eq!(
+        to_confirm(&d, Some(&picks), Some(&(picks.clone(), later))),
+        Err(()),
+        "read at another version"
+    );
+    assert_eq!(
+        to_confirm(&d, Some(&picks), Some(&(picks.clone(), d.clone()))),
+        Err(()),
+        "no kinds_said"
+    );
+    assert_eq!(
+        to_confirm(&d, Some(&picks), Some(&(picks.clone(), preview))),
+        Ok(Some(Picked {
+            kinds: BTreeMap::from([("details".to_string(), "read".to_string())]),
+            said: BTreeMap::from([("crd_1".to_string(), "ks_abc".to_string())]),
+        }))
+    );
+}
+
+fn preview_json_at(version: &str) -> String {
+    UNKNOWN_READ_FLOOR
+        .replace(r#""version":"v2""#, &format!(r#""version":"{version}""#))
+        .replace(r#""id":"crd_1","#, r#""id":"crd_1","kinds_said":"ks_abc","#)
 }
