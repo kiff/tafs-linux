@@ -67,7 +67,7 @@ mn, ne, km, lo) from tafs#1710. Greek waits until tafs ships it.
   counts years in the Buddhist era, and Nepali and Bengali write their own digits, as CLDR does. A
   count's `{count}` and the Card's calls figure are written that way too, grouped (`WordBook::number`,
   the iPad's `Words.number`): १२, ১২টি, 1,200. A time of day, wherever a line shows one ("answer by …",
-  the next run, a version's byline), is the chat's own stamp (`account_time::short_time` through
+  the next run, a version's byline, a memory note's line, a file's "in run"), is the chat's own stamp (`account_time::short_time` through
   `chat_time::time`, the iPad's `shortTime`): the language's digits and this computer's 12- or
   24-hour clock. Other figures a line fills (progress, versions, minutes)
   are written in Latin digits, as the iPad fills them. A plural form is kept to those

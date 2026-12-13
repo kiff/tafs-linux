@@ -191,6 +191,16 @@ impl Note {
             .collect::<Vec<_>>()
             .join(" · ")
     }
+
+    /// The note's line under its text: its name and when it last changed, as a time of day in the app's language and
+    /// the account's zone (`updatedAt.shortTime`, as the iPad writes it).
+    pub fn byline(&self, language: &str) -> String {
+        format!(
+            "{} · {}",
+            self.title(),
+            crate::account_time::short_time(language, &self.updated_at)
+        )
+    }
 }
 
 /// `memory`'s answer, `{"notes": […]}`: every note whole, or none read.
@@ -282,6 +292,31 @@ pub fn remove_body(body: &str, goes: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A note's line says when it last changed as the chat's own stamp: the language's digits and this computer's
+    /// clock, in the account's zone, never a fixed 24-hour time in Latin digits.
+    #[test]
+    fn a_note_s_line_says_its_time_in_the_app_s_language() {
+        use chrono::TimeZone;
+        let at = Utc.with_ymd_and_hms(2026, 11, 15, 14, 5, 0).unwrap();
+        let n = Note {
+            id: "n1".into(),
+            path: "/customers/acme.md".into(),
+            content: "Acme pays on the 5th".into(),
+            updated_at: at,
+        };
+        for language in ["en", "fr", "bn", "ne", "ar"] {
+            assert_eq!(
+                n.byline(language),
+                format!(
+                    "customers · acme · {}",
+                    crate::account_time::short_time(language, &at)
+                ),
+                "{language}"
+            );
+        }
+        assert!(!n.byline("bn").chars().any(|c| c.is_ascii_digit()));
+    }
 
     #[test]
     fn a_note_s_title_comes_from_its_path() {

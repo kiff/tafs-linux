@@ -715,15 +715,7 @@ fn detail_column(
     if !f.taf_name.is_empty() {
         facts.append(&fact(&l("files.made_by"), &f.taf_name));
     }
-    let local = tafs_core::account_time::local(&f.run_at);
-    facts.append(&fact(
-        &l("files.in_run"),
-        &format!(
-            "{} {}",
-            tafs_core::locale::short_date(&lang, local.date()),
-            local.format("%H:%M")
-        ),
-    ));
+    facts.append(&fact(&l("files.in_run"), &files::in_run(&lang, &f.run_at)));
     facts.append(&fact(&l("files.type"), &f.kind));
     facts.append(&fact(&l("files.size"), &files::size(&lang, f.bytes)));
     facts.append(&fact(&l("files.who_sees"), &l("files.everyone")));

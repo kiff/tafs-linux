@@ -37,6 +37,16 @@ pub struct DeliveredFile {
     pub goes_at: DateTime<Utc>,
 }
 
+/// When a file's run delivered it, as its page says it ("files.in_run"): the day and the time of day in the app's
+/// language and the account's zone, the time on the chat's own clock (`account_time::short_time`).
+pub fn in_run(language: &str, at: &DateTime<Utc>) -> String {
+    format!(
+        "{} {}",
+        crate::locale::short_date(language, crate::account_time::local(at).date()),
+        crate::account_time::short_time(language, at)
+    )
+}
+
 #[derive(Debug, Deserialize)]
 struct Read {
     id: String,
@@ -416,6 +426,22 @@ mod tests {
     fn answer(contract: &[u8]) -> Vec<u8> {
         let v: serde_json::Value = serde_json::from_slice(contract).unwrap();
         serde_json::to_vec(&v["answer"]).unwrap()
+    }
+
+    /// A file's "in run" says the day and the time of day in the app's language, the time on the chat's own clock,
+    /// never a fixed 24-hour time in Latin digits.
+    #[test]
+    fn a_file_s_run_time_is_in_the_app_s_language() {
+        let at = Utc.with_ymd_and_hms(2026, 11, 15, 14, 5, 0).unwrap();
+        for language in ["en", "fr", "bn", "ne", "ja"] {
+            let day = crate::locale::short_date(language, crate::account_time::local(&at).date());
+            assert_eq!(
+                in_run(language, &at),
+                format!("{day} {}", crate::account_time::short_time(language, &at)),
+                "{language}"
+            );
+        }
+        assert!(!in_run("bn", &at).chars().any(|c| c.is_ascii_digit()));
     }
 
     #[test]
