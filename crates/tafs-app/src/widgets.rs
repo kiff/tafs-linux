@@ -138,7 +138,8 @@ pub fn eyebrow(s: &str, amber: bool) -> gtk::Label {
 }
 
 /// A caption set monospaced and spaced out takes the plain face with no spacing when its text is in
-/// Hangul, kana, Han or Arabic (`Eyebrow.ideographic`), which spacing pulls apart.
+/// Hangul, kana, Han, Arabic, Devanagari, Bengali, Thai, Lao or Khmer (`Eyebrow.ideographic`), which
+/// spacing pulls apart.
 pub fn plain_if_ideographic(l: &gtk::Label, text: &str) {
     if tafs_core::words::ideographic(text) {
         l.add_css_class("ideographic");
