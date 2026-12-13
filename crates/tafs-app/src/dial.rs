@@ -334,6 +334,8 @@ impl Dial {
                                     slot.append(&crate::widgets::text(said, 13, 400, &["tafs-no"]));
                                     slot.set_visible(true);
                                 }),
+                                // The dial is on the taf's page: it stays.
+                                None,
                             );
                         })),
                     );

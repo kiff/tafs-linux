@@ -2673,7 +2673,7 @@ impl Page {
                 } => crate::chat::said(*voice, by.as_deref(), words, mark),
                 Line::Held(key) => match self.held.borrow().iter().find(|h| &h.record == key) {
                     Some(card) => {
-                        let c = crate::needs_you::held_card(&self.w, card);
+                        let c = crate::needs_you::held_card(&self.w, card, None);
                         c.set_widget_name(&format!("held.{key}"));
                         c.upcast()
                     }
