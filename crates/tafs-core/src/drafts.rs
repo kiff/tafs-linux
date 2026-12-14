@@ -139,6 +139,17 @@ pub struct Grant {
     pub kind_floor: Option<String>,
     pub kind_known: bool,
     pub kind_unknown: bool,
+    /// What KIFF does with the grant's calls on this Card (`gate`, kiff/cloud
+    /// `handlers/card_gate.go`): `none`, `closed`, `asks`, `limits`, `open` or `unknown`; KIFF's
+    /// own words for the values an opening holds for (`gate_when`); `access` when only the calls
+    /// that may hand out access get the gate (`gate_why`), and what the tool's other calls get
+    /// (`gate_else`); `guard` when a `limits` gate's only count is KIFF's daily safety limit
+    /// (`gate_limit`). Served, never worked out here, and read leniently as the kind fields are.
+    pub gate: Option<String>,
+    pub gate_when: Option<String>,
+    pub gate_why: Option<String>,
+    pub gate_else: Option<String>,
+    pub gate_limit: Option<String>,
 }
 
 /// `DraftCard.Grant.Opening`: what a grant opens, a class (`money`, `delete`…), or a category
@@ -314,6 +325,11 @@ fn grant(v: &Value) -> Read<Grant> {
         kind_floor: lenient_text(o, "kind_floor"),
         kind_known: field(o, "kind_known") == Some(&Value::Bool(true)),
         kind_unknown: field(o, "kind_unknown") == Some(&Value::Bool(true)),
+        gate: lenient_text(o, "gate"),
+        gate_when: lenient_text(o, "gate_when"),
+        gate_why: lenient_text(o, "gate_why"),
+        gate_else: lenient_text(o, "gate_else"),
+        gate_limit: lenient_text(o, "gate_limit"),
     })
 }
 
