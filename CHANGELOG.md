@@ -7,8 +7,10 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 **What a taf may do, by kind; Setup's reads asked again; links named by their real site; KIFF's part of Download my data signed; tax IDs as kiff/tafs's table reads them**
 - Under the Card being approved, the approval says what the taf may do, by kind (Reads, Changes, Can't be undone,
-  Deletes, Money), from KIFF's drafted grants only, with how sure KIFF is of each tool; "It only reads" is offered on
-  a tool KIFF doesn't know on a `read` floor above its class (`tool_kinds`).
+  Deletes, Money), from KIFF's drafted grants only, with what KIFF does with each tool's calls on the Card (the `gate`
+  it serves, never one worked out on this computer; one it can't say yet, or that this build can't read, reads "not
+  known") and how sure KIFF is of each tool; "It only reads" is offered on a tool KIFF doesn't know on a `read` floor
+  above its class (`tool_kinds`).
 - When Setup's reads on a connection are asked for again, the card shows Setup's read Card by kind, offers no pick,
   and, as no phone build people have approves a re-ask yet, says "This request can't be approved here. You can
   decline it." in Approve's place, with Decline (`approval.ask_cant_approve_here`).

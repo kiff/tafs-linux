@@ -21,11 +21,11 @@ fn en() -> WordBook {
 #[test]
 fn rows_come_from_kiffs_classes_in_the_cards_order() {
     let rows = rows(&cards(concat!(
-        r#"{"action":"stripe_list_charges","title":"Look up payments","tool_class":"read","kind_known":true},"#,
-        r#"{"action":"gmail_add_label","title":"Add a label","tool_class":"delete","kind_floor":"irreversible"},"#,
-        r#"{"action":"stripe_api_details","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
+        r#"{"action":"stripe_list_charges","title":"Look up payments","tool_class":"read","kind_known":true,"gate":"none"},"#,
+        r#"{"action":"gmail_add_label","title":"Add a label","tool_class":"delete","kind_floor":"irreversible","gate":"closed"},"#,
+        r#"{"action":"stripe_api_details","tool_class":"irreversible","kind_floor":"read","kind_unknown":true,"gate":"asks"},"#,
         r#"{"action":"stripe_get_balance","tool_class":"irreversible","kind_floor":"read"},"#,
-        r#"{"action":"stripe_create_refund","title":"Refund a payment","tool_class":"money"},"#,
+        r#"{"action":"stripe_create_refund","title":"Refund a payment","tool_class":"money","gate":"asks"},"#,
         r#"{"action":"no_class_here","title":"Not drawn"}"#,
     )));
     let actions: Vec<_> = rows.iter().map(|r| r.action.as_str()).collect();
@@ -67,9 +67,9 @@ fn rows_come_from_kiffs_classes_in_the_cards_order() {
 #[test]
 fn a_grants_own_kind_wins_and_the_groups_go_reads_first_money_last() {
     let rows = rows(&cards(concat!(
-        r#"{"action":"refund","tool_class":"money"},"#,
-        r#"{"action":"label","tool_class":"delete","kind":"write","kind_floor":"write"},"#,
-        r#"{"action":"read","tool_class":"read"}"#,
+        r#"{"action":"refund","tool_class":"money","gate":"asks"},"#,
+        r#"{"action":"label","tool_class":"delete","kind":"write","kind_floor":"write","gate":"closed"},"#,
+        r#"{"action":"read","tool_class":"read","gate":"none"}"#,
     )));
     assert_eq!(
         rows.iter().find(|r| r.action == "label").unwrap().kind,
@@ -82,7 +82,7 @@ fn a_grants_own_kind_wins_and_the_groups_go_reads_first_money_last() {
 #[test]
 fn each_action_once_and_odd_shapes_are_none_and_never_fail_the_draft() {
     let rows = rows(&cards(concat!(
-        r#"{"action":"a","tool_class":"write"},{"action":"a","tool_class":"delete"},"#,
+        r#"{"action":"a","tool_class":"write","gate":"none"},{"action":"a","tool_class":"delete","gate":"closed"},"#,
         r#"{"action":"b","tool_class":7},"#,
         r#"{"action":"c","tool_class":"write","kind_floor":{"x":1},"kind_known":"true","kind_unknown":"true"},"#,
         r#"{"action":"d","tool_class":"spend"}"#,
@@ -139,9 +139,9 @@ fn the_choices_run_from_the_floor_up_never_into_money() {
 fn a_pick_is_only_a_kind_the_row_offers_and_the_drafted_kind_takes_it_back() {
     let rows = rows(&cards(concat!(
         r#"{"action":"details","tool_class":"irreversible","kind_floor":"read"},"#,
-        r#"{"action":"label","tool_class":"delete","kind_floor":"irreversible"},"#,
-        r#"{"action":"refund","tool_class":"money"},"#,
-        r#"{"action":"known","tool_class":"write","kind_known":true}"#,
+        r#"{"action":"label","tool_class":"delete","kind_floor":"irreversible","gate":"closed"},"#,
+        r#"{"action":"refund","tool_class":"money","gate":"asks"},"#,
+        r#"{"action":"known","tool_class":"write","kind_known":true,"gate":"none"}"#,
     )));
     let none = BTreeMap::new();
     let mut picks = pick(&rows, &none, "details", ToolKind::Read).unwrap();
@@ -214,11 +214,11 @@ fn a_pick_is_only_a_kind_the_row_offers_and_the_drafted_kind_takes_it_back() {
 fn the_section_says_each_kind_and_how_sure_kiff_is_in_the_shared_words() {
     let w = en();
     let rows = rows(&cards(concat!(
-        r#"{"action":"list","title":"Look up payments","tool_class":"read","kind_known":true},"#,
-        r#"{"action":"label","title":"Add a label","tool_class":"delete","kind_floor":"irreversible"},"#,
-        r#"{"action":"details","title":"API details","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
-        r#"{"action":"export","title":"Export a report","tool_class":"irreversible","kind_unknown":true},"#,
-        r#"{"action":"refund","title":"Refund a payment","tool_class":"money"}"#,
+        r#"{"action":"list","title":"Look up payments","tool_class":"read","kind_known":true,"gate":"none"},"#,
+        r#"{"action":"label","title":"Add a label","tool_class":"delete","kind_floor":"irreversible","gate":"closed"},"#,
+        r#"{"action":"details","title":"API details","tool_class":"irreversible","kind_floor":"read","kind_unknown":true,"gate":"asks"},"#,
+        r#"{"action":"export","title":"Export a report","tool_class":"irreversible","kind_unknown":true,"gate":"asks"},"#,
+        r#"{"action":"refund","title":"Refund a payment","tool_class":"money","gate":"asks"}"#,
     )));
     let l = lines(&w, &rows, &BTreeMap::new(), "Stripe")
         .unwrap()
@@ -275,11 +275,41 @@ fn every_kind_has_its_words_in_every_app_language() {
         let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
         for k in ToolKind::ALL {
             assert!(!name(&w, k).unwrap().is_empty(), "{lang}: {k:?}");
-            assert!(!rule(&w, k).unwrap().is_empty(), "{lang}: {k:?}");
+            for gate in Gate::ALL {
+                for guard in [false, true] {
+                    let line = w.line(rule_key(gate, k, guard)).unwrap();
+                    assert!(!line.is_empty(), "{lang}: {k:?} {gate:?}");
+                }
+            }
         }
+        // The keys an access gate, an opening for some values and a not-known why are drawn with.
+        for key in [
+            "access_asks",
+            "access_closed",
+            "access_every",
+            "unknown_why_closed_write",
+            "unknown_why_gate_missing",
+            "unknown_why_hands_out",
+        ] {
+            assert!(
+                !w.line(&format!("may_do.kind.{key}")).unwrap().is_empty(),
+                "{lang}: {key}"
+            );
+        }
+        let else_line = w
+            .get("may_do.kind.access_else", &[("rule", "RULE")])
+            .unwrap();
+        assert!(else_line.contains("RULE"), "{lang}");
+        let when = w
+            .get(
+                "may_do.kind.rule_when",
+                &[("rule", "RULE"), ("when", "WHEN")],
+            )
+            .unwrap();
+        assert!(when.contains("RULE") && when.contains("WHEN"), "{lang}");
         let rows = rows(&cards(concat!(
-            r#"{"action":"x","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
-            r#"{"action":"y","tool_class":"write","kind_unknown":true}"#,
+            r#"{"action":"x","tool_class":"irreversible","kind_floor":"read","kind_unknown":true,"gate":"asks"},"#,
+            r#"{"action":"y","tool_class":"write","kind_unknown":true,"gate":"asks"}"#,
         )));
         assert!(
             lines(&w, &rows, &BTreeMap::new(), "Stripe")
@@ -308,7 +338,7 @@ fn every_kind_has_its_words_in_every_app_language() {
 #[test]
 fn a_signed_kind_below_kiffs_floor_is_drawn_at_the_class() {
     let rows = rows(&cards(concat!(
-        r#"{"action":"gmail_send","tool_class":"write","kind_floor":"write","kind":"read"},"#,
+        r#"{"action":"gmail_send","tool_class":"write","kind_floor":"write","kind":"read","gate":"none"},"#,
         r#"{"action":"stripe_get_balance","tool_class":"irreversible","kind_floor":"read","kind":"read"}"#,
     )));
     // Below the floor: KIFF refuses it, so it's never drawn as a read.
@@ -323,9 +353,9 @@ fn draft(body: &str) -> AgentDraft {
 
 const UNKNOWN_READ_FLOOR: &str = concat!(
     r#"{"id":"drf_1","agent_id":"a","status":"draft","version":"v2","cards":[{"id":"crd_1","grants":["#,
-    r#"{"action":"details","title":"API details","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
-    r#"{"action":"label","title":"Add a label","tool_class":"delete","kind_floor":"irreversible"},"#,
-    r#"{"action":"export","title":"Export","tool_class":"irreversible","kind_unknown":true},"#,
+    r#"{"action":"details","title":"API details","tool_class":"irreversible","kind_floor":"read","kind_unknown":true,"gate":"asks"},"#,
+    r#"{"action":"label","title":"Add a label","tool_class":"delete","kind_floor":"irreversible","gate":"closed"},"#,
+    r#"{"action":"export","title":"Export","tool_class":"irreversible","kind_unknown":true,"gate":"asks"},"#,
     r#"{"action":"guess","title":"Balance","tool_class":"irreversible","kind_floor":"read"}"#,
     r#"]}]}"#
 );
@@ -447,7 +477,7 @@ fn preview_json_at(version: &str) -> String {
 fn a_pick_is_held_to_the_signed_kind_not_the_class() {
     // Class write, signed irreversible, on a write floor: the row's kind is irreversible.
     let rows = rows(&cards(
-        r#"{"action":"send","tool_class":"write","kind_floor":"write","kind":"irreversible"}"#,
+        r#"{"action":"send","tool_class":"write","kind_floor":"write","kind":"irreversible","gate":"none"}"#,
     ));
     assert_eq!(rows[0].kind, ToolKind::Irreversible);
     let none = BTreeMap::new();
@@ -472,7 +502,7 @@ fn a_pick_is_held_to_the_signed_kind_not_the_class() {
 fn a_tool_kiff_doesnt_know_whose_class_is_a_read_is_never_offered_it_only_reads() {
     let w = en();
     let rows = rows(&cards(
-        r#"{"action":"lookup","title":"Look up","tool_class":"read","kind_floor":"read","kind_unknown":true}"#,
+        r#"{"action":"lookup","title":"Look up","tool_class":"read","kind_floor":"read","kind_unknown":true,"gate":"asks"}"#,
     ));
     assert_eq!(rows[0].sureness, Sureness::Unknown);
     assert!(!rows[0].says_reads(), "it reads already: nothing to say");
@@ -493,9 +523,9 @@ fn a_tool_kiff_doesnt_know_whose_class_is_a_read_is_never_offered_it_only_reads(
 fn where_no_pick_is_signed_no_row_offers_it_and_each_unknown_row_just_asks() {
     let w = en();
     let rows = rows(&cards(concat!(
-        r#"{"action":"balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
-        r#"{"action":"lookup","title":"Look up","tool_class":"read","kind_floor":"read","kind_unknown":true},"#,
-        r#"{"action":"update","title":"Update","tool_class":"write","kind_floor":"write","kind_unknown":true}"#,
+        r#"{"action":"balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true,"gate":"asks"},"#,
+        r#"{"action":"lookup","title":"Look up","tool_class":"read","kind_floor":"read","kind_unknown":true,"gate":"asks"},"#,
+        r#"{"action":"update","title":"Update","tool_class":"write","kind_floor":"write","kind_unknown":true,"gate":"asks"}"#,
     )));
     let row = |l: &KindLines, a: &str| {
         l.groups
@@ -577,11 +607,11 @@ fn a_two_word_vendor_shows_once_and_whole_in_the_phone_line_of_every_language() 
 // know a customer update on a write floor, and a refund is money.
 const REFUNDS_DESK: &str = concat!(
     r#"{"id":"drf_refunds","agent_id":"agt_desk","status":"draft","version":"v7","cards":[{"id":"crd_refunds","grants":["#,
-    r#"{"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
-    r#"{"action":"stripe_list_charges","title":"List charges","tool_class":"read","kind_floor":"read"},"#,
-    r#"{"action":"stripe_create_refund","title":"Refund a charge","tool_class":"money"},"#,
-    r#"{"action":"stripe_update_customer","title":"Update a customer","tool_class":"write","kind_floor":"write","kind_unknown":true},"#,
-    r#"{"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_unknown":true}"#,
+    r#"{"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true,"gate":"asks"},"#,
+    r#"{"action":"stripe_list_charges","title":"List charges","tool_class":"read","kind_floor":"read","gate":"none"},"#,
+    r#"{"action":"stripe_create_refund","title":"Refund a charge","tool_class":"money","gate":"asks"},"#,
+    r#"{"action":"stripe_update_customer","title":"Update a customer","tool_class":"write","kind_floor":"write","kind_unknown":true,"gate":"asks"},"#,
+    r#"{"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_unknown":true,"gate":"none"}"#,
     r#"]}]}"#
 );
 
@@ -651,4 +681,158 @@ fn a_refunds_desk_draft_offers_it_only_reads_on_the_balance_alone_and_signs_it_w
             br#"{"kinds":{"stripe_get_balance":"read"},"kinds_said":{"crd_refunds":"ks_r7"},"version":"v7"}"#.to_vec()
         ))
     );
+}
+
+/// The shared vector (tafs `vectors/card-gate.json`, one case for each combination KIFF's gate
+/// can take at kiff/cloud `card_gate.go`), the same on every app: each grant's row draws the rule
+/// KIFF serves, inside `rule_when` with KIFF's own words when it holds only for some values, the
+/// access lines under it in order, and the not-known why.
+#[test]
+fn every_case_of_the_shared_gate_vector_draws_as_it_says() {
+    let path = format!(
+        "{}/../../shared/vectors/card-gate.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the vector at the pin")).unwrap();
+    let cases = doc["cases"].as_array().unwrap();
+    assert!(cases.len() >= 30, "the vector holds every case");
+    let w = en();
+    let word = |key: &str, rule: Option<&str>| -> String {
+        if key == "may_do.kind.access_else" {
+            let r = w.line(rule.unwrap()).unwrap();
+            w.get(key, &[("rule", r.as_str())]).unwrap()
+        } else {
+            w.get(key, &[("app", "Stripe")]).unwrap()
+        }
+    };
+    for c in cases {
+        let name = c["name"].as_str().unwrap();
+        let mut grant = c["grant"].as_object().unwrap().clone();
+        grant.insert("action".into(), "t".into());
+        let rows = rows(&cards(
+            &serde_json::Value::Object(grant.clone()).to_string(),
+        ));
+        assert_eq!(rows.len(), 1, "{name}");
+        let row = &rows[0];
+        let rule_line = word(c["rule"].as_str().unwrap(), None);
+        let expected = if c["rule_when"].as_bool().unwrap() {
+            w.get(
+                "may_do.kind.rule_when",
+                &[
+                    ("rule", rule_line.as_str()),
+                    ("when", grant["gate_when"].as_str().unwrap()),
+                ],
+            )
+            .unwrap()
+        } else {
+            rule_line
+        };
+        assert_eq!(rule(&w, row).unwrap(), expected, "{name}: rule");
+        let want: Vec<String> = c["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| word(l["key"].as_str().unwrap(), l["rule"].as_str()))
+            .collect();
+        assert_eq!(access_lines(&w, row).unwrap(), want, "{name}: lines");
+        // The why as the section draws it, under the row's not-known mark; none for a row with
+        // no such mark.
+        let why = c["why"].as_str().map(|k| word(k, None));
+        let drawn = lines(&w, &rows, &BTreeMap::new(), "Stripe")
+            .unwrap()
+            .unwrap();
+        let group = &drawn.groups[0];
+        assert_eq!(group.lines, want, "{name}: the section's lines");
+        let line = &group.rows[0];
+        let unknown = w.line("may_do.kind.unknown").unwrap();
+        let drawn_why = if line.mark.as_deref() == Some(unknown.as_str()) {
+            line.why.clone()
+        } else {
+            None
+        };
+        assert_eq!(drawn_why, why, "{name}: why");
+    }
+}
+
+/// Past the vector: a gate this computer can't read never says "asks" for the access calls; a
+/// gate_why it doesn't read is not known; the guard limit splits no heading where it changes no
+/// line; and one kind with two served rules is two headings.
+#[test]
+fn a_gate_this_computer_cant_read_is_never_drawn_softer() {
+    let w = en();
+    let one = |g: &str| rows(&cards(g)).remove(0);
+    let unknown_access = one(
+        r#"{"action":"x","tool_class":"irreversible","gate":"unknown","gate_why":"access","gate_else":"limits"}"#,
+    );
+    let limits = w.line("may_do.kind.opened_limits").unwrap();
+    assert_eq!(
+        access_lines(&w, &unknown_access).unwrap(),
+        [
+            w.get("may_do.kind.access_else", &[("rule", limits.as_str())])
+                .unwrap()
+        ]
+    );
+    let future =
+        one(r#"{"action":"x","tool_class":"irreversible","gate":"denied","gate_why":"access"}"#);
+    assert!(access_lines(&w, &future).unwrap().is_empty());
+    assert_eq!(
+        rule(&w, &future).unwrap(),
+        w.line("may_do.kind.unknown").unwrap()
+    );
+    let other_why = one(
+        r#"{"action":"x","tool_class":"irreversible","gate":"asks","gate_why":"money","gate_else":"open"}"#,
+    );
+    assert_eq!(other_why.gate, Gate::Missing);
+    let two = rows(&cards(concat!(
+        r#"{"action":"a","tool_class":"irreversible","gate":"asks"},"#,
+        r#"{"action":"b","tool_class":"irreversible","gate":"asks","gate_limit":"guard"}"#,
+    )));
+    let drawn = lines(&w, &two, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
+    assert_eq!(drawn.groups.len(), 1);
+    let money = rows(&cards(concat!(
+        r#"{"action":"refund","tool_class":"money","gate":"asks"},"#,
+        r#"{"action":"payouts","tool_class":"money","gate":"closed"},"#,
+        r#"{"action":"test_refund","tool_class":"money","gate":"asks","gate_when":"only when livemode is false"}"#,
+    )));
+    let drawn = lines(&w, &money, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
+    let heads: Vec<_> = drawn
+        .groups
+        .iter()
+        .map(|g| g.rows[0].action.as_str())
+        .collect();
+    assert_eq!(heads, ["refund", "test_refund", "payouts"]);
+    assert!(drawn.groups[1]
+        .heading
+        .contains("only when livemode is false"));
+    // A reviewed tool KIFF served no gate for is not known, never its kind's softer line.
+    let bare = rows(&cards(
+        r#"{"action":"x","tool_class":"irreversible","kind_known":true}"#,
+    ));
+    let drawn = lines(&w, &bare, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
+    let r = &drawn.groups[0].rows[0];
+    assert_eq!(
+        r.mark.as_deref(),
+        Some(w.line("may_do.kind.unknown").unwrap().as_str())
+    );
+    assert_eq!(
+        r.why,
+        Some(w.line("may_do.kind.unknown_why_gate_missing").unwrap())
+    );
+}
+
+/// This computer keeps no copy of KIFF's rule: nothing here works out a gate from a grant's
+/// openings or the Card's counts.
+#[test]
+fn no_gate_is_worked_out_on_this_computer() {
+    let src = include_str!("../tool_kinds.rs");
+    assert!(!src.contains(".opens"));
+    assert!(!src.contains("aggregates"));
+    assert!(src.contains("Gate::of(g.gate.as_deref())"));
 }

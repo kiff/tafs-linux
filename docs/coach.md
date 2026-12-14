@@ -352,19 +352,35 @@ line where those buttons go.
 
 Under the Card being approved, the approval says what this taf may do, by kind (`tool_kinds`, as
 Android's and the iPhone's `ToolKinds`): Reads, Changes, Can't be undone, Deletes and Money, each
-with how it runs ("always allowed", "on its own, for this job", "asks you each time", "closed",
-"asks you every time"), then its tools.
+with how its calls run as KIFF serves it, then its tools.
+
+- **Each heading's rule is the gate KIFF serves, never worked out here** (kiff/cloud
+  `handlers/card_gate.go`; tafs `vectors/card-gate.json`, run case by case in `tool_kinds`'
+  tests). Each grant carries `gate`: `none` draws the kind's own rule ("always allowed" for a
+  read), then `closed`, `asks` ("asks you every time" for money), `limits` (KIFF's daily safety
+  limit alone with `gate_limit: guard`), `open` and `unknown`. A grant with no gate, or one this
+  app doesn't know (`Gate::Missing`), reads "not known", never a softer line; so does a
+  `gate_why` other than `access`. With `gate_when` the rule is drawn inside
+  `may_do.kind.rule_when`, in KIFF's own words for the values it holds for. With
+  `gate_why: access`, lines under the heading say which calls ask or are closed, then what the
+  tool's other calls get (`gate_else`), or that every call can give someone access when there's
+  none (`tool_kinds::access_lines`); a gate that isn't `asks` or `closed` gets no "asks" line.
+  Rows of one kind with different gates are different headings. Nothing reads a grant's openings
+  or the Card's counts for this.
 
 - **Only from KIFF's drafted grants.** A grant's kind is its own `kind` when it's at or above `kind_floor`, else its `tool_class`; a
   grant KIFF sends no class for isn't drawn. Nothing is worked out from a tool's name here. The
   fields are read leniently: text only as text, and `kind_known` and `kind_unknown` only as a JSON
   `true`. A field of another shape is left out and never fails the draft's read.
 - **How sure KIFF is:** "✓ known" where KIFF says review covers the tool (`kind_known`); "not
-  known" only where KIFF marks it so (`kind_unknown`), never worked out from the floor, with
-  "1 tool KIFF doesn't know" over the groups; "? guessed" where its floor is below its class
-  otherwise. Pressed, a mark says why in KIFF's terms: a tool KIFF doesn't know on a `read` floor
-  says its app marks it read-only, on any other floor only that it asks each time. A floor at the
-  class is unmarked.
+  known" where KIFF marks it so (`kind_unknown`), never worked out from the floor, or where its
+  gate is `unknown` or not served, with "1 tool KIFF doesn't know" (`kind_unknown` only) over the
+  groups; "? guessed" where its floor is below its class otherwise. Pressed, a not-known mark says
+  why by the gate (`tool_kinds::unknown_why_key`): asks says it asks each time (on a `read` floor
+  this computer offers the pick on, that its app marks it read-only), closed that KIFF refuses
+  it, unknown that KIFF can't yet say whether a call hands out access, and no gate that it isn't
+  known. A tool signed a read and counted (`limits`, `open`) has the mark and no why. A floor at
+  the class is unmarked.
 - **The kinds the person may pick** (for the change sheet that signs them): from `kind_floor` up to
   Deletes, never into Money, and money stays money. On a `read` floor, "it only reads" or the
   tool's class and stricter, never Changes (KIFF refuses `write` there).
