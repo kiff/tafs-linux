@@ -118,11 +118,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: The rule refuses 21 commits and 8 days, and takes 20 and 7
+      - name: The rule refuses 21 commits, 8 days and a pin on no main, and takes 20 and 7
         run: |
           if tools/pin-drift.sh verdict 21 0; then echo "21 commits were taken"; exit 1; fi
           if tools/pin-drift.sh verdict 0 8; then echo "8 days were taken"; exit 1; fi
+          if tools/pin-drift.sh verdict 0 0 1; then echo "a pin on no main was taken"; exit 1; fi
           tools/pin-drift.sh verdict 20 7
+      - name: A saved compare answer is read as GitHub's, behind_by included
+        run: |
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo '{"ahead_by": 3, "behind_by": 1, "commits": [{"commit": {"committer": {"date": "'"$now"'"}}}]}' > "$RUNNER_TEMP/off.json"
+          echo '{"ahead_by": 3, "behind_by": 0, "commits": [{"commit": {"committer": {"date": "'"$now"'"}}}]}' > "$RUNNER_TEMP/on.json"
+          if tools/pin-drift.sh compare "$RUNNER_TEMP/off.json"; then echo "a pin with a commit main doesn't have was taken"; exit 1; fi
+          tools/pin-drift.sh compare "$RUNNER_TEMP/off.json" | grep -q "it has 1 commit main doesn't"
+          tools/pin-drift.sh compare "$RUNNER_TEMP/on.json" | grep -q "3 commits and 0 days behind"
+          echo '{"ahead_by": 0, "behind_by": 0, "commits": []}' > "$RUNNER_TEMP/at.json"
+          tools/pin-drift.sh compare "$RUNNER_TEMP/at.json" | grep -q "0 commits and 0 days behind"
       - name: The pin is near main
         run: tools/pin-drift.sh
         env:
