@@ -538,3 +538,37 @@ fn a_right_to_left_path_or_query_shows_as_its_codes_in_one_run_in_every_right_to
         }
     }
 }
+
+/// Every case of the shared host table (`shared/vectors/link-hosts.json`) shows as it says: an
+/// ASCII host as it is, a one-script host as its letters with its punycode after the address, a
+/// mixed label or a script not listed as punycode alone, the path and query as %-codes. And the
+/// table's scripts are the ranges [`single_script`] reads.
+#[test]
+fn every_case_of_the_shared_host_table_shows_as_it_says() {
+    let path = format!(
+        "{}/../../shared/vectors/link-hosts.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let vector: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = vector["cases"].as_array().unwrap();
+    assert!(cases.len() > 20);
+    for c in cases {
+        let address = c["address"].as_str().unwrap();
+        let want = format!("\u{2066}{}\u{2069}", c["shown"].as_str().unwrap());
+        assert_eq!(shown(address), want, "{address}: {}", c["why"]);
+    }
+    // Each script's range ends, read together, are one script to [`single_script`].
+    for ranges in vector["scripts"].as_object().unwrap().values() {
+        let ends: Vec<char> = ranges
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r.as_array().unwrap().iter())
+            .map(|p| {
+                char::from_u32(u32::from_str_radix(&p.as_str().unwrap()[2..], 16).unwrap()).unwrap()
+            })
+            .collect();
+        let word: String = ends.iter().collect();
+        assert!(single_script(&word), "{word:?} is one script");
+    }
+}
