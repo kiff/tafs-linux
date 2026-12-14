@@ -348,8 +348,9 @@ pub fn rule_key(gate: Gate, kind: ToolKind, guard_limit: bool) -> &'static str {
 
 /// For an access gate, the lines under the heading: the calls that can give someone access ask,
 /// or are closed, and then what the tool's other calls get; or, when every call of the tool can
-/// give someone access, that alone. A gate KIFF can't say yet, or one this app doesn't know, says
-/// neither (the heading reads not known), never a softer line. Empty for any other row.
+/// give someone access, that alone. A gate KIFF can't say yet, or one this app doesn't know, gets
+/// no asks or closed line (the heading reads not known), never a softer line; what the other
+/// calls get is still said. Empty for any other row.
 pub fn access_lines(w: &WordBook, row: &ToolKindRow) -> Result<Vec<String>, WordsError> {
     if !row.access {
         return Ok(Vec::new());
@@ -384,6 +385,7 @@ pub fn unknown_why_key(row: &ToolKindRow, offers_reads: bool) -> Option<&'static
         Gate::Closed => Some("may_do.kind.unknown_why_closed_write"),
         Gate::Unknown => Some("may_do.kind.unknown_why_hands_out"),
         Gate::Missing => Some("may_do.kind.unknown_why_gate_missing"),
+        Gate::None if row.kind > ToolKind::Write => Some("may_do.kind.unknown_why_gate_missing"),
         Gate::None | Gate::Limits | Gate::Open => None,
     }
 }
@@ -550,7 +552,10 @@ impl ToolKindRow {
     /// KIFF served no gate, or can't say yet whether a call hands out access: the row is marked
     /// not known and says why.
     pub fn gate_not_known(&self) -> bool {
+        // `none` on a kind stricter than a change also reads not known (`rule_key`): the row
+        // says so too, never a heading over rows that don't.
         matches!(self.gate, Gate::Unknown | Gate::Missing)
+            || (self.gate == Gate::None && self.kind > ToolKind::Write)
     }
 
     /// KIFF doesn't know the tool and its app marks it read-only (`kind_floor: read` above a read

@@ -809,6 +809,20 @@ fn a_gate_this_computer_cant_read_is_never_drawn_softer() {
     assert!(drawn.groups[1]
         .heading
         .contains("only when livemode is false"));
+    // `none` on a stricter kind: the heading reads not known, and so does the row.
+    let stricter = rows(&cards(
+        r#"{"action":"x","tool_class":"irreversible","kind":"read","kind_floor":"irreversible","gate":"none"}"#,
+    ));
+    let drawn = lines(&w, &stricter, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
+    assert!(drawn.groups[0]
+        .heading
+        .ends_with(&w.line("may_do.kind.unknown").unwrap()));
+    assert_eq!(
+        drawn.groups[0].rows[0].mark.as_deref(),
+        Some(w.line("may_do.kind.unknown").unwrap().as_str())
+    );
     // A reviewed tool KIFF served no gate for is not known, never its kind's softer line.
     let bare = rows(&cards(
         r#"{"action":"x","tool_class":"irreversible","kind_known":true}"#,
