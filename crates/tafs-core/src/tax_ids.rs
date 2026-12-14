@@ -233,6 +233,11 @@ mod tests {
             ("\u{feff}DE123456789", "DE"),
             ("DE123456789\u{feff}", "DE"),
             ("\u{feff}201912345K", "SG"),
+            // A hidden character Rust's trim would take away is refused too: checked on the id as typed.
+            ("DE123456789\n", "DE"),
+            ("\tDE123456789", "DE"),
+            ("DE123456789\u{2028}", "DE"),
+            ("\u{85}201912345K", "SG"),
         ] {
             assert_eq!(of(id, country), None, "{country} {id:?}");
         }
