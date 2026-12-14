@@ -449,32 +449,6 @@ pub fn is_phone(v: &Value) -> bool {
         && !digits.starts_with('0')
 }
 
-/// A VAT number's format only: two capital letters, then 2 to 13 letters or digits; CHE and 9
-/// digits (and MWST, TVA or IVA) for Switzerland.
-pub fn is_vat_number(v: &Value) -> bool {
-    let Some(x) = v.as_str() else { return false };
-    // Every accepted form is ASCII; anything else is refused before a byte index is taken.
-    if !x.is_ascii() {
-        return false;
-    }
-    if let Some(rest) = x.strip_prefix("CHE") {
-        let (digits, tail) = rest.split_at(rest.len().min(9));
-        if digits.len() == 9
-            && digits.bytes().all(|b| b.is_ascii_digit())
-            && ["", "MWST", "TVA", "IVA"].contains(&tail)
-        {
-            return true;
-        }
-    }
-    let b = x.as_bytes();
-    b.len() >= 4
-        && b.len() <= 15
-        && b[..2].iter().all(u8::is_ascii_uppercase)
-        && b[2..]
-            .iter()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-}
-
 /// An address as tafs cloud's `addressOf` takes it: line1, postal_code, city and a two-letter
 /// country; name, line2 and region if given.
 fn is_address(a: &Value) -> bool {
@@ -549,6 +523,7 @@ pub fn check(body: &Value, company: bool, tafs: Option<&HashSet<String>>) -> Opt
     }
 
     let mut vat = false;
+    let mut asks_none = false;
     match b.get("invoice") {
         Some(i) => {
             let Some(i) = i
@@ -560,17 +535,24 @@ pub fn check(body: &Value, company: bool, tafs: Option<&HashSet<String>>) -> Opt
             if !line(i.get("name"), NAME_MAX) || !i.get("address").is_some_and(is_address) {
                 return Some("invoice");
             }
+            // The invoice country's shape, from tafs's table (contracts/tax-ids.json).
+            let country = i["address"]["country"].as_str().unwrap_or_default();
             if let Some(v) = i.get("vat_number") {
-                if !is_vat_number(v) {
+                if v.as_str()
+                    .and_then(|x| crate::tax_ids::of(x, country))
+                    .is_none()
+                {
                     return Some("vat_number");
                 }
                 vat = true;
             }
+            asks_none = crate::tax_ids::asks_none(country);
         }
         None if company => return Some("invoice_needed"),
         None => {}
     }
-    if company && !vat {
+    // A country with no business tax id to ask for (the table's `name: null`) asks a company for none.
+    if company && !vat && !asks_none {
         return Some("vat_number");
     }
 
@@ -752,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vat_number_with_a_letter_past_ascii_is_refused_never_a_panic() {
+    fn a_tax_id_with_a_letter_past_ascii_is_refused_never_a_panic() {
         for x in [
             "CHE12345678\u{c9}",
             "CHE\u{c9}",
@@ -760,10 +742,11 @@ mod tests {
             "DE\u{c9}12345",
             "\u{c9}\u{c9}1234",
         ] {
-            assert!(!is_vat_number(&json!(x)), "{x}");
+            assert_eq!(crate::tax_ids::of(x, "CH"), None, "{x}");
+            assert_eq!(crate::tax_ids::of(x, "DE"), None, "{x}");
         }
-        assert!(is_vat_number(&json!("CHE123456789MWST")));
-        assert!(is_vat_number(&json!("DE123456789")));
+        assert!(crate::tax_ids::of("CHE123456789MWST", "CH").is_some());
+        assert!(crate::tax_ids::of("DE123456789", "DE").is_some());
     }
 
     #[test]

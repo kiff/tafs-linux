@@ -100,6 +100,7 @@ pub mod taf_items;
 pub mod taf_page;
 pub mod taf_result;
 pub mod talks_first;
+pub mod tax_ids;
 pub mod theme;
 pub mod tool_kinds;
 pub mod unproven;

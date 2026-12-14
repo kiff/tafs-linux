@@ -56,6 +56,11 @@ its own:
 - **Deliver to:** 1 to 5 addresses, each removable, with Add an address.
 - **Invoices:** the name, the address (or the same as the first delivery address) and a VAT
   number, with the help line for a company or for a person.
+  - The tax ID is checked as kiff/tafs's `contracts/tax-ids.json` says (`tafs_core::tax_ids`): by
+    the invoice country's shape, read as ASCII where a phone typed it otherwise (full-width
+    forms, the ideographic space, Arabic-Indic digits), with the table's separators left out, and
+    kept as typed. A company in a country the table says has no business tax ID (`name: null`,
+    such as the Cayman Islands) isn't asked for one; a country the table doesn't list still asks.
 - **Where the shop's documents go:** Files, a drive (a connected app and a folder), an accounting
   app, or another taf.
   - The taf and the connected app are chosen from tafs cloud's list (`GET /v1/me/buying/places`,
