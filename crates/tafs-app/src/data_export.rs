@@ -5,9 +5,10 @@
 //! `tafs-core/src/data_export.rs`.
 //!
 //! The tap signs planque's part for tafs cloud to read: the person's own, and the account's only
-//! for whoever KIFF lets export it. A view-only session signs nothing. This computer never reads
-//! planque's export itself. Save asks where first, then reads a fresh link and streams the file
-//! there; one that doesn't finish, or whose session ends, is removed.
+//! for whoever KIFF lets export it, and KIFF's for that admin. A view-only session signs KIFF's
+//! part and none of planque's. This computer never reads planque's export itself. Save asks where
+//! first, then reads a fresh link and streams the file there; one that doesn't finish, or whose
+//! session ends, is removed.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -970,8 +971,8 @@ mod tests {
     }
 
     /// What the app keeps to, read from its source: a view-only session signs KIFF's part and none
-    /// of planque's, the tap signs only planque's two export routes, a save stops when the session ends, and its link
-    /// is read bare with no redirect followed.
+    /// of planque's, the tap signs only planque's two export routes, a save stops when the session
+    /// ends, and its link is read bare with no redirect followed.
     #[test]
     fn view_only_signs_only_kiff_s_part_and_a_save_stops_when_the_session_ends() {
         let main = include_str!("main.rs");
