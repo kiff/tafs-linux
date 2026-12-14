@@ -29,7 +29,9 @@ kiff/tafs main, or when the first commit past it is more than 7 days old: the pi
 main's commit in a PR of its own. Days are whole days, as the other desktop apps count them, so
 7 days and 23 hours still passes. A pin main doesn't hold (a branch's or a pull request's head: the
 compare's `behind_by` above 0) fails whatever its distance, since it isn't words anyone merged. The
-job first checks the rule's edges (21 commits, 8 days and a pin on no main fail, 20 and 7 pass). It runs on pull requests and nightly, so a pin that falls behind turns red even
+job first checks the rule's edges (21 commits, 8 days and a pin on no main fail, 20 and 7 pass),
+then the read of saved compare answers (`tools/pin-drift.sh compare FILE`): one with `behind_by` 1
+fails, one 3 commits past and one at main pass. It runs on pull requests and nightly, so a pin that falls behind turns red even
 when nobody pushes, but not on a push to main.
 
 ## New lines and contracts
