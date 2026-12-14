@@ -157,6 +157,10 @@ pub struct ApprovalLines {
     pub connected: Option<String>,
     /// planque's request, while it waits: its words, its terms and KIFF's words for its profile.
     pub request: Option<Box<RequestShown>>,
+    /// Setup's reads asked again on a connected grant, while the re-ask waits: what Setup's read
+    /// Card may do, by kind, from KIFF's preview, with no pick offered here. "It only reads" is
+    /// said on the phone's approval (`tool_kinds::lines_on_phone`).
+    pub setup_reads: Option<crate::tool_kinds::KindLines>,
     /// Decline, beside where Approve would be, while the card asks.
     pub decline: Option<Refuse>,
 }
@@ -1167,10 +1171,15 @@ fn approval_lines(
         _ => None,
     };
     let asks = !replaced && matches!(state, CardState::NeedsYou | CardState::Failed(_));
+    // planque's re-ask of Setup's reads that this card is (no taf's Card, as on the phones): its
+    // approve takes the phone's approval key, so it's never offered here, whatever else holds.
+    let reask =
+        c.draft.is_none() && grant.is_some_and(|g| g.connected() && g.setup_reads_ask.is_some());
     // The Card's step on this computer's security key, as the iPad's `approve(_:shown:shownDraft:)`
     // for `cards`: the connection made (tafs cloud's `connection.done`), the Card next, and KIFF's
     // draft read at a version. The connection's own approval stays the phone's.
     let approve = if asks
+        && !reask
         && mode == Mode::Kiff
         && drafts.key_approves
         && drafts.approving != Some(c.id.as_str())
@@ -1287,7 +1296,31 @@ fn approval_lines(
         ),
         None => (None, None),
     };
+    // A connected grant whose Setup reads planque asks again, on the card naming no taf's Card (as
+    // on the phones; one approving a taf's Card on the same grant isn't the re-ask): the card waits
+    // for the re-ask's approve, so it draws Setup's read Card by kind, from KIFF's preview for
+    // exactly that re-ask, with "It only reads" pointed to the phone, whose approval key alone
+    // signs a pick.
+    let setup_reads = match grant {
+        Some(g)
+            if !replaced && state == CardState::NeedsYou && g.connected() && c.draft.is_none() =>
+        {
+            match (&g.setup_reads_ask, drafts.kinds) {
+                (Some(ask), Some(conv)) => match conv.setup_reads_card(&g.id, ask) {
+                    Some(card) => crate::tool_kinds::lines_on_phone(
+                        w,
+                        &crate::tool_kinds::rows(std::slice::from_ref(card)),
+                        &vendor,
+                    )?,
+                    None => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
+    };
     Ok(ApprovalLines {
+        setup_reads,
         decline: if asks {
             Some(Refuse {
                 kind: Kind::Approval,
@@ -3854,6 +3887,178 @@ mod tests {
                 c.grants.as_deref()
             ),
             CardState::Failed(None)
+        );
+    }
+
+    /// KIFF's preview of Setup's read Card for g1's re-ask: the balance read KIFF doesn't know, on
+    /// a read floor above its class, and a lookup whose class is already a read.
+    const SETUP_READS_PREVIEW: &str = r#"{"id":"setup-reads-g1","subject":"setup","grants":[
+        {"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},
+        {"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_unknown":true}],
+        "lines":["Setup may read Stripe: up to 50 reads a day"]}"#;
+
+    #[test]
+    fn a_reask_is_never_approved_here_even_with_the_key_the_connection_done_and_the_card_next() {
+        let ask =
+            json!({"setup_reads_ask": {"tools": ["stripe_get_balance"], "digest": "sha256:ask1"}});
+        let card = json!({
+            "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+            "component": {"type": "approval", "id": "card", "grant": "g1", "waits": "owner",
+                          "connection": {"done": true, "words": "Gmail is connected."},
+                          "signs": {"card": true, "words": "Then its Card."}},
+            "key": "sess1#card"
+        });
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(read(&json!({"messages": [], "components": [card]})), now());
+        c.grants = Some(vec![grant("connected", ask)]);
+        c.key_approves = true;
+        let preview =
+            crate::drafts::setup_reads_card(SETUP_READS_PREVIEW.as_bytes(), "g1").unwrap();
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:ask1".into(), preview));
+        let a = approval_of(&c);
+        assert!(a.setup_reads.is_some(), "the re-ask's kinds are drawn");
+        assert!(
+            a.approve.is_none(),
+            "no Approve for a re-ask on this computer"
+        );
+        assert!(a.gate.is_some(), "the gate's line in its place");
+    }
+
+    #[test]
+    fn a_card_approving_a_tafs_card_on_a_grant_with_a_reask_is_not_the_reask() {
+        let ask = json!({"setup_reads_ask": {"tools": ["stripe_get_balance", "stripe_lookup"], "digest": "sha256:ask1"}});
+        let card = json!({
+            "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+            "component": {"type": "approval", "id": "card", "grant": "g1", "draft": "drf_refunds",
+                          "service": "gmail", "text": "Coach's own words.", "waits": "owner"},
+            "key": "sess1#card"
+        });
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(read(&json!({"messages": [], "components": [card]})), now());
+        c.grants = Some(vec![grant("connected", ask)]);
+        // As on the phones: only a card naming no taf's Card is the re-ask, so none is read here...
+        assert!(c.setup_reads_to_read().is_empty());
+        // ...and a preview already read for the grant isn't drawn on this card.
+        let preview =
+            crate::drafts::setup_reads_card(SETUP_READS_PREVIEW.as_bytes(), "g1").unwrap();
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:ask1".into(), preview));
+        assert_eq!(approval_of(&c).setup_reads, None);
+        // The re-ask's own card (no draft) on the same grant is read.
+        let mut reask = grant_thread(None);
+        reask.grants = c.grants.clone();
+        assert_eq!(reask.setup_reads_to_read().len(), 1);
+    }
+
+    #[test]
+    fn a_reask_of_setups_reads_draws_its_card_by_kind_and_says_only_reads_on_the_phone() {
+        let ask = json!({"setup_reads_ask": {"tools": ["stripe_get_balance", "stripe_lookup"], "digest": "sha256:ask1"}});
+        let mut c = grant_thread(None);
+        c.grants = Some(vec![grant("connected", ask.clone())]);
+        // KIFF hasn't answered: nothing by kind yet, and the card still waits.
+        let a = approval_of(&c);
+        assert_eq!(a.setup_reads, None);
+        assert_eq!(a.eyebrow_tone, Tone::Amber);
+        // A preview read for another re-ask is never drawn.
+        let card = crate::drafts::setup_reads_card(SETUP_READS_PREVIEW.as_bytes(), "g1").unwrap();
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:old".into(), card.clone()));
+        assert_eq!(approval_of(&c).setup_reads, None);
+        // For this re-ask: by kind, with no "It only reads" here.
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:ask1".into(), card));
+        let k = approval_of(&c).setup_reads.expect("the re-ask's kinds");
+        let row = |a: &str| {
+            k.groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .find(|r| r.action == a)
+                .unwrap()
+                .clone()
+        };
+        let balance = row("stripe_get_balance");
+        assert_eq!(
+            balance.say_reads, None,
+            "no pick is signed on this computer"
+        );
+        assert!(!balance.picked);
+        assert_eq!(
+            balance.why.as_deref(),
+            Some("KIFF doesn't know what this tool does, so it asks you each time. Gmail marks it as read-only: if it only reads, you can say so when you approve on your phone or iPad.")
+        );
+        // The lookup's class is a read: no pick on any device, so it just asks each time.
+        assert_eq!(
+            row("stripe_lookup").why.as_deref(),
+            Some("KIFF doesn't know what this tool does, so it asks you each time.")
+        );
+        // Answered, or with no re-ask on the grant: no kinds.
+        c.grants = Some(vec![grant("connected", json!({}))]);
+        assert_eq!(approval_of(&c).setup_reads, None);
+        let mut answered = grant_thread(Some("approved"));
+        answered.grants = Some(vec![grant("connected", ask)]);
+        answered.setup_reads_cards = c.setup_reads_cards.clone();
+        assert_eq!(approval_of(&answered).setup_reads, None);
+    }
+
+    /// A Shopify order desk, connected, whose Setup is asked again for four reads: the order list
+    /// KIFF knows is a read, a stock level KIFF doesn't know on a read floor under a write class,
+    /// a customer search whose class is already a read, and a fraud check KIFF doesn't know on a
+    /// write floor. From the grant as planque gives it to the lines drawn: one preview read with
+    /// every tool, and only the stock level says the person can say it only reads on the phone.
+    #[test]
+    fn a_shopify_order_desks_reask_names_the_phone_only_where_the_pick_is_offered() {
+        let tools = [
+            "shopify_list_orders",
+            "shopify_get_inventory_level",
+            "shopify_search_customers",
+            "shopify_order_risk",
+        ];
+        let ask = json!({"vendor": "Shopify", "setup_reads_ask": {"tools": tools, "digest": "sha256:shop-ask"}});
+        let g = grant("connected", ask);
+        let asked = g.setup_reads_ask.clone().expect("the re-ask");
+        assert_eq!(asked.digest, "sha256:shop-ask");
+        let preview = crate::drafts::setup_reads_preview("g1", &asked.tools).unwrap();
+        assert_eq!(preview.method(), "GET");
+        assert_eq!(
+            preview.path(),
+            "/v1/me/setup-reads/preview?grant=g1&tool=shopify_list_orders&tool=shopify_get_inventory_level&tool=shopify_search_customers&tool=shopify_order_risk"
+        );
+        let answer = r#"{"cards":[{"id":"setup-reads-g2","grants":[]},{"id":"setup-reads-g1","subject":"setup","grants":[
+            {"action":"shopify_list_orders","title":"List orders","tool_class":"read","kind":"read","kind_known":true},
+            {"action":"shopify_get_inventory_level","title":"Read a stock level","tool_class":"write","kind_floor":"read","kind_unknown":true},
+            {"action":"shopify_search_customers","title":"Search customers","tool_class":"read","kind_floor":"read","kind_unknown":true},
+            {"action":"shopify_order_risk","title":"Check an order's fraud risk","tool_class":"write","kind_floor":"write","kind_unknown":true}],
+            "lines":["Setup may read Shopify: up to 50 reads a day"]}]}"#;
+        let card = crate::drafts::setup_reads_card(answer.as_bytes(), "g1").expect("g1's Card");
+        let mut c = grant_thread(None);
+        c.grants = Some(vec![g]);
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:shop-ask".into(), card));
+        let k = approval_of(&c).setup_reads.expect("the re-ask's kinds");
+        let rows: Vec<_> = k.groups.iter().flat_map(|g| &g.rows).collect();
+        assert_eq!(rows.len(), 4);
+        let row = |a: &str| *rows.iter().find(|r| r.action == a).unwrap();
+        assert!(
+            rows.iter().all(|r| r.say_reads.is_none() && !r.picked),
+            "no pick on this computer"
+        );
+        assert_eq!(
+            row("shopify_list_orders").sureness,
+            crate::tool_kinds::Sureness::Known
+        );
+        assert_eq!(
+            row("shopify_get_inventory_level").why.as_deref(),
+            Some("KIFF doesn't know what this tool does, so it asks you each time. Shopify marks it as read-only: if it only reads, you can say so when you approve on your phone or iPad.")
+        );
+        let plain = "KIFF doesn't know what this tool does, so it asks you each time.";
+        assert_eq!(row("shopify_search_customers").why.as_deref(), Some(plain));
+        assert_eq!(row("shopify_order_risk").why.as_deref(), Some(plain));
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r.why.as_deref().is_some_and(|w| w.contains("iPad")))
+                .count(),
+            1
         );
     }
 

@@ -274,6 +274,28 @@ pub fn lines(
     picks: &BTreeMap<String, ToolKind>,
     app: &str,
 ) -> Result<Option<KindLines>, WordsError> {
+    lines_in(w, rows, picks, app, true)
+}
+
+/// The section for a Card this computer can't sign a pick on: Setup's read Card on a connection's
+/// re-ask, whose "It only reads" only the phone's approval key signs. No
+/// row offers it here; a row that would says the person can say so when they approve on their
+/// phone or iPad (`unknown_why_phone`), and every other unknown row just asks each time.
+pub fn lines_on_phone(
+    w: &WordBook,
+    rows: &[ToolKindRow],
+    app: &str,
+) -> Result<Option<KindLines>, WordsError> {
+    lines_in(w, rows, &BTreeMap::new(), app, false)
+}
+
+fn lines_in(
+    w: &WordBook,
+    rows: &[ToolKindRow],
+    picks: &BTreeMap<String, ToolKind>,
+    app: &str,
+    here: bool,
+) -> Result<Option<KindLines>, WordsError> {
     if rows.is_empty() {
         return Ok(None);
     }
@@ -292,21 +314,23 @@ pub fn lines(
         let rows = these
             .into_iter()
             .map(|r| {
-                let picked = r.says_reads() && picks.get(&r.action) == Some(&ToolKind::Read);
+                let picked =
+                    here && r.says_reads() && picks.get(&r.action) == Some(&ToolKind::Read);
                 let (mark, why) = match r.sureness {
                     _ if picked => (Some(w.line("may_do.kind.you_said_reads")?), None),
                     Sureness::Known => (
                         Some(format!("✓ {}", w.line("may_do.kind.known")?)),
                         Some(w.get("may_do.kind.known_why", &[("app", app)])?),
                     ),
-                    // "{app} marks it as read-only" only where KIFF's floor is a read: else it
-                    // just asks each time.
+                    // "{app} marks it as read-only: you can say so" only on a row that offers
+                    // it (`says_reads`, the phones' `mayBeSaidToRead`): else it just asks each
+                    // time. Where the pick isn't signed here, it says where it is.
                     Sureness::Unknown => (
                         Some(w.line("may_do.kind.unknown")?),
-                        Some(if r.choices.first() == Some(&ToolKind::Read) {
-                            w.get("may_do.kind.unknown_why", &[("app", app)])?
-                        } else {
-                            w.line("may_do.kind.unknown_why_write")?
+                        Some(match r.says_reads() {
+                            true if here => w.get("may_do.kind.unknown_why", &[("app", app)])?,
+                            true => w.get("may_do.kind.unknown_why_phone", &[("app", app)])?,
+                            false => w.line("may_do.kind.unknown_why_write")?,
                         }),
                     ),
                     Sureness::Guessed => (
@@ -322,7 +346,7 @@ pub fn lines(
                     mark,
                     why,
                     picked,
-                    say_reads: if r.says_reads() && !picked {
+                    say_reads: if here && r.says_reads() && !picked {
                         Some((
                             w.line("may_do.kind.say_reads")?,
                             w.get("may_do.kind.you_say_reads", &[("tool", &r.title)])?,
