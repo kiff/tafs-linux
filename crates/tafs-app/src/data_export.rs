@@ -130,8 +130,9 @@ fn save_refused(w: &WordBook, read: &Read) -> Option<String> {
 }
 
 /// planque's part, signed by this computer at the tap: the person's own, and the account's for
-/// whoever may export it. None for a view-only session, or one KIFF doesn't name this computer
-/// for: tafs cloud then leaves planque's part out, and README.txt says so.
+/// whoever may export it; and KIFF's `kiff_signature` for that admin. None for a view-only session
+/// or one with no key. planque's none, too, for a session KIFF doesn't name this computer for:
+/// tafs cloud then leaves those parts out, and README.txt says so.
 fn signatures(source: &Source, languages: &[&'static str]) -> Proofs {
     let Some(kept) = &source.signer else {
         return (None, None, None);
@@ -140,15 +141,17 @@ fn signatures(source: &Source, languages: &[&'static str]) -> Proofs {
     else {
         return (None, None, None);
     };
-    // KIFF's whole-account part, for an admin only. It names no device, so it's signed before
-    // planque's look this computer up.
+    let device = crate::coach::this_device(kept, languages);
+    // KIFF's whole-account part, for an admin only. It names no device, so it goes even when KIFF
+    // doesn't name this computer (tafs cloud then says KIFF didn't give it), and it's signed after
+    // the device read, so its time is fresh when it goes, as Android's.
     let kiff = de::kiff_signature(
         &key,
         tenant,
         source.exports_account,
         &tafs_core::planque::signing_time(),
     );
-    let Some(device) = crate::coach::this_device(kept, languages) else {
+    let Some(device) = device else {
         return (None, None, kiff);
     };
     let sign = |route| {
@@ -977,6 +980,12 @@ mod tests {
         assert!(this.contains(".then(|| sign(tafs_core::planque::Safe::ExportAccount))"));
         // KIFF's whole-account part: signed with this session's key, only as an admin, and sent.
         assert_eq!(this.matches("de::kiff_signature(").count(), 1);
+        // Signed after the device read, so its time is fresh when it goes.
+        assert!(
+            this.find("let device = crate::coach::this_device(kept, languages);")
+                .unwrap()
+                < this.find("de::kiff_signature(").unwrap()
+        );
         assert!(this.contains(
             "        source.exports_account,\n        &tafs_core::planque::signing_time(),"
         ));

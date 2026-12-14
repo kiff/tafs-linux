@@ -84,7 +84,7 @@ pub fn kiff_signature(
     exports_account: bool,
     signed_at: &str,
 ) -> Option<String> {
-    if !exports_account {
+    if !exports_account || tenant.is_empty() {
         return None;
     }
     let message = crate::passkey::request_v1(tenant, "GET", KIFF_EXPORT_PATH, b"", signed_at);
@@ -363,6 +363,7 @@ mod tests {
         let other = crate::passkey::request_v1("t_01", "GET", "/v1/me/export/mine", b"", at);
         assert!(public.verify(&other, &sig).is_err());
         assert_eq!(kiff_signature(&key, "t_01", false, at), None);
+        assert_eq!(kiff_signature(&key, "", true, at), None);
     }
 
     #[test]
