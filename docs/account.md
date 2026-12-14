@@ -237,6 +237,14 @@ chats stays, and Delete account keeps its `export_first` line.
     KIFF doesn't name this computer for. The body is then `{}`, and tafs cloud leaves planque's
     part out.
   - This computer never reads either route itself: `kiff::planque_safe` refuses both.
+- **KIFF's account part,** for the same admin only: the body also carries `kiff_signature`
+  (`data_export::kiff_signature`), as Android's from 192. It's the same device key over KIFF's
+  `GET /v1/me/export` with no body (`kiff.request.v1`, `t=…,v1=…`), and names no device, so it's
+  signed even when KIFF doesn't name this computer yet. tafs cloud passes it to KIFF as it came.
+  - Like planque's read proofs, it takes no security key touch: exporting approves nothing.
+    `device_signed`'s touch is for KIFF acts (Raise the limit, Decline), and this is a read.
+  - A member, a view-only session or a session with no key sends none, and README.txt says the
+    account's part is exported on kiff.dev. This computer never calls KIFF's export itself.
   - The tap checks its session before anything is signed and again before the POST, so a
     sign-out in between sends neither the last account's token nor its proofs. Each read checks
     it before its GET.
