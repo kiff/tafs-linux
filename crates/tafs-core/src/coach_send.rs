@@ -995,7 +995,9 @@ impl Conversation {
         };
         for c in &self.thread.components {
             let c = &c.component;
-            if c.kind != Kind::Approval {
+            // The re-ask is the card naming no taf's Card, as on the phones: one approving a taf's
+            // Card on the same grant isn't it.
+            if c.kind != Kind::Approval || c.draft.is_some() {
                 continue;
             }
             let Some(g) = c

@@ -1291,11 +1291,15 @@ fn approval_lines(
         ),
         None => (None, None),
     };
-    // A connected grant whose Setup reads planque asks again: the card waits for the re-ask's
-    // approve, so it draws Setup's read Card by kind, from KIFF's preview for exactly that re-ask,
-    // with "It only reads" pointed to the phone, whose approval key alone signs a pick.
+    // A connected grant whose Setup reads planque asks again, on the card naming no taf's Card (as
+    // on the phones; one approving a taf's Card on the same grant isn't the re-ask): the card waits
+    // for the re-ask's approve, so it draws Setup's read Card by kind, from KIFF's preview for
+    // exactly that re-ask, with "It only reads" pointed to the phone, whose approval key alone
+    // signs a pick.
     let setup_reads = match grant {
-        Some(g) if !replaced && state == CardState::NeedsYou && g.connected() => {
+        Some(g)
+            if !replaced && state == CardState::NeedsYou && g.connected() && c.draft.is_none() =>
+        {
             match (&g.setup_reads_ask, drafts.kinds) {
                 (Some(ask), Some(conv)) => match conv.setup_reads_card(&g.id, ask) {
                     Some(card) => crate::tool_kinds::lines_on_phone(
@@ -3887,6 +3891,32 @@ mod tests {
         {"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},
         {"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_unknown":true}],
         "lines":["Setup may read Stripe: up to 50 reads a day"]}"#;
+
+    #[test]
+    fn a_card_approving_a_tafs_card_on_a_grant_with_a_reask_is_not_the_reask() {
+        let ask = json!({"setup_reads_ask": {"tools": ["stripe_get_balance", "stripe_lookup"], "digest": "sha256:ask1"}});
+        let card = json!({
+            "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+            "component": {"type": "approval", "id": "card", "grant": "g1", "draft": "drf_refunds",
+                          "service": "gmail", "text": "Coach's own words.", "waits": "owner"},
+            "key": "sess1#card"
+        });
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(read(&json!({"messages": [], "components": [card]})), now());
+        c.grants = Some(vec![grant("connected", ask)]);
+        // As on the phones: only a card naming no taf's Card is the re-ask, so none is read here...
+        assert!(c.setup_reads_to_read().is_empty());
+        // ...and a preview already read for the grant isn't drawn on this card.
+        let preview =
+            crate::drafts::setup_reads_card(SETUP_READS_PREVIEW.as_bytes(), "g1").unwrap();
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:ask1".into(), preview));
+        assert_eq!(approval_of(&c).setup_reads, None);
+        // The re-ask's own card (no draft) on the same grant is read.
+        let mut reask = grant_thread(None);
+        reask.grants = c.grants.clone();
+        assert_eq!(reask.setup_reads_to_read().len(), 1);
+    }
 
     #[test]
     fn a_reask_of_setups_reads_draws_its_card_by_kind_and_says_only_reads_on_the_phone() {

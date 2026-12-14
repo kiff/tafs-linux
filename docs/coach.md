@@ -228,7 +228,8 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   go, then why this computer can't approve (`ApprovalGate`'s line) in the buttons' place.
 - **Setup's reads asked again** (planque's `setup_reads_ask` on a grant: the tools, in KIFF's names, and the digest
   the approve signs; read leniently, so any other shape is none and never fails the grant's read): the approval card
-  waiting on it reads KIFF's unsigned preview of Setup's read Card (`GET /v1/me/setup-reads/preview?grant=…&tool=…`,
+  that is the re-ask (naming no taf's Card, as on the phones; one approving a taf's Card on the same grant isn't it)
+  reads KIFF's unsigned preview of Setup's read Card (`GET /v1/me/setup-reads/preview?grant=…&tool=…`,
   every tool named, at most 10; `drafts::setup_reads_preview`) and draws its kinds (`approval.setup-reads`). The
   approve stays on the phone: only the phone's approval key signs it, and the pick with it, so no row here offers
   "It only reads". A row that would says the person can say so when they approve on their phone or iPad
