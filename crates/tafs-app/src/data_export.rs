@@ -1031,6 +1031,13 @@ mod tests {
         let done = save.find("let done = SaveDone(self.clone());").unwrap();
         let window = save.find("from.root()").unwrap();
         let drawn = save.find("self.draw();").unwrap();
+        // The guard moves into the future, so it lives until the save is done: left behind, it
+        // would drop as `save` returns, with the dialog still up, and offer Save again.
+        let future = &save[save.find("glib::spawn_future_local(async move {").unwrap()..];
+        assert!(
+            future.contains("let _done = done;"),
+            "the guard goes with the future"
+        );
         assert!(
             busy < done && done < window && window < drawn && drawn < dialog,
             "cleared on every way out, even a future never run; the window read while Save is in it"

@@ -1262,6 +1262,30 @@ mod tests {
     use super::*;
     use tafs_core::signin::KiffError;
 
+    /// A step's host line is one left-to-right isolated run, wrapped and never cut: in Arabic,
+    /// Hebrew and Urdu the isolate keeps the punycode in brackets after its letters, and its end,
+    /// the part someone registered, is always on screen.
+    #[test]
+    fn a_step_s_host_line_is_one_isolated_run_that_wraps() {
+        let this = include_str!("needs_you.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        let card = &this[this.find("step.open_link()").unwrap()..];
+        let card = &card[..card.find("p.append(&v);").unwrap()];
+        let line = card.find("v.append(&text(").expect("the host line");
+        assert!(
+            card[line..].contains(r#"&format!("\u{2066}{host}\u{2069}")"#),
+            "the host in one left-to-right isolate"
+        );
+        assert!(
+            !card.contains("ellipsize") && !card.contains("set_lines"),
+            "never cut"
+        );
+        let widgets = include_str!("widgets.rs");
+        let written = &widgets[widgets.find("pub fn written(").unwrap()..];
+        let written = &written[..written.find("\n}\n").unwrap()];
+        assert!(written.contains("l.set_wrap(true);") && !written.contains("ellipsize"));
+    }
+
     #[test]
     fn a_continue_asks_in_the_apps_language_first() {
         // Someone who picked French in Account › Language gets tafs cloud's words in French,
