@@ -54,8 +54,13 @@ its own:
 
 - **Who orders are for:** the buyer's name, the email shops write to, and a phone.
 - **Deliver to:** 1 to 5 addresses, each removable, with Add an address.
-- **Invoices:** the name, the address (or the same as the first delivery address) and a VAT
-  number, with the help line for a company or for a person.
+- **Invoices:** the name, the address (or the same as the first delivery address) and a tax
+  ID, with the help line for a company or for a person.
+  - The tax ID is checked as kiff/tafs's `contracts/tax-ids.json` says (`tafs_core::tax_ids`): by
+    the invoice country's shape, read as ASCII where a phone typed it otherwise (full-width
+    forms, the ideographic space, Arabic-Indic digits), with the table's separators left out, and
+    kept as typed. A company in a country the table says has no business tax ID (`name: null`,
+    such as the Cayman Islands) isn't asked for one; a country the table doesn't list still asks.
 - **Where the shop's documents go:** Files, a drive (a connected app and a folder), an accounting
   app, or another taf.
   - The taf and the connected app are chosen from tafs cloud's list (`GET /v1/me/buying/places`,
@@ -337,8 +342,9 @@ only signed). This computer only views, so it draws each one as the iPad does, u
 signature, and sends nothing (`tafs-core/src/signed.rs`, `docs/approval.md` › A view-only
 computer):
 - **+ Group** opens `GroupNameSheet` with Cancel, "New group", and Create, which works once a
-  name is typed (trimmed). Under the field: "Add its people next, then share a taf with it from
-  the taf's page."
+  name is typed (trimmed), and stays off while the name as typed holds a character from the shared
+  `hidden` list (one that draws nothing or can't be seen), as KIFF refuses them in its shown name.
+  Under the field: "Add its people next, then share a taf with it from the taf's page."
 - **A group's actions** (the ⋯ button, for whoever manages people, never on Everyone):
   - **Rename** opens the same sheet, "Rename Finance", with its name in the field, Save, and "Only
     the name changes: its people and tafs stay.";

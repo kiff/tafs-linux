@@ -255,8 +255,13 @@ pub fn name_sheet(w: &WordBook, group: Option<&Group>) -> Result<NameSheet, Word
     })
 }
 
-/// `GroupNameSheet.save`: the act once a name is typed, trimmed; none while it's empty.
+/// `GroupNameSheet.save`: the act once a name is typed, trimmed; none while it's empty, or while the
+/// name as typed holds a character that draws nothing or can't be seen (the shared `hidden` list),
+/// as KIFF refuses them in its shown name: a group's name is read in every approval's prompt.
 pub fn name_act(group: Option<&Group>, name: &str) -> Option<Act> {
+    if crate::buying::has_hidden(name) {
+        return None;
+    }
     let name = name.trim();
     if name.is_empty() {
         return None;
@@ -640,6 +645,19 @@ mod tests {
             "Only the name changes: its people and tafs stay."
         );
         assert_eq!(name_act(None, "  \n "), None);
+        // A character that draws nothing or hides, alone, first, inside or last: never sent.
+        for hidden in [0x3164, 0x2800, 0xFEFF, 0x202E, 0x200B, 0x2028, 0x0007] {
+            let c = char::from_u32(hidden).unwrap();
+            for name in [
+                c.to_string(),
+                format!("{c}Support"),
+                format!("Sup{c}port"),
+                format!(" Support{c}"),
+            ] {
+                assert_eq!(name_act(None, &name), None, "{hidden:04X} in {name:?}");
+                assert_eq!(name_act(Some(&g), &name), None, "{hidden:04X} in {name:?}");
+            }
+        }
         assert_eq!(
             name_act(None, "  Support "),
             Some(Act::CreateGroup {

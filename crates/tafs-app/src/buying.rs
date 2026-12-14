@@ -1,6 +1,6 @@
 //! Account › Buying (docs/buying.md), as tafs cloud's `GET` and `PUT /v1/me/buying` keep it: who
 //! orders are in the name of and the email shops write to, 1 to 5 delivery addresses, what
-//! invoices say (a company's with its VAT number), and where the shop's documents go. Only for
+//! invoices say (a company's with its tax ID), and where the shop's documents go. Only for
 //! whoever manages billing: anyone else reads why, and no form. Checked here as tafs cloud checks
 //! it before anything is sent (`tafs_core::buying::check`), each refusal in the app's words. A
 //! change drafted on an older version is refused (409 `stale`): the form is read again as it
@@ -165,7 +165,7 @@ impl Form {
                 Some(first) if same => first.clone(),
                 _ => self.invoice_address.address(),
             },
-            vat_number: optional(self.invoice_vat.text().trim().to_uppercase()),
+            vat_number: optional(self.invoice_vat.text().trim().to_string()),
         });
         let documents_to = match KINDS.get(self.documents.selected() as usize) {
             Some(&"drive") => Documents::Drive {
