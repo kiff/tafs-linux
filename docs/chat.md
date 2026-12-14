@@ -113,9 +113,11 @@ sent with `error.sent_with_other_text`. The rules are `tafs-core/src/coach_send.
   asks "Open this link?", from a page the taf read (tafs cloud's `page_turn`) with
   `chat.link_confirm_body_taf`, else `chat.link_confirm_body_plain`; in Coach's answer it asks
   from a page Coach read or while the answer is still being written, and otherwise opens at once.
-  The dialog names the site the link really goes to on its own line first (its registrable part,
-  a label mixing scripts in punycode), then the whole address as it opens, both isolated left to
-  right. What opens is checked again just before. A bare `https://` address outside code is a
+  The dialog names the site the link really goes to on its own line first (its registrable part),
+  then the whole address as it opens, both isolated left to right; the host reads as the shared
+  host table rules (`vectors/link-hosts.json`): every label in one script as its letters with the
+  punycode after the address, a label mixing scripts, in a script not listed or that doesn't decode
+  as punycode alone, an ASCII host as it is. What opens is checked again just before. A bare `https://` address outside code is a
   link too (`chat_links::bare`, the iPad's `ChatLinks.bare`): up to a space, an angle bracket, a
   quote, a backtick or a bracket, the sentence's own punctuation after it left out. Its words are
   the address shown readable (`chat_links::readable`, the iPad's `ChatLinks.shown`): the host

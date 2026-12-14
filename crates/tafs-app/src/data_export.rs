@@ -78,6 +78,17 @@ fn refused(e: &KiffError) -> bool {
     )
 }
 
+/// What a read of the row's state hands the row. A read that only failed (no connection, a 5xx,
+/// an answer that couldn't be read) hands it nothing: one missed read in a 5 s poll is noise, and
+/// words under "Preparing…" would read as the download failing. The poll goes on, and Save's own
+/// fresh read still says why. A refusal is said, and stops the poll (`keeps_reading`).
+fn polled(read: Read, refused: bool) -> Option<Read> {
+    match read {
+        Read::Why(_) if !refused => None,
+        read => Some(read),
+    }
+}
+
 /// Whether the row reads again in 5 s: only while it's preparing, and never after a refusal,
 /// which stays said under the row until a read goes through (the screen opened again).
 fn keeps_reading(status: Option<Status>, refused: bool) -> bool {
@@ -294,6 +305,19 @@ struct Row {
     refused: Cell<bool>,
 }
 
+/// A Save under way: when it ends, by any way out (the dialog cancelled, a read that wasn't a
+/// link, the download done or failed, the session ended), Save is offered again.
+struct SaveDone(Rc<Row>);
+
+impl Drop for SaveDone {
+    fn drop(&mut self) {
+        self.0.busy.set(false);
+        if self.0.current() {
+            self.0.draw();
+        }
+    }
+}
+
 impl Row {
     fn current(&self) -> bool {
         session() == self.session
@@ -348,7 +372,9 @@ impl Row {
                 .flatten();
             if let Some((read, refused)) = read.filter(|_| me.current()) {
                 me.refused.set(refused);
-                me.took(read);
+                if let Some(read) = polled(read, refused) {
+                    me.took(read);
+                }
             }
         });
     }
@@ -418,8 +444,17 @@ impl Row {
         if self.source.canned.is_some() || self.busy.get() {
             return;
         }
+        // Busy from the tap, as the phones and the Mac: a second Save while the dialog is up or
+        // the link is read does nothing, and Save shows its spinner. Every way out clears it.
+        self.busy.set(true);
+        let done = SaveDone(self.clone());
+        // The window before the redraw: drawing takes the tapped Save out of the window, and a
+        // file dialog with no window is no longer held over it.
+        let window = from.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+        self.draw();
         let me = self.clone();
         glib::spawn_future_local(async move {
+            let _done = done;
             let w = me.w.clone();
             let name = me
                 .state
@@ -430,7 +465,6 @@ impl Row {
             let dialog = gtk::FileDialog::new();
             dialog.set_title(&w.line("export.download_row").unwrap_or_default());
             dialog.set_initial_name(Some(&name));
-            let window = from.root().and_then(|r| r.downcast::<gtk::Window>().ok());
             let Some(path) = dialog
                 .save_future(window.as_ref())
                 .await
@@ -470,21 +504,18 @@ impl Row {
                     return;
                 }
             };
-            me.busy.set(true);
             *me.why.borrow_mut() = None;
             me.draw();
             let session = me.session;
             let saved = gio::spawn_blocking(move || save_now(&link, &path, session))
                 .await
                 .unwrap_or(Err(SaveFailure::Stopped));
-            me.busy.set(false);
             if !me.current() {
                 return;
             }
             if let Err(how) = saved {
                 *me.why.borrow_mut() = Some(save_failed(&w, how));
             }
-            me.draw();
         });
     }
 
@@ -672,7 +703,9 @@ mod tests {
         let this = include_str!("data_export.rs");
         let this = &this[..this.find("#[cfg(test)]").unwrap()];
         assert!(this.contains("Err(e) => (Read::Why(why(w, &e)), refused(&e)),"));
-        assert!(this.contains("me.refused.set(refused);\n                me.took(read);"));
+        assert!(this.contains(
+            "me.refused.set(refused);\n                if let Some(read) = polled(read, refused) {\n                    me.took(read);"
+        ));
         let poll = &this[this.find("fn poll(").unwrap()..];
         let poll = &poll[..poll.find("\n    }\n").unwrap()];
         assert_eq!(poll.matches("keeps_reading(").count(), 2);
@@ -681,6 +714,43 @@ mod tests {
         let took = &took[..took.find("\n    }\n").unwrap()];
         assert!(took
             .contains("*self.why.borrow_mut() = None;\n                self.refused.set(false);"));
+    }
+
+    /// A read that only failed while the row shows "Preparing…" says nothing under it, as on the
+    /// phones and the Mac: the row keeps its state and the poll reads again. A refusal is still said,
+    /// and a read that goes through is drawn.
+    #[test]
+    fn a_read_that_only_failed_while_preparing_says_nothing_and_the_poll_goes_on() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        for failed in [
+            KiffError::Offline,
+            KiffError::Unreadable,
+            KiffError::Server {
+                status: 503,
+                message: String::new(),
+            },
+        ] {
+            let read = Read::Why(why(&w, &failed));
+            assert!(
+                polled(read, refused(&failed)).is_none(),
+                "{failed:?} only failed: nothing under the row"
+            );
+            assert!(keeps_reading(Some(Status::Preparing), refused(&failed)));
+        }
+        let signed_out = Read::Why(why(&w, &KiffError::Unauthorized));
+        assert!(matches!(
+            polled(signed_out, refused(&KiffError::Unauthorized)),
+            Some(Read::Why(said)) if said == w.line("error.signed_out").unwrap()
+        ));
+        let ready = Read::State(State {
+            status: Status::Ready,
+            at: None,
+            size: None,
+            url: None,
+            expires: None,
+        });
+        assert!(matches!(polled(ready, false), Some(Read::State(_))));
+        assert!(matches!(polled(Read::Off, false), Some(Read::Off)));
     }
 
     /// Save's fresh read after the pick: a download no longer kept says so in the shared line, never
@@ -940,6 +1010,45 @@ mod tests {
             !after.contains(".state.borrow()"),
             "a link from the state shown before the pick"
         );
+    }
+
+    /// A second Save before the first has started its download does nothing, as on the phones and
+    /// the Mac: Save is busy from the tap, before the file dialog and the fresh read, and every
+    /// way out of it offers Save again.
+    #[test]
+    fn a_second_save_while_the_first_is_under_way_does_nothing() {
+        let this = include_str!("data_export.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        let save = &this[this.find("    fn save(self: &Rc<Self>").unwrap()..];
+        let save = &save[..save.find("\n    }\n").unwrap()];
+        let guard = save.find("|| self.busy.get()").unwrap();
+        let busy = save.find("self.busy.set(true);").unwrap();
+        let dialog = save.find(".save_future(").unwrap();
+        assert!(
+            guard < busy && busy < dialog,
+            "busy at the tap, before the dialog"
+        );
+        let done = save.find("let done = SaveDone(self.clone());").unwrap();
+        let window = save.find("from.root()").unwrap();
+        let drawn = save.find("self.draw();").unwrap();
+        // The guard moves into the future, so it lives until the save is done: left behind, it
+        // would drop as `save` returns, with the dialog still up, and offer Save again.
+        let future = &save[save.find("glib::spawn_future_local(async move {").unwrap()..];
+        assert!(
+            future.contains("let _done = done;"),
+            "the guard goes with the future"
+        );
+        assert!(
+            busy < done && done < window && window < drawn && drawn < dialog,
+            "cleared on every way out, even a future never run; the window read while Save is in it"
+        );
+        assert_eq!(
+            save.matches("busy.set(").count(),
+            1,
+            "cleared only by SaveDone"
+        );
+        let done = &this[this.find("impl Drop for SaveDone").unwrap()..];
+        assert!(done[..done.find("\n}\n").unwrap()].contains("self.0.busy.set(false);"));
     }
 
     /// A Save that had its link and didn't finish says where it failed, in the shared lines the

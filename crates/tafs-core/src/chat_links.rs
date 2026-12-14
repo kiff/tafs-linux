@@ -283,10 +283,60 @@ fn decoded(text: &str) -> Option<String> {
 /// The address as the question shows it: whole, and isolated left to right (U+2066 … U+2069), so
 /// in Arabic, Hebrew or Urdu the sentence around it can't reorder its parts into an address that
 /// isn't the one that opens. It's the serialized form, the one that's launched: a space or a
-/// control inside it shows as its `%` code. As written, isolated, when it doesn't parse.
+/// control inside it shows as its `%` code. Its host as `vectors/link-hosts.json` says: a host
+/// whose every label is in one script ([`single_script`]) as its letters, with its punycode in
+/// brackets after the whole address; one with a label that mixes scripts as punycode alone; an
+/// ASCII host as it is. As written, isolated, when it doesn't parse.
 pub fn shown(address: &str) -> String {
-    let serialized = url::Url::parse(address).map_or(address.to_string(), |u| u.to_string());
-    format!("\u{2066}{serialized}\u{2069}")
+    let Ok(u) = url::Url::parse(address) else {
+        return format!("\u{2066}{address}\u{2069}");
+    };
+    let serialized = u.to_string();
+    format!(
+        "\u{2066}{}\u{2069}",
+        with_letters(&u, &serialized).unwrap_or(serialized)
+    )
+}
+
+/// The serialized address with its punycode host shown as its letters and the punycode after it,
+/// when every label of the host reads in one script; none otherwise (an ASCII host, a mixed label,
+/// a label that doesn't decode).
+fn with_letters(u: &url::Url, serialized: &str) -> Option<String> {
+    let ascii = match u.host()? {
+        url::Host::Domain(d) => d,
+        _ => return None,
+    };
+    let (letters, decoded) = idna::domain_to_unicode(ascii);
+    if decoded.is_err() || letters == ascii || !letters.split('.').all(single_script) {
+        return None;
+    }
+    // The host's place in the serialized address, as the parser placed it: after the scheme's
+    // "//" and any user info, never a copy of the host written into the user info.
+    let at = u[..url::Position::BeforeHost].len();
+    if serialized.get(at..at + ascii.len()) != Some(ascii) {
+        return None;
+    }
+    Some(format!(
+        "{}{letters}{} ({ascii})",
+        &serialized[..at],
+        &serialized[at + ascii.len()..]
+    ))
+}
+
+/// A link's whole host in the form every app shows where a link really goes (the host half of
+/// `vectors/link-hosts.json`): every label in one script as its letters with its punycode in
+/// brackets; a label mixing scripts, in a script not listed, or that doesn't decode, as punycode
+/// alone; an ASCII host, or an address by number, as it is. None for an address with no host.
+pub fn host_shown(u: &url::Url) -> Option<String> {
+    let ascii = match u.host()? {
+        url::Host::Domain(d) => d,
+        _ => return u.host_str().map(str::to_string),
+    };
+    let (letters, decoded) = idna::domain_to_unicode(ascii);
+    if decoded.is_err() || letters == ascii || !letters.split('.').all(single_script) {
+        return Some(ascii.to_string());
+    }
+    Some(format!("{letters} ({ascii})"))
 }
 
 /// The most characters a bare address shows in the chat (the iPad's `ChatLinks.cap`).

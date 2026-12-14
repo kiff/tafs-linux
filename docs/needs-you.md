@@ -181,9 +181,15 @@ calls, in the iPad's order:
 
 - **A step a taf handed the person** (`YourStepCard`), in the amber: tafs cloud's title, the taf,
   what (16 semibold) and why (14, soft); the vendor's page when tafs cloud vouched for its link
-  (an https link whose own host is tafs cloud's `link_host`; anything else is no button), which
-  opens in the browser exactly as it was parsed and checked (never the string as sent), with that
-  host under it; then Done and Skip it. The answer is signed by the device key
+  (an https link whose own host is tafs cloud's `link_host`, the two compared as each reads in
+  ASCII, punycode, since Home sends the host as punycode and the link as written; a host with a
+  port, path, user or anything but a name is no button, as is anything else), which opens in the
+  browser exactly as it was parsed and checked (never the string as sent), with its host under it
+  in the form the shared host table rules (`vectors/link-hosts.json`, `chat_links::host_shown`):
+  every label in one script as its letters with the punycode in brackets, a label mixing scripts
+  or in a script not listed as punycode alone, an ASCII host or an address by number as it is. The
+  line is one left-to-right isolated run, never cut: a long host wraps, so its registered end is
+  always on screen. Then Done and Skip it. The answer is signed by the device key
   (`answerHandoff`), so their tap shows the can't-approve line under them and sends nothing
   ([approval](approval.md)).
 - **"Set all aside"** above two or more of Coach's waiting chats, when tafs cloud sends its words

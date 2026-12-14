@@ -245,8 +245,10 @@ chats stays, and Delete account keeps its `export_first` line.
   on screen. A read tafs cloud refuses (a 401, or a 403: the session signed out on another
   device, or expired) says why under the row ("Signed out of KIFF. Sign in again.") and stops the
   reads, since the same session would only be refused again; the row stays Preparing until the
-  screen is opened again. A read that only fails (no connection, a 5xx) is read again in 5 s, as
-  the phones' and the Mac's rows do (`data_export.rs` › `refused`, `keeps_reading`).
+  screen is opened again. A read that only fails (no connection, a 5xx, an answer that can't be
+  read) says nothing under the row and is read again in 5 s, as the phones' and the Mac's rows
+  do: one missed read is noise, and words under "Preparing…" would read as the download failing
+  (`data_export.rs` › `refused`, `polled`, `keeps_reading`).
 - **Ready** shows "✓ Ready · {size}" and Save, then "The download is kept for 24 hours. A new
   one replaces it." The size is in decimal units (1 MB is 1,000,000 bytes), as GNOME's Files
   writes a file's, with the app language's own short units and number format, as the files list
@@ -255,6 +257,10 @@ chats stays, and Delete account keeps its `export_first` line.
 - **Save** first asks where, in a save dialog named `tafs-data-{day it was asked, on this computer's clock}.zip`. It then
   reads a fresh link, because the link lasts a minute, and streams the .zip into the file as it
   comes, never holding it whole.
+  - It's under way from the tap, as on the phones and the Mac: Save shows its spinner while the
+    dialog is up, the link is read and the file comes, so a second tap opens no second dialog
+    and no second download. Every way out (the dialog cancelled, a read that isn't a link, the
+    download done or failed) offers Save again (`data_export.rs` › `SaveDone`).
   - It's written beside the picked file, as `<name>.part` with mode 0600, and moved onto the
     picked file only once the download is whole and its session is still the one that started
     it. So a file the person agreed to replace stays as it was until the new one is complete.
@@ -273,7 +279,7 @@ chats stays, and Delete account keeps its `export_first` line.
     and the Mac say. A preparing or failed one is left to its row, and a read that fails says why
     (`save_refused`).
 - **Failed** shows "Your data couldn't be prepared." in red, and the row says Try again. Why a
-  read, a tap or a save didn't go shows under the section in red.
+  tap or a save didn't go, or why a read was refused, shows under the section in red.
 - **Under it:** "Your chats and notes, your approvals and devices, and what your role lets you
   see of the account's tafs, Cards and connections, in one download."
 - **A screenshot's** `--data-export <answer.json>` shows that state and sends nothing. CI's

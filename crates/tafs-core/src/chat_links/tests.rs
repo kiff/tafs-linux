@@ -506,3 +506,83 @@ fn a_bare_address_counts_characters_as_the_ipad_does() {
         "shop.example/a\u{1F600}b"
     );
 }
+
+/// In Arabic, Hebrew and Urdu, right-to-left letters or a right-to-left override in a link's path or
+/// query show as their `%` codes inside the one isolated run, so none of them can reorder what the
+/// person reads of the address.
+#[test]
+fn a_right_to_left_path_or_query_shows_as_its_codes_in_one_run_in_every_right_to_left_language() {
+    let root = WordBook::default_root();
+    for (written, shown) in [
+        (
+            "https://shop.example/\u{645}\u{646}\u{62a}\u{62c}/1",
+            "https://shop.example/%D9%85%D9%86%D8%AA%D8%AC/1",
+        ),
+        (
+            "https://shop.example/a\u{202e}gnp.exe",
+            "https://shop.example/a%E2%80%AEgnp.exe",
+        ),
+        (
+            "https://shop.example/a?q=\u{5e9}\u{5dc}\u{5d5}\u{5dd}",
+            "https://shop.example/a?q=%D7%A9%D7%9C%D7%95%D7%9D",
+        ),
+    ] {
+        for language in ["ar", "he", "ur"] {
+            let w = WordBook::load(&root, language).unwrap();
+            let body = body(&w, written, LinkFrom::PageTurn).unwrap();
+            assert!(
+                body.contains(&format!("\u{2068}{shown}\u{2069}")),
+                "{language} {written}: {body:?}"
+            );
+            assert_eq!(body.matches('\u{2068}').count(), 1, "{language} {written}");
+        }
+    }
+}
+
+/// Every case of the shared host table (`shared/vectors/link-hosts.json`) shows as it says: an
+/// ASCII host as it is, a one-script host as its letters with its punycode after the address, a
+/// mixed label or a script not listed as punycode alone, the path and query as %-codes. And the
+/// table's scripts are the ranges [`single_script`] reads.
+#[test]
+fn every_case_of_the_shared_host_table_shows_as_it_says() {
+    let path = format!(
+        "{}/../../shared/vectors/link-hosts.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let vector: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = vector["cases"].as_array().unwrap();
+    assert!(cases.len() > 20);
+    for c in cases {
+        let address = c["address"].as_str().unwrap();
+        let want = format!("\u{2066}{}\u{2069}", c["shown"].as_str().unwrap());
+        assert_eq!(shown(address), want, "{address}: {}", c["why"]);
+    }
+    // Each script's range ends, read together, are one script to [`single_script`].
+    for ranges in vector["scripts"].as_object().unwrap().values() {
+        let ends: Vec<char> = ranges
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r.as_array().unwrap().iter())
+            .map(|p| {
+                char::from_u32(u32::from_str_radix(&p.as_str().unwrap()[2..], 16).unwrap()).unwrap()
+            })
+            .collect();
+        let word: String = ends.iter().collect();
+        assert!(single_script(&word), "{word:?} is one script");
+    }
+}
+
+/// The letters go where the parser put the host, never on a copy of it written into the user info
+/// before it: the real host is the one that reads as its letters.
+#[test]
+fn the_letters_go_on_the_host_never_on_a_copy_in_the_user_info() {
+    assert_eq!(
+        shown("https://xn--80ak6aa92e.com@xn--80ak6aa92e.com/"),
+        "\u{2066}https://xn--80ak6aa92e.com@аррӏе.com/ (xn--80ak6aa92e.com)\u{2069}"
+    );
+    assert_eq!(
+        shown("https://a.xn--caf-dma.example.x@xn--caf-dma.example/"),
+        "\u{2066}https://a.xn--caf-dma.example.x@café.example/ (xn--caf-dma.example)\u{2069}"
+    );
+}
