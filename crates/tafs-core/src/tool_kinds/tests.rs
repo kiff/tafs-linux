@@ -287,7 +287,8 @@ fn every_kind_has_its_words_in_every_app_language() {
                 .is_some(),
             "{lang}"
         );
-        // Where no pick is signed here, the line that says where it is, in every language.
+        // Where no pick is signed here, it just asks each time, in every language: no phone
+        // people have approves a re-ask yet.
         let on_phone = lines_on_phone(&w, &rows, "Stripe").unwrap().unwrap();
         let why = on_phone
             .groups
@@ -296,9 +297,10 @@ fn every_kind_has_its_words_in_every_app_language() {
             .find(|r| r.action == "x")
             .and_then(|r| r.why.clone())
             .unwrap();
-        assert!(
-            why.contains("Stripe") && why.contains("iPad"),
-            "{lang}: {why}"
+        assert_eq!(
+            why,
+            w.line("may_do.kind.unknown_why_write").unwrap(),
+            "{lang}"
         );
     }
 }
@@ -488,7 +490,7 @@ fn a_tool_kiff_doesnt_know_whose_class_is_a_read_is_never_offered_it_only_reads(
 }
 
 #[test]
-fn where_no_pick_is_signed_the_row_that_would_offer_it_says_to_approve_on_the_phone() {
+fn where_no_pick_is_signed_no_row_offers_it_and_each_unknown_row_just_asks() {
     let w = en();
     let rows = rows(&cards(concat!(
         r#"{"action":"balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
@@ -519,9 +521,10 @@ fn where_no_pick_is_signed_the_row_that_would_offer_it_says_to_approve_on_the_ph
     assert!(!balance.picked);
     assert_eq!(balance.take_back, None);
     assert_eq!(balance.mark.as_deref(), Some("not known"));
+    // Never sent to a phone: no phone people have approves a re-ask yet.
     assert_eq!(
         balance.why.as_deref(),
-        Some("KIFF doesn't know what this tool does, so it asks you each time. Stripe marks it as read-only: if it only reads, you can say so when you approve on your phone or iPad.")
+        Some("KIFF doesn't know what this tool does, so it asks you each time.")
     );
     for a in ["lookup", "update"] {
         assert_eq!(row(&phone, a).say_reads, None, "{a}");
@@ -535,21 +538,17 @@ fn where_no_pick_is_signed_the_row_that_would_offer_it_says_to_approve_on_the_ph
     assert_eq!(phone.unknown_count, here.unknown_count);
 }
 
+// The phone line isn't drawn while no phone people have approves a re-ask, and comes back once
+// both phones' builds that do are in their hands: its words stay right in every language. When it
+// comes back, test it again through `lines_on_phone` (the app's name passed in, isolated right to
+// left), not only through the words.
 #[test]
 fn a_two_word_vendor_shows_once_and_whole_in_the_phone_line_of_every_language() {
     let vendor = "Microsoft 365";
-    let rows = rows(&cards(
-        r#"{"action":"x","tool_class":"irreversible","kind_floor":"read","kind_unknown":true}"#,
-    ));
     for lang in crate::words::SHIPPED {
         let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
-        let on_phone = lines_on_phone(&w, &rows, vendor).unwrap().unwrap();
-        let why = on_phone
-            .groups
-            .iter()
-            .flat_map(|g| &g.rows)
-            .find(|r| r.action == "x")
-            .and_then(|r| r.why.clone())
+        let why = w
+            .get("may_do.kind.unknown_why_phone", &[("app", vendor)])
             .unwrap();
         assert_eq!(why.matches(vendor).count(), 1, "{lang}: {why}");
         assert!(!why.contains('{') && !why.contains('}'), "{lang}: {why}");

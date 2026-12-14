@@ -1021,6 +1021,9 @@ fn plan_lines(w: &WordBook, shown: &ShownComponent) -> Result<PlanLines, WordsEr
     })
 }
 
+/// A re-ask's card in Approve's place: "This request can't be approved here. You can decline it."
+pub const REASK_CANT_APPROVE_HERE: &str = "approval.ask_cant_approve_here";
+
 fn gate(w: &WordBook, mode: Mode) -> Result<Option<NotReady>, WordsError> {
     Ok(match approval::gate(w, mode, approval::THIS_COMPUTER)? {
         Gate::NotReady(n) => Some(n),
@@ -1172,7 +1175,8 @@ fn approval_lines(
     };
     let asks = !replaced && matches!(state, CardState::NeedsYou | CardState::Failed(_));
     // planque's re-ask of Setup's reads that this card is (no taf's Card, as on the phones): its
-    // approve takes the phone's approval key, so it's never offered here, whatever else holds.
+    // approve takes only a phone's approval key, so it's never offered here, whatever else holds,
+    // and in its place the card says it can't be approved here (`REASK_CANT_APPROVE_HERE`).
     let reask =
         c.draft.is_none() && grant.is_some_and(|g| g.connected() && g.setup_reads_ask.is_some());
     // The Card's step on this computer's security key, as the iPad's `approve(_:shown:shownDraft:)`
@@ -1299,8 +1303,9 @@ fn approval_lines(
     // A connected grant whose Setup reads planque asks again, on the card naming no taf's Card (as
     // on the phones; one approving a taf's Card on the same grant isn't the re-ask): the card waits
     // for the re-ask's approve, so it draws Setup's read Card by kind, from KIFF's preview for
-    // exactly that re-ask, with "It only reads" pointed to the phone, whose approval key alone
-    // signs a pick.
+    // exactly that re-ask. No row offers "It only reads", whose pick only a phone's approval key
+    // signs, and none points to a phone while no phone people have approves a re-ask
+    // (`tool_kinds::lines_on_phone`).
     let setup_reads = match grant {
         Some(g)
             if !replaced && state == CardState::NeedsYou && g.connected() && c.draft.is_none() =>
@@ -1371,9 +1376,21 @@ fn approval_lines(
             None
         },
         failed,
-        // While its Card step is being approved here, neither Approve nor the gate's line.
+        // While its Card step is being approved here, neither Approve nor the gate's line. A
+        // re-ask's card says it can't be approved here, never "approve on another device": no
+        // phone people have approves a re-ask yet, so that would send them to an approval none
+        // can give. Declining it stays here.
         gate: if asks && approve.is_none() && drafts.approving != Some(c.id.as_str()) {
-            gate(w, mode)?
+            if reask && mode == Mode::Kiff {
+                Some(NotReady {
+                    line: w.line(REASK_CANT_APPROVE_HERE)?,
+                    note: None,
+                    open_settings: None,
+                    check_again: None,
+                })
+            } else {
+                gate(w, mode)?
+            }
         } else {
             None
         },
@@ -3922,7 +3939,28 @@ mod tests {
             a.approve.is_none(),
             "no Approve for a re-ask on this computer"
         );
-        assert!(a.gate.is_some(), "the gate's line in its place");
+        assert_eq!(
+            a.gate.as_ref().map(|g| g.line.as_str()),
+            Some("This request can't be approved here. You can decline it."),
+            "a re-ask's own line in Approve's place, never \"approve on another device\""
+        );
+        let g = a.gate.as_ref().unwrap();
+        assert!(g.note.is_none() && g.open_settings.is_none() && g.check_again.is_none());
+        assert!(a.decline.is_some(), "declining it stays here");
+    }
+
+    #[test]
+    fn a_reasks_line_is_in_every_app_language() {
+        for lang in crate::words::SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            let line = w.line(REASK_CANT_APPROVE_HERE).unwrap();
+            assert!(!line.trim().is_empty(), "{lang}");
+            assert_ne!(
+                line,
+                w.line("approval.device_can_not_approve_approve").unwrap(),
+                "{lang}"
+            );
+        }
     }
 
     #[test]
@@ -3983,9 +4021,10 @@ mod tests {
             "no pick is signed on this computer"
         );
         assert!(!balance.picked);
+        // No phone people have approves a re-ask yet, so the card never sends them to one.
         assert_eq!(
             balance.why.as_deref(),
-            Some("KIFF doesn't know what this tool does, so it asks you each time. Gmail marks it as read-only: if it only reads, you can say so when you approve on your phone or iPad.")
+            Some("KIFF doesn't know what this tool does, so it asks you each time.")
         );
         // The lookup's class is a read: no pick on any device, so it just asks each time.
         assert_eq!(
@@ -4047,18 +4086,19 @@ mod tests {
             row("shopify_list_orders").sureness,
             crate::tool_kinds::Sureness::Known
         );
+        let plain = "KIFF doesn't know what this tool does, so it asks you each time.";
         assert_eq!(
             row("shopify_get_inventory_level").why.as_deref(),
-            Some("KIFF doesn't know what this tool does, so it asks you each time. Shopify marks it as read-only: if it only reads, you can say so when you approve on your phone or iPad.")
+            Some(plain)
         );
-        let plain = "KIFF doesn't know what this tool does, so it asks you each time.";
         assert_eq!(row("shopify_search_customers").why.as_deref(), Some(plain));
         assert_eq!(row("shopify_order_risk").why.as_deref(), Some(plain));
+        // No row sends the person to a phone: none they have approves a re-ask yet.
         assert_eq!(
             rows.iter()
                 .filter(|r| r.why.as_deref().is_some_and(|w| w.contains("iPad")))
                 .count(),
-            1
+            0
         );
     }
 

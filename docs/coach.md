@@ -231,11 +231,14 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   that is the re-ask (naming no taf's Card, as on the phones; one approving a taf's Card on the same grant isn't it)
   reads KIFF's unsigned preview of Setup's read Card (`GET /v1/me/setup-reads/preview?grant=…&tool=…`,
   every tool named, at most 10; `drafts::setup_reads_preview`) and draws its kinds (`approval.setup-reads`). The
-  approve stays on the phone: only the phone's approval key signs it, and the pick with it, so no row here offers
-  "It only reads". A row that would says the person can say so when they approve on their phone or iPad
-  (`may_do.kind.unknown_why_phone`, with the app's name; right to left, the name sits in its own isolate), and every
-  other unknown row just asks each time (`tool_kinds::lines_on_phone`). A preview that isn't read draws no kinds,
-  and the card still says what it does; a 401 signs out.
+  approve is only ever the phone's approval key's, and the pick with it, so no row here offers "It only reads", and
+  every unknown row just asks each time (`may_do.kind.unknown_why_write`, `tool_kinds::lines_on_phone`). No phone
+  build people have approves a re-ask yet, so the card sends no one to a phone: in Approve's place it says "This
+  request can't be approved here. You can decline it." (`approval.ask_cant_approve_here`), never "approve on another
+  device", and Decline stays. The line that names the phone or iPad (`may_do.kind.unknown_why_phone`, with the app's
+  name; right to left, the name sits in its own isolate) comes back only once an Android build and an iPhone/iPad
+  build that approve a re-ask are both in customers' hands. A preview that isn't read draws no kinds, and the card
+  still says what it does; a 401 signs out.
 - **After the thread:** "While you were away" and how the tasks Coach handed out went, the dots
   while Coach is at work, and what was written to its run that it hasn't read yet.
 - **Where it opens, and ↓:** opened, the conversation lands on the card waiting for the owner
