@@ -506,3 +506,35 @@ fn a_bare_address_counts_characters_as_the_ipad_does() {
         "shop.example/a\u{1F600}b"
     );
 }
+
+/// In Arabic, Hebrew and Urdu, right-to-left letters or a right-to-left override in a link's path or
+/// query show as their `%` codes inside the one isolated run, so none of them can reorder what the
+/// person reads of the address.
+#[test]
+fn a_right_to_left_path_or_query_shows_as_its_codes_in_one_run_in_every_right_to_left_language() {
+    let root = WordBook::default_root();
+    for (written, shown) in [
+        (
+            "https://shop.example/\u{645}\u{646}\u{62a}\u{62c}/1",
+            "https://shop.example/%D9%85%D9%86%D8%AA%D8%AC/1",
+        ),
+        (
+            "https://shop.example/a\u{202e}gnp.exe",
+            "https://shop.example/a%E2%80%AEgnp.exe",
+        ),
+        (
+            "https://shop.example/a?q=\u{5e9}\u{5dc}\u{5d5}\u{5dd}",
+            "https://shop.example/a?q=%D7%A9%D7%9C%D7%95%D7%9D",
+        ),
+    ] {
+        for language in ["ar", "he", "ur"] {
+            let w = WordBook::load(&root, language).unwrap();
+            let body = body(&w, written, LinkFrom::PageTurn).unwrap();
+            assert!(
+                body.contains(&format!("\u{2068}{shown}\u{2069}")),
+                "{language} {written}: {body:?}"
+            );
+            assert_eq!(body.matches('\u{2068}').count(), 1, "{language} {written}");
+        }
+    }
+}
