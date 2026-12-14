@@ -342,8 +342,9 @@ only signed). This computer only views, so it draws each one as the iPad does, u
 signature, and sends nothing (`tafs-core/src/signed.rs`, `docs/approval.md` › A view-only
 computer):
 - **+ Group** opens `GroupNameSheet` with Cancel, "New group", and Create, which works once a
-  name is typed (trimmed). Under the field: "Add its people next, then share a taf with it from
-  the taf's page."
+  name is typed (trimmed), and stays off while the name as typed holds a character from the shared
+  `hidden` list (one that draws nothing or can't be seen), as KIFF refuses them in its shown name.
+  Under the field: "Add its people next, then share a taf with it from the taf's page."
 - **A group's actions** (the ⋯ button, for whoever manages people, never on Everyone):
   - **Rename** opens the same sheet, "Rename Finance", with its name in the field, Save, and "Only
     the name changes: its people and tafs stay.";
