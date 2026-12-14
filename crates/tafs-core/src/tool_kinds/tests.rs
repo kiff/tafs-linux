@@ -287,6 +287,19 @@ fn every_kind_has_its_words_in_every_app_language() {
                 .is_some(),
             "{lang}"
         );
+        // Where no pick is signed here, the line that says where it is, in every language.
+        let on_phone = lines_on_phone(&w, &rows, "Stripe").unwrap().unwrap();
+        let why = on_phone
+            .groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .find(|r| r.action == "x")
+            .and_then(|r| r.why.clone())
+            .unwrap();
+        assert!(
+            why.contains("Stripe") && why.contains("iPad"),
+            "{lang}: {why}"
+        );
     }
 }
 
@@ -467,6 +480,97 @@ fn a_tool_kiff_doesnt_know_whose_class_is_a_read_is_never_offered_it_only_reads(
         .unwrap();
     assert_eq!(l.groups[0].rows[0].say_reads, None);
     assert_eq!(l.groups[0].rows[0].mark.as_deref(), Some("not known"));
+    // Nor told it could be: no "you can say so" for a choice no device shows.
+    assert_eq!(
+        l.groups[0].rows[0].why.as_deref(),
+        Some("KIFF doesn't know what this tool does, so it asks you each time.")
+    );
+}
+
+#[test]
+fn where_no_pick_is_signed_the_row_that_would_offer_it_says_to_approve_on_the_phone() {
+    let w = en();
+    let rows = rows(&cards(concat!(
+        r#"{"action":"balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
+        r#"{"action":"lookup","title":"Look up","tool_class":"read","kind_floor":"read","kind_unknown":true},"#,
+        r#"{"action":"update","title":"Update","tool_class":"write","kind_floor":"write","kind_unknown":true}"#,
+    )));
+    let row = |l: &KindLines, a: &str| {
+        l.groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .find(|r| r.action == a)
+            .unwrap()
+            .clone()
+    };
+    // Here (a draft's Card, which this computer confirms): offered, and told so.
+    let here = lines(&w, &rows, &BTreeMap::new(), "Stripe")
+        .unwrap()
+        .unwrap();
+    assert!(row(&here, "balance").say_reads.is_some());
+    assert_eq!(
+        row(&here, "balance").why.as_deref(),
+        Some("KIFF doesn't know what this tool does, so it asks you each time. Stripe marks it as read-only: if it only reads, you can say so.")
+    );
+    // On the phone (Setup's read Card on a re-ask): never offered, and a pick passed in is ignored.
+    let phone = lines_on_phone(&w, &rows, "Stripe").unwrap().unwrap();
+    let balance = row(&phone, "balance");
+    assert_eq!(balance.say_reads, None);
+    assert!(!balance.picked);
+    assert_eq!(balance.take_back, None);
+    assert_eq!(balance.mark.as_deref(), Some("not known"));
+    assert_eq!(
+        balance.why.as_deref(),
+        Some("KIFF doesn't know what this tool does, so it asks you each time. Stripe marks it as read-only: if it only reads, you can say so when you approve on your phone or iPad.")
+    );
+    for a in ["lookup", "update"] {
+        assert_eq!(row(&phone, a).say_reads, None, "{a}");
+        assert_eq!(
+            row(&phone, a).why.as_deref(),
+            Some("KIFF doesn't know what this tool does, so it asks you each time."),
+            "{a}: no device offers it"
+        );
+    }
+    assert_eq!(phone.groups.len(), here.groups.len());
+    assert_eq!(phone.unknown_count, here.unknown_count);
+}
+
+#[test]
+fn a_two_word_vendor_shows_once_and_whole_in_the_phone_line_of_every_language() {
+    let vendor = "Microsoft 365";
+    let rows = rows(&cards(
+        r#"{"action":"x","tool_class":"irreversible","kind_floor":"read","kind_unknown":true}"#,
+    ));
+    for lang in crate::words::SHIPPED {
+        let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+        let on_phone = lines_on_phone(&w, &rows, vendor).unwrap().unwrap();
+        let why = on_phone
+            .groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .find(|r| r.action == "x")
+            .and_then(|r| r.why.clone())
+            .unwrap();
+        assert_eq!(why.matches(vendor).count(), 1, "{lang}: {why}");
+        assert!(!why.contains('{') && !why.contains('}'), "{lang}: {why}");
+        assert!(why.contains("iPad"), "{lang}: {why}");
+        if crate::locale::right_to_left(lang) {
+            // Right to left, the whole name sits in one isolate, so "365" stays after "Microsoft".
+            assert!(
+                why.contains("\u{2068}Microsoft 365\u{2069}"),
+                "{lang}: {why:?}"
+            );
+        } else {
+            assert!(!why.contains(['\u{2068}', '\u{2069}']), "{lang}: {why:?}");
+        }
+        if *lang == *"he" {
+            // Hebrew's direction mark stays in front of the name.
+            assert!(
+                why.contains("\u{200f}\u{2068}Microsoft 365"),
+                "{lang}: {why:?}"
+            );
+        }
+    }
 }
 
 // Real example (cases batch 48), the same in every app: a refunds desk's draft for Stripe. KIFF doesn't know the balance read

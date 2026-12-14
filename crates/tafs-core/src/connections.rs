@@ -209,6 +209,42 @@ pub struct Grant {
     /// The connection's `kiff.profile.v1` in its request, as planque sent it: KIFF's words are
     /// read for it.
     pub profile: Option<Value>,
+    /// Setup's reads asked again on this connection (planque's re-ask): waiting for the owner's
+    /// approve, which re-issues Setup's read Card.
+    pub setup_reads_ask: Option<SetupReadsAsk>,
+}
+
+/// planque's `setup_reads_ask` on a grant: every Setup read on it, in KIFF's names, sorted, and the
+/// digest the approve signs. Read leniently: any other shape, no tools or no digest is none, and
+/// never fails the grant's read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupReadsAsk {
+    pub tools: Vec<String>,
+    pub digest: String,
+}
+
+impl SetupReadsAsk {
+    fn read(v: Option<&Value>) -> Option<SetupReadsAsk> {
+        let o = v?.as_object()?;
+        let digest = o.get("digest")?.as_str().filter(|d| !d.trim().is_empty())?;
+        let tools: Vec<String> = o
+            .get("tools")?
+            .as_array()?
+            .iter()
+            .map(|t| {
+                t.as_str()
+                    .filter(|t| !t.trim().is_empty())
+                    .map(str::to_string)
+            })
+            .collect::<Option<_>>()?;
+        if tools.is_empty() {
+            return None;
+        }
+        Some(SetupReadsAsk {
+            tools,
+            digest: digest.to_string(),
+        })
+    }
 }
 
 /// `.whitespaces` (no newlines), as `trimmingCharacters(in: .whitespaces)`.
@@ -255,6 +291,7 @@ impl Grant {
             agent_name: text_if(o, "agent_name")?,
             digest_matches: false,
             profile: None,
+            setup_reads_ask: SetupReadsAsk::read(field(o, "setup_reads_ask")),
         })
     }
 
@@ -849,6 +886,36 @@ mod tests {
 
     fn words(lang: &str) -> WordBook {
         WordBook::load(&WordBook::default_root(), lang).unwrap()
+    }
+
+    #[test]
+    fn a_reask_of_setups_reads_is_read_leniently_and_never_fails_the_grant() {
+        use serde_json::json;
+        let g = grant(
+            json!({"setup_reads_ask": {"tools": ["stripe_get_balance", "stripe_lookup"], "digest": "sha256:ab", "extra": 1}}),
+        );
+        assert_eq!(
+            g.setup_reads_ask,
+            Some(SetupReadsAsk {
+                tools: vec!["stripe_get_balance".into(), "stripe_lookup".into()],
+                digest: "sha256:ab".into()
+            })
+        );
+        for odd in [
+            json!(null),
+            json!("sha256:ab"),
+            json!({"tools": ["a"]}),
+            json!({"tools": ["a"], "digest": " "}),
+            json!({"tools": [], "digest": "sha256:ab"}),
+            json!({"tools": ["a", 2], "digest": "sha256:ab"}),
+            json!({"tools": "a", "digest": "sha256:ab"}),
+            json!({"tools": ["a"], "digest": 3}),
+        ] {
+            let g = grant(json!({ "setup_reads_ask": odd.clone() }));
+            assert_eq!(g.setup_reads_ask, None, "{odd}");
+            assert_eq!(g.id, "g1", "the grant is still read");
+        }
+        assert_eq!(grant(json!({})).setup_reads_ask, None);
     }
 
     fn sample() -> Vec<Grant> {

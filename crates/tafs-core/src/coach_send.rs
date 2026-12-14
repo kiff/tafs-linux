@@ -847,6 +847,10 @@ pub struct Conversation {
     /// Moved on by every change of the picks: a preview read is taken only at the count it was read for, so a late answer
     /// for picks since taken back and said again never replaces or drops the current one.
     pub kind_pick_seq: u64,
+    /// KIFF's preview of Setup's read Card for a connection's re-ask, by grant, with the re-ask's
+    /// digest it was read for (`drafts::setup_reads_preview`): its kinds are drawn on the re-ask's
+    /// card, never once the re-ask is another.
+    pub setup_reads_cards: HashMap<String, (String, crate::drafts::DraftCard)>,
     /// planque's grants as this computer read them (`AppModel.grants`): None until read.
     pub grants: Option<Vec<crate::connections::Grant>>,
     /// Each dial card's taf's dial as tafs cloud read it, by tafs cloud's id (`knobs`).
@@ -981,6 +985,46 @@ impl Conversation {
         out
     }
 
+    /// The re-asks of Setup's reads an approval card waits on, whose Card by kind isn't read for
+    /// that re-ask yet: each connected grant an approval card names, once, with its
+    /// `setup_reads_ask` (`drafts::setup_reads_preview`).
+    pub fn setup_reads_to_read(&self) -> Vec<(String, crate::connections::SetupReadsAsk)> {
+        let mut out: Vec<(String, crate::connections::SetupReadsAsk)> = Vec::new();
+        let Some(grants) = &self.grants else {
+            return out;
+        };
+        for c in &self.thread.components {
+            let c = &c.component;
+            // The re-ask is the card naming no taf's Card, as on the phones: one approving a taf's
+            // Card on the same grant isn't it.
+            if c.kind != Kind::Approval || c.draft.is_some() {
+                continue;
+            }
+            let Some(g) = c
+                .grant
+                .as_deref()
+                .and_then(|id| grants.iter().find(|g| g.id == id))
+            else {
+                continue;
+            };
+            let Some(ask) = g.setup_reads_ask.as_ref().filter(|_| g.connected()) else {
+                continue;
+            };
+            if self.setup_reads_card(&g.id, ask).is_some() || out.iter().any(|(id, _)| *id == g.id)
+            {
+                continue;
+            }
+            out.push((g.id.clone(), ask.clone()));
+        }
+        out
+    }
+
+    /// KIFF's preview of Setup's read Card for the re-ask `digest` on `grant`.
+    pub fn took_setup_reads(&mut self, grant: &str, digest: &str, card: crate::drafts::DraftCard) {
+        self.setup_reads_cards
+            .insert(grant.to_string(), (digest.to_string(), card));
+    }
+
     /// The tafs whose dial a dial card waits on (`KnobDraftCard`'s `loadKnob`): each card's taf
     /// whose dial isn't read, or was read before the card's version.
     pub fn knobs_to_read(&self) -> Vec<String> {
@@ -1086,6 +1130,19 @@ impl Conversation {
     }
 
     /// The preview drawn for `draft`: only one read for exactly the picks kept now.
+    /// Setup's read Card for `ask` on `grant`, read for exactly that re-ask: none for another
+    /// re-ask's or before KIFF answered.
+    pub fn setup_reads_card(
+        &self,
+        grant: &str,
+        ask: &crate::connections::SetupReadsAsk,
+    ) -> Option<&crate::drafts::DraftCard> {
+        self.setup_reads_cards
+            .get(grant)
+            .filter(|(digest, _)| *digest == ask.digest)
+            .map(|(_, card)| card)
+    }
+
     pub fn preview_of(
         &self,
         draft: &crate::drafts::AgentDraft,
