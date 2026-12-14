@@ -305,6 +305,19 @@ struct Row {
     refused: Cell<bool>,
 }
 
+/// A Save under way: when it ends, by any way out (the dialog cancelled, a read that wasn't a
+/// link, the download done or failed, the session ended), Save is offered again.
+struct SaveDone(Rc<Row>);
+
+impl Drop for SaveDone {
+    fn drop(&mut self) {
+        self.0.busy.set(false);
+        if self.0.current() {
+            self.0.draw();
+        }
+    }
+}
+
 impl Row {
     fn current(&self) -> bool {
         session() == self.session
@@ -431,8 +444,13 @@ impl Row {
         if self.source.canned.is_some() || self.busy.get() {
             return;
         }
+        // Busy from the tap, as the phones and the Mac: a second Save while the dialog is up or
+        // the link is read does nothing, and Save shows its spinner. Every way out clears it.
+        self.busy.set(true);
+        self.draw();
         let me = self.clone();
         glib::spawn_future_local(async move {
+            let _done = SaveDone(me.clone());
             let w = me.w.clone();
             let name = me
                 .state
@@ -483,21 +501,18 @@ impl Row {
                     return;
                 }
             };
-            me.busy.set(true);
             *me.why.borrow_mut() = None;
             me.draw();
             let session = me.session;
             let saved = gio::spawn_blocking(move || save_now(&link, &path, session))
                 .await
                 .unwrap_or(Err(SaveFailure::Stopped));
-            me.busy.set(false);
             if !me.current() {
                 return;
             }
             if let Err(how) = saved {
                 *me.why.borrow_mut() = Some(save_failed(&w, how));
             }
-            me.draw();
         });
     }
 
@@ -992,6 +1007,32 @@ mod tests {
             !after.contains(".state.borrow()"),
             "a link from the state shown before the pick"
         );
+    }
+
+    /// A second Save before the first has started its download does nothing, as on the phones and
+    /// the Mac: Save is busy from the tap, before the file dialog and the fresh read, and every
+    /// way out of it offers Save again.
+    #[test]
+    fn a_second_save_while_the_first_is_under_way_does_nothing() {
+        let this = include_str!("data_export.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        let save = &this[this.find("    fn save(self: &Rc<Self>").unwrap()..];
+        let save = &save[..save.find("\n    }\n").unwrap()];
+        let guard = save.find("|| self.busy.get()").unwrap();
+        let busy = save.find("self.busy.set(true);").unwrap();
+        let dialog = save.find(".save_future(").unwrap();
+        assert!(
+            guard < busy && busy < dialog,
+            "busy at the tap, before the dialog"
+        );
+        assert!(save.find("let _done = SaveDone(me.clone());").unwrap() < dialog);
+        assert_eq!(
+            save.matches("busy.set(").count(),
+            1,
+            "cleared only by SaveDone"
+        );
+        let done = &this[this.find("impl Drop for SaveDone").unwrap()..];
+        assert!(done[..done.find("\n}\n").unwrap()].contains("self.0.busy.set(false);"));
     }
 
     /// A Save that had its link and didn't finish says where it failed, in the shared lines the
