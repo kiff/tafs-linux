@@ -226,6 +226,15 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   it again; tafs cloud's line for a Card approved next on a card with no draft, then
   **tafs cloud's `wider.words`** in the amber (14 medium, as `WiderLine`), above where the buttons
   go, then why this computer can't approve (`ApprovalGate`'s line) in the buttons' place.
+- **Setup's reads asked again** (planque's `setup_reads_ask` on a grant: the tools, in KIFF's names, and the digest
+  the approve signs; read leniently, so any other shape is none and never fails the grant's read): the approval card
+  waiting on it reads KIFF's unsigned preview of Setup's read Card (`GET /v1/me/setup-reads/preview?grant=…&tool=…`,
+  every tool named, at most 10; `drafts::setup_reads_preview`) and draws its kinds (`approval.setup-reads`). The
+  approve stays on the phone: only the phone's approval key signs it, and the pick with it, so no row here offers
+  "It only reads". A row that would says the person can say so when they approve on their phone or iPad
+  (`may_do.kind.unknown_why_phone`, with the app's name; right to left, the name sits in its own isolate), and every
+  other unknown row just asks each time (`tool_kinds::lines_on_phone`). A preview that isn't read draws no kinds,
+  and the card still says what it does; a 401 signs out.
 - **After the thread:** "While you were away" and how the tasks Coach handed out went, the dots
   while Coach is at work, and what was written to its run that it hasn't read yet.
 - **Where it opens, and ↓:** opened, the conversation lands on the card waiting for the owner
