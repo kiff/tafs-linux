@@ -1171,10 +1171,15 @@ fn approval_lines(
         _ => None,
     };
     let asks = !replaced && matches!(state, CardState::NeedsYou | CardState::Failed(_));
+    // planque's re-ask of Setup's reads that this card is (no taf's Card, as on the phones): its
+    // approve takes the phone's approval key, so it's never offered here, whatever else holds.
+    let reask =
+        c.draft.is_none() && grant.is_some_and(|g| g.connected() && g.setup_reads_ask.is_some());
     // The Card's step on this computer's security key, as the iPad's `approve(_:shown:shownDraft:)`
     // for `cards`: the connection made (tafs cloud's `connection.done`), the Card next, and KIFF's
     // draft read at a version. The connection's own approval stays the phone's.
     let approve = if asks
+        && !reask
         && mode == Mode::Kiff
         && drafts.key_approves
         && drafts.approving != Some(c.id.as_str())
@@ -3891,6 +3896,34 @@ mod tests {
         {"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},
         {"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_unknown":true}],
         "lines":["Setup may read Stripe: up to 50 reads a day"]}"#;
+
+    #[test]
+    fn a_reask_is_never_approved_here_even_with_the_key_the_connection_done_and_the_card_next() {
+        let ask =
+            json!({"setup_reads_ask": {"tools": ["stripe_get_balance"], "digest": "sha256:ask1"}});
+        let card = json!({
+            "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+            "component": {"type": "approval", "id": "card", "grant": "g1", "waits": "owner",
+                          "connection": {"done": true, "words": "Gmail is connected."},
+                          "signs": {"card": true, "words": "Then its Card."}},
+            "key": "sess1#card"
+        });
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(read(&json!({"messages": [], "components": [card]})), now());
+        c.grants = Some(vec![grant("connected", ask)]);
+        c.key_approves = true;
+        let preview =
+            crate::drafts::setup_reads_card(SETUP_READS_PREVIEW.as_bytes(), "g1").unwrap();
+        c.setup_reads_cards
+            .insert("g1".into(), ("sha256:ask1".into(), preview));
+        let a = approval_of(&c);
+        assert!(a.setup_reads.is_some(), "the re-ask's kinds are drawn");
+        assert!(
+            a.approve.is_none(),
+            "no Approve for a re-ask on this computer"
+        );
+        assert!(a.gate.is_some(), "the gate's line in its place");
+    }
 
     #[test]
     fn a_card_approving_a_tafs_card_on_a_grant_with_a_reask_is_not_the_reask() {
