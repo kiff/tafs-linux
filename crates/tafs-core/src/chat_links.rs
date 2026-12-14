@@ -310,8 +310,12 @@ fn with_letters(u: &url::Url, serialized: &str) -> Option<String> {
     if decoded.is_err() || letters == ascii || !letters.split('.').all(single_script) {
         return None;
     }
-    // The host's place in the serialized address: after the scheme's "//" and any user info.
-    let at = serialized[u.scheme().len()..].find(ascii)? + u.scheme().len();
+    // The host's place in the serialized address, as the parser placed it: after the scheme's
+    // "//" and any user info, never a copy of the host written into the user info.
+    let at = u[..url::Position::BeforeHost].len();
+    if serialized.get(at..at + ascii.len()) != Some(ascii) {
+        return None;
+    }
     Some(format!(
         "{}{letters}{} ({ascii})",
         &serialized[..at],

@@ -572,3 +572,17 @@ fn every_case_of_the_shared_host_table_shows_as_it_says() {
         assert!(single_script(&word), "{word:?} is one script");
     }
 }
+
+/// The letters go where the parser put the host, never on a copy of it written into the user info
+/// before it: the real host is the one that reads as its letters.
+#[test]
+fn the_letters_go_on_the_host_never_on_a_copy_in_the_user_info() {
+    assert_eq!(
+        shown("https://xn--80ak6aa92e.com@xn--80ak6aa92e.com/"),
+        "\u{2066}https://xn--80ak6aa92e.com@аррӏе.com/ (xn--80ak6aa92e.com)\u{2069}"
+    );
+    assert_eq!(
+        shown("https://a.xn--caf-dma.example.x@xn--caf-dma.example/"),
+        "\u{2066}https://a.xn--caf-dma.example.x@café.example/ (xn--caf-dma.example)\u{2069}"
+    );
+}
