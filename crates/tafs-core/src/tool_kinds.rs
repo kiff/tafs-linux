@@ -278,9 +278,11 @@ pub fn lines(
 }
 
 /// The section for a Card this computer can't sign a pick on: Setup's read Card on a connection's
-/// re-ask, whose "It only reads" only the phone's approval key signs. No
-/// row offers it here; a row that would says the person can say so when they approve on their
-/// phone or iPad (`unknown_why_phone`), and every other unknown row just asks each time.
+/// re-ask, whose "It only reads" only the phone's approval key signs. No row offers it here, and
+/// every unknown row just asks each time (`unknown_why_write`). The line that sends the person to
+/// their phone or iPad (`unknown_why_phone`) comes back only once an Android build and an
+/// iPhone/iPad build that approve a re-ask are both in customers' hands: until then it would point
+/// to an approval no phone people have can give.
 pub fn lines_on_phone(
     w: &WordBook,
     rows: &[ToolKindRow],
@@ -322,15 +324,15 @@ fn lines_in(
                         Some(format!("✓ {}", w.line("may_do.kind.known")?)),
                         Some(w.get("may_do.kind.known_why", &[("app", app)])?),
                     ),
-                    // "{app} marks it as read-only: you can say so" only on a row that offers
-                    // it (`says_reads`, the phones' `mayBeSaidToRead`): else it just asks each
-                    // time. Where the pick isn't signed here, it says where it is.
+                    // "{app} marks it as read-only: you can say so" only on a row this computer
+                    // offers it on (`says_reads`, the phones' `mayBeSaidToRead`, and `here`):
+                    // else it just asks each time, a re-ask's card included (`lines_on_phone`).
                     Sureness::Unknown => (
                         Some(w.line("may_do.kind.unknown")?),
-                        Some(match r.says_reads() {
-                            true if here => w.get("may_do.kind.unknown_why", &[("app", app)])?,
-                            true => w.get("may_do.kind.unknown_why_phone", &[("app", app)])?,
-                            false => w.line("may_do.kind.unknown_why_write")?,
+                        Some(if here && r.says_reads() {
+                            w.get("may_do.kind.unknown_why", &[("app", app)])?
+                        } else {
+                            w.line("may_do.kind.unknown_why_write")?
                         }),
                     ),
                     Sureness::Guessed => (
