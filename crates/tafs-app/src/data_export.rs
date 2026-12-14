@@ -447,10 +447,14 @@ impl Row {
         // Busy from the tap, as the phones and the Mac: a second Save while the dialog is up or
         // the link is read does nothing, and Save shows its spinner. Every way out clears it.
         self.busy.set(true);
+        let done = SaveDone(self.clone());
+        // The window before the redraw: drawing takes the tapped Save out of the window, and a
+        // file dialog with no window is no longer held over it.
+        let window = from.root().and_then(|r| r.downcast::<gtk::Window>().ok());
         self.draw();
         let me = self.clone();
         glib::spawn_future_local(async move {
-            let _done = SaveDone(me.clone());
+            let _done = done;
             let w = me.w.clone();
             let name = me
                 .state
@@ -461,7 +465,6 @@ impl Row {
             let dialog = gtk::FileDialog::new();
             dialog.set_title(&w.line("export.download_row").unwrap_or_default());
             dialog.set_initial_name(Some(&name));
-            let window = from.root().and_then(|r| r.downcast::<gtk::Window>().ok());
             let Some(path) = dialog
                 .save_future(window.as_ref())
                 .await
@@ -1025,7 +1028,13 @@ mod tests {
             guard < busy && busy < dialog,
             "busy at the tap, before the dialog"
         );
-        assert!(save.find("let _done = SaveDone(me.clone());").unwrap() < dialog);
+        let done = save.find("let done = SaveDone(self.clone());").unwrap();
+        let window = save.find("from.root()").unwrap();
+        let drawn = save.find("self.draw();").unwrap();
+        assert!(
+            busy < done && done < window && window < drawn && drawn < dialog,
+            "cleared on every way out, even a future never run; the window read while Save is in it"
+        );
         assert_eq!(
             save.matches("busy.set(").count(),
             1,
