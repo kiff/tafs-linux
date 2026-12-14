@@ -257,6 +257,10 @@ chats stays, and Delete account keeps its `export_first` line.
 - **Save** first asks where, in a save dialog named `tafs-data-{day it was asked, on this computer's clock}.zip`. It then
   reads a fresh link, because the link lasts a minute, and streams the .zip into the file as it
   comes, never holding it whole.
+  - It's under way from the tap, as on the phones and the Mac: Save shows its spinner while the
+    dialog is up, the link is read and the file comes, so a second tap opens no second dialog
+    and no second download. Every way out (the dialog cancelled, a read that isn't a link, the
+    download done or failed) offers Save again (`data_export.rs` › `SaveDone`).
   - It's written beside the picked file, as `<name>.part` with mode 0600, and moved onto the
     picked file only once the download is whole and its session is still the one that started
     it. So a file the person agreed to replace stays as it was until the new one is complete.
