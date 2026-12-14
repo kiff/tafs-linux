@@ -15,6 +15,10 @@
 //!    when the presence names this request. Neither can be copied or kept for another.
 //!
 //! So no device-signed request is ever built without a fresh check of the person for it.
+//!
+//! A read that grants nothing isn't an act, and isn't built here: Download my data's
+//! `kiff_signature` (`data_export::kiff_signature`), like planque's read proofs, is signed with no
+//! touch, since it only lets tafs cloud read KIFF's export once, at the person's own tap.
 
 use sha2::{Digest, Sha256};
 

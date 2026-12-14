@@ -130,18 +130,29 @@ fn save_refused(w: &WordBook, read: &Read) -> Option<String> {
 }
 
 /// planque's part, signed by this computer at the tap: the person's own, and the account's for
-/// whoever may export it. None for a view-only session, or one KIFF doesn't name this computer
-/// for: tafs cloud then leaves planque's part out, and README.txt says so.
-fn signatures(source: &Source, languages: &[&'static str]) -> (Option<String>, Option<String>) {
+/// whoever may export it; and KIFF's `kiff_signature` for that admin. None for a view-only session
+/// or one with no key. planque's none, too, for a session KIFF doesn't name this computer for:
+/// tafs cloud then leaves those parts out, and README.txt says so.
+fn signatures(source: &Source, languages: &[&'static str]) -> Proofs {
     let Some(kept) = &source.signer else {
-        return (None, None);
+        return (None, None, None);
     };
     let (Some(tenant), Some(key)) = (kept.tenant.as_deref().filter(|t| !t.is_empty()), kept.key())
     else {
-        return (None, None);
+        return (None, None, None);
     };
-    let Some(device) = crate::coach::this_device(kept, languages) else {
-        return (None, None);
+    let device = crate::coach::this_device(kept, languages);
+    // KIFF's whole-account part, for an admin only. It names no device, so it goes even when KIFF
+    // doesn't name this computer (tafs cloud then says KIFF didn't give it), and it's signed after
+    // the device read, so its time is fresh when it goes, as Android's.
+    let kiff = de::kiff_signature(
+        &key,
+        tenant,
+        source.exports_account,
+        &tafs_core::planque::signing_time(),
+    );
+    let Some(device) = device else {
+        return (None, None, kiff);
     };
     let sign = |route| {
         tafs_core::planque::safe_proof(&key, &device, tenant, tafs_core::planque::PLANQUE, route)
@@ -150,8 +161,11 @@ fn signatures(source: &Source, languages: &[&'static str]) -> (Option<String>, O
     let account = source
         .exports_account
         .then(|| sign(tafs_core::planque::Safe::ExportAccount));
-    (Some(mine), account)
+    (Some(mine), account, kiff)
 }
+
+/// The tap's signatures: planque's own and account part, and KIFF's `kiff_signature`.
+type Proofs = (Option<String>, Option<String>, Option<String>);
 
 /// The tap (`POST /v1/me/data-export`), with planque's signatures, for the session `session`
 /// only. None once it has ended.
@@ -175,16 +189,16 @@ fn start_with(
     token: &str,
     languages: &[&'static str],
     current: &dyn Fn() -> bool,
-    sign: impl FnOnce() -> (Option<String>, Option<String>),
+    sign: impl FnOnce() -> Proofs,
 ) -> Option<Read> {
     if !current() {
         return None;
     }
-    let (mine, account) = sign();
+    let (mine, account, kiff) = sign();
     if !current() {
         return None;
     }
-    let body = de::body(mine.as_deref(), account.as_deref());
+    let body = de::body(mine.as_deref(), account.as_deref(), kiff.as_deref());
     Some(
         match crate::kiff::cloud_send(token, languages, "POST", de::PATH, Some(&body)) {
             Ok(a) => de::read(w, &a),
@@ -812,7 +826,7 @@ mod tests {
         let read = start_with(&w, "t", &["en"], &current, || {
             signed.set(true);
             live.set(false);
-            (Some("t=1,v1=a,d=dev".into()), None)
+            (Some("t=1,v1=a,d=dev".into()), None, None)
         });
         assert!(signed.get());
         assert_eq!(read, None);
@@ -820,7 +834,7 @@ mod tests {
         signed.set(false);
         let read = start_with(&w, "t", &["en"], &current, || {
             signed.set(true);
-            (None, None)
+            (None, None, None)
         });
         assert_eq!((read, signed.get()), (None, false));
     }
@@ -958,12 +972,26 @@ mod tests {
         assert!(main.contains("data_export::forget();"));
         // The screenshot's source signs nothing and sends nothing.
         assert!(main.contains("signer: None,\n"));
-        assert!(
-            this.contains("let Some(kept) = &source.signer else {\n        return (None, None);")
-        );
+        assert!(this.contains(
+            "let Some(kept) = &source.signer else {\n        return (None, None, None);"
+        ));
         assert_eq!(this.matches("safe_proof(").count(), 1);
         assert!(this.contains("Safe::ExportMine"));
         assert!(this.contains(".then(|| sign(tafs_core::planque::Safe::ExportAccount))"));
+        // KIFF's whole-account part: signed with this session's key, only as an admin, and sent.
+        assert_eq!(this.matches("de::kiff_signature(").count(), 1);
+        // Signed after the device read, so its time is fresh when it goes.
+        assert!(
+            this.find("let device = crate::coach::this_device(kept, languages);")
+                .unwrap()
+                < this.find("de::kiff_signature(").unwrap()
+        );
+        assert!(this.contains(
+            "        source.exports_account,\n        &tafs_core::planque::signing_time(),"
+        ));
+        assert!(this.contains("return (None, None, kiff);"));
+        assert!(this.contains("(Some(mine), account, kiff)"));
+        assert!(this.contains("de::body(mine.as_deref(), account.as_deref(), kiff.as_deref())"));
         assert!(this.contains("SESSION.load(Ordering::SeqCst) == session"));
         // The tap checks its session before signing and again before the POST.
         let start = &this[this.find("fn start_with(").unwrap()..];

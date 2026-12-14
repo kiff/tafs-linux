@@ -233,13 +233,22 @@ chats stays, and Delete account keeps its `export_first` line.
   `{"planque_signatures":{"mine":…}}`, which is this device's signature over
   `GET /v1/accounts/{tenant}/export/mine` (`planque::Safe::ExportMine`). `account` is added, over
   `GET /v1/accounts/{tenant}/export`, only when KIFF gives the person `account.export`.
-  - A view-only session signs nothing, and neither does one with no key, no tenant, or that
-    KIFF doesn't name this computer for. The body is then `{}`, and tafs cloud leaves planque's
-    part out.
+  - A view-only session signs nothing, and neither does one with no key or no tenant. The body
+    is then `{}`, and tafs cloud leaves planque's part out. One that KIFF doesn't name this
+    computer for signs none of planque's, and only an admin's `kiff_signature` goes.
   - This computer never reads either route itself: `kiff::planque_safe` refuses both.
   - The tap checks its session before anything is signed and again before the POST, so a
     sign-out in between sends neither the last account's token nor its proofs. Each read checks
     it before its GET.
+- **KIFF's account part,** for the same admin only: the body also carries `kiff_signature`
+  (`data_export::kiff_signature`), as Android's from 192. It's the same device key over KIFF's
+  `GET /v1/me/export` with no body (`kiff.request.v1`, `t=…,v1=…`), and names no device, so it
+  goes even when KIFF doesn't name this computer yet. tafs cloud passes it to KIFF as it came.
+  - Like planque's read proofs, it takes no security key touch: exporting approves nothing.
+    `device_signed`'s touch is for KIFF acts (Raise the limit, Decline), and this is a read.
+  - It's signed after the device read, so its time is fresh when it goes, as Android's.
+  - A member, a view-only session or a session with no key sends none, and README.txt says the
+    account's part is exported on kiff.dev. This computer never calls KIFF's export itself.
 - **Preparing** shows "Preparing your data…" with a spinner, and "You can leave this screen.
   It'll be here when it's ready." under the section. It's read again every 5 s while the row is
   on screen. A read tafs cloud refuses (a 401, or a 403: the session signed out on another

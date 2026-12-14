@@ -4,7 +4,9 @@
 //! it stands and saves it. planque's part is read by tafs cloud with this computer's own
 //! signatures, made at the tap: the person's own, and the account's only for an admin.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
+
+use crate::keys::DeviceKey;
 
 use crate::signin::{refusal, Answer};
 use crate::words::{WordBook, WordsError};
@@ -66,10 +68,33 @@ pub fn exports_account(capabilities: &[String]) -> bool {
     capabilities.iter().any(|c| c == ACCOUNT_EXPORT)
 }
 
+/// KIFF's whole-account export, which tafs cloud reads with this computer's signature: `GET`, no
+/// body.
+pub const KIFF_EXPORT_PATH: &str = "/v1/me/export";
+
+/// `kiff_signature`, only for an admin (KIFF's `account.export`): this computer's device key over
+/// KIFF's `GET /v1/me/export` with no body (`kiff.request.v1`, `t=…,v1=…`), as Android's from 192.
+/// Like planque's read proofs, it's signed with no security key touch: exporting approves nothing,
+/// and it's a read KIFF answers to tafs cloud once, never an act. tafs cloud passes it to KIFF as
+/// it came; this computer never calls KIFF's export itself. Anyone else gets none, and README.txt
+/// says the account's part is exported on kiff.dev.
+pub fn kiff_signature(
+    key: &DeviceKey,
+    tenant: &str,
+    exports_account: bool,
+    signed_at: &str,
+) -> Option<String> {
+    if !exports_account || tenant.is_empty() {
+        return None;
+    }
+    let message = crate::passkey::request_v1(tenant, "GET", KIFF_EXPORT_PATH, b"", signed_at);
+    Some(format!("t={signed_at},v1={}", key.sign_b64(&message)))
+}
+
 /// The tap's body: planque's signatures, each a `Planque-Device-Signature` value
-/// (`t=…,v1=…,d=…`). With none, an empty object: tafs cloud then leaves planque's part out and
-/// README.txt says so.
-pub fn body(mine: Option<&str>, account: Option<&str>) -> Vec<u8> {
+/// (`t=…,v1=…,d=…`), and an admin's `kiff_signature`. With none, an empty object: tafs cloud then
+/// leaves planque's part and the account's KIFF part out, and README.txt says so.
+pub fn body(mine: Option<&str>, account: Option<&str>, kiff: Option<&str>) -> Vec<u8> {
     let mut signatures = Map::new();
     if let Some(m) = mine.filter(|m| !m.is_empty()) {
         signatures.insert("mine".into(), Value::String(m.into()));
@@ -77,10 +102,17 @@ pub fn body(mine: Option<&str>, account: Option<&str>) -> Vec<u8> {
     if let Some(a) = account.filter(|a| !a.is_empty()) {
         signatures.insert("account".into(), Value::String(a.into()));
     }
-    if signatures.is_empty() {
+    let mut body = Map::new();
+    if !signatures.is_empty() {
+        body.insert("planque_signatures".into(), Value::Object(signatures));
+    }
+    if let Some(k) = kiff.filter(|k| !k.is_empty()) {
+        body.insert("kiff_signature".into(), Value::String(k.into()));
+    }
+    if body.is_empty() {
         return b"{}".to_vec();
     }
-    serde_json::to_vec(&json!({ "planque_signatures": signatures })).unwrap_or_default()
+    serde_json::to_vec(&Value::Object(body)).unwrap_or_default()
 }
 
 /// What an answer says: off on a 404; where it stands on a JSON object; else why, in the app's
@@ -189,6 +221,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn en() -> WordBook {
         WordBook::load(&WordBook::default_root(), "en").expect("run tools/sync.sh first")
@@ -290,15 +323,47 @@ mod tests {
 
     #[test]
     fn the_tap_carries_the_proofs_it_has() {
-        assert_eq!(body(None, None), b"{}");
-        assert_eq!(body(Some(""), Some("")), b"{}");
-        let v: Value = serde_json::from_slice(&body(Some("t=1,v1=a,d=dev"), None)).unwrap();
+        assert_eq!(body(None, None, None), b"{}");
+        assert_eq!(body(Some(""), Some(""), Some("")), b"{}");
+        let v: Value = serde_json::from_slice(&body(Some("t=1,v1=a,d=dev"), None, None)).unwrap();
         assert_eq!(v, json!({"planque_signatures": {"mine": "t=1,v1=a,d=dev"}}));
-        let v: Value = serde_json::from_slice(&body(Some("m"), Some("a"))).unwrap();
+        let v: Value = serde_json::from_slice(&body(Some("m"), Some("a"), None)).unwrap();
         assert_eq!(
             v,
             json!({"planque_signatures": {"mine": "m", "account": "a"}})
         );
+        let v: Value = serde_json::from_slice(&body(Some("m"), None, Some("t=3,v1=c"))).unwrap();
+        assert_eq!(
+            v,
+            json!({"planque_signatures": {"mine": "m"}, "kiff_signature": "t=3,v1=c"})
+        );
+        let v: Value = serde_json::from_slice(&body(None, None, Some("t=3,v1=c"))).unwrap();
+        assert_eq!(v, json!({"kiff_signature": "t=3,v1=c"}));
+    }
+
+    /// An admin's tap carries this computer's own signature over exactly KIFF's
+    /// `GET /v1/me/export`, no body, as `t=…,v1=…` with no device id; a member's carries none.
+    #[test]
+    fn an_admins_tap_signs_kiffs_whole_account_export_and_a_members_none() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use p256::ecdsa::{signature::Verifier, DerSignature, VerifyingKey};
+        use p256::pkcs8::DecodePublicKey;
+        let key = DeviceKey::generate();
+        let at = "2026-12-14T12:00:00.000Z";
+        let header = kiff_signature(&key, "t_01", true, at).unwrap();
+        let (t, sig) = header.split_once(",v1=").unwrap();
+        assert_eq!(t, format!("t={at}"));
+        assert!(!sig.contains(','), "no device id: {header}");
+        let public = VerifyingKey::from_public_key_der(&key.public_spki_der()).unwrap();
+        let der = STANDARD.decode(sig).unwrap();
+        let sig = DerSignature::try_from(der.as_slice()).unwrap();
+        let message = crate::passkey::request_v1("t_01", "GET", "/v1/me/export", b"", at);
+        public.verify(&message, &sig).unwrap();
+        // Over that message only: another path doesn't verify.
+        let other = crate::passkey::request_v1("t_01", "GET", "/v1/me/export/mine", b"", at);
+        assert!(public.verify(&other, &sig).is_err());
+        assert_eq!(kiff_signature(&key, "t_01", false, at), None);
+        assert_eq!(kiff_signature(&key, "", true, at), None);
     }
 
     #[test]
