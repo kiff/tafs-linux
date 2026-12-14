@@ -5,9 +5,10 @@
 //! `tafs-core/src/data_export.rs`.
 //!
 //! The tap signs planque's part for tafs cloud to read: the person's own, and the account's only
-//! for whoever KIFF lets export it. A view-only session signs nothing. This computer never reads
-//! planque's export itself. Save asks where first, then reads a fresh link and streams the file
-//! there; one that doesn't finish, or whose session ends, is removed.
+//! for whoever KIFF lets export it, and KIFF's for that admin. A view-only session signs KIFF's
+//! part and none of planque's. This computer never reads planque's export itself. Save asks where
+//! first, then reads a fresh link and streams the file there; one that doesn't finish, or whose
+//! session ends, is removed.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -23,12 +24,15 @@ use tafs_core::words::WordBook;
 use crate::kiff_account::ExportSource;
 use crate::widgets::{one_line, text};
 
-/// Where Download my data reads and signs: a kept session, with its key to sign planque's part
-/// unless it's view-only; or, for a screenshot, the state it shows, with nothing sent.
+/// Where Download my data reads and signs: a kept session, with its key to sign KIFF's part and,
+/// unless it's view-only, planque's; or, for a screenshot, the state it shows, with nothing sent.
 #[derive(Clone)]
 pub struct Source {
-    /// The session that signs planque's part; none for a view-only session.
+    /// The session that signs; none for a screenshot.
     pub signer: Option<KeptSession>,
+    /// A view-only session: it signs KIFF's part, which approves nothing and which KIFF asks a
+    /// view-only desktop for, but none of planque's, as the phones'.
+    pub view_only: bool,
     /// KIFF lets this person export the account (`account.export`).
     pub exports_account: bool,
     /// `--data-export`: the state a screenshot shows; its taps send nothing.
@@ -130,9 +134,10 @@ fn save_refused(w: &WordBook, read: &Read) -> Option<String> {
 }
 
 /// planque's part, signed by this computer at the tap: the person's own, and the account's for
-/// whoever may export it; and KIFF's `kiff_signature` for that admin. None for a view-only session
-/// or one with no key. planque's none, too, for a session KIFF doesn't name this computer for:
-/// tafs cloud then leaves those parts out, and README.txt says so.
+/// whoever may export it; and KIFF's `kiff_signature` for that admin. None for a session with no
+/// key. planque's none, too, for a view-only session and for one KIFF doesn't name this computer
+/// for: tafs cloud then leaves those parts out, and README.txt says so. KIFF's still goes for a
+/// view-only admin: it approves nothing, and KIFF refuses a view-only desktop's export unsigned.
 fn signatures(source: &Source, languages: &[&'static str]) -> Proofs {
     let Some(kept) = &source.signer else {
         return (None, None, None);
@@ -141,7 +146,12 @@ fn signatures(source: &Source, languages: &[&'static str]) -> Proofs {
     else {
         return (None, None, None);
     };
-    let device = crate::coach::this_device(kept, languages);
+    // A view-only session reads no device, so it signs none of planque's proofs.
+    let device = if source.view_only {
+        None
+    } else {
+        crate::coach::this_device(kept, languages)
+    };
     // KIFF's whole-account part, for an admin only. It names no device, so it goes even when KIFF
     // doesn't name this computer (tafs cloud then says KIFF didn't give it), and it's signed after
     // the device read, so its time is fresh when it goes, as Android's.
@@ -808,6 +818,7 @@ mod tests {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let source = Source {
             signer: None,
+            view_only: false,
             exports_account: false,
             canned: None,
         };
@@ -959,16 +970,18 @@ mod tests {
         );
     }
 
-    /// What the app keeps to, read from its source: a view-only session signs nothing, the tap
-    /// signs only planque's two export routes, a save stops when the session ends, and its link
-    /// is read bare with no redirect followed.
+    /// What the app keeps to, read from its source: a view-only session signs KIFF's part and none
+    /// of planque's, the tap signs only planque's two export routes, a save stops when the session
+    /// ends, and its link is read bare with no redirect followed.
     #[test]
-    fn signs_nothing_view_only_and_a_save_stops_when_the_session_ends() {
+    fn view_only_signs_only_kiff_s_part_and_a_save_stops_when_the_session_ends() {
         let main = include_str!("main.rs");
         let this = include_str!("data_export.rs");
         let this = &this[..this.find("#[cfg(test)]").unwrap()];
         let kiff = include_str!("kiff.rs");
-        assert!(main.contains("signer: (!view_only).then(|| kept.clone())"));
+        // Every kept session signs: view-only is passed on, not turned into no signer.
+        assert!(main.contains("signer: Some(kept.clone()),\n                        view_only,"));
+        assert!(!main.contains("(!view_only).then(|| kept.clone())"));
         assert!(main.contains("data_export::forget();"));
         // The screenshot's source signs nothing and sends nothing.
         assert!(main.contains("signer: None,\n"));
@@ -980,9 +993,15 @@ mod tests {
         assert!(this.contains(".then(|| sign(tafs_core::planque::Safe::ExportAccount))"));
         // KIFF's whole-account part: signed with this session's key, only as an admin, and sent.
         assert_eq!(this.matches("de::kiff_signature(").count(), 1);
+        // View-only reads no device, so planque's proofs aren't signed; KIFF's is, with nothing
+        // between the device read and it that checks view-only again.
+        assert!(this.contains(
+            "let device = if source.view_only {\n        None\n    } else {\n        crate::coach::this_device(kept, languages)\n    };"
+        ));
+        assert_eq!(this.matches("view_only").count(), 2);
         // Signed after the device read, so its time is fresh when it goes.
         assert!(
-            this.find("let device = crate::coach::this_device(kept, languages);")
+            this.find("crate::coach::this_device(kept, languages)")
                 .unwrap()
                 < this.find("de::kiff_signature(").unwrap()
         );

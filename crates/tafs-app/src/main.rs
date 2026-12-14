@@ -2999,8 +2999,9 @@ impl App {
                     token: kept.token.clone(),
                     languages: self.languages.clone(),
                     data: Some(data_export::Source {
-                        // A view-only session signs nothing.
-                        signer: (!view_only).then(|| kept.clone()),
+                        // A view-only session signs KIFF's part, never planque's.
+                        signer: Some(kept.clone()),
+                        view_only,
                         exports_account: account
                             .as_ref()
                             .is_some_and(|a| a.allows(tafs_core::data_export::ACCOUNT_EXPORT)),
@@ -3013,6 +3014,7 @@ impl App {
                         languages: vec![],
                         data: Some(data_export::Source {
                             signer: None,
+                            view_only: false,
                             exports_account: false,
                             canned: Some(state),
                         }),
