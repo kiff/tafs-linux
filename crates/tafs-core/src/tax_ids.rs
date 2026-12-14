@@ -94,9 +94,16 @@ fn hidden(c: char) -> bool {
     )
 }
 
-/// The id as kept (as typed, trimmed), or none when it isn't one: empty, longer than `FREE_MAX`, not one line of
-/// printable characters, or, in a country with a pattern, not fitting it.
+/// The id as kept (as typed, trimmed), or none when it isn't one: holding a character the shared hidden list names
+/// (checked before the trim), empty, longer than `FREE_MAX`, not one line of printable characters, or, in a country
+/// with a pattern, not fitting it.
 pub fn of(id: &str, country: &str) -> Option<String> {
+    // What draws nothing or can't be seen (the shared hidden list, as every other buying field) is
+    // refused on the id as typed, before the trim, as tafs cloud does: an id never prints blank, and
+    // a byte-order mark pasted at either end is refused, never trimmed away.
+    if crate::buying::has_hidden(id) {
+        return None;
+    }
     let kept = id.trim();
     if kept.is_empty() || kept.chars().count() > FREE_MAX || kept.chars().any(hidden) {
         return None;
@@ -212,6 +219,28 @@ mod tests {
         ] {
             assert_eq!(of(x, "ZZ"), None, "{x:?}");
         }
+    }
+
+    #[test]
+    fn an_id_holding_a_character_that_draws_nothing_is_refused_before_the_trim() {
+        // Blank to the eye, in a country that takes any id as typed: it would print blank on an invoice.
+        for (id, country) in [
+            ("\u{3164}", "KY"),
+            ("\u{2800}", "SG"),
+            ("\u{ffa0}", "KW"),
+            ("KW-REF\u{2800}0042", "KW"),
+            // A byte-order mark pasted at either end is refused, never trimmed away, as tafs cloud does.
+            ("\u{feff}DE123456789", "DE"),
+            ("DE123456789\u{feff}", "DE"),
+            ("\u{feff}201912345K", "SG"),
+        ] {
+            assert_eq!(of(id, country), None, "{country} {id:?}");
+        }
+        // A space at an end is still trimmed, the ideographic one too.
+        assert_eq!(
+            of("DE123456789\u{3000}", "DE").as_deref(),
+            Some("DE123456789")
+        );
     }
 
     #[test]
