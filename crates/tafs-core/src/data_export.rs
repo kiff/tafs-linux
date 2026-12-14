@@ -227,6 +227,27 @@ mod tests {
     }
 
     #[test]
+    fn a_link_is_held_as_tafs_cloud_holds_it_whatever_hides_in_it() {
+        // tafs cloud's rule (data-export-job.ts): https, a hostname, no username, no password,
+        // read as a browser reads a URL. Each row is what tafs cloud says of it.
+        for (link, cloud) in [
+            ("https://s.example/x.zip", true),
+            ("HTTPS://s.example/x.zip", true),
+            ("https://@s.example/x.zip", true),
+            ("https://:@s.example/x.zip", true),
+            ("https://a:b@s.example/x.zip", false),
+            // The user hidden behind an encoded @: the host is s.example, the user is not empty.
+            ("https://evil.example%40@s.example/x.zip", false),
+            // What reads as s.example:443 is a user and a password in front of evil.example.
+            ("https://s.example:443@evil.example/x.zip", false),
+            // A backslash ends the host, as in a browser: the rest is the path on s.example.
+            ("https://s.example\\@evil.example/x.zip", true),
+        ] {
+            assert_eq!(safe_link(link), cloud, "{link}");
+        }
+    }
+
+    #[test]
     fn a_ready_with_no_plain_https_link_is_failed() {
         for bad in [
             r#"{"status":"ready"}"#,
