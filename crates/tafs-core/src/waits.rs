@@ -73,20 +73,28 @@ impl<'de> Deserialize<'de> for YourStep {
 
 impl YourStep {
     /// `openLink`: the vendor's page only as tafs cloud vouched for it: an https link whose own
-    /// host is tafs cloud's `link_host`, with the button's words. Anything else is no button. The
-    /// link it gives is the parsed URL's own serialization, the one checked, as the iPad keeps and
-    /// opens its parsed `URL`.
+    /// host is tafs cloud's `link_host`, compared as each reads in ASCII (punycode), with the
+    /// button's words. Anything else is no button. The link it gives is the parsed URL's own
+    /// serialization, the one checked, as the iPad keeps and opens its parsed `URL`; the host it
+    /// gives is the line under the button, in the ruled form ([`crate::chat_links::host_shown`]):
+    /// a label mixing scripts as punycode alone, never letters that pass for another name.
     pub fn open_link(&self) -> Option<(String, String, String)> {
         let (link, host) = (self.link.as_ref()?, self.link_host.as_ref()?);
         let words = self.open.as_ref().filter(|w| !w.is_empty())?;
-        if host.is_empty() {
+        if host.is_empty() || host.contains([':', '/', '\\', '@', '?', '#', '%', ' ']) {
             return None;
         }
+        let vouched = idna::domain_to_ascii(host).ok()?;
         let url = url::Url::parse(link).ok()?;
         // What opens is the URL as checked, never the string as sent: another parser (GLib's,
         // under the launcher) may read the raw string's host differently, as it does `\@`.
-        (url.scheme().eq_ignore_ascii_case("https") && url.host_str()?.eq_ignore_ascii_case(host))
-            .then(|| (url.as_str().to_string(), host.clone(), words.clone()))
+        if !url.scheme().eq_ignore_ascii_case("https")
+            || !url.host_str()?.eq_ignore_ascii_case(&vouched)
+        {
+            return None;
+        }
+        let shown = crate::chat_links::host_shown(&url)?;
+        Some((url.as_str().to_string(), shown, words.clone()))
     }
 }
 
@@ -212,6 +220,87 @@ mod tests {
             (clear.text.as_str(), clear.no.as_str()),
             ("Their asks go.", "Keep")
         );
+    }
+
+    fn step_link(link: &str, host: &str) -> Option<String> {
+        let s: YourStep = serde_json::from_value(serde_json::json!({
+            "handoff": "h1", "link": link, "link_host": host, "words": {"open": "Open"}
+        }))
+        .unwrap();
+        s.open_link().map(|(_, shown, _)| shown)
+    }
+
+    /// The host Home sends is punycode (the runtime's WHATWG `hostname`) while the link stays as
+    /// written; either form matches the other in ASCII, and the line under the button shows the
+    /// ruled form: one script as letters with the punycode beside them, mixed or unlisted as
+    /// punycode alone, ASCII as it is. Batch 54's six steps come first.
+    #[test]
+    fn a_step_s_host_matches_in_ascii_and_shows_in_the_ruled_form() {
+        for (link, host, shown) in [
+            ("https://аррӏе.com/billing", "xn--80ak6aa92e.com", "аррӏе.com (xn--80ak6aa92e.com)"),
+            ("https://xn--80ak6aa92e.com/billing", "xn--80ak6aa92e.com", "аррӏе.com (xn--80ak6aa92e.com)"),
+            ("https://pаypal.com/billing", "xn--pypal-4ve.com", "xn--pypal-4ve.com"),
+            ("https://café.example/billing", "xn--caf-dma.example", "café.example (xn--caf-dma.example)"),
+            (
+                "https://login.microsoftonline.com.account-verify-security-check-portal.example/billing",
+                "login.microsoftonline.com.account-verify-security-check-portal.example",
+                "login.microsoftonline.com.account-verify-security-check-portal.example",
+            ),
+            ("https://dashboard.stripe.com/b", "dashboard.stripe.com", "dashboard.stripe.com"),
+            // A host sent in letters matches too.
+            ("https://café.example/billing", "café.example", "café.example (xn--caf-dma.example)"),
+            ("https://pаypal.com/billing", "pаypal.com", "xn--pypal-4ve.com"),
+            ("https://faß.example/a", "xn--fa-hia.example", "faß.example (xn--fa-hia.example)"),
+            ("https://col·legi.cat/a", "xn--collegi-xma.cat", "xn--collegi-xma.cat"),
+            ("https://аօ.example/a", "xn--80a69d.example", "xn--80a69d.example"),
+            ("https://مثال.example/a", "xn--mgbh0fb.example", "مثال.example (xn--mgbh0fb.example)"),
+            // An address by number shows as it is.
+            ("https://192.0.2.1/a", "192.0.2.1", "192.0.2.1"),
+        ] {
+            assert_eq!(step_link(link, host).as_deref(), Some(shown), "{link} with {host}");
+        }
+        for (link, host) in [
+            ("https://pаypal.com/billing", "paypal.com"),
+            ("https://paypal.com/billing", "xn--pypal-4ve.com"),
+            ("https://shop.example/a", "evil.example@shop.example"),
+            ("https://shop.example/a", "shop.example/a"),
+            ("https://shop.example/a", "shop.example:443"),
+        ] {
+            assert_eq!(step_link(link, host), None, "{link} with {host}");
+        }
+    }
+
+    /// Every host of the shared table (`vectors/link-hosts.json`) shows on a step's line as the
+    /// host half of its `shown`, with the host given as Home gives it (punycode).
+    #[test]
+    fn every_host_of_the_shared_table_shows_on_a_step_as_it_says() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../shared/vectors/link-hosts.json"
+        );
+        let vector: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut checked = 0;
+        for c in vector["cases"].as_array().unwrap() {
+            let (address, shown) = (c["address"].as_str().unwrap(), c["shown"].as_str().unwrap());
+            let u = url::Url::parse(address).unwrap();
+            let Some(url::Host::Domain(ascii)) = u.host() else {
+                continue;
+            };
+            let want = match shown.rsplit_once(" (") {
+                Some((_, pair)) => {
+                    let (letters, _) = idna::domain_to_unicode(ascii);
+                    format!("{letters} ({}", pair)
+                }
+                None => ascii.to_string(),
+            };
+            assert_eq!(
+                step_link(address, ascii).as_deref(),
+                Some(want.as_str()),
+                "{address}"
+            );
+            checked += 1;
+        }
+        assert!(checked > 20, "{checked}");
     }
 
     #[test]

@@ -319,6 +319,22 @@ fn with_letters(u: &url::Url, serialized: &str) -> Option<String> {
     ))
 }
 
+/// A link's whole host in the form every app shows where a link really goes (the host half of
+/// `vectors/link-hosts.json`): every label in one script as its letters with its punycode in
+/// brackets; a label mixing scripts, in a script not listed, or that doesn't decode, as punycode
+/// alone; an ASCII host, or an address by number, as it is. None for an address with no host.
+pub fn host_shown(u: &url::Url) -> Option<String> {
+    let ascii = match u.host()? {
+        url::Host::Domain(d) => d,
+        _ => return u.host_str().map(str::to_string),
+    };
+    let (letters, decoded) = idna::domain_to_unicode(ascii);
+    if decoded.is_err() || letters == ascii || !letters.split('.').all(single_script) {
+        return Some(ascii.to_string());
+    }
+    Some(format!("{letters} ({ascii})"))
+}
+
 /// The most characters a bare address shows in the chat (the iPad's `ChatLinks.cap`).
 pub const CAP: usize = 64;
 

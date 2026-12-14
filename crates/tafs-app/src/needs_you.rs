@@ -240,7 +240,14 @@ pub(crate) fn step_card(
             launcher.launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
         });
         v.append(&open);
-        v.append(&text(&host, 12, 400, &["tafs-mono", "tafs-dim"]));
+        // Where it really goes: wrapped, never cut (its end is the part someone registered), and
+        // one left-to-right run, so in Arabic the punycode in brackets stays after its letters.
+        v.append(&text(
+            &format!("\u{2066}{host}\u{2069}"),
+            12,
+            400,
+            &["tafs-mono", "tafs-dim"],
+        ));
         p.append(&v);
     }
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
