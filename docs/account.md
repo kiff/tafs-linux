@@ -54,8 +54,8 @@ its own:
 
 - **Who orders are for:** the buyer's name, the email shops write to, and a phone.
 - **Deliver to:** 1 to 5 addresses, each removable, with Add an address.
-- **Invoices:** the name, the address (or the same as the first delivery address) and a VAT
-  number, with the help line for a company or for a person.
+- **Invoices:** the name, the address (or the same as the first delivery address) and a tax
+  ID, with the help line for a company or for a person.
   - The tax ID is checked as kiff/tafs's `contracts/tax-ids.json` says (`tafs_core::tax_ids`): by
     the invoice country's shape, read as ASCII where a phone typed it otherwise (full-width
     forms, the ideographic space, Arabic-Indic digits), with the table's separators left out, and

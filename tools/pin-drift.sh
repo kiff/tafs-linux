@@ -27,7 +27,7 @@ verdict() {
   fi
   if (( $1 > MAX_COMMITS || $2 > MAX_DAYS )); then
     echo "The pin is $1 commits and $2 days behind $repo main (at most $MAX_COMMITS commits, $MAX_DAYS days)."
-    echo "Set shared-pin.json's commit to main's in a pull request of its own."
+    echo "Set shared-pin.json's commit to main's in a pull request of its own, or in the one that makes the app change the new pin needs."
     return 1
   fi
   echo "The pin is $1 commits and $2 days behind $repo main."
