@@ -759,6 +759,11 @@ fn every_case_of_the_shared_gate_vector_draws_as_it_says() {
             let own = line.mark.clone().filter(|m| *m == said);
             assert_eq!(own, want, "{name}: mark");
         }
+        if let Some(group) = c.get("group") {
+            let want = w.line(group.as_str().unwrap()).unwrap();
+            let name = &group_name(&drawn.groups[0].heading);
+            assert_eq!(name, &want, "{}: group", c["name"]);
+        }
         if let Some(offers) = c.get("offers_read") {
             assert_eq!(
                 line.say_reads.is_some(),
@@ -781,9 +786,11 @@ fn a_read_the_person_signed_says_so_only_where_kiff_serves_it() {
     let said = rows(&cards(SIGNED)).remove(0);
     assert!(said.said_reads);
     let you_said = w.line("may_do.kind.you_said_reads").unwrap();
+    // Under its class, never under Reads: KIFF classes the tool, and the mark names the
+    // person's word.
     let heading = format!(
         "{} · {}",
-        w.line("may_do.kind.read").unwrap(),
+        w.line("may_do.kind.irreversible").unwrap(),
         w.line("may_do.kind.opened_limits").unwrap()
     );
     for drawn in [
@@ -819,6 +826,12 @@ fn a_read_the_person_signed_says_so_only_where_kiff_serves_it() {
         assert_ne!(
             drawn.groups[0].rows[0].mark.as_deref(),
             Some(you_said.as_str()),
+            "{g}"
+        );
+        // Unmarked, a signed read stays under Reads.
+        assert_eq!(
+            group_name(&drawn.groups[0].heading),
+            w.line("may_do.kind.read").unwrap(),
             "{g}"
         );
     }
@@ -950,4 +963,9 @@ fn no_gate_is_worked_out_on_this_computer() {
     assert!(!src.contains(".opens"));
     assert!(!src.contains("aggregates"));
     assert!(src.contains("Gate::of(g.gate.as_deref())"));
+}
+
+/// A heading's kind: the words before its " · ".
+fn group_name(heading: &str) -> String {
+    heading.split(" · ").next().unwrap_or_default().to_string()
 }

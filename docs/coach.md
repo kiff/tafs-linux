@@ -395,7 +395,9 @@ with how its calls run as KIFF serves it, then its tools.
   gate for every call (no `gate_why`; kiff/cloud `gateFrom`: the person's signed read is why its
   calls run within the Card's count), the row is marked "you said it only reads" in place of "not
   known", with no why and nothing to pick or take back, on a re-ask's card too
-  (`ToolKindRow::said_reads`). It's read from that mark alone, never from `kind` and `kind_from`:
+  (`ToolKindRow::said_reads`). It goes under its class, as KIFF classes the tool, never under
+  Reads (`ToolKindRow::filed_under`): the heading's rule is still true there, and the mark names
+  the person's word. A signed read with no mark stays under Reads. It's read from that mark alone, never from `kind` and `kind_from`:
   with no mark, or a mark beside any other gate or one this app doesn't know, the row is drawn as
   its gate says.
 - **KIFF's preview.** With picks, the draft is read again with them written in

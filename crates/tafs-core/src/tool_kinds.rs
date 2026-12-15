@@ -274,7 +274,8 @@ pub fn lowered<'a>(
         .collect()
 }
 
-/// The rows by kind, reads first and money last, and within a kind by what KIFF serves for their
+/// The rows by kind (a read the person signed, KIFF marking it, under its class:
+/// [`ToolKindRow::filed_under`]), reads first and money last, and within a kind by what KIFF serves for their
 /// calls (its gate, the values it holds for, and for an access gate what the other calls get), so
 /// one heading never holds two rules: a refund that asks and a lookup that's closed are two
 /// headings, and so are two asks that hold for different values.
@@ -295,7 +296,7 @@ pub fn groups(rows: &[ToolKindRow]) -> Vec<(ToolKind, Vec<&ToolKindRow>)> {
             let mut keys = Vec::new();
             let these: Vec<_> = rows
                 .iter()
-                .filter(|r| r.kind == k && r.gate == gate)
+                .filter(|r| r.filed_under() == k && r.gate == gate)
                 .collect();
             for r in &these {
                 if !keys.contains(&key(r)) {
@@ -563,6 +564,17 @@ fn lines_in(
 }
 
 impl ToolKindRow {
+    /// The kind whose heading the row goes under: its kind, except a read the person signed that
+    /// KIFF marks ([`ToolKindRow::said_reads`]), which goes under its class, as KIFF classes the
+    /// tool: the heading's rule is still true there, and the mark names the person's word.
+    pub fn filed_under(&self) -> ToolKind {
+        if self.said_reads {
+            self.tool_class
+        } else {
+            self.kind
+        }
+    }
+
     /// KIFF served no gate, or can't say yet whether a call hands out access: the row is marked
     /// not known and says why.
     pub fn gate_not_known(&self) -> bool {
