@@ -346,8 +346,8 @@ pub struct Asked {
 pub const PHONE_NAME_LIMIT: usize = 64;
 
 /// A phone's name as drawn: each hidden code point dropped ([`crate::buying::shown`]) and capped
-/// at [`PHONE_NAME_LIMIT`]. A name with nothing left once cleaned is no name, so the lines say "A
-/// device" (`settings.devices.unnamed`), never `buying::shown`'s "?".
+/// at [`PHONE_NAME_LIMIT`]. A name with nothing left once cleaned is no name, so the lines take
+/// their nameless words ("your phone"), never `buying::shown`'s "?".
 pub fn phone_name(name: &str) -> String {
     let shown = crate::buying::shown(name);
     // `shown` says "?" for a name it emptied; a phone named "?" keeps it.
@@ -635,6 +635,26 @@ pub fn refused_key(refused: Refused) -> Option<&'static str> {
     }
 }
 
+/// The lines that name the phone (`{device}`), each with its own whole line for a phone KIFF sends
+/// no name for (`<key>_unnamed`, "your phone"), since the ask only goes to the phone this computer
+/// pairs with.
+const NAMES_PHONE: [&str; 5] = [
+    "approval.sent_to_device",
+    "approval.ask_approved_on",
+    "approval.ask_declined_on",
+    "approval.ask_no_answer",
+    "approval.ask_paused",
+];
+
+/// `key`'s line for `phone`: with KIFF's name in it, or, with none, the line's own nameless one.
+/// "A device" (`settings.devices.unnamed`) is never put into a sentence.
+fn phone_line(w: &WordBook, key: &str, phone: &str) -> Option<String> {
+    if phone.is_empty() && NAMES_PHONE.contains(&key) {
+        return w.line(&format!("{key}_unnamed")).ok();
+    }
+    w.get(key, &[("device", phone)]).ok()
+}
+
 /// A held call's ask, as Needs you keeps it while this computer can't approve: being sent, KIFF's
 /// ask once it took it (open, then how it ended), why KIFF didn't take it (with the phone it
 /// named in a pause), or that it didn't get there (in the app's words).
@@ -670,16 +690,11 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
         asks: true,
         ..Shown::default()
     };
-    let unnamed = || w.line("settings.devices.unnamed").unwrap_or_default();
     match ask {
         None => asks,
         Some(HeldAsk::Sending) => Shown { busy: true, ..asks },
         Some(HeldAsk::Asked(asked)) => {
-            let phone = if asked.phone_name.is_empty() {
-                unnamed()
-            } else {
-                asked.phone_name.clone()
-            };
+            let phone = asked.phone_name.as_str();
             if asked.status == Status::Cancelled {
                 return asks;
             }
@@ -691,7 +706,7 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
             };
             if !status.is_over() {
                 return Shown {
-                    line: w.get("approval.sent_to_device", &[("device", &phone)]).ok(),
+                    line: phone_line(w, "approval.sent_to_device", phone),
                     wait: left(asked, now)
                         .and_then(|t| w.get("approval.ask_wait_left", &[("time", &t)]).ok()),
                     cancel: true,
@@ -699,26 +714,14 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
                 };
             }
             Shown {
-                line: end_key(status).and_then(|k| w.get(k, &[("device", &phone)]).ok()),
+                line: end_key(status).and_then(|k| phone_line(w, k, phone)),
                 ask_again: offers_again(status),
                 ..Shown::default()
             }
         }
         Some(HeldAsk::Refused(refused, phone)) => match refused_key(*refused) {
             Some(key) => Shown {
-                line: w
-                    .get(
-                        key,
-                        &[(
-                            "device",
-                            &if phone.is_empty() {
-                                unnamed()
-                            } else {
-                                phone.clone()
-                            },
-                        )],
-                    )
-                    .ok(),
+                line: phone_line(w, key, phone),
                 ..Shown::default()
             },
             None if matches!(refused, Refused::ViewOnly | Refused::NotAskable) => Shown {

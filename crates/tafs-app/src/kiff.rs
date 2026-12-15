@@ -1323,4 +1323,32 @@ mod tests {
         assert!(chat
             .contains("start_body(p.w.language(), &tafs_core::account_time::local_identifier())"));
     }
+
+    /// Cancel is sent only for a path that names one ask of this computer's
+    /// (`/v1/me/asks/{id}/cancel`): an empty id, `.`, `..`, a second segment, a query or another
+    /// route is refused before anything is sent, so the header can't reach any other route.
+    #[test]
+    fn cancel_names_one_ask_or_sends_nothing() {
+        for path in [
+            "/v1/me/asks//cancel",
+            "/v1/me/asks/./cancel",
+            "/v1/me/asks/../cancel",
+            "/v1/me/asks/a/b/cancel",
+            "/v1/me/asks/a?b/cancel",
+            "/v1/me/asks/a%2Fb/cancel",
+            "/v1/me/asks/a",
+            "/v1/me/asks/a/cancel/",
+            "/v1/me/asksa/cancel",
+            "/v1/me/accounts/a/cancel",
+            "/v1/me/asks/../accounts/cancel",
+        ] {
+            assert!(
+                matches!(
+                    cancel_ask("t", &["en"], path, "h"),
+                    Err(KiffError::Unreadable)
+                ),
+                "{path} is refused before it's sent"
+            );
+        }
+    }
 }

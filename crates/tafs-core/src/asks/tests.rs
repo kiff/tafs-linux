@@ -952,20 +952,74 @@ fn a_status_this_app_doesnt_know_still_waits() {
 }
 
 #[test]
-fn a_phone_with_no_name_reads_as_a_device() {
+fn a_phone_with_no_name_reads_as_your_phone_in_whole_lines() {
     let s = shown_at(Some(&held(Status::Open, "")));
     assert_eq!(
         s.line.as_deref(),
-        Some("Sent to A device. Approve it there.")
+        Some("Sent to your phone. Approve it there.")
     );
     // A name with nothing left once cleaned is no name either, never "?"; a phone named "?" keeps it.
     assert_eq!(phone_name("\u{200b}\u{202e} "), "");
     let cleaned = shown_at(Some(&held(Status::Open, &phone_name("\u{200b}"))));
     assert_eq!(
         cleaned.line.as_deref(),
-        Some("Sent to A device. Approve it there.")
+        Some("Sent to your phone. Approve it there.")
     );
     assert_eq!(phone_name("?"), "?");
+    // Each end that names the phone has its own nameless line; "can't approve" names none.
+    for (status, line) in [
+        (Status::Done, "Approved on your phone."),
+        (
+            Status::Declined,
+            "Declined on your phone. Nothing was sent.",
+        ),
+        (
+            Status::Expired,
+            "No answer from your phone. Nothing was sent.",
+        ),
+        (Status::Ended, CANT),
+    ] {
+        let s = shown_at(Some(&held(status, "")));
+        assert_eq!(s.line.as_deref(), Some(line), "{status:?}");
+    }
+}
+
+#[test]
+fn a_nameless_line_never_puts_a_device_into_a_sentence_in_any_language() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T17:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    for lang in crate::words::SHIPPED {
+        let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+        let unnamed = w.line("settings.devices.unnamed").unwrap();
+        for (ask, key) in [
+            (held(Status::Open, ""), "approval.sent_to_device"),
+            (held(Status::Done, ""), "approval.ask_approved_on"),
+            (held(Status::Declined, ""), "approval.ask_declined_on"),
+            (held(Status::Expired, ""), "approval.ask_no_answer"),
+            (
+                HeldAsk::Refused(Refused::Paused, String::new()),
+                "approval.ask_paused",
+            ),
+        ] {
+            let line = shown(&w, Some(&ask), now).line.unwrap_or_default();
+            assert_eq!(
+                line,
+                w.line(&format!("{key}_unnamed")).unwrap(),
+                "{lang}: {key}"
+            );
+            // Not the named line with "A device" put into it.
+            assert_ne!(
+                line,
+                w.get(key, &[("device", &unnamed)]).unwrap(),
+                "{lang}: {key}"
+            );
+            assert!(
+                !line.is_empty() && !line.contains("{device}"),
+                "{lang}: {key}: {line}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1006,7 +1060,7 @@ fn a_pause_says_so_and_offers_no_way_to_ask_from_here() {
         .line
         .as_deref()
         .unwrap()
-        .starts_with("This computer can't ask A device for now."));
+        .starts_with("This computer can't ask your phone for now."));
     assert!(!s.asks && !s.ask_again);
 }
 
