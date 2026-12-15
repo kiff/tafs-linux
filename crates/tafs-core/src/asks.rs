@@ -63,22 +63,32 @@ const fn route(service: Service, method: &'static str, path: &'static str) -> Ro
 }
 
 /// KIFF's `asks.Askable`: the act routes a computer may ask its phone for.
-pub const ASKABLE: [Route; 7] = [
+pub const ASKABLE: [Route; 8] = [
     route(Service::Kiff, "POST", "/v1/me/agent-drafts/{id}/confirm"),
     route(Service::Kiff, "POST", "/v1/me/mandates"),
     route(Service::Kiff, "POST", "/v1/me/mandates/{id}/extra-room"),
+    route(Service::Kiff, "POST", APPROVE_ONCE),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/switch"),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/go-back"),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/live"),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/trial/install"),
 ];
 
+/// Approving a held call once: askable only with no body ([`NO_BODY`]).
+const APPROVE_ONCE: &str = "/v1/me/card-exceptions/{id}/approve-once";
+
+/// The askable routes asked with no body, zero bytes: approving a held call once. The phone reads
+/// the held call itself and signs its own `kiff.answer.v1` over KIFF's record, so the ask names the
+/// hold and never carries its words or this computer's. KIFF refuses one with any body, `{}`,
+/// `null` and white space included.
+pub const NO_BODY: [Route; 1] = [route(Service::Kiff, "POST", APPROVE_ONCE)];
+
 /// The highest version a phone reads (`vectors/asks-act.json`): an ask past it would wait unseen
 /// until it expires.
 pub const MAX_VERSION: u64 = 2_147_483_647;
 
 /// KIFF's `asks.NeverAskable`: routes no ask names, whatever [`ASKABLE`] says.
-pub const NEVER_ASKABLE: [Route; 18] = [
+pub const NEVER_ASKABLE: [Route; 21] = [
     route(Service::Kiff, "POST", "/v1/me/pairings"),
     route(Service::Kiff, "DELETE", "/v1/me/devices/{id}"),
     route(Service::Kiff, "POST", "/v1/me/devices/{id}/lift-ask-pause"),
@@ -97,6 +107,17 @@ pub const NEVER_ASKABLE: [Route; 18] = [
     route(Service::Tafs, "POST", "/v1/account/delete"),
     route(Service::Kiff, "POST", ASKS_PATH),
     route(Service::Kiff, "POST", "/v1/me/asks/{id}/decline"),
+    route(
+        Service::Kiff,
+        "POST",
+        "/v1/me/card-exceptions/{id}/change-card",
+    ),
+    route(
+        Service::Kiff,
+        "POST",
+        "/v1/me/card-exceptions/{id}/allow-draft",
+    ),
+    route(Service::Kiff, "GET", "/v1/me/card-exceptions/{id}"),
 ];
 
 /// Whether `pattern` matches `path` segment by segment, as the phone that signs it reads one
@@ -160,6 +181,13 @@ pub fn askable(method: &str, path: &str) -> Option<Service> {
     }
 }
 
+/// Whether `method` and `path` are an askable route asked only with no body ([`NO_BODY`]).
+pub fn asked_with_no_body(method: &str, path: &str) -> bool {
+    NO_BODY
+        .iter()
+        .any(|r| r.method == method && matches(r.path, path))
+}
+
 /// An ask's body, in this order.
 #[derive(Serialize)]
 struct Wire<'a> {
@@ -200,6 +228,12 @@ impl Ask {
     /// as an ask, or one this computer draws no request for.
     pub fn of_act(act: &Act) -> Option<Ask> {
         match act {
+            // Approving a held call once is asked with no body: the phone reads the hold itself and
+            // signs its own answer, never this computer's.
+            Act::ApproveOnce { .. } => {
+                let (method, path) = act.route();
+                Ask::of(method, &tilde_plain(&path), &[])
+            }
             // The switch this computer doesn't begin itself (`Act::request` draws none): asked,
             // the phone begins it, with the body this computer would send.
             Act::MakeLive { taf, version } => Ask::of(
@@ -218,7 +252,7 @@ impl Ask {
     /// the whole ask no longer than [`MAX_ASK`].
     pub fn of(method: &str, path: &str, body: &[u8]) -> Option<Ask> {
         let service = askable(method, path)?;
-        if body.len() > MAX_BODY {
+        if body.len() > MAX_BODY || (!body.is_empty() && asked_with_no_body(method, path)) {
             return None;
         }
         let text = std::str::from_utf8(body).ok()?;
@@ -250,13 +284,11 @@ impl Ask {
     }
 }
 
-/// Whether this session may ask its phone: KIFF's `phone` on a computer added with a phone, with
-/// a tenant and a device key to sign the ask.
+/// Whether this session may ask its phone: a paired computer, with a tenant and a device key to
+/// sign the ask, whatever its mode. Who may ask is KIFF's: the phone that paired this computer (the
+/// pairing's `approved_by`), or `403 no_phone_to_ask`.
 pub fn may_ask(kept: &KeptSession) -> bool {
-    kept.approval_mode.asks_phone()
-        && kept.paired
-        && kept.tenant.as_deref().is_some_and(|t| !t.is_empty())
-        && kept.key().is_some()
+    kept.paired && kept.tenant.as_deref().is_some_and(|t| !t.is_empty()) && kept.key().is_some()
 }
 
 /// Where an ask is.
@@ -272,6 +304,8 @@ pub enum Status {
     Expired,
     /// Ended without the phone's answer (the phone removed, the act gone).
     Ended,
+    /// This computer's Cancel.
+    Cancelled,
     /// A word this app doesn't know: shown as not known, never as done, and still waited on until
     /// the ask's end.
     NotKnown,
@@ -285,6 +319,7 @@ impl Status {
             "declined" => Status::Declined,
             "expired" => Status::Expired,
             "ended" => Status::Ended,
+            "cancelled" => Status::Cancelled,
             _ => Status::NotKnown,
         }
     }
@@ -302,6 +337,28 @@ pub struct Asked {
     pub id: String,
     pub status: Status,
     pub expires_at: String,
+    /// KIFF's `phone_name`, words a phone chose, as drawn ([`phone_name`]); empty when KIFF sent
+    /// none.
+    pub phone_name: String,
+}
+
+/// The most of the phone's name drawn, in characters (a device name's limit), then an ellipsis.
+pub const PHONE_NAME_LIMIT: usize = 64;
+
+/// A phone's name as drawn: each hidden code point dropped ([`crate::buying::shown`]) and capped
+/// at [`PHONE_NAME_LIMIT`]. A name with nothing left once cleaned is no name, so the lines say "A
+/// device" (`settings.devices.unnamed`), never `buying::shown`'s "?".
+pub fn phone_name(name: &str) -> String {
+    let shown = crate::buying::shown(name);
+    // `shown` says "?" for a name it emptied; a phone named "?" keeps it.
+    if shown == "?" && name.trim() != "?" {
+        return String::new();
+    }
+    if shown.chars().count() > PHONE_NAME_LIMIT {
+        shown.chars().take(PHONE_NAME_LIMIT).chain(['…']).collect()
+    } else {
+        shown
+    }
 }
 
 impl Asked {
@@ -320,6 +377,11 @@ impl Asked {
             status: Status::of(&text("status")?),
             expires_at: text("expires_at")
                 .filter(|t| chrono::DateTime::parse_from_rfc3339(t).is_ok())?,
+            phone_name: v
+                .get("phone_name")
+                .and_then(Value::as_str)
+                .map(phone_name)
+                .unwrap_or_default(),
         })
     }
 
@@ -329,6 +391,12 @@ impl Asked {
         (is_id(&self.id) && self.id != "." && self.id != "..")
             .then(|| format!("{ASKS_PATH}/{}", self.id))
     }
+
+    /// The path to cancel this ask (`POST /v1/me/asks/{id}/cancel`), or none for an id that would
+    /// name another route.
+    pub fn cancel_path(&self) -> Option<String> {
+        self.path().map(|p| format!("{p}/cancel"))
+    }
 }
 
 /// Why KIFF didn't take an ask.
@@ -336,12 +404,16 @@ impl Asked {
 pub enum Refused {
     /// `409 ask_open`: one ask is already waiting on the phone.
     AskOpen,
-    /// `403 asks_paused`: three asks declined or expired within an hour; the phone lifts it.
+    /// `403 asks_paused`: three asks declined, expired or cancelled within an hour; the phone lifts
+    /// it.
     Paused,
     /// `403 view_only`: KIFF reads this computer as view now (its phone removed).
     ViewOnly,
     /// `400 not_askable`: not an act a phone is asked for.
     NotAskable,
+    /// `403 no_phone_to_ask`: no phone paired this computer (another computer did, or its phone
+    /// is gone).
+    NoPhone,
     /// `503 ask_unavailable`: try again.
     Unavailable,
     /// Anything else.
@@ -357,10 +429,23 @@ impl Refused {
             (409, Some("ask_open")) => Refused::AskOpen,
             (403, Some("asks_paused")) => Refused::Paused,
             (403, Some("view_only")) => Refused::ViewOnly,
+            (403, Some("no_phone_to_ask")) => Refused::NoPhone,
             (400, Some("not_askable")) => Refused::NotAskable,
             (503, _) => Refused::Unavailable,
             _ => Refused::Other,
         }
+    }
+
+    /// The phone KIFF names in a pause (`403 asks_paused`'s `phone_name`), drawn as an ask's
+    /// ([`phone_name`]); empty for any other refusal, or when KIFF named none.
+    pub fn phone(status: u16, body: &[u8]) -> String {
+        if Refused::read(status, body) != Refused::Paused {
+            return String::new();
+        }
+        serde_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|v| v.get("phone_name").and_then(Value::as_str).map(phone_name))
+            .unwrap_or_default()
     }
 }
 
@@ -370,6 +455,9 @@ pub trait Calls {
     fn send(&mut self, signed: &SignedAsk) -> Result<Answer, String>;
     /// `GET` at KIFF of this path ([`Asked::path`]).
     fn read(&mut self, path: &str) -> Result<Answer, String>;
+    /// `POST` at KIFF of this path ([`Asked::cancel_path`]) with no body,
+    /// `KIFF-Device-Signature` (`header`) beside it.
+    fn cancel(&mut self, path: &str, header: &str) -> Result<Answer, String>;
     /// A `signed_at` from every approval's clock, never repeated.
     fn signed_at(&mut self) -> String;
 }
@@ -379,8 +467,8 @@ pub trait Calls {
 pub enum Sent {
     /// KIFF took it: the phone has it, and this computer waits on it ([`check`]).
     Asked(Asked),
-    /// KIFF didn't take it, and why.
-    Refused(Refused),
+    /// KIFF didn't take it, and why, with the phone it named in a pause ([`Refused::phone`]).
+    Refused(Refused, String),
     /// Nothing sent: this session may not ask ([`may_ask`]), or the act isn't one a phone is asked
     /// for.
     NotAsked,
@@ -415,7 +503,10 @@ pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) 
             Some(asked) if asked.path().is_some() => Sent::Asked(asked),
             _ => Sent::Failed(unexpected(w)),
         },
-        status => Sent::Refused(Refused::read(status, &answer.body)),
+        status => Sent::Refused(
+            Refused::read(status, &answer.body),
+            Refused::phone(status, &answer.body),
+        ),
     }
 }
 
@@ -453,6 +544,205 @@ pub fn check(w: &WordBook, asked: &Asked, calls: &mut impl Calls) -> Checked {
                 .unwrap_or_default(),
         ),
     }
+}
+
+/// This computer's Cancel (`POST /v1/me/asks/{id}/cancel`), signed by the device key with no
+/// body: KIFF ends the ask as `cancelled` and counts it as a miss. Refused (`409 ask_not_open`: it
+/// ended on the phone first), or answered about another ask, it's no cancel, and the computer reads
+/// the ask again for how it ended.
+pub fn cancel(w: &WordBook, kept: &KeptSession, asked: &Asked, calls: &mut impl Calls) -> Checked {
+    let (true, Some(tenant), Some(key), Some(path)) = (
+        may_ask(kept),
+        kept.tenant.as_deref(),
+        kept.key(),
+        asked.cancel_path(),
+    ) else {
+        return Checked::Failed(unexpected(w));
+    };
+    let at = calls.signed_at();
+    if at.is_empty() {
+        return Checked::Failed(unexpected(w));
+    }
+    let message = crate::passkey::request_v1(tenant, "POST", &path, &[], &at);
+    let header = format!("t={at},v1={}", key.sign_b64(&message));
+    let answer = match calls.cancel(&path, &header) {
+        Ok(a) => a,
+        Err(why) => return Checked::Failed(why),
+    };
+    match answer.status {
+        401 => Checked::SignedOut,
+        200..=299 => match Asked::read(&answer.body) {
+            Some(now) if now.id == asked.id => Checked::Now(now),
+            _ => Checked::Failed(unexpected(w)),
+        },
+        _ => Checked::Failed(
+            crate::signin::refusal(&answer, Some(w))
+                .words(w)
+                .unwrap_or_default(),
+        ),
+    }
+}
+
+/// The time left to `asked`'s end as minutes and seconds (`4:12`), the seconds rounded down,
+/// never below `0:00` and never past the ask's 5 minutes. None for an end that isn't a time.
+pub fn left(asked: &Asked, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    let end = chrono::DateTime::parse_from_rfc3339(&asked.expires_at).ok()?;
+    let ms = (end.timestamp_millis() - now.timestamp_millis()).clamp(0, 5 * 60 * 1000);
+    let seconds = ms / 1000;
+    Some(format!("{}:{:02}", seconds / 60, seconds % 60))
+}
+
+/// How long past its end an ask KIFF still says is open is waited on: past it, the card says no
+/// answer came, whatever the last read said (a read that failed for the last minute included).
+pub const GRACE_SECONDS: i64 = 30;
+
+/// Whether `asked`, still open by KIFF's last word, is past its end and [`GRACE_SECONDS`] at
+/// `now`, its end never later than 5 minutes ahead. An end that isn't a time is never past.
+pub fn past_grace(asked: &Asked, now: chrono::DateTime<chrono::Utc>) -> bool {
+    chrono::DateTime::parse_from_rfc3339(&asked.expires_at).is_ok_and(|end| {
+        now.timestamp() >= end.timestamp().min(now.timestamp() + 5 * 60) + GRACE_SECONDS
+    })
+}
+
+/// "This device can't approve. Approve on another device signed in to your account."
+const CANT_APPROVE: &str = "approval.device_can_not_approve_approve";
+
+/// The line for an ask that ended: approved, declined, no answer (expired), or, a device gone,
+/// that this computer can't approve. None while it's open, after this computer's own Cancel (the
+/// item goes back to its Send, still held), or for a word this app doesn't know.
+pub fn end_key(status: Status) -> Option<&'static str> {
+    match status {
+        Status::Done => Some("approval.ask_approved_on"),
+        Status::Declined => Some("approval.ask_declined_on"),
+        Status::Expired => Some("approval.ask_no_answer"),
+        Status::Ended => Some(CANT_APPROVE),
+        Status::Open | Status::Cancelled | Status::NotKnown => None,
+    }
+}
+
+/// Whether "Ask again" follows the end: after a decline or no answer only.
+pub fn offers_again(status: Status) -> bool {
+    matches!(status, Status::Declined | Status::Expired)
+}
+
+/// The line for an ask KIFF didn't take, where it has its own: a pause, which only the phone
+/// lifts (no Ask again), or no phone to ask.
+pub fn refused_key(refused: Refused) -> Option<&'static str> {
+    match refused {
+        Refused::Paused => Some("approval.ask_paused"),
+        Refused::NoPhone => Some(CANT_APPROVE),
+        _ => None,
+    }
+}
+
+/// A held call's ask, as Needs you keeps it while this computer can't approve: being sent, KIFF's
+/// ask once it took it (open, then how it ended), why KIFF didn't take it (with the phone it
+/// named in a pause), or that it didn't get there (in the app's words).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeldAsk {
+    Sending,
+    Asked(Asked),
+    Refused(Refused, String),
+    Failed(String),
+}
+
+/// What the card shows for its ask: a line (who it went to, or how it ended), the countdown under
+/// it, and which buttons stand: "Approve once" that sends it (`asks`, off while
+/// `busy`), Cancel while it's open, and "Ask again" after a decline or no answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Shown {
+    pub line: Option<String>,
+    pub wait: Option<String>,
+    pub asks: bool,
+    pub busy: bool,
+    pub cancel: bool,
+    pub ask_again: bool,
+}
+
+/// The card's ask lines in `w`'s words at `now`. No ask, or this computer's own Cancel: the button
+/// that asks, as before. Open: "Sent to {device}. Approve it there." and the time left, with
+/// Cancel. Ended: its line ([`end_key`]), with "Ask again" only where [`offers_again`]. Refused:
+/// KIFF's pause or no phone in its own words, with no way to ask again from here; anything else
+/// KIFF refused, or an ask that didn't get there, says it didn't go through, and the button asks
+/// again.
+pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::Utc>) -> Shown {
+    let asks = Shown {
+        asks: true,
+        ..Shown::default()
+    };
+    let unnamed = || w.line("settings.devices.unnamed").unwrap_or_default();
+    match ask {
+        None => asks,
+        Some(HeldAsk::Sending) => Shown { busy: true, ..asks },
+        Some(HeldAsk::Asked(asked)) => {
+            let phone = if asked.phone_name.is_empty() {
+                unnamed()
+            } else {
+                asked.phone_name.clone()
+            };
+            if asked.status == Status::Cancelled {
+                return asks;
+            }
+            // Open past its end and the grace: no answer came, as KIFF's own expiry says it.
+            let status = if !asked.status.is_over() && past_grace(asked, now) {
+                Status::Expired
+            } else {
+                asked.status
+            };
+            if !status.is_over() {
+                return Shown {
+                    line: w.get("approval.sent_to_device", &[("device", &phone)]).ok(),
+                    wait: left(asked, now)
+                        .and_then(|t| w.get("approval.ask_wait_left", &[("time", &t)]).ok()),
+                    cancel: true,
+                    ..Shown::default()
+                };
+            }
+            Shown {
+                line: end_key(status).and_then(|k| w.get(k, &[("device", &phone)]).ok()),
+                ask_again: offers_again(status),
+                ..Shown::default()
+            }
+        }
+        Some(HeldAsk::Refused(refused, phone)) => match refused_key(*refused) {
+            Some(key) => Shown {
+                line: w
+                    .get(
+                        key,
+                        &[(
+                            "device",
+                            &if phone.is_empty() {
+                                unnamed()
+                            } else {
+                                phone.clone()
+                            },
+                        )],
+                    )
+                    .ok(),
+                ..Shown::default()
+            },
+            None if matches!(refused, Refused::ViewOnly | Refused::NotAskable) => Shown {
+                line: w.line(CANT_APPROVE).ok(),
+                ..Shown::default()
+            },
+            None => Shown {
+                line: didnt_go(w, ""),
+                ..asks
+            },
+        },
+        Some(HeldAsk::Failed(why)) => Shown {
+            line: didnt_go(w, why),
+            ..asks
+        },
+    }
+}
+
+/// "“Approve once” didn't go through. {why}", trimmed when there's no why.
+fn didnt_go(w: &WordBook, why: &str) -> Option<String> {
+    let what = w.line("needs_you.approve_once").ok()?;
+    w.get("common.didnt_go_through", &[("what", &what), ("why", why)])
+        .ok()
+        .map(|l| l.trim_end().to_string())
 }
 
 fn unexpected(w: &WordBook) -> String {

@@ -957,6 +957,14 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                 p.append(&b);
                 p.append(&slot);
             }
+            // This computer can't approve it, but its session asks the phone that paired it
+            // (KIFF's `approved_by`): "Approve once" sends the hold's Approve
+            // once there, and the card says who it went to, the time left and how it ended.
+            if let Some(ask) = c.phone_ask().filter(|_| !shown) {
+                if crate::ask_phone::offers(kept.as_ref()) {
+                    p.append(&crate::ask_phone::ask_box(w, ask, app_languages(w)));
+                }
+            }
             // A third answer, for someone who manages Cards: change the Card so calls like this
             // go on their own (`offersAllow`), approved with this computer's security key. Shown
             // from the held call itself; the sheet asks tafs cloud for its offer on the tap.
@@ -1284,6 +1292,33 @@ mod tests {
         let written = &widgets[widgets.find("pub fn written(").unwrap()..];
         let written = &written[..written.find("\n}\n").unwrap()];
         assert!(written.contains("l.set_wrap(true);") && !written.contains("ellipsize"));
+    }
+
+    /// The phone is asked only with a hold's [`PhoneAsk`], which only `CardLines::phone_ask` makes
+    /// for a hold `asks_phone` takes: the card draws "Approve once" from it, and the ask module
+    /// takes nothing else, so no other hold (a purchase, a fill, an install) can be sent.
+    #[test]
+    fn the_phone_is_asked_only_with_a_phone_ask_from_the_card() {
+        let this = include_str!("needs_you.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        assert_eq!(this.matches("ask_phone::ask_box(").count(), 1);
+        let at = this.find("ask_phone::ask_box(").unwrap();
+        let before = &this[..at];
+        let gate = before
+            .rfind("if let Some(ask) = c.phone_ask()")
+            .expect("the card's gate");
+        assert!(
+            !before[gate..].contains('}'),
+            "the box is drawn inside the gate"
+        );
+        assert!(this[at..].starts_with("ask_phone::ask_box(w, ask, "));
+        let asking = include_str!("ask_phone.rs");
+        assert!(asking.contains("pub fn ask_box(w: &Rc<WordBook>, act: PhoneAsk, "));
+        assert!(
+            asking.contains("fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: PhoneAsk, ")
+        );
+        assert_eq!(asking.matches("asks::ask(").count(), 1);
+        assert!(asking.contains("asks::ask(&words, &kept, act2.act(), &mut calls)"));
     }
 
     #[test]

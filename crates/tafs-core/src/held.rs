@@ -116,6 +116,10 @@ pub struct CardException {
     /// (`held_mail::HeldMail::of`).
     #[serde(default)]
     pub mail: Value,
+    /// A purchase's own block (`purchase`): answered on the phone alone, over what it drew, so
+    /// this computer never asks the phone to approve it once (KIFF refuses that, `not_askable`).
+    #[serde(default)]
+    pub purchase: Value,
 }
 
 /// KIFF's held calls as read (`heldRead`): those that read, and how many didn't.
@@ -223,6 +227,8 @@ pub struct HeldCall {
     pub partly_read: bool,
     /// A held mail send as it will leave, when KIFF names it whole; none for any other call.
     pub mail: Option<crate::held_mail::HeldMail>,
+    /// A purchase (KIFF's `purchase` on the hold): answered on the phone alone, over what it drew.
+    pub purchase: bool,
 }
 
 impl HeldCall {
@@ -327,6 +333,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         install: noted_install(&e.id, e.action == INSTALL_ACTION, install_of(e)),
         partly_read,
         mail: crate::held_mail::HeldMail::of(&e.mail),
+        purchase: !e.purchase.is_null(),
     })
 }
 
