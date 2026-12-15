@@ -2058,6 +2058,7 @@ mod tests {
                 let slot = match (offered(card.buy.as_ref(), &manager), card.why_not) {
                     (Some(_), None) => "choose",
                     (None, Some(NoBuy::Current)) => "current",
+                    (None, Some(NoBuy::Scheduled)) => "scheduled",
                     (None, Some(NoBuy::BilledElsewhere)) => "billed_elsewhere",
                     (None, Some(NoBuy::CancelFirst)) => "cancel_first",
                     (None, Some(NoBuy::NotAvailable)) => "not_available",
@@ -2073,6 +2074,14 @@ mod tests {
                         "{name}: {id}'s line"
                     ),
                     "current" => assert_eq!(card.why.as_deref(), Some("Current plan")),
+                    "scheduled" => assert_eq!(
+                        card.why.as_deref(),
+                        original["items"]
+                            .as_array()
+                            .and_then(|i| i.iter().find(|x| x["id"] == id))
+                            .and_then(|x| x["scheduled_line"].as_str()),
+                        "{name}: {id}'s scheduled line"
+                    ),
                     "not_available" | "not_priced" => {
                         assert_eq!(card.why.as_deref(), Some("Not available here right now."))
                     }
