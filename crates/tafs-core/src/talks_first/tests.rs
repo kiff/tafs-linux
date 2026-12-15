@@ -209,7 +209,12 @@ fn signed_by_the_device_key_over_kiff_request_v1_and_exactly_the_served_body() {
 #[test]
 fn any_session_with_a_tenant_and_a_device_key_may_talk_first_a_view_session_too() {
     let key = DeviceKey::generate().to_kept();
-    for mode in [ApprovalMode::View, ApprovalMode::Key, ApprovalMode::Passkey] {
+    for mode in [
+        ApprovalMode::View,
+        ApprovalMode::Key,
+        ApprovalMode::Passkey,
+        ApprovalMode::Phone,
+    ] {
         assert!(
             may_talk_first(&session(mode, Some("t_acme"), &key)),
             "{mode:?}"
