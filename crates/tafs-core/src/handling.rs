@@ -99,7 +99,9 @@ impl HandlingItem {
             (HandlingOpen::Case { .. }, Some(door)) => {
                 w.get("chat.handling.case_from", &[("door", door)]).ok()
             }
-            (HandlingOpen::Run { .. }, _) => w.line("chat.handling.run").ok(),
+            (HandlingOpen::Run { .. } | HandlingOpen::NeedsYou { .. }, _) => {
+                w.line("chat.handling.run").ok()
+            }
             _ => None,
         }
     }
@@ -454,6 +456,10 @@ mod tests {
                 },
             ]
         );
+        // A run is titled as one whichever way it opens.
+        for item in &page.groups[0].items {
+            assert_eq!(item.title(&en()).as_deref(), Some("A scheduled run"));
+        }
     }
 
     /// Pages of 20 (the owner, 16 Dec: "pagination when there are 20 items or plus"): the first
