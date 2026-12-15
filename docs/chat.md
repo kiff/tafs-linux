@@ -21,6 +21,9 @@ and the person's live chat (`conversation`). It's decoded as the iPad's `thread(
 - `working` (`{session, run?}`) strictly when it's there.
 - `steering`, `stopped` and `capped` leniently: one it can't read is none. `stopped` names any stop;
   an older tafs cloud's `capped` stands in for it.
+- `ended` (`{run, words}`, `RunEnded`) leniently: one without its `run` or its `words`, or not an
+  object, is none, never the thread with it. None while the conversation serves a `failed` (a null
+  one is none).
 - `components` must be a list. Of its cards, two are kept, and one it can't read is left out: an
   `ask_coach` card with words (`AskCoachCard`), and the loop card (`LoopCard`): a `confirm` with
   `loop`, an id `tafs-loop-…`, and at least one answer with both a label and a value. A taf's
@@ -199,7 +202,12 @@ In the iPad's order, in a column at most 720 wide:
 - Then the messages not sent, the dots while the taf works, what was written to its run and not
   read yet, why the latest run stopped at a cap ("Rae stopped: this task would cost more than its
   limit…", on the amber at 10%, `capWords`: `cost_cap`, `turn_cap`, `max_token`, `refused`) once
-  nothing is at work, and what tafs cloud holds to go next.
+  nothing is at work, how a silent run ended, and what tafs cloud holds to go next.
+- **How a silent run ended** (tafs docs/chat.md, "Stop, caps and failures"): a run that ended done
+  with no answer while a call wasn't sent or its outcome isn't known. tafs cloud's `words` as they
+  are (Activity's line for that run), in the dim colour, selectable, with nothing to press
+  (`chat.ended`). Not beside a run that failed part-way here, nor while the taf is at work, a
+  message is sending or the owner just wrote, or an answer streams.
 - **Where it opens, and ↓:** opened, the chat lands on the taf's latest held call (`chatWaiting`), in
   the middle, unless it's among the last three items, which the newest shows; else at the newest.
   It follows what arrives while its newest is in view. Read back, ↓ over its foot goes to the
@@ -210,6 +218,23 @@ In the iPad's order, in a column at most 720 wide:
   before the call lets go, and one sent just before it doesn't take the top when it comes
   (`Pin::call_ended`). The thread is read again from tafs cloud then, so what the call sent and the
   taf's answer are there at once (`end_call`).
+- **A locked screen ends the call,** as on the Mac and on Windows, on most Linux desktops: those
+  that say so on D-Bus. While a call starts or is open, the app listens to logind on the system bus
+  (this session's object, from `GetSession("auto")`: its `Lock`, and `LockedHint` or `Active`
+  changing; and `PrepareForSleep` on its manager) and to the desktop's screen saver on the session bus
+  (`ActiveChanged` from the freedesktop, GNOME, Cinnamon or MATE one), each heard only from its own
+  name. A lock, the lock hint set, the session no longer the active one on its seat, the screen
+  saver on, or the computer going to sleep ends the call as End call does: `hangup` sent, no audio
+  after it, the socket, microphone and speaker closed, the screen gone
+  (`tafs_core::call_lock::ends`, `call_lock::watch`). The watch starts with the start, before
+  tafs cloud is asked: a start that answers after a lock opens nothing, no microphone. Unlocking
+  starts nothing; a new call is a new tap on Talk. The watch goes with the call. A desktop that
+  says none of this keeps the call.
+  - **The window put away or minimised ends it too,** as on the Mac and on Windows
+    (`tafs_core::call_lock::out_of_view`, `Watch::window`): the watch hears the window's `visible`
+    and its surface's `state`. During the start, the answer reads the window again and opens
+    nothing if it's out of view. Behind another app, on another workspace, or made small in the
+    app, the call goes on.
 - **A call's turns:** a taf's own chat asks for them (`?spoken_turns=1`, `taf_chat::conversation_path`),
   the person's (`from: owner, spoken: true`) and the voice's (`from: voice`), and reads them as said
   in the call (`From::OwnerSpoken`, `From::Voice`), never as typed and never as the taf's. The
