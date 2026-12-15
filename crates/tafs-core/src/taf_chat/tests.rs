@@ -2567,3 +2567,67 @@ fn the_chat_draws_how_a_silent_run_ended_in_the_dim_colour_last() {
     assert!(block.contains("l.set_selectable(true);"), "{block}");
     assert!(block.contains("column.append(&l);"), "{block}");
 }
+
+/// `taf-chat.json`'s conversation, with `handling_count` set to `handling` (none: left out).
+fn with_handling(handling: Option<&str>) -> TafThread {
+    let mut answer: Value = serde_json::from_slice(&fixture("taf-chat.json")).unwrap();
+    if let Some(h) = handling {
+        answer["handling_count"] = serde_json::from_str(h).unwrap();
+    }
+    TafThread::read(&serde_json::to_vec(&answer).unwrap()).unwrap()
+}
+
+/// The running list's line (`handling_count`) is tafs cloud's, drawn as it is, trimmed, with a
+/// mark only while something needs the person.
+#[test]
+fn the_handling_line_is_tafs_clouds_drawn_as_it_is() {
+    let h = with_handling(Some(
+        r#"{"open": 11, "need_you": 2, "line": " Handling 11 · 2 need you\n"}"#,
+    ))
+    .handling
+    .unwrap();
+    assert_eq!(
+        h,
+        HandlingCount {
+            open: 11,
+            need_you: 2,
+            line: "Handling 11 · 2 need you".into()
+        }
+    );
+    assert!(h.needs_you());
+    for quiet in [
+        r#"{"open": 3, "need_you": 0, "line": "Handling 3"}"#,
+        r#"{"open": 3, "line": "Handling 3"}"#,
+        r#"{"open": 3, "need_you": -1, "line": "Handling 3"}"#,
+        r#"{"open": 3, "need_you": "2", "line": "Handling 3"}"#,
+    ] {
+        let h = with_handling(Some(quiet)).handling.unwrap();
+        assert_eq!(
+            (h.line.as_str(), h.needs_you()),
+            ("Handling 3", false),
+            "{quiet}"
+        );
+    }
+}
+
+/// Nothing open, no line, or a field of another type: no line, and the rest of the chat read as
+/// ever.
+#[test]
+fn no_handling_count_or_no_line_draws_none() {
+    for none in [
+        None,
+        Some("null"),
+        Some(r#"{"open": 0, "need_you": 0, "line": "Handling 0"}"#),
+        Some(r#"{"open": 2, "need_you": 1}"#),
+        Some(r#"{"open": 2, "need_you": 1, "line": "   "}"#),
+        Some(r#"{"open": 2, "need_you": 1, "line": 3}"#),
+        Some(r#"{"open": "2", "need_you": 1, "line": "Handling 2 · 1 needs you"}"#),
+        Some(r#"{"open": 2.5, "line": "Handling 2"}"#),
+        Some(r#""Handling 2""#),
+        Some("[]"),
+    ] {
+        let t = with_handling(none);
+        assert_eq!(t.handling, None, "{none:?}");
+        assert!(!t.messages.is_empty(), "{none:?}");
+    }
+}

@@ -179,6 +179,45 @@ pub struct TafThread {
     /// How the latest run ended, when it ended done with no answer while a call wasn't sent or
     /// its outcome isn't known (`ended`). None while a `failed` is served.
     pub ended: Option<RunEnded>,
+    /// What the taf is handling, and the chat's one line for it (`handling_count`); none with
+    /// nothing open.
+    pub handling: Option<HandlingCount>,
+}
+
+/// What a taf is handling, as its conversation says it (`handling_count`, the running list): how
+/// many items are open, how many need the person, and the chat's one line, written whole by tafs
+/// cloud ("Handling 11 · 2 need you"). The app joins no words and applies no plural or zero rule
+/// of its own: it draws `line` as it is, with a mark only while something needs the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandlingCount {
+    pub open: u32,
+    pub need_you: u32,
+    pub line: String,
+}
+
+impl HandlingCount {
+    /// The mark beside the line: only while something needs the person.
+    pub fn needs_you(&self) -> bool {
+        self.need_you > 0
+    }
+
+    /// Leniently: none without it, with nothing open, or without its line (a non-object has
+    /// neither), so nothing open draws no line. A count that isn't a whole number from 0 is 0.
+    fn read(r: &serde_json::Map<String, Value>) -> Option<HandlingCount> {
+        let h = object(field(r, "handling_count")?).ok()?;
+        let count = |key: &str| {
+            field(h, key)
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+        };
+        let open = count("open").filter(|n| *n > 0)?;
+        let line = text(h, "line").ok()?.trim().to_string();
+        (!line.is_empty()).then(|| HandlingCount {
+            open,
+            need_you: count("need_you").unwrap_or(0),
+            line,
+        })
+    }
 }
 
 /// A run that ended done with no answer while a call wasn't sent or its outcome isn't known, as
@@ -283,6 +322,7 @@ impl TafThread {
             results,
             voice: field(r, "voice").and_then(Voice::read),
             ended: RunEnded::read(r),
+            handling: HandlingCount::read(r),
         })
     }
 }
