@@ -202,6 +202,38 @@ fn only_kiffs_askable_routes_are_asked() {
 }
 
 #[test]
+fn no_askable_route_is_one_kiff_never_asks() {
+    // The never-askable check is a second wall: no route is on both lists, and this keeps it so.
+    let drawn = |pattern: &str| {
+        pattern
+            .split('/')
+            .map(|p| match p {
+                "{n}" => "1",
+                _ if p.starts_with('{') => "x",
+                _ => p,
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    for (a, never) in [
+        (&ASKABLE[..], &NEVER_ASKABLE[..]),
+        (&NEVER_ASKABLE[..], &ASKABLE[..]),
+    ] {
+        for r in a {
+            let path = drawn(r.path);
+            assert!(
+                !never
+                    .iter()
+                    .any(|n| n.method == r.method && matches(n.path, &path)),
+                "{} {}",
+                r.method,
+                r.path
+            );
+        }
+    }
+}
+
+#[test]
 fn acts_off_the_list_are_never_asked() {
     for act in [
         Act::SignOutDevice { device: "d".into() },
