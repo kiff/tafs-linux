@@ -898,8 +898,8 @@ impl Page {
 
     /// KIFF's preview of Setup's read Card for each re-ask an approval card waits on
     /// (`drafts::setup_reads_preview`), unsigned, as the session: its kinds are drawn on the card,
-    /// with "It only reads" pointed to the phone. One that isn't read draws no kinds; the card
-    /// still says what it does.
+    /// with "It only reads" pointed to the phone. One that isn't read draws no kinds: KIFF's
+    /// reason, or the app's plain words, is said on the card with Try again, as a draft read's.
     async fn read_setup_reads(self: &Rc<Self>) {
         let CoachSource::Cloud {
             kept, languages, ..
@@ -924,17 +924,26 @@ impl Page {
             if !self.open() || self.conv.borrow().generation != generation {
                 return;
             }
-            match read {
+            let why = match read {
                 Ok(Ok(a)) if a.status == 401 => return self.signed_out(),
                 Ok(Ok(a)) if (200..300).contains(&a.status) => {
-                    if let Some(card) = tafs_core::drafts::setup_reads_card(&a.body, &grant) {
-                        self.conv
-                            .borrow_mut()
-                            .took_setup_reads(&grant, &ask.digest, card);
+                    match tafs_core::drafts::setup_reads_card(&a.body, &grant) {
+                        Some(card) => {
+                            self.conv
+                                .borrow_mut()
+                                .took_setup_reads(&grant, &ask.digest, card);
+                            continue;
+                        }
+                        None => tafs_core::signin::plain_words(&self.w, 200).unwrap_or_default(),
                     }
                 }
-                _ => {}
-            }
+                Ok(Ok(a)) => refusal(&self.w, &a),
+                Ok(Err(e)) => e.words(&self.w).unwrap_or_default(),
+                Err(_) => String::new(),
+            };
+            self.conv
+                .borrow_mut()
+                .setup_reads_not_read(&grant, &ask.digest, why);
         }
         self.draw();
     }
@@ -3992,6 +4001,30 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         let s = kinds_section(page, "", k);
         s.set_widget_name("approval.setup-reads");
         p.append(&s);
+    }
+    // KIFF wouldn't give that preview: why, with Try again, as a draft read's.
+    if let Some(n) = &a.setup_reads_not_read {
+        let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        v.set_widget_name("approval.setup-reads-not-read");
+        v.append(&text(&n.why, 13, 400, &["tafs-no"]));
+        let b = gtk::Button::with_label(&n.try_again);
+        b.add_css_class("tafs-coach-link");
+        b.add_css_class("small");
+        b.set_halign(gtk::Align::Start);
+        b.set_widget_name("approval.setup-reads-try-again");
+        let (pg, grant) = (Rc::downgrade(page), n.grant.clone());
+        b.connect_clicked(move |_| {
+            if let Some(pg) = pg.upgrade() {
+                pg.conv.borrow_mut().read_setup_reads_again(&grant);
+                // The reason goes at once, so the card says it's reading, not the old reason.
+                pg.draw();
+                glib::spawn_future_local(async move {
+                    pg.read_setup_reads().await;
+                });
+            }
+        });
+        v.append(&b);
+        p.append(&v);
     }
     if let Some(d) = &a.draft {
         p.append(&draft_shown(page, d));
