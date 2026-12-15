@@ -574,11 +574,13 @@ impl ToolKindRow {
 
     /// KIFF doesn't know the tool and its app marks it read-only (`kind_floor: read` above a read
     /// class, with KIFF's `kind_unknown` mark): the one row the person may say only reads, as on
-    /// Android and the iPhone.
+    /// Android and the iPhone. Never one whose Card already signs it a read: saying so again would
+    /// change nothing.
     pub fn says_reads(&self) -> bool {
         self.sureness == Sureness::Unknown
             && self.choices.first() == Some(&ToolKind::Read)
             && self.tool_class > ToolKind::Read
+            && self.kind > ToolKind::Read
     }
 }
 
