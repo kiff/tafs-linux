@@ -81,6 +81,8 @@ pub struct ChatTaf {
     /// Where its doors are read, where tafs cloud offers doors (`doorsOffered`): their knocks sit
     /// among the messages. None for a trial's chat.
     pub doors: crate::doors::DoorsSource,
+    /// What the running list's rows open on the taf's page: none where the chat isn't on one.
+    pub activity: Option<crate::running_list::ChatActivity>,
 }
 
 /// What reading a taf's held calls again takes (`refresh`'s, for this taf): its KIFF agent, and
@@ -261,6 +263,8 @@ struct Page {
     /// Its doors (`doors(for:)`), shared with its Activity and its doors sheet, and how many
     /// messages the thread had when they were last read: they're read again when that changes.
     doors: Option<(crate::doors::DoorsModel, Cell<Option<usize>>)>,
+    /// What it's handling: the line above the thread, and the list in its place.
+    running: Rc<crate::running_list::RunningList>,
 }
 
 /// The Chat tab's pane: the thread, the line above the box, and the box.
@@ -908,9 +912,39 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
             Cell::new(None),
         )),
     };
+    let running = crate::running_list::RunningList::new(
+        w.clone(),
+        taf.id.clone(),
+        match (&source, taf.trial) {
+            (
+                ChatSource::Cloud {
+                    token,
+                    languages,
+                    signed_out,
+                },
+                false,
+            ) => Some(crate::running_list::ListSource {
+                token: token.clone(),
+                languages: languages.clone(),
+                signed_out: signed_out.clone(),
+            }),
+            _ => None,
+        },
+        taf.activity.clone(),
+        doors.as_ref().map(|(m, _)| m.clone()),
+    );
+    // The line above the thread; the list, in the thread's place, with no composer under it.
+    root.prepend(&running.line);
+    root.append(&running.page);
+    running.stands_for(vec![
+        jump.overlay.clone().upcast(),
+        error.clone().upcast(),
+        composer.bar.clone().upcast(),
+    ]);
     let call_layer = gtk::Overlay::new();
     call_layer.set_child(Some(&root));
     let page = Rc::new(Page {
+        running,
         live_shown: crate::chat::Shown::default(),
         w,
         doors,
@@ -948,6 +982,16 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         call_since: Cell::new(None),
         attach,
     });
+    {
+        // Back from the list: the thread as it is, its error included.
+        let p = Rc::downgrade(&page);
+        page.running.on_close(Rc::new(move || {
+            if let Some(p) = p.upgrade() {
+                p.drawn.replace(None);
+                p.draw();
+            }
+        }));
+    }
     talk_follows(&page);
     {
         // Closed, minimised or put away: the call ends with it.
@@ -2503,10 +2547,13 @@ impl Page {
             .collect();
         self.chat.borrow_mut().know_held(known);
         let c = self.chat.borrow();
+        self.running
+            .show_line(c.thread.handling.as_ref(), self.taf.trial);
+        // The list in the thread's place keeps the error out of view until Back.
         match &c.error {
             Some(why) => {
                 self.error.set_label(why);
-                self.error.set_visible(true);
+                self.error.set_visible(!self.running.is_open());
             }
             None => self.error.set_visible(false),
         }

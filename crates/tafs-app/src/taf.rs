@@ -654,6 +654,34 @@ pub fn page(
             reread: t.held_reread.clone(),
             record: chat_record,
             doors: t.doors.clone(),
+            // The running list's rows open on Activity: a case through its doors, a run's own
+            // page over it.
+            activity: Some(crate::running_list::ChatActivity {
+                show: {
+                    let tab = activity_tab.downgrade();
+                    Rc::new(move || {
+                        if let Some(tab) = tab.upgrade() {
+                            tab.set_active(true);
+                        }
+                    })
+                },
+                runs: t
+                    .cloud_id
+                    .clone()
+                    .filter(|_| !matches!(t.runs, crate::runs_panel::RunsSource::None))
+                    .map(|cloud| crate::runs_panel::Opening {
+                        w: w.clone(),
+                        id: cloud,
+                        source: t.runs.clone(),
+                        manages: t.manages,
+                        coach: tafs_core::runs::offers_ask_coach(
+                            t.sample,
+                            t.may_use_coach,
+                            t.manages,
+                        )
+                        .then(|| open_coach.clone()),
+                    }),
+            }),
         }));
         let (panes, fold) = (panes.clone(), fold.clone());
         chat_tab.connect_toggled(move |b| {

@@ -55,6 +55,7 @@ mod recipes;
 mod record;
 mod record_search;
 mod report_sheet;
+mod running_list;
 mod runs_panel;
 mod sample_setup;
 mod scheme;
