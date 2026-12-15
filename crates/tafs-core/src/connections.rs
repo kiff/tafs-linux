@@ -212,6 +212,82 @@ pub struct Grant {
     /// Setup's reads asked again on this connection (planque's re-ask): waiting for the owner's
     /// approve, which re-issues Setup's read Card.
     pub setup_reads_ask: Option<SetupReadsAsk>,
+    /// For an app that reaches only the files the owner picks (Google Sheets with `drive.file`):
+    /// the files it may act on, as planque keeps them. None for any other app.
+    pub picked: Option<Vec<PickedFile>>,
+    /// A pick waiting to be signed (`picking`): only a computer that approves signs it, and this
+    /// one doesn't, so it's read and never acted on.
+    pub picking: Option<Picking>,
+}
+
+/// A file an app that reaches only picked files may act on: planque's id for it and its title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedFile {
+    pub id: String,
+    pub title: String,
+}
+
+impl PickedFile {
+    /// The title as drawn, with no direction mark or other hidden code point; the id when no
+    /// title is left.
+    pub fn shown_title(&self) -> String {
+        let kept: String = self
+            .title
+            .chars()
+            .filter(|c| !crate::buying::has_hidden(c.encode_utf8(&mut [0; 4])))
+            .collect();
+        match kept.trim() {
+            "" => self.id.clone(),
+            t => t.to_string(),
+        }
+    }
+
+    /// A list of picked files, read leniently: anything but a list is none, and an entry that
+    /// isn't an object with an id is no file. Never fails the grant's read.
+    fn read_list(v: Option<&Value>) -> Option<Vec<PickedFile>> {
+        let Some(Value::Array(a)) = v else {
+            return None;
+        };
+        Some(
+            a.iter()
+                .filter_map(|f| {
+                    let o = f.as_object()?;
+                    let id = o.get("id")?.as_str().filter(|id| !id.is_empty())?;
+                    Some(PickedFile {
+                        id: id.to_string(),
+                        title: o
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    })
+                })
+                .collect(),
+        )
+    }
+}
+
+/// A pick waiting for an approving computer's signature: its files, and whether it changes a
+/// connected grant's files (`change`) or is a sign-in's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picking {
+    pub files: Vec<PickedFile>,
+    pub change: bool,
+}
+
+impl Picking {
+    /// planque's `picking`: none for any other shape, files that aren't a list or have no id,
+    /// or a `change` that isn't true or false. Never fails the grant's read.
+    fn read(v: Option<&Value>) -> Option<Picking> {
+        let o = v?.as_object()?;
+        let files = PickedFile::read_list(o.get("files")).filter(|f| !f.is_empty())?;
+        let change = match o.get("change") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return None,
+        };
+        Some(Picking { files, change })
+    }
 }
 
 /// planque's `setup_reads_ask` on a grant: every Setup read on it, in KIFF's names, sorted, and the
@@ -292,6 +368,8 @@ impl Grant {
             digest_matches: false,
             profile: None,
             setup_reads_ask: SetupReadsAsk::read(field(o, "setup_reads_ask")),
+            picked: PickedFile::read_list(field(o, "picked")),
+            picking: Picking::read(field(o, "picking")),
         })
     }
 
@@ -859,6 +937,21 @@ pub fn row_used_by(w: &WordBook, g: &Grant) -> Result<Option<String>, WordsError
     }
 }
 
+/// For an app that reaches only the files the owner picks: "Reaches only: {files}", by their
+/// titles on one line in planque's order. None for a grant that reaches no picked files.
+pub fn reaches_only(w: &WordBook, g: &Grant) -> Result<Option<String>, WordsError> {
+    match g.picked.as_ref().filter(|p| !p.is_empty()) {
+        Some(files) => {
+            let titles: Vec<String> = files.iter().map(PickedFile::shown_title).collect();
+            Ok(Some(w.get(
+                "connect.picked.reaches",
+                &[("files", &titles.join(", "))],
+            )?))
+        }
+        None => Ok(None),
+    }
+}
+
 /// `misplacedNote`: a connection made under a taf that doesn't need the app.
 pub fn misplaced(w: &WordBook, app: &App, g: &Grant) -> Result<Option<String>, WordsError> {
     match app.misplaced.iter().find(|m| m.grant == g.id) {
@@ -941,6 +1034,68 @@ mod tests {
     fn app(json: serde_json::Value) -> App {
         let body = serde_json::json!({ "apps": [json] }).to_string();
         ConnectApps::read(body.as_bytes()).unwrap().apps.remove(0)
+    }
+
+    #[test]
+    fn the_files_a_grant_reaches_are_read_leniently() {
+        let g = grant(serde_json::json!({
+            "picked": [{"id": "f1", "title": "Budget 2026"}, {"id": "", "title": "no id"}, {"title": "none"}, 3, {"id": "f2"}],
+            "picking": {"files": [{"id": "f3", "title": "Q1"}], "by": "2026-12-15T14:30:00Z"}
+        }));
+        let ids: Vec<&str> = g
+            .picked
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(ids, ["f1", "f2"]);
+        assert_eq!(g.picked.as_ref().unwrap()[1].title, "");
+        let picking = g.picking.unwrap();
+        assert!(!picking.change);
+        assert_eq!(picking.files[0].id, "f3");
+        let change =
+            grant(serde_json::json!({"picking": {"files": [{"id": "f5"}], "change": true}}));
+        assert!(change.picking.unwrap().change);
+        // Anything else is none, and never fails the grant's read.
+        for odd in [
+            serde_json::json!({"picked": "f1"}),
+            serde_json::json!({"picked": {"id": "f1"}}),
+            serde_json::json!({"picked": null}),
+            serde_json::json!({"picking": []}),
+            serde_json::json!({"picking": {"files": "f1"}}),
+            serde_json::json!({"picking": {"files": []}}),
+            serde_json::json!({"picking": {"files": [{"id": "f1"}], "change": "yes"}}),
+        ] {
+            let o = grant(odd.clone());
+            assert_eq!(o.id, "g1");
+            if odd.get("picked").is_some() {
+                assert_eq!(o.picked, None, "{odd}");
+            }
+            assert_eq!(o.picking, None, "{odd}");
+        }
+        let plain = grant(serde_json::json!({}));
+        assert_eq!((plain.picked, plain.picking), (None, None));
+    }
+
+    #[test]
+    fn a_grant_says_the_files_it_reaches_by_title_without_marks() {
+        let w = words("en");
+        let g = grant(serde_json::json!({
+            "picked": [{"id": "f1", "title": "\u{202E}Q1\u{200F} budget "}, {"id": "f2", "title": "\u{2066} "}, {"id": "f3", "title": "Q3"}]
+        }));
+        assert_eq!(
+            reaches_only(&w, &g).unwrap().as_deref(),
+            Some("Reaches only: Q1 budget, f2, Q3")
+        );
+        assert_eq!(
+            reaches_only(&w, &grant(serde_json::json!({}))).unwrap(),
+            None
+        );
+        assert_eq!(
+            reaches_only(&w, &grant(serde_json::json!({"picked": []}))).unwrap(),
+            None
+        );
     }
 
     #[test]

@@ -14,8 +14,8 @@ use adw::prelude::*;
 use tafs_core::connect::{App, ConnectStart, RemovedTaf};
 use tafs_core::connections::{
     cancel_title, cancel_word, clearable, connections_of, disconnect_message, disconnect_title,
-    end_word, groups, kept_by, misplaced, removed_listed, row_used_by, shows_footer, status_line,
-    Action, Grant,
+    end_word, groups, kept_by, misplaced, reaches_only, removed_listed, row_used_by, shows_footer,
+    status_line, Action, Grant,
 };
 use tafs_core::signed::Act;
 
@@ -289,6 +289,9 @@ fn entry(
     if let Ok(Some(used)) = row_used_by(w, g) {
         v.append(&text(&used, 13, 400, &["tafs-soft"]));
     }
+    if let Ok(Some(files)) = reaches_only(w, g) {
+        v.append(&text(&files, 13, 400, &["tafs-soft"]));
+    }
     if let Some(h) = &g.health {
         v.append(&text(
             &h.words,
@@ -339,6 +342,10 @@ fn row(ctx: &Rc<Ctx>, app: &App, g: &Grant, refuse: &Refuse) -> gtk::Widget {
     }
     if let Ok(Some(s)) = status_line(&w, g) {
         v.append(&text(&s, 13, 400, &["tafs-dim"]));
+    }
+    // The files a Sheets connection reaches, by title (choosing them is an approving computer's).
+    if let Ok(Some(files)) = reaches_only(&w, g) {
+        v.append(&text(&files, 13, 400, &["tafs-soft"]));
     }
     // Its last failed call, in KIFF's words.
     if let Some(failed) = ctx.last_failure(g) {
@@ -515,6 +522,9 @@ fn connection_page(
         }
         if let Ok(Some(used)) = row_used_by(&w, g) {
             lines.append(&text(&used, 14, 400, &["tafs-soft"]));
+        }
+        if let Ok(Some(files)) = reaches_only(&w, g) {
+            lines.append(&text(&files, 14, 400, &["tafs-soft"]));
         }
         if let Some(failed) = ctx.last_failure(g) {
             lines.append(&text(&failed, 13, 400, &["tafs-no"]));
@@ -739,4 +749,25 @@ pub(crate) fn profile_words_panel(
         }
     });
     panel.upcast()
+}
+
+#[cfg(test)]
+mod tests {
+    /// A Sheets connection's files, by title, on its row (planque's and the plain one) and its
+    /// page. This computer can't approve, so nothing here offers to change them or signs a pick.
+    #[test]
+    fn a_connection_says_the_files_it_reaches_and_offers_no_change() {
+        let src = include_str!("connections.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert_eq!(
+            code.matches("if let Ok(Some(files)) = reaches_only(")
+                .count(),
+            3
+        );
+        assert!(code.contains("v.append(&text(&files, 13, 400, &[\"tafs-soft\"]));"));
+        assert!(code.contains("lines.append(&text(&files, 14, 400, &[\"tafs-soft\"]));"));
+        for change in ["connect.picked.change", "/picking", "/picked", "pick_url"] {
+            assert!(!code.contains(change), "{change}");
+        }
+    }
 }

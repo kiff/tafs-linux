@@ -171,6 +171,15 @@ only, never from what it asked. A 400 to a request with a `lang` is asked again 
 an approval signs of them (`kiff_profile`: `profile_sha256`, `words_sha256`) carries `words_lang`
 only when KIFF's words had a language; English words sign none. The app never translates a line.
 
+**The files an app reaches** (`picked`, an app that reaches only the files the owner picks, such
+as Google Sheets with `drive.file`; planque's docs/connections.md "Picked files"): a grant's
+`picked` (`[{id, title}]`) and a pick waiting for a device (`picking: {files, change?}`) are read
+leniently, and anything else is none, never failing the grant's read (`tafs-core/connections.rs`,
+`PickedFile`, `Picking`). The plain row, planque's row and the connection's page say "Reaches only:
+{files}" (`reaches_only`), each title without direction marks (the id when none is left), in
+planque's order. Signing the files picked at a sign-in, and Choose which files it reaches, are
+signed, so not here (below).
+
 Removing access, cancelling, clearing and signing in again are planque's, signed behind Face ID
 (`signed::Act::Disconnect`, `ClearRemoved`, `SignInAgain`, `at_planque`). Each asks the iPad's
 question (`DisconnectWords`: naming the one taf it ends, what stops, and that a key is deleted
@@ -194,3 +203,6 @@ picked, with the can't-approve line; a fixture's read never sends.
 - **Approving, giving a key, and the receipt**: signed. The key's sheet in tafs cloud's words
   (`ConnectionSheet`), pasting a key, the Card signed with it, its receipt with board 5 (an app
   connected) and its Remove access come only after a signature, so not here.
+- **Picking an app's files**: the files picked at a sign-in are signed before the confirm, and
+  Choose which files it reaches signs the new files, as on the iPhone and Windows. Linux shows
+  only which files a connection reaches (above).
