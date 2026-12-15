@@ -3766,11 +3766,15 @@ fn kinds_section(
             group.append(&text(l, 12, 400, &["tafs-soft"]));
         }
         for r in &g.rows {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            row.set_widget_name(&format!("kinds.row.{}", r.action));
+            // The tool's name on its own line, its mark and "It only reads" under it: beside them, a
+            // narrow Coach panel left the name a word a line.
+            let line = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            line.set_widget_name(&format!("kinds.row.{}", r.action));
             let title = text(&r.title, 13, 400, &["tafs-ink"]);
             title.set_hexpand(true);
-            row.append(&title);
+            line.append(&title);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row.set_halign(gtk::Align::Start);
             let why = r.why.as_ref().map(|w| {
                 let l = text(w, 12, 400, &["tafs-soft"]);
                 l.set_visible(false);
@@ -3833,7 +3837,10 @@ fn kinds_section(
                 });
                 row.append(&b);
             }
-            group.append(&row);
+            if row.first_child().is_some() {
+                line.append(&row);
+            }
+            group.append(&line);
             if let Some(why) = why {
                 group.append(&why);
             }
