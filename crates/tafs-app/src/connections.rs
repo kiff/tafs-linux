@@ -14,8 +14,8 @@ use adw::prelude::*;
 use tafs_core::connect::{App, ConnectStart, RemovedTaf};
 use tafs_core::connections::{
     cancel_title, cancel_word, clearable, connections_of, disconnect_message, disconnect_title,
-    end_word, groups, kept_by, misplaced, removed_listed, row_used_by, shows_footer, status_line,
-    Action, Grant,
+    end_word, groups, kept_by, misplaced, removed_listed, row_picked, row_used_by, shows_footer,
+    status_line, Action, Grant,
 };
 use tafs_core::signed::Act;
 
@@ -289,6 +289,10 @@ fn entry(
     if let Ok(Some(used)) = row_used_by(w, g) {
         v.append(&text(&used, 13, 400, &["tafs-soft"]));
     }
+    // The files it reaches, when only picked ones: read only, choosing others is the phone's.
+    if let Ok(Some(picked)) = row_picked(w, g) {
+        v.append(&text(&picked, 13, 400, &["tafs-soft"]));
+    }
     if let Some(h) = &g.health {
         v.append(&text(
             &h.words,
@@ -515,6 +519,9 @@ fn connection_page(
         }
         if let Ok(Some(used)) = row_used_by(&w, g) {
             lines.append(&text(&used, 14, 400, &["tafs-soft"]));
+        }
+        if let Ok(Some(picked)) = row_picked(&w, g) {
+            lines.append(&text(&picked, 14, 400, &["tafs-soft"]));
         }
         if let Some(failed) = ctx.last_failure(g) {
             lines.append(&text(&failed, 13, 400, &["tafs-no"]));
