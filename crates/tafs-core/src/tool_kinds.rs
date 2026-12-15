@@ -128,6 +128,11 @@ pub struct ToolKindRow {
     pub gate_else: Option<Gate>,
     /// The only count a `Limits` gate rests on is KIFF's daily safety limit (`gate_limit: guard`).
     pub guard_limit: bool,
+    /// KIFF runs the calls within the Card's limits because the person signed that the tool only
+    /// reads: `gate_from: person_read` beside a `Limits` gate for every call, as KIFF serves it.
+    /// Drawn "you said it only reads", never "not known" or "asks you each time", with nothing to
+    /// offer or take back. A mark beside any other gate, or one this app doesn't know, is no mark.
+    pub said_reads: bool,
 }
 
 /// Every grant KIFF shows a class for, in the drafted Cards' order, each action once. A grant
@@ -167,6 +172,9 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
             .unwrap_or(&g.action)
             .to_string();
         let access = g.gate_why.as_deref() == Some("access");
+        let said_reads = g.gate_from.as_deref() == Some("person_read")
+            && g.gate_why.is_none()
+            && Gate::of(g.gate.as_deref()) == Gate::Limits;
         rows.push(ToolKindRow {
             action: g.action.clone(),
             title,
@@ -190,6 +198,7 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
                 None
             },
             guard_limit: g.gate_limit.as_deref() == Some("guard"),
+            said_reads,
         });
     }
     rows
@@ -488,7 +497,12 @@ fn lines_in(
                     here && r.says_reads() && picks.get(&r.action) == Some(&ToolKind::Read);
                 let not_known = r.sureness == Sureness::Unknown || r.gate_not_known();
                 let (mark, why) = match r.sureness {
-                    _ if picked => (Some(w.line("may_do.kind.you_said_reads")?), None),
+                    // Picked here, or already signed: KIFF serves that the person's read is why its
+                    // calls run within the Card's limits (`gate_from`), so the row says so, on a
+                    // re-ask's card too, and offers nothing to pick or take back.
+                    _ if picked || r.said_reads => {
+                        (Some(w.line("may_do.kind.you_said_reads")?), None)
+                    }
                     // A tool KIFF doesn't know, or one KIFF served no gate for or can't say yet:
                     // not known, and why by the gate KIFF serves. "{app} marks it as read-only:
                     // you can say so" only on a row this computer offers it on (`says_reads`, the
@@ -521,7 +535,7 @@ fn lines_in(
                     mark,
                     why,
                     picked,
-                    say_reads: if here && r.says_reads() && !picked {
+                    say_reads: if here && r.says_reads() && !picked && !r.said_reads {
                         Some((
                             w.line("may_do.kind.say_reads")?,
                             w.get("may_do.kind.you_say_reads", &[("tool", &r.title)])?,

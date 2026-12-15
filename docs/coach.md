@@ -390,6 +390,13 @@ with how its calls run as KIFF serves it, then its tools.
   The row stays under its class, marked "you said it only reads", with its class's name to take
   the pick back. Picks are kept by the draft's id and version (`tool_kinds::pick_key`), so a
   changed Card asks again, and go with the conversation, at sign-out and at an account switch.
+- **Already signed "only reads".** Where KIFF serves `gate_from: person_read` beside a `limits`
+  gate for every call (no `gate_why`; kiff/cloud `gateFrom`: the person's signed read is why its
+  calls run within the Card's count), the row is marked "you said it only reads" in place of "not
+  known", with no why and nothing to pick or take back, on a re-ask's card too
+  (`ToolKindRow::said_reads`). It's read from that mark alone, never from `kind` and `kind_from`:
+  with no mark, or a mark beside any other gate or one this app doesn't know, the row is drawn as
+  its gate says.
 - **KIFF's preview.** With picks, the draft is read again with them written in
   (`drafts::draft_picked_read`: `GET /v1/me/agent-drafts/{id}?kind=<action>:<kind>`, once for
   each, form-encoded, in the actions' order), and the Card is drawn from that read, "You said…"

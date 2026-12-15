@@ -150,6 +150,10 @@ pub struct Grant {
     pub gate_why: Option<String>,
     pub gate_else: Option<String>,
     pub gate_limit: Option<String>,
+    /// `person_read` when the person's own signed "it only reads" is why a `limits` gate runs the
+    /// calls within the Card's count (`gate_from`, kiff/cloud `gateFrom`): served beside
+    /// `gate: limits` alone, never worked out here.
+    pub gate_from: Option<String>,
 }
 
 /// `DraftCard.Grant.Opening`: what a grant opens, a class (`money`, `delete`…), or a category
@@ -330,6 +334,7 @@ fn grant(v: &Value) -> Read<Grant> {
         gate_why: lenient_text(o, "gate_why"),
         gate_else: lenient_text(o, "gate_else"),
         gate_limit: lenient_text(o, "gate_limit"),
+        gate_from: lenient_text(o, "gate_from"),
     })
 }
 
