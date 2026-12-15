@@ -73,11 +73,11 @@ pub const ASKABLE: [Route; 7] = [
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/trial/install"),
 ];
 
-/// KIFF's `asks.NeverAskable`: routes no ask names, whatever [`ASKABLE`] says.
 /// The highest version a phone reads (`vectors/asks-act.json`): an ask past it would wait unseen
 /// until it expires.
 pub const MAX_VERSION: u64 = 2_147_483_647;
 
+/// KIFF's `asks.NeverAskable`: routes no ask names, whatever [`ASKABLE`] says.
 pub const NEVER_ASKABLE: [Route; 18] = [
     route(Service::Kiff, "POST", "/v1/me/pairings"),
     route(Service::Kiff, "DELETE", "/v1/me/devices/{id}"),
@@ -131,6 +131,12 @@ fn plain(path: &str) -> bool {
             .split('/')
             .skip(1)
             .all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+/// A path with `~` written as itself: the escaping acts use writes it `%7E`, which KIFF refuses in
+/// an ask (no `%`), though `~` is a character an id may hold and means the same in a path.
+fn tilde_plain(path: &str) -> String {
+    path.replace("%7E", "~").replace("%7e", "~")
 }
 
 /// The service an askable act's `method` and `path` go to, or None for anything KIFF won't take
@@ -195,12 +201,12 @@ impl Ask {
             // the phone begins it, with the body this computer would send.
             Act::MakeLive { taf, version } => Ask::of(
                 "POST",
-                &crate::versions::switch_path(taf, *version),
+                &tilde_plain(&crate::versions::switch_path(taf, *version)),
                 &crate::versions::switch_body(),
             ),
             _ => {
                 let (method, path, body) = act.request()?;
-                Ask::of(method, &path, &body)
+                Ask::of(method, &tilde_plain(&path), &body)
             }
         }
     }
@@ -296,7 +302,8 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// The ask's id, status and end, as KIFF said them. No id, or no status, isn't KIFF's answer.
+    /// The ask's id, status and end, as KIFF said them. No id, no status or no end isn't KIFF's
+    /// answer: KIFF always says when an ask ends, and a wait with no end would never stop.
     pub fn read(body: &[u8]) -> Option<Asked> {
         let v: Value = serde_json::from_slice(body).ok()?;
         let text = |k: &str| {
@@ -308,7 +315,7 @@ impl Asked {
         Some(Asked {
             id: text("id")?,
             status: Status::of(&text("status")?),
-            expires_at: text("expires_at").unwrap_or_default(),
+            expires_at: text("expires_at")?,
         })
     }
 

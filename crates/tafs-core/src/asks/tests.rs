@@ -89,6 +89,42 @@ fn an_ask_is_exactly_the_acts_own_request_on_its_services_host() {
 }
 
 #[test]
+fn an_id_with_a_tilde_is_asked_with_the_tilde_as_itself() {
+    // The acts' escaping writes `~` as `%7E`; KIFF takes no `%` in an ask, and `~` means the same.
+    let act = Act::ConfirmDraft {
+        draft: "inbox.v2~a".into(),
+        version: "v3".into(),
+        trial: false,
+        kinds: None,
+    };
+    assert!(act.request().unwrap().1.contains("%7E"));
+    let ask = Ask::of_act(&act).expect("asked");
+    let wire: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
+    assert_eq!(
+        wire["url"],
+        "https://api.kiff.dev/v1/me/agent-drafts/inbox.v2~a/confirm"
+    );
+    let live = Act::MakeLive {
+        taf: "t~1".into(),
+        version: 2,
+    };
+    let wire: serde_json::Value =
+        serde_json::from_slice(Ask::of_act(&live).expect("asked").body()).unwrap();
+    assert_eq!(
+        wire["url"],
+        "https://cloud.tafs.kiff.dev/v1/tafs/t~1/versions/2/switch"
+    );
+    // Any other escape still isn't asked.
+    let spaced = Act::ConfirmDraft {
+        draft: "d 1".into(),
+        version: "v3".into(),
+        trial: false,
+        kinds: None,
+    };
+    assert!(Ask::of_act(&spaced).is_none());
+}
+
+#[test]
 fn only_kiffs_askable_routes_are_asked() {
     for (method, path, service) in [
         ("POST", "/v1/me/agent-drafts/d1/confirm", Service::Kiff),
@@ -303,6 +339,10 @@ fn kiffs_answers_read_as_said() {
         br#"{"id":"","status":"open"}"#,
         br#"{"id":"ask_1"}"#,
         br#"{"id":7,"status":"open"}"#,
+        // No end: KIFF always says one, and a wait with none would never stop.
+        br#"{"id":"ask_1","status":"open"}"#,
+        br#"{"id":"ask_1","status":"open","expires_at":""}"#,
+        br#"{"id":"ask_1","status":"open","expires_at":7}"#,
         b"not json",
     ] {
         assert!(
@@ -504,7 +544,10 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
     let unexpected = w.line("kiff.kiff_did_not_answer_expected").unwrap();
     let cases = [
         (
-            Ok((200, json!({"id": "ask_2", "status": "done"}))),
+            Ok((
+                200,
+                json!({"id": "ask_2", "status": "done", "expires_at": "y"}),
+            )),
             Checked::Failed(unexpected.clone()),
         ),
         (
@@ -524,7 +567,10 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
     let mut kiff = Fake::answering(vec![Ok((404, json!({"error": "not_found"})))]);
     assert!(matches!(check(&w, &asked, &mut kiff), Checked::Failed(why) if !why.is_empty()));
     // A word this app doesn't know is read, and waited on: never done.
-    let mut kiff = Fake::answering(vec![Ok((200, json!({"id": "ask_1", "status": "signed"})))]);
+    let mut kiff = Fake::answering(vec![Ok((
+        200,
+        json!({"id": "ask_1", "status": "signed", "expires_at": "y"}),
+    ))]);
     assert!(
         matches!(check(&w, &asked, &mut kiff), Checked::Now(a) if a.status == Status::NotKnown && !a.status.is_over())
     );

@@ -15,8 +15,11 @@ pub const KIFF_HOST: &str = "api.kiff.dev";
 pub const TAFS_CLOUD_HOST: &str = "cloud.tafs.kiff.dev";
 
 /// How the session approves (contract §1.1, §1.2).
+///
+/// A kept word is read as KIFF's is ([`ApprovalMode::from_kiff`]): one this build doesn't know
+/// reads as view, so a session kept by a later build stays signed in here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", from = "String")]
 pub enum ApprovalMode {
     /// Reads, refuses and answers hand-offs; approves nothing.
     View,
@@ -27,6 +30,12 @@ pub enum ApprovalMode {
     /// Approves nothing here, as view, but may ask the phone that paired it to sign an act
     /// (`asks`): KIFF's `phone`, a software key added with a phone that still stands.
     Phone,
+}
+
+impl From<String> for ApprovalMode {
+    fn from(word: String) -> ApprovalMode {
+        ApprovalMode::from_kiff(Some(&word))
+    }
 }
 
 impl ApprovalMode {
@@ -170,6 +179,18 @@ mod tests {
             "access_token": "secret-token", "expires_in": 100, "tenant": "t1", "subject": "u1", "approval_mode": mode
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_kept_word_this_build_doesnt_know_reads_as_view() {
+        let read = |w: &str| serde_json::from_value::<ApprovalMode>(serde_json::json!(w)).ok();
+        assert_eq!(read("phone"), Some(ApprovalMode::Phone));
+        assert_eq!(read("key"), Some(ApprovalMode::Key));
+        assert_eq!(read("watch"), Some(ApprovalMode::View));
+        assert_eq!(
+            serde_json::to_value(ApprovalMode::Phone).unwrap(),
+            serde_json::json!("phone")
+        );
     }
 
     #[test]
