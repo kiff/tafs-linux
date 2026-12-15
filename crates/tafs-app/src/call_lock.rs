@@ -1,6 +1,7 @@
 //! A call ends when the screen locks (`tafs_core::call_lock`): while a call is on, the app listens
 //! for what the desktop says on D-Bus. On the system bus, logind: this session's object, asked of
-//! it as `GetSession("auto")`, and on it `Lock` and the `LockedHint` and `Active` properties. On the
+//! it as `GetSession("auto")`, and on it `Lock` and the `LockedHint` and `Active` properties, also
+//! read once as they are when the watch has subscribed. On the
 //! session bus, the desktop's screen saver: `ActiveChanged`. And logind's `PrepareForSleep`, on
 //! its manager. Each is heard only from its own name,
 //! never from another sender. A bus or a service that isn't there is left: that desktop keeps the
@@ -162,6 +163,33 @@ async fn listen(
         Some(path),
         Some(LOGIND_SESSION),
     );
+    // A lock said before the subscriptions were in place isn't lost: the session is read once
+    // now, from logind itself, and a session already locked or off the screen ends the call.
+    let now = bus
+        .call_future(
+            Some(LOGIND),
+            path,
+            PROPERTIES,
+            "GetAll",
+            Some(&(LOGIND_SESSION,).to_variant()),
+            Some(glib::VariantTy::new("(a{sv})").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            5000,
+        )
+        .await;
+    if let Some(signal) = now.ok().as_ref().and_then(read_now) {
+        lock_heard(&inner, ends(signal));
+    }
+}
+
+/// The session as logind says it is now (`GetAll`'s `(a{sv})`): its `LockedHint` and `Active`,
+/// anything not a bool as not said; an answer of another shape is nothing.
+fn read_now(all: &glib::Variant) -> Option<LockSignal> {
+    let (props,): (std::collections::HashMap<String, glib::Variant>,) = all.get()?;
+    Some(LockSignal::SessionChanged {
+        locked_hint: props.get("LockedHint").and_then(|v| v.get::<bool>()),
+        active: props.get("Active").and_then(|v| v.get::<bool>()),
+    })
 }
 
 fn subscribe(
@@ -237,6 +265,7 @@ fn read(interface: &str, member: &str, params: &glib::Variant) -> Option<LockSig
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
     use std::collections::HashMap;
 
     fn changed(pairs: &[(&str, bool)]) -> glib::Variant {
@@ -529,6 +558,153 @@ mod tests {
                 settle(&locks, 6).await;
                 assert_eq!(locks.get(), 5, "no watch, no call to end");
                 assert_eq!(Rc::weak_count(&held), 0, "every subscription let go");
+            })
+        })
+        .expect("the test's own main loop");
+        bus.down();
+    }
+
+    /// logind's answer to `GetAll` on the session (`(a{sv})`): its `LockedHint` and `Active` as it
+    /// says them, anything not a bool as not said, and an answer of another shape as nothing.
+    #[test]
+    fn the_session_as_it_is_now_reads_as_said() {
+        let all = |pairs: Vec<(&str, glib::Variant)>| {
+            let map: HashMap<String, glib::Variant> =
+                pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+            (map,).to_variant()
+        };
+        assert_eq!(
+            read_now(&all(vec![
+                ("LockedHint", true.to_variant()),
+                ("Active", true.to_variant()),
+                ("IdleHint", false.to_variant()),
+            ])),
+            Some(LockSignal::SessionChanged {
+                locked_hint: Some(true),
+                active: Some(true)
+            })
+        );
+        assert_eq!(
+            read_now(&all(vec![("Active", false.to_variant())])),
+            Some(LockSignal::SessionChanged {
+                locked_hint: None,
+                active: Some(false)
+            })
+        );
+        assert_eq!(
+            read_now(&all(vec![
+                ("LockedHint", "yes".to_variant()),
+                ("Active", 0u32.to_variant()),
+            ])),
+            Some(LockSignal::SessionChanged {
+                locked_hint: None,
+                active: None
+            })
+        );
+        assert_eq!(read_now(&().to_variant()), None);
+        assert_eq!(read_now(&(true,).to_variant()), None);
+    }
+
+    /// The session is read only once its signals are subscribed, so a lock said between the two is
+    /// heard one way or the other.
+    #[test]
+    fn the_session_is_read_after_its_signals_are_subscribed() {
+        let code = include_str!("call_lock.rs");
+        let listen =
+            &code[code.find("async fn listen(").unwrap()..code.find("\nfn subscribe(").unwrap()];
+        let lock = listen.find("\"Lock\",").expect("Lock subscribed");
+        let changed = listen
+            .find("\"PropertiesChanged\",")
+            .expect("PropertiesChanged subscribed");
+        let read = listen.find("\"GetAll\",").expect("the session read");
+        assert!(read > lock && read > changed, "{listen}");
+        assert!(
+            listen.contains("lock_heard(&inner, ends(signal));"),
+            "{listen}"
+        );
+    }
+
+    /// A session already locked, or no longer on the screen, when the watch starts (the lock said
+    /// before the subscription was in place) is read once the subscriptions are made, and ends the
+    /// call once. A session unlocked and on the screen ends nothing, nor an answer that comes after
+    /// the watch went.
+    #[test]
+    fn a_session_locked_before_the_watch_listens_ends_the_call() {
+        let bus = gio::TestDBus::new(gio::TestDBusFlags::NONE);
+        bus.up();
+        let address = bus
+            .bus_address()
+            .expect("the test bus's address")
+            .to_string();
+        let ctx = glib::MainContext::new();
+        ctx.with_thread_default(|| {
+            ctx.block_on(async {
+                // The stand-in logind: GetSession("auto") gives _3, whose LockedHint and Active
+                // are as each case sets them.
+                let logind = connect(&address).await;
+                own(&logind, LOGIND).await;
+                let node = gio::DBusNodeInfo::for_xml(&format!(
+                    r#"<node><interface name="{LOGIND_MANAGER}"><method name="GetSession"><arg type="s" direction="in"/><arg type="o" direction="out"/></method></interface><interface name="{LOGIND_SESSION}"><property name="LockedHint" type="b" access="read"/><property name="Active" type="b" access="read"/></interface></node>"#
+                ))
+                .unwrap();
+                let _manager = logind
+                    .register_object(LOGIND_MANAGER_PATH, &node.lookup_interface(LOGIND_MANAGER).unwrap())
+                    .method_call(move |_, _, _, _, _, _, invocation| {
+                        let path = glib::variant::ObjectPath::try_from(SESSION.to_string()).unwrap();
+                        invocation.return_value(Some(&(path,).to_variant()));
+                    })
+                    .build()
+                    .unwrap();
+                let state = Rc::new(Cell::new((false, true)));
+                let reads = Rc::new(Cell::new(0u32));
+                // A watch the read takes away as it's answered: End call in that moment.
+                let goes: Rc<RefCell<Option<Watch>>> = Rc::new(RefCell::new(None));
+                let (s2, r2, g2) = (state.clone(), reads.clone(), goes.clone());
+                let _session = logind
+                    .register_object(SESSION, &node.lookup_interface(LOGIND_SESSION).unwrap())
+                    .property(move |_, _, _, _, name| {
+                        r2.set(r2.get() + 1);
+                        drop(g2.borrow_mut().take());
+                        let (locked, active) = s2.get();
+                        if name == "LockedHint" { locked } else { active }.to_variant()
+                    })
+                    .build()
+                    .unwrap();
+
+                let me = connect(&address).await;
+                let case = |locked: bool, active: bool| {
+                    state.set((locked, active));
+                    let locks = Rc::new(Cell::new(0u32));
+                    let l2 = locks.clone();
+                    (Watch::new(move || l2.set(l2.get() + 1)), locks)
+                };
+
+                let (watch, locks) = case(false, true);
+                listen(Rc::downgrade(&watch.inner), None, Some(me.clone())).await;
+                settle(&locks, 1).await;
+                assert!(reads.get() > 0, "the session is read once it's listened to");
+                assert_eq!(locks.get(), 0, "unlocked and on the screen: the call goes on");
+                drop(watch);
+
+                let (watch, locks) = case(true, true);
+                listen(Rc::downgrade(&watch.inner), None, Some(me.clone())).await;
+                settle(&locks, 1).await;
+                assert_eq!(locks.get(), 1, "already locked: the call ends once");
+                drop(watch);
+
+                let (watch, locks) = case(false, false);
+                listen(Rc::downgrade(&watch.inner), None, Some(me.clone())).await;
+                settle(&locks, 1).await;
+                assert_eq!(locks.get(), 1, "another session on the screen: the call ends once");
+                drop(watch);
+
+                let (watch, locks) = case(true, false);
+                let inner = Rc::downgrade(&watch.inner);
+                *goes.borrow_mut() = Some(watch);
+                listen(inner, None, Some(me.clone())).await;
+                settle(&locks, 1).await;
+                assert!(goes.borrow().is_none(), "the watch went as the read was answered");
+                assert_eq!(locks.get(), 0, "no watch, no call to end");
             })
         })
         .expect("the test's own main loop");

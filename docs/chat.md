@@ -223,7 +223,8 @@ In the iPad's order, in a column at most 720 wide:
   (this session's object, from `GetSession("auto")`: its `Lock`, and `LockedHint` or `Active`
   changing; and `PrepareForSleep` on its manager) and to the desktop's screen saver on the session bus
   (`ActiveChanged` from the freedesktop, GNOME, Cinnamon or MATE one), each heard only from its own
-  name. A lock, the lock hint set, the session no longer the active one on its seat, the screen
+  name. Once its signals are subscribed, the session is read once (`GetAll`), so a lock said
+  before then isn't lost. A lock, the lock hint set, the session no longer the active one on its seat, the screen
   saver on, or the computer going to sleep ends the call as End call does: `hangup` sent, no audio
   after it, the socket, microphone and speaker closed, the screen gone
   (`tafs_core::call_lock::ends`, `call_lock::watch`). The watch starts with the start, before
