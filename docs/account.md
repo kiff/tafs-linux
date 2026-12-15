@@ -210,12 +210,19 @@ with a spinner.
   closing the dialog saves nothing, as closing the sheet does.
 - **Saving again:** "Ready: tafs-chats.json, tafs-chats.txt. Share again" then saves them again.
   These are the iPad's words.
-- **When it fails,** why shows in red and the row says Try again:
-  - a refusal that carries tafs cloud's `words` (too many chats to export at once, say): those
-    words, in the person's language, as the iPad's `TafsCloud.refusal`; its English `error` is
-    never shown (`export_chats::refused_words`);
-  - an answer that wasn't read, a refusal with no words, or a 2xx that isn't what tafs cloud
-    sends: "Your chats weren't exported. Check your connection and try again.";
+- **When it fails,** why shows in red and the row says Try again, as Android's `ErrorWords.of`
+  and the Mac's `ChatsExport.why` say it (`export_chats::files_or_why`):
+  - a refusal that carries tafs cloud's `words` (too many chats with one taf to export at once,
+    503 `export_too_many_chats`, say): those words, in the person's language, as the iPad's
+    `TafsCloud.refusal` (`export_chats::refused_words`);
+  - a refusal with no words: "Your chats weren't exported." and what its status means
+    (`signin::plain_words`): a 5xx "It isn't working on our side right now. Try again later.",
+    a 401 "You're signed out. Sign in again.", a 403 not allowed, a 429 busy, else ours. Its
+    English `error` is never shown;
+  - an answer that came but isn't what tafs cloud sends (a 2xx that isn't an object, or one
+    over 32 MB): ours, "This app and the server didn't understand each other. We're on it.";
+  - only a read that didn't reach tafs cloud, or stopped on the way: "Your chats weren't
+    exported. Check your connection and try again.";
   - files that couldn't be saved: "…this computer couldn't save the files."
 - **The answer can be up to 32 MB**, as for receipts.
 - **The files are the person's alone:** they're written with mode 0600, whatever the umask, so

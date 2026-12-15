@@ -72,16 +72,15 @@ pub struct ExportSource {
 
 /// The export, split into its two files, or why not (`exportChats`).
 fn export(w: &WordBook, source: &ExportSource) -> Result<tafs_core::export_chats::Files, String> {
-    use tafs_core::export_chats;
-    let not_read = || export_chats::not_read(w).unwrap_or_default();
-    let a = crate::kiff::cloud_file(&source.token, &source.languages, export_chats::PATH)
-        .map_err(|_| not_read())?;
-    if !(200..300).contains(&a.status) {
-        // tafs cloud's refusal in the person's language (too many chats to export at once, say),
-        // else the app's own line.
-        return Err(export_chats::refused_words(a.status, &a.body).unwrap_or_else(not_read));
-    }
-    export_chats::split(&a.body).ok_or_else(not_read)
+    use tafs_core::export_chats::{self, Read};
+    let a = crate::kiff::cloud_file(&source.token, &source.languages, export_chats::PATH);
+    // Not reached, or stopped on the way, asks to check the connection; any answer says why.
+    let read = match &a {
+        Ok(a) => Read::Answer(a.status, &a.body),
+        Err(tafs_core::signin::KiffError::Offline) => Read::NotReached,
+        Err(_) => Read::Unreadable,
+    };
+    export_chats::files_or_why(w, read)
 }
 
 /// Both files into `dir`.
