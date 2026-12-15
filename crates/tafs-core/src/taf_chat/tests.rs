@@ -2426,3 +2426,140 @@ fn a_call_s_turns_draw_as_said_the_voice_under_its_own_name() {
     assert!(!l.lines.iter().any(|x| matches!(x, Line::Owner { .. })));
     assert!(l.pins.is_empty());
 }
+
+/// contracts/conversation-failed.json's conversation, with no `failed` and `ended` set (a JSON
+/// value, or left out), then changed by `edit`.
+fn with_ended(
+    ended: Option<Value>,
+    edit: impl FnOnce(&mut serde_json::Map<String, Value>),
+) -> TafChat {
+    let path = format!(
+        "{}/../../shared/contracts/conversation-failed.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut answer = file["answer"].as_object().unwrap().clone();
+    answer.remove("failed");
+    if let Some(e) = ended {
+        answer.insert("ended".into(), e);
+    }
+    edit(&mut answer);
+    chat_of(&Value::Object(answer).to_string())
+}
+
+const ENDED_LINE: &str = "Ended at 11:23 · 1 action's outcome isn't known";
+
+fn ended_shown(c: &TafChat) -> Option<String> {
+    lines(
+        &en(),
+        c,
+        &Whose {
+            name: Some("Rae"),
+            ask_coach: false,
+        },
+        &[],
+        at("2026-11-16T10:00:00Z"),
+    )
+    .unwrap()
+    .ended
+}
+
+#[test]
+fn how_a_silent_run_ended_is_tafs_cloud_s_words_as_they_are_last_in_the_chat() {
+    let c = with_ended(
+        Some(serde_json::json!({"run": "r-7", "words": format!("  {ENDED_LINE} ")})),
+        |_| {},
+    );
+    assert_eq!(
+        c.thread.ended,
+        Some(RunEnded {
+            run: "r-7".into(),
+            words: ENDED_LINE.into()
+        })
+    );
+    assert_eq!(ended_shown(&c).as_deref(), Some(ENDED_LINE));
+}
+
+#[test]
+fn an_ended_without_its_run_or_words_or_not_an_object_is_no_line_never_the_thread() {
+    for e in [
+        serde_json::json!({"words": ENDED_LINE}),
+        serde_json::json!({"run": "", "words": ENDED_LINE}),
+        serde_json::json!({"run": "r-7"}),
+        serde_json::json!({"run": "r-7", "words": " "}),
+        serde_json::json!({"run": 7, "words": ENDED_LINE}),
+        serde_json::json!(ENDED_LINE),
+        serde_json::json!([]),
+        Value::Null,
+    ] {
+        let c = with_ended(Some(e.clone()), |_| {});
+        assert!(c.loaded, "{e}: the thread still reads");
+        assert_eq!(c.thread.ended, None, "{e}");
+        assert_eq!(ended_shown(&c), None, "{e}");
+    }
+    assert_eq!(with_ended(None, |_| {}).thread.ended, None);
+}
+
+#[test]
+fn not_while_failed_is_served_the_taf_is_at_work_or_the_chat_is_busy() {
+    let e = || Some(serde_json::json!({"run": "r-7", "words": ENDED_LINE}));
+    // A failed run says its own line.
+    let failed = with_ended(e(), |a| {
+        a.insert(
+            "failed".into(),
+            serde_json::json!({"run": "r-7", "words": "The taf stopped before it finished."}),
+        );
+    });
+    assert_eq!(ended_shown(&failed), None);
+    // A null `failed` is none.
+    let null = with_ended(e(), |a| {
+        a.insert("failed".into(), Value::Null);
+    });
+    assert_eq!(ended_shown(&null).as_deref(), Some(ENDED_LINE));
+    // At work: its dots say so.
+    let working = with_ended(e(), |a| {
+        a.insert(
+            "working".into(),
+            serde_json::json!({"session": "s-1", "run": "r-8"}),
+        );
+    });
+    assert!(working.thinking());
+    assert_eq!(ended_shown(&working), None);
+    // Sending, the owner just wrote, or a run followed live: its end isn't yet.
+    let mut sending = with_ended(e(), |_| {});
+    sending.sending = true;
+    assert_eq!(ended_shown(&sending), None);
+    let mut awaiting = with_ended(e(), |_| {});
+    awaiting.awaiting = Some(at("2026-11-16T10:00:00Z"));
+    assert_eq!(ended_shown(&awaiting), None);
+    let mut live = with_ended(e(), |_| {});
+    live.streaming(at("2026-11-16T10:00:00Z"));
+    live.awaiting = None;
+    assert!(live.live.is_some());
+    assert_eq!(ended_shown(&live), None);
+    // A run that failed part-way here says its own line.
+    let mut here = with_ended(e(), |_| {});
+    here.ended = Some(Ended::Failed {
+        retry: "Plan my week".into(),
+    });
+    assert_eq!(ended_shown(&here), None);
+}
+
+#[test]
+fn the_chat_draws_how_a_silent_run_ended_in_the_dim_colour_last() {
+    let page = include_str!("../../../tafs-app/src/taf_chat.rs");
+    let at = page
+        .find("if let Some(ended) = &lines.ended {")
+        .expect("the chat draws `ended`");
+    let capped = page.find("if let Some(capped) = &lines.capped {").unwrap();
+    assert!(at > capped, "after the cap's line");
+    let block = &page[at..at + 400];
+    assert!(
+        block.contains(r#"text(ended, 14, 400, &["tafs-dim"])"#),
+        "{block}"
+    );
+    assert!(
+        block.contains(r#"set_widget_name("chat.ended")"#),
+        "{block}"
+    );
+}

@@ -2793,6 +2793,14 @@ impl Page {
             b.append(&text(capped, 14, 400, &["tafs-ink"]));
             column.append(&b);
         }
+        // How a silent run ended: tafs cloud's words as they are, last, in the dim colour (it isn't
+        // a failure), with nothing to press.
+        if let Some(ended) = &lines.ended {
+            let l = text(ended, 14, 400, &["tafs-dim"]);
+            l.set_selectable(true);
+            l.set_widget_name("chat.ended");
+            column.append(&l);
+        }
         // tafs cloud holds it, and sends it once the taf is done (`QueuedBubble`).
         if let Some((words, waits)) = &lines.queued {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
