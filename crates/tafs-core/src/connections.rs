@@ -237,8 +237,9 @@ fn visible(s: &str) -> String {
 }
 
 impl Picked {
-    /// planque's `picked`, read leniently: a list of another shape is none, and a file that
-    /// doesn't read (no id, an id or title that isn't text) is left out, never the grant.
+    /// planque's `picked`, read leniently: a list of another shape is none, a file that doesn't
+    /// read (no id, or an id that isn't text) is left out, never the grant, and a title that
+    /// isn't text is no title.
     fn read_all(v: Option<&Value>) -> Option<Vec<Picked>> {
         let files = v?.as_array()?;
         Some(
@@ -250,10 +251,13 @@ impl Picked {
                     if id.is_empty() {
                         return None;
                     }
-                    let title = match o.get("title") {
-                        None | Some(Value::Null) => String::new(),
-                        Some(t) => visible(t.as_str()?).trim().to_string(),
-                    };
+                    // A title that isn't text is no title: the file is still one the
+                    // connection reaches, so it's shown by its id, as the iPhone and Android.
+                    let title = o
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(|t| visible(t).trim().to_string())
+                        .unwrap_or_default();
                     Some(Picked {
                         id: id.to_string(),
                         title: if title.is_empty() {
@@ -1535,8 +1539,8 @@ mod tests {
             .iter()
             .map(|p| (p.id.as_str(), p.title.as_str()))
             .collect();
-        // A file without an id, or with an id or title that isn't text, is left out; one with no
-        // title left is shown by its id, as the iPhone, the Mac and Windows.
+        // A file without an id, or with an id that isn't text, is left out; one with no title
+        // left, or a title that isn't text, is shown by its id, as the iPhone and Android.
         assert_eq!(
             titles,
             [
@@ -1545,11 +1549,12 @@ mod tests {
                 ("f3", "f3"),
                 ("f4", "f4"),
                 ("f5", "Tab here"),
+                ("f6", "f6"),
             ]
         );
         assert_eq!(
             row_picked(&w, &g).unwrap().as_deref(),
-            Some("Reaches only: Orders 2026, Stock list, f3, f4, Tab here")
+            Some("Reaches only: Orders 2026, Stock list, f3, f4, Tab here, f6")
         );
         // Nothing picked, or a list of another shape: no line, and the grant still reads.
         assert_eq!(

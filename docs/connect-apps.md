@@ -150,8 +150,8 @@ planque's words with what stops.
 chosen in Google's picker, planque's `PLANQUE_PICKED_FILES`): planque's `picked[]` (`id`,
 `title`), through `connect.picked.reaches` ("Reaches only: Orders 2026, Stock"), the titles joined
 by ", ". A title is drawn with its direction marks taken out and each control character a space,
-then trimmed. A file without an id, or with an id or title that isn't text, is left out, and one
-with no title left is shown by its id, as the iPhone, the Mac and Windows. A list of another shape
+then trimmed. A file without an id, or with an id that isn't text, is left out, and one with no
+title left, or a title that isn't text, is shown by its id, as the iPhone and Android. A list of another shape
 is none, never the connection. It's read only: choosing other files is a signed `picking`/`picked`
 pair the phone approves, so this computer offers no button, as the Mac (`row_picked`).
 
