@@ -327,3 +327,205 @@ fn kiffs_refusals_read_by_status_and_word() {
     );
     assert_eq!(Refused::read(500, b"oops"), Refused::Other);
 }
+
+/// `vectors/asks-ask.json`: the act's own request in, the ask this computer sends out, or none.
+fn words() -> WordBook {
+    WordBook::load(&WordBook::default_root(), "en").unwrap()
+}
+
+/// KIFF as the app's HTTP: each call answered in turn, and what was sent kept.
+struct Fake {
+    sent: Vec<SignedAsk>,
+    read: Vec<String>,
+    answers: Vec<Result<Answer, String>>,
+}
+
+impl Fake {
+    fn answering(answers: Vec<Result<(u16, serde_json::Value), String>>) -> Fake {
+        Fake {
+            sent: vec![],
+            read: vec![],
+            answers: answers
+                .into_iter()
+                .map(|a| {
+                    a.map(|(status, body)| Answer {
+                        status,
+                        body: serde_json::to_vec(&body).unwrap(),
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    fn next(&mut self) -> Result<Answer, String> {
+        assert!(!self.answers.is_empty(), "one call too many");
+        self.answers.remove(0)
+    }
+}
+
+impl Calls for Fake {
+    fn send(&mut self, signed: &SignedAsk) -> Result<Answer, String> {
+        self.sent.push(signed.clone());
+        self.next()
+    }
+
+    fn read(&mut self, path: &str) -> Result<Answer, String> {
+        self.read.push(path.into());
+        self.next()
+    }
+
+    fn signed_at(&mut self) -> String {
+        AT.into()
+    }
+}
+
+fn open() -> serde_json::Value {
+    json!({"id": "ask_1", "status": "open", "expires_at": "2026-12-15T01:10:00Z"})
+}
+
+#[test]
+fn an_ask_sends_the_acts_request_signed_and_waits_on_kiffs_id() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key.to_kept());
+    let mut kiff = Fake::answering(vec![Ok((201, open()))]);
+    let sent = ask(&w, &kept, &confirm(), &mut kiff);
+    assert_eq!(
+        sent,
+        Sent::Asked(Asked {
+            id: "ask_1".into(),
+            status: Status::Open,
+            expires_at: "2026-12-15T01:10:00Z".into(),
+        })
+    );
+    let expected = Ask::of_act(&confirm())
+        .unwrap()
+        .sign("t_acme", &key, AT)
+        .unwrap();
+    assert_eq!(kiff.sent.len(), 1);
+    assert_eq!(kiff.sent[0].body(), expected.body());
+    assert!(kiff.sent[0].header().starts_with(&format!("t={AT},v1=")));
+}
+
+#[test]
+fn nothing_is_sent_for_a_session_that_may_not_ask_or_an_act_no_phone_is_asked_for() {
+    let w = words();
+    let key = DeviceKey::generate().to_kept();
+    for kept in [
+        session(ApprovalMode::View, Some("t_acme"), &key),
+        session(ApprovalMode::Key, Some("t_acme"), &key),
+        session(ApprovalMode::Phone, None, &key),
+        session(ApprovalMode::Phone, Some("t_acme"), ""),
+    ] {
+        let mut kiff = Fake::answering(vec![]);
+        assert_eq!(ask(&w, &kept, &confirm(), &mut kiff), Sent::NotAsked);
+        assert!(kiff.sent.is_empty());
+    }
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key);
+    let off_list = Act::ConfirmDraft {
+        draft: "../pairings".into(),
+        version: "v3".into(),
+        trial: false,
+        kinds: None,
+    };
+    let mut kiff = Fake::answering(vec![]);
+    assert_eq!(ask(&w, &kept, &off_list, &mut kiff), Sent::NotAsked);
+    assert!(kiff.sent.is_empty());
+}
+
+#[test]
+fn kiffs_refusals_end_the_ask_and_an_unreadable_taking_is_no_ask() {
+    let w = words();
+    let key = DeviceKey::generate().to_kept();
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key);
+    let cases = [
+        (
+            Ok((409, json!({"error": "ask_open"}))),
+            Sent::Refused(Refused::AskOpen),
+        ),
+        (
+            Ok((403, json!({"error": "asks_paused"}))),
+            Sent::Refused(Refused::Paused),
+        ),
+        (
+            Ok((403, json!({"error": "view_only"}))),
+            Sent::Refused(Refused::ViewOnly),
+        ),
+        (
+            Ok((503, json!({"error": "ask_unavailable"}))),
+            Sent::Refused(Refused::Unavailable),
+        ),
+        (Ok((401, json!({}))), Sent::SignedOut),
+        (Err("offline".to_string()), Sent::Failed("offline".into())),
+    ];
+    for (answer, expected) in cases {
+        let mut kiff = Fake::answering(vec![answer]);
+        assert_eq!(ask(&w, &kept, &confirm(), &mut kiff), expected);
+    }
+    let unexpected = w.line("kiff.kiff_did_not_answer_expected").unwrap();
+    for body in [
+        json!({"status": "open"}),
+        json!({"id": "..", "status": "open"}),
+        json!({"id": "", "status": "open"}),
+    ] {
+        let mut kiff = Fake::answering(vec![Ok((201, body.clone()))]);
+        assert_eq!(
+            ask(&w, &kept, &confirm(), &mut kiff),
+            Sent::Failed(unexpected.clone()),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
+    let w = words();
+    let asked = Asked::read(&serde_json::to_vec(&open()).unwrap()).unwrap();
+    let mut kiff = Fake::answering(vec![Ok((
+        200,
+        json!({"id": "ask_1", "status": "done", "created_at": "x", "expires_at": "y", "ended_at": "z"}),
+    ))]);
+    let now = check(&w, &asked, &mut kiff);
+    assert_eq!(kiff.read, vec!["/v1/me/asks/ask_1".to_string()]);
+    let Checked::Now(now) = now else {
+        panic!("{now:?}")
+    };
+    assert_eq!(now.status, Status::Done);
+    assert!(now.status.is_over());
+
+    let unexpected = w.line("kiff.kiff_did_not_answer_expected").unwrap();
+    let cases = [
+        (
+            Ok((200, json!({"id": "ask_2", "status": "done"}))),
+            Checked::Failed(unexpected.clone()),
+        ),
+        (
+            Ok((200, json!({"id": "ask_1"}))),
+            Checked::Failed(unexpected.clone()),
+        ),
+        (Ok((401, json!({}))), Checked::SignedOut),
+        (
+            Err("offline".to_string()),
+            Checked::Failed("offline".into()),
+        ),
+    ];
+    for (answer, expected) in cases {
+        let mut kiff = Fake::answering(vec![answer]);
+        assert_eq!(check(&w, &asked, &mut kiff), expected);
+    }
+    let mut kiff = Fake::answering(vec![Ok((404, json!({"error": "not_found"})))]);
+    assert!(matches!(check(&w, &asked, &mut kiff), Checked::Failed(why) if !why.is_empty()));
+    // A word this app doesn't know is read, and waited on: never done.
+    let mut kiff = Fake::answering(vec![Ok((200, json!({"id": "ask_1", "status": "signed"})))]);
+    assert!(
+        matches!(check(&w, &asked, &mut kiff), Checked::Now(a) if a.status == Status::NotKnown && !a.status.is_over())
+    );
+    // An id that names another route is never read.
+    let dots = Asked {
+        id: "..".into(),
+        ..asked.clone()
+    };
+    let mut kiff = Fake::answering(vec![]);
+    assert_eq!(check(&w, &dots, &mut kiff), Checked::Failed(unexpected));
+    assert!(kiff.read.is_empty());
+}

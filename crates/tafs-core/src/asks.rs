@@ -20,6 +20,8 @@ use serde_json::Value;
 use crate::keys::DeviceKey;
 use crate::session::{KeptSession, KIFF_HOST, TAFS_CLOUD_HOST};
 use crate::signed::Act;
+use crate::signin::Answer;
+use crate::words::WordBook;
 
 /// Where an ask goes: KIFF's API.
 pub const ASKS_PATH: &str = "/v1/me/asks";
@@ -339,6 +341,102 @@ impl Refused {
             _ => Refused::Other,
         }
     }
+}
+
+/// The calls an ask makes, the app's HTTP: KIFF's API, with the session's token.
+pub trait Calls {
+    /// The signed ask to KIFF's `POST /v1/me/asks`, `KIFF-Device-Signature` beside it.
+    fn send(&mut self, signed: &SignedAsk) -> Result<Answer, String>;
+    /// `GET` at KIFF of this path ([`Asked::path`]).
+    fn read(&mut self, path: &str) -> Result<Answer, String>;
+    /// A `signed_at` from every approval's clock, never repeated.
+    fn signed_at(&mut self) -> String;
+}
+
+/// What sending an ask came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sent {
+    /// KIFF took it: the phone has it, and this computer waits on it ([`check`]).
+    Asked(Asked),
+    /// KIFF didn't take it, and why.
+    Refused(Refused),
+    /// Nothing sent: this session may not ask ([`may_ask`]), or the act isn't one a phone is asked
+    /// for.
+    NotAsked,
+    /// KIFF's `401`: the session ended.
+    SignedOut,
+    /// It didn't get there, or KIFF's answer wasn't one: in the app's words.
+    Failed(String),
+}
+
+/// Asks the phone for `act`: the ask made from the act's own request ([`Ask::of_act`]), signed by
+/// the device key with nothing asked of the person, and sent to KIFF. Nothing is sent for a
+/// session that may not ask, or an act no phone is asked for.
+pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) -> Sent {
+    let (true, Some(tenant), Some(key), Some(ask)) = (
+        may_ask(kept),
+        kept.tenant.as_deref(),
+        kept.key(),
+        Ask::of_act(act),
+    ) else {
+        return Sent::NotAsked;
+    };
+    let Some(signed) = ask.sign(tenant, &key, &calls.signed_at()) else {
+        return Sent::NotAsked;
+    };
+    let answer = match calls.send(&signed) {
+        Ok(a) => a,
+        Err(why) => return Sent::Failed(why),
+    };
+    match answer.status {
+        401 => Sent::SignedOut,
+        200..=299 => match Asked::read(&answer.body) {
+            Some(asked) if asked.path().is_some() => Sent::Asked(asked),
+            _ => Sent::Failed(unexpected(w)),
+        },
+        status => Sent::Refused(Refused::read(status, &answer.body)),
+    }
+}
+
+/// What reading an ask again came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Checked {
+    /// Where the ask is now, as KIFF says ([`Status::is_over`] says whether to stop waiting).
+    Now(Asked),
+    /// KIFF's `401`: the session ended.
+    SignedOut,
+    /// It didn't get there, KIFF refused the read, or its answer was for another ask or none: in
+    /// the app's words. The wait goes on until the ask's end; nothing is shown as done.
+    Failed(String),
+}
+
+/// Reads `asked` again at KIFF (`GET /v1/me/asks/{id}`). An answer about another ask is no
+/// answer.
+pub fn check(w: &WordBook, asked: &Asked, calls: &mut impl Calls) -> Checked {
+    let Some(path) = asked.path() else {
+        return Checked::Failed(unexpected(w));
+    };
+    let answer = match calls.read(&path) {
+        Ok(a) => a,
+        Err(why) => return Checked::Failed(why),
+    };
+    match answer.status {
+        401 => Checked::SignedOut,
+        200..=299 => match Asked::read(&answer.body) {
+            Some(now) if now.id == asked.id => Checked::Now(now),
+            _ => Checked::Failed(unexpected(w)),
+        },
+        _ => Checked::Failed(
+            crate::signin::refusal(&answer, Some(w))
+                .words(w)
+                .unwrap_or_default(),
+        ),
+    }
+}
+
+fn unexpected(w: &WordBook) -> String {
+    w.line("kiff.kiff_did_not_answer_expected")
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
