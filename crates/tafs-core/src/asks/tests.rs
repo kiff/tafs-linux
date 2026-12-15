@@ -529,3 +529,51 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
     assert_eq!(check(&w, &dots, &mut kiff), Checked::Failed(unexpected));
     assert!(kiff.read.is_empty());
 }
+
+#[test]
+fn every_computer_asks_as_the_shared_vector_says() {
+    let path = format!(
+        "{}/../../shared/vectors/asks-ask.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let body_of = |r: &Value| -> String {
+        match r.get("body_repeat") {
+            Some(rep) => rep["text"]
+                .as_str()
+                .unwrap()
+                .repeat(rep["count"].as_u64().unwrap() as usize),
+            None => r["body"].as_str().unwrap().to_string(),
+        }
+    };
+    let asked = v["asked"].as_array().unwrap();
+    assert!(!asked.is_empty());
+    for c in asked {
+        let (name, r) = (c["name"].as_str().unwrap(), &c["request"]);
+        let body = body_of(r);
+        let ask = Ask::of(
+            r["method"].as_str().unwrap(),
+            r["path"].as_str().unwrap(),
+            body.as_bytes(),
+        )
+        .unwrap_or_else(|| panic!("{name}"));
+        let sent: Value = serde_json::from_slice(ask.body()).unwrap();
+        assert_eq!(sent, c["ask"], "{name}");
+        let digest = format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(body.as_bytes())
+        );
+        assert_eq!(digest, c["body_sha256"].as_str().unwrap(), "{name}");
+    }
+    let never = v["never_asked"].as_array().unwrap();
+    assert!(!never.is_empty());
+    for c in never {
+        let (name, r) = (c["name"].as_str().unwrap(), &c["request"]);
+        let ask = Ask::of(
+            r["method"].as_str().unwrap(),
+            r["path"].as_str().unwrap(),
+            body_of(r).as_bytes(),
+        );
+        assert!(ask.is_none(), "{name}");
+    }
+}
