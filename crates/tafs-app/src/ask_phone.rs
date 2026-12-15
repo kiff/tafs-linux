@@ -13,6 +13,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use tafs_core::asks::{self, Checked, HeldAsk, Sent, Status};
+use tafs_core::needs_you::PhoneAsk;
 use tafs_core::session::KeptSession;
 use tafs_core::signed::Act;
 use tafs_core::signin::Answer;
@@ -32,16 +33,17 @@ pub fn offers(kept: Option<&KeptSession>) -> bool {
 }
 
 /// The ask's place on a held call's card: "Approve once", and, once asked, the
-/// lines `asks::shown` gives, drawn again with each change.
-pub fn ask_box(w: &Rc<WordBook>, act: Act, languages: Vec<String>) -> gtk::Box {
+/// lines `asks::shown` gives, drawn again with each change. It takes a [`PhoneAsk`], which only a
+/// hold the phone is asked for makes (`CardLines::phone_ask`), so nothing here can send another.
+pub fn ask_box(w: &Rc<WordBook>, act: PhoneAsk, languages: Vec<String>) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
     b.set_widget_name("held.ask-phone");
     draw(&b, w, &act, &languages);
     b
 }
 
-fn call_of(act: &Act) -> String {
-    match act {
+fn call_of(act: &PhoneAsk) -> String {
+    match act.act() {
         Act::ApproveOnce { call, .. } => call.clone(),
         _ => String::new(),
     }
@@ -61,7 +63,7 @@ fn set(call: &str, ask: Option<HeldAsk>) {
     });
 }
 
-fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &Act, languages: &[String]) {
+fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &PhoneAsk, languages: &[String]) {
     while let Some(child) = b.first_child() {
         b.remove(&child);
     }
@@ -156,7 +158,7 @@ fn kept() -> Option<KeptSession> {
 }
 
 /// "Approve once", or Ask again: the act sent to KIFF as an ask, then waited on.
-fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: Act, languages: Vec<String>) {
+fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: PhoneAsk, languages: Vec<String>) {
     let call = call_of(&act);
     if matches!(now_of(&call), Some(HeldAsk::Sending)) {
         return;
@@ -175,7 +177,7 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: Act, languages: Vec<St
                 languages: &languages,
                 w: &words,
             };
-            asks::ask(&words, &kept, &act2, &mut calls)
+            asks::ask(&words, &kept, act2.act(), &mut calls)
         })
         .await
         .unwrap_or(Sent::NotAsked);
@@ -208,7 +210,7 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: Act, languages: Vec<St
 async fn wait(
     b: glib::WeakRef<gtk::Box>,
     w: Rc<WordBook>,
-    act: Act,
+    act: PhoneAsk,
     languages: Vec<String>,
     mut asked: asks::Asked,
 ) {
@@ -265,7 +267,7 @@ async fn wait(
 
 /// Cancel on an open ask: signed by the device key with no body. Refused (it ended on the phone
 /// first), the ask is read again for how.
-fn cancel(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: Act, languages: Vec<String>) {
+fn cancel(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: PhoneAsk, languages: Vec<String>) {
     let call = call_of(&act);
     let Some(HeldAsk::Asked(asked)) = now_of(&call) else {
         return;
@@ -322,7 +324,7 @@ fn same_ask(call: &str, asked: &asks::Asked) -> bool {
     matches!(now_of(call), Some(HeldAsk::Asked(a)) if a.id == asked.id)
 }
 
-fn redraw(b: &glib::WeakRef<gtk::Box>, w: &Rc<WordBook>, act: &Act, languages: &[String]) {
+fn redraw(b: &glib::WeakRef<gtk::Box>, w: &Rc<WordBook>, act: &PhoneAsk, languages: &[String]) {
     if let Some(b) = b.upgrade() {
         draw(&b, w, act, languages);
     }

@@ -105,6 +105,20 @@ pub struct CardLines {
     pub purchase: bool,
 }
 
+/// A held call's Approve once that this computer may ask of its phone. Only
+/// [`CardLines::phone_ask`] makes one, and only for a hold [`CardLines::asks_phone`] takes, so the
+/// card's button and the ask it sends can't name a purchase, a fill, an install or a hold read in
+/// part, whatever draws them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhoneAsk(crate::signed::Act);
+
+impl PhoneAsk {
+    /// The hold's Approve once, as the ask names it.
+    pub fn act(&self) -> &crate::signed::Act {
+        &self.0
+    }
+}
+
 impl CardLines {
     /// Whether this computer, when it can't approve, sends the hold's Approve once to the phone
     /// as an ask, as the Mac's `HeldAsk.offers` and Android's `heldAskable`: a hold of KIFF's,
@@ -119,6 +133,15 @@ impl CardLines {
             && !self.purchase
             && self.kiff_id.is_some()
             && self.accounting_version.is_some()
+    }
+
+    /// The hold's Approve once to ask of the phone: none unless [`Self::asks_phone`].
+    pub fn phone_ask(&self) -> Option<PhoneAsk> {
+        let call = self.kiff_id.clone().filter(|_| self.asks_phone())?;
+        Some(PhoneAsk(crate::signed::Act::ApproveOnce {
+            call,
+            accounting_version: self.accounting_version,
+        }))
     }
 }
 
@@ -549,6 +572,15 @@ mod tests {
         let purchase = card(json!({"purchase": {"case_id": "pc_1", "version": 2}}));
         assert!(purchase.purchase);
         assert!(!purchase.asks_phone());
+        // The ask itself is made only for a hold the phone is asked for.
+        assert_eq!(purchase.phone_ask(), None);
+        assert_eq!(
+            card(json!({})).phone_ask().map(|a| a.act().clone()),
+            Some(crate::signed::Act::ApproveOnce {
+                call: "exc_1".into(),
+                accounting_version: Some(7),
+            })
+        );
         assert!(card(json!({"purchase": null})).asks_phone());
         // A fill in the person's Chrome: only the phone's release allows it.
         assert!(!card(
