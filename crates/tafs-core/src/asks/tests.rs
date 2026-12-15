@@ -98,9 +98,18 @@ fn only_kiffs_askable_routes_are_asked() {
         ("POST", "/v1/tafs/t1/versions/2/go-back", Service::Tafs),
         ("POST", "/v1/tafs/t1/versions/2/live", Service::Tafs),
         ("POST", "/v1/tafs/t1/trial/install", Service::Tafs),
+        (
+            "POST",
+            "/v1/me/mandates/inbox.v2~a-b_c/extra-room",
+            Service::Kiff,
+        ),
+        ("POST", "/v1/tafs/t1/versions/10/live", Service::Tafs),
     ] {
         assert_eq!(askable(method, path), Some(service), "{method} {path}");
     }
+    let long = |n: usize| format!("/v1/me/agent-drafts/{}/confirm", "a".repeat(n));
+    assert!(askable("POST", &long(128)).is_some());
+    assert!(askable("POST", &long(129)).is_none());
     for (method, path) in [
         // Another method on an askable path.
         ("PUT", "/v1/me/mandates"),
@@ -134,6 +143,14 @@ fn only_kiffs_askable_routes_are_asked() {
         ("POST", "/v1/me/mandates/"),
         ("POST", "v1/me/mandates"),
         ("POST", "/v2/me/mandates"),
+        // What the phone never draws: a version not written plainly, an id it doesn't read.
+        ("POST", "/v1/tafs/t1/versions/0/live"),
+        ("POST", "/v1/tafs/t1/versions/03/switch"),
+        ("POST", "/v1/tafs/t1/versions/-1/live"),
+        ("POST", "/v1/tafs/t1/versions/v2/live"),
+        ("POST", "/v1/tafs/t1/versions/1234567890123456789/live"),
+        ("POST", "/v1/me/agent-drafts/a+b/confirm"),
+        ("POST", "/v1/me/agent-drafts/a@b/confirm"),
     ] {
         assert_eq!(askable(method, path), None, "{method} {path}");
         assert!(Ask::of(method, path, b"{}").is_none(), "{method} {path}");

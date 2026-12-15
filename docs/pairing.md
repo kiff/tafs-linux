@@ -73,7 +73,9 @@ A `phone` session approves nothing here, but it may ask the phone that paired it
   them: a draft confirmed, a version switched to, made live, and a trial installed. Every route KIFF never lets an ask
   name (`asks::NEVER_ASKABLE`: devices, keys, passkeys, members, sign-in, data export, deletion,
   the asks themselves) is refused here too, as is any path with an escape, a query, a fragment, an
-  empty, `.` or `..` segment.
+  empty, `.` or `..` segment. An ask is only what the phone draws (`vectors/asks-act.json`): each
+  id 1 to 128 URL-safe characters (letters, digits, `.`, `_`, `~`, `-`), each version a positive
+  whole number written plainly (`3`, never `03` or `0`).
 - **The ask is the act's own request** (`Ask::of_act`): `{"method", "url", "body"}` in that order,
   the url `https://` on the act's service (`api.kiff.dev` or `cloud.tafs.kiff.dev`), the body
   as text byte for byte, at most 64 KB, the whole ask at most 68 KB. A switch, which this computer
@@ -121,5 +123,5 @@ exact text, the nonce, the proof verified with the public key, the claim's body,
 contract names, a paired session kept view-only whatever the answer says, and as `phone` when
 KIFF says so, the wait's pace, its end with the code, and a cancel. `cargo test -p tafs-core
 asks`: each askable act's ask byte for byte, every route KIFF never asks refused, paths that
-aren't plain, the body's limit, the device key's signature over the ask and never over the act,
+aren't plain or that the phone doesn't draw, the body's limit, the device key's signature over the ask and never over the act,
 only a `phone` session asking, and KIFF's answers and refusals. No test reaches the network.
