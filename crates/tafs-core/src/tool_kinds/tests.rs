@@ -755,6 +755,61 @@ fn every_case_of_the_shared_gate_vector_draws_as_it_says() {
     }
 }
 
+/// A tool KIFF doesn't know that the person already signed as only reading: KIFF serves
+/// `gate_from: person_read` beside its limits gate, and the row says "you said it only reads",
+/// never "not known" or "asks you each time", with nothing to pick or take back, on a re-ask's
+/// card too. Never worked out from `kind` and `kind_from`: with no mark, or a mark beside any
+/// other gate, the row is drawn as before.
+#[test]
+fn a_read_the_person_signed_says_so_only_where_kiff_serves_it() {
+    let w = en();
+    const SIGNED: &str = r#"{"action":"x","title":"Look up orders","tool_class":"irreversible","kind":"read","kind_from":"person","kind_floor":"read","kind_unknown":true,"gate":"limits","gate_from":"person_read"}"#;
+    let said = rows(&cards(SIGNED)).remove(0);
+    assert!(said.said_reads);
+    let you_said = w.line("may_do.kind.you_said_reads").unwrap();
+    let heading = format!(
+        "{} · {}",
+        w.line("may_do.kind.read").unwrap(),
+        w.line("may_do.kind.opened_limits").unwrap()
+    );
+    for drawn in [
+        lines(&w, std::slice::from_ref(&said), &BTreeMap::new(), "Stripe"),
+        lines_on_phone(&w, std::slice::from_ref(&said), "Stripe"),
+    ] {
+        let drawn = drawn.unwrap().unwrap();
+        assert_eq!(drawn.groups.len(), 1);
+        assert_eq!(drawn.groups[0].heading, heading);
+        let row = &drawn.groups[0].rows[0];
+        assert_eq!(row.mark.as_deref(), Some(you_said.as_str()));
+        assert_eq!(row.why, None);
+        assert_eq!(row.say_reads, None);
+        assert_eq!(row.take_back, None);
+        assert!(!row.picked);
+    }
+    // No mark served: the same grant is drawn as KIFF's other fields say, never worked out from
+    // kind_from.
+    for g in [
+        SIGNED.replace(r#","gate_from":"person_read""#, ""),
+        SIGNED.replace("person_read", "someone_else"),
+        SIGNED.replace(r#""gate":"limits""#, r#""gate":"asks""#),
+        SIGNED.replace(
+            r#""gate":"limits""#,
+            r#""gate":"asks","gate_why":"access","gate_else":"limits""#,
+        ),
+    ] {
+        let row = rows(&cards(&g)).remove(0);
+        assert!(!row.said_reads, "{g}");
+        let drawn = lines(&w, &[row], &BTreeMap::new(), "Stripe")
+            .unwrap()
+            .unwrap();
+        assert_ne!(
+            drawn.groups[0].rows[0].mark.as_deref(),
+            Some(you_said.as_str()),
+            "{g}"
+        );
+    }
+}
+
 /// Past the vector: a gate this computer can't read never says "asks" for the access calls; a
 /// gate_why it doesn't read is not known; the guard limit splits no heading where it changes no
 /// line; and one kind with two served rules is two headings.
