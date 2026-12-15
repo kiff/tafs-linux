@@ -307,6 +307,61 @@ pub fn page(
     let body = gtk::Box::new(gtk::Orientation::Vertical, 16);
     body.set_margin_top(4);
     body.set_margin_bottom(12);
+    // Activity as the record: its Cases and Unknown senders sections, as tafs cloud serves them,
+    // for whoever manages the taf; each row opens a case's thread here, or a door's page over it.
+    if let (
+        false,
+        true,
+        Some(id),
+        crate::taf_chat::ChatSource::Cloud {
+            token,
+            languages,
+            signed_out,
+        },
+        false,
+    ) = (
+        t.sample,
+        t.manages,
+        &t.cloud_id,
+        &t.chat,
+        matches!(t.doors, crate::knocks::DoorsSource::None),
+    ) {
+        let model = crate::doors::shared(w.clone(), id.clone(), t.doors.clone());
+        let doors_taf = crate::doors::DoorsTaf {
+            name: t.name.clone(),
+            initial: t.initial.clone(),
+            color: t.color,
+        };
+        let (manages, my_email) = (t.manages, t.my_email.clone());
+        let opens = crate::activity_sections::SectionOpens {
+            case: {
+                let model = model.clone();
+                Rc::new(move |case: &str| model.open_case(case))
+            },
+            door: {
+                let model = model.clone();
+                Rc::new(move |door: &str, from: &gtk::Widget| {
+                    let opens = crate::doors::Opens {
+                        manages,
+                        my_email: my_email.clone(),
+                        focus: Some(door.to_string()),
+                        ..Default::default()
+                    };
+                    crate::doors::sheet(model.clone(), doors_taf.clone(), opens, from);
+                })
+            },
+        };
+        body.append(&crate::activity_sections::panel_for(
+            w.clone(),
+            id.clone(),
+            crate::activity_sections::SectionsSource {
+                token: token.clone(),
+                languages: languages.clone(),
+                signed_out: signed_out.clone(),
+            },
+            opens,
+        ));
+    }
     // `TafActivityList.parts`: for whoever manages the taf, its doors' knocks come first.
     if let (false, true, Some(id)) = (t.sample, t.manages, &t.cloud_id) {
         body.append(&crate::knocks::panel_for(
