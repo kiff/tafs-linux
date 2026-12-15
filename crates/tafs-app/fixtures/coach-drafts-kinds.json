@@ -1,0 +1,67 @@
+{
+  "drf_refunds": {
+    "status": 200,
+    "answer": {
+      "id": "drf_refunds",
+      "agent_id": "refunds-acme",
+      "status": "draft",
+      "version": "v1",
+      "label": "Refunds",
+      "cards": [
+        {
+          "grants": [
+            {
+              "action": "stripe__create_refund",
+              "title": "Refund a payment",
+              "per_action_max": [
+                {
+                  "quantity": "sum(amount)",
+                  "max": 5000,
+                  "unit": "EUR",
+                  "scale": 2
+                }
+              ],
+              "tool_class": "irreversible",
+              "gate": "asks",
+              "gate_why": "access",
+              "gate_else": "limits"
+            },
+            {
+              "action": "acme__lookup_order",
+              "title": "Look up an order",
+              "tool_class": "irreversible",
+              "kind": "write",
+              "kind_floor": "read",
+              "kind_unknown": true,
+              "gate": "limits"
+            },
+            {
+              "action": "acme__order_history",
+              "title": "Read order history",
+              "tool_class": "irreversible",
+              "kind": "read",
+              "kind_floor": "read",
+              "kind_unknown": true,
+              "gate": "limits",
+              "gate_from": "person_read"
+            }
+          ],
+          "aggregates": [
+            {
+              "quantity": "sum(amount)",
+              "limit": 50000,
+              "window": "calendar_day",
+              "unit": "EUR",
+              "scale": 2
+            },
+            {
+              "quantity": "count",
+              "limit": 20,
+              "window": "calendar_day"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -520,7 +520,9 @@ the contract's conversation), `coach-delete` (the same, `--page coach-delete`: i
 Delete question). `--coach-drafts <answers.json>` gives KIFF's answers to the drafts
 by id (`{"status", "answer"}`), never read: `coach-draft`
 (`crates/tafs-app/fixtures/coach-card.json` with `coach-drafts.json`: an approval with its Card
-read) and `coach-draft-refused` (`coach-drafts-refused.json`: KIFF's refusal, with Try again).
+read), `coach-draft-refused` (`coach-drafts-refused.json`: KIFF's refusal, with Try again) and
+`coach-draft-kinds` (`coach-drafts-kinds.json`: the Card's tools by kind, with a name alone, a
+tool KIFF doesn't know offered "It only reads", and one the person already signed as a read).
 `--coach-setup <answer.json>` gives tafs cloud's `GET /v1/setup` answer for Coach's tools, and
 `--page coach-tools` opens their step: `coach-tools` (`shared/contracts/setup-coach.json` over
 `coach-asks.json`). `--page coach` opens Coach mode at a third of the window over the Overview, and
