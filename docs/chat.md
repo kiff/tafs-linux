@@ -21,6 +21,9 @@ and the person's live chat (`conversation`). It's decoded as the iPad's `thread(
 - `working` (`{session, run?}`) strictly when it's there.
 - `steering`, `stopped` and `capped` leniently: one it can't read is none. `stopped` names any stop;
   an older tafs cloud's `capped` stands in for it.
+- `ended` (`{run, words}`, `RunEnded`) leniently: one without its `run` or its `words`, or not an
+  object, is none, never the thread with it. None while the conversation serves a `failed` (a null
+  one is none).
 - `components` must be a list. Of its cards, two are kept, and one it can't read is left out: an
   `ask_coach` card with words (`AskCoachCard`), and the loop card (`LoopCard`): a `confirm` with
   `loop`, an id `tafs-loop-…`, and at least one answer with both a label and a value. A taf's
@@ -199,7 +202,12 @@ In the iPad's order, in a column at most 720 wide:
 - Then the messages not sent, the dots while the taf works, what was written to its run and not
   read yet, why the latest run stopped at a cap ("Rae stopped: this task would cost more than its
   limit…", on the amber at 10%, `capWords`: `cost_cap`, `turn_cap`, `max_token`, `refused`) once
-  nothing is at work, and what tafs cloud holds to go next.
+  nothing is at work, how a silent run ended, and what tafs cloud holds to go next.
+- **How a silent run ended** (tafs docs/chat.md, "Stop, caps and failures"): a run that ended done
+  with no answer while a call wasn't sent or its outcome isn't known. tafs cloud's `words` as they
+  are (Activity's line for that run), in the dim colour, selectable, with nothing to press
+  (`chat.ended`). Not beside a run that failed part-way here, nor while the taf is at work, a
+  message is sending or the owner just wrote, or an answer streams.
 - **Where it opens, and ↓:** opened, the chat lands on the taf's latest held call (`chatWaiting`), in
   the middle, unless it's among the last three items, which the newest shows; else at the newest.
   It follows what arrives while its newest is in view. Read back, ↓ over its foot goes to the
