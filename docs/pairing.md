@@ -55,11 +55,38 @@ P-256, DER, standard base64) over `kiff.pair.claim.v1\n{nonce}\n{sha256 hex of t
   with **Try again**, where why is KIFF's own code (`invalid_proof`) or the app's line for what
   happened (offline).
 - The answer is the session (`access_token`, `expires_in`, `tenant`, `subject`, `device_id`). It
-  is kept **view-only** whatever the answer says (`pairing::kept`): this computer's key is in
-  software, and KIFF lets a software key approve nothing. KIFF answers `view` for a software key;
-  this keeps it so whatever the answer says. The view-only notice is then drawn from KIFF's
+  **approves nothing** whatever the answer says (`pairing::kept`): this computer's key is in
+  software, and KIFF lets a software key approve nothing. KIFF answers `phone` when the phone
+  that paired it can be asked to sign its acts (below), and `view` otherwise; `phone` is kept as
+  said, and any other word as view. A `phone` session meets every check a view one does. The
+  view-only notice is then drawn from KIFF's
   `/v1/me` (`approval_mode`), as for any session. It is also kept as paired
   (`KeptSession.paired`), so the notice says approvals go to the phone, with no button.
+
+## Asking the phone (`asks`)
+
+A `phone` session approves nothing here, but it may ask the phone that paired it to sign one act
+(KIFF's `POST /v1/me/asks`). Not wired to a screen yet: the core only.
+
+- **Only KIFF's askable acts** (`asks::ASKABLE`): confirming a draft, issuing or widening a Card,
+  and tafs cloud's switch, go back, live and trial install. This computer has acts for four of
+  them: a draft confirmed, a version switched to, made live, and a trial installed. Every route KIFF never lets an ask
+  name (`asks::NEVER_ASKABLE`: devices, keys, passkeys, members, sign-in, data export, deletion,
+  the asks themselves) is refused here too, as is any path with an escape, a query, a fragment, an
+  empty, `.` or `..` segment.
+- **The ask is the act's own request** (`Ask::of_act`): `{"method", "url", "body"}` in that order,
+  the url `https://` on the act's service (`api.kiff.dev` or `cloud.tafs.kiff.dev`), the body
+  as text byte for byte, at most 64 KB, the whole ask at most 68 KB. A switch, which this computer
+  never begins itself, is asked with the body it would send.
+- **Only a computer added with a phone** whose session KIFF calls `phone` asks (`asks::may_ask`);
+  a pairing with a security key KIFF didn't take keeps `phone` too, with no key.
+- **Signed by the device key with nothing asked of the person** (`Ask::sign`), over
+  `kiff.request.v1` for `POST /v1/me/asks` and the ask's bytes, as the talks-first draft is: the
+  ask grants nothing; the phone's signature does.
+- **KIFF's answers** (`Asked::read`, `Refused::read`): the ask's id, status and end; a status
+  of `open`, `done`, `declined`, `expired` or `ended`, and any other word as not known, never as
+  done, and still waited on until the ask's end; refusals `409 ask_open`, `403 asks_paused`, `403 view_only` (its phone removed),
+  `400 not_askable` and `503 ask_unavailable`.
 
 ## The session
 
@@ -91,4 +118,8 @@ computer's certificate authorities, so a network that requires a proxy reaches K
 
 `cargo test -p tafs-core pairing`: base32 against RFC 4648's vectors, the check code, the code's
 exact text, the nonce, the proof verified with the public key, the claim's body, every answer the
-contract names, a paired session kept view-only whatever the answer says, the wait's pace, its end with the code, and a cancel. No test reaches the network.
+contract names, a paired session kept view-only whatever the answer says, and as `phone` when
+KIFF says so, the wait's pace, its end with the code, and a cancel. `cargo test -p tafs-core
+asks`: each askable act's ask byte for byte, every route KIFF never asks refused, paths that
+aren't plain, the body's limit, the device key's signature over the ask and never over the act,
+only a `phone` session asking, and KIFF's answers and refusals. No test reaches the network.

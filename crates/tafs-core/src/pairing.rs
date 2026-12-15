@@ -265,8 +265,8 @@ pub fn claim_body_with_key(
 }
 
 /// The session a pairing with a security key keeps: KIFF's `approval_mode` (`passkey` once it
-/// takes the key; anything else, view, as KIFF says it), and the key's credential, so each
-/// approval asks that key and no other.
+/// takes the key; `phone` when it didn't and the phone that paired it may be asked; anything
+/// else, view), and the key's credential, so each approval asks that key and no other.
 pub fn kept_with_key(
     token: &DeviceToken,
     key: &DeviceKey,
@@ -284,22 +284,27 @@ pub fn kept_with_key(
             Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&credential.id));
         kept.security_key_public =
             Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&credential.public_key));
-    } else {
+    } else if kept.approval_mode != ApprovalMode::Phone {
         kept.approval_mode = ApprovalMode::View;
     }
     kept
 }
 
-/// The session a pairing keeps, bound to the key the phone approved. It is kept **view-only**
+/// The session a pairing keeps, bound to the key the phone approved. It approves **nothing**
 /// whatever the claim's answer says: this computer's key is in software (the code said
-/// `key_store: software`), and KIFF lets a software key approve nothing. KIFF answers `view` for
-/// a software key; this keeps it so whatever the answer says. The view-only notice is then drawn from KIFF's `/v1/me`, as
-/// for any session.
+/// `key_store: software`), and KIFF lets a software key approve nothing. KIFF answers `phone`
+/// when the phone that paired it can be asked to sign its acts (`asks`), which approves nothing
+/// here either, and `view` otherwise; any other word is kept as view. The view-only notice is
+/// then drawn from KIFF's `/v1/me`, as for any session.
 pub fn kept(token: &DeviceToken, key: &DeviceKey, now: i64) -> KeptSession {
+    let session = KeptSession::from_token(token, key, now);
     KeptSession {
-        approval_mode: ApprovalMode::View,
+        approval_mode: match session.approval_mode {
+            ApprovalMode::Phone => ApprovalMode::Phone,
+            _ => ApprovalMode::View,
+        },
         paired: true,
-        ..KeptSession::from_token(token, key, now)
+        ..session
     }
 }
 
@@ -583,6 +588,22 @@ mod tests {
     }
 
     #[test]
+    fn a_paired_computer_whose_phone_stands_asks_it_and_approves_nothing() {
+        let key = DeviceKey::generate();
+        let t = Script::new(vec![Ok(Answer {
+            status: 200,
+            body: br#"{"access_token":"tok","expires_in":60,"approval_mode":"phone"}"#.to_vec(),
+        })]);
+        let token = claim(&t, &claim_body("n", "p", "q"), None).unwrap();
+        let session = kept(&token, &key, 1_000);
+        assert_eq!(session.approval_mode, ApprovalMode::Phone);
+        assert!(session.approval_mode.is_view_only());
+        assert!(session.approval_mode.asks_phone());
+        assert!(session.paired);
+        assert!(session.security_key.is_none());
+    }
+
+    #[test]
     fn every_answer_the_contract_names() {
         let body = claim_body("n", "p", "q");
         let one = |answer| claim(&Script::new(vec![answer]), &body, None);
@@ -710,6 +731,19 @@ mod tests {
         assert_eq!(view.approval_mode, ApprovalMode::View);
         assert_eq!(view.security_key, None);
         assert_eq!(view.security_key_public, None);
+        // KIFF said phone (it didn't take the key, the phone may be asked): asks, holds no key.
+        let phone = kept_with_key(&token("phone"), &key, &cred, 0);
+        assert_eq!(phone.approval_mode, ApprovalMode::Phone);
+        assert_eq!(phone.security_key, None);
+        assert_eq!(phone.security_key_public, None);
+        // Any other word: view.
+        for word in ["key", "device_key", "Phone"] {
+            assert_eq!(
+                kept_with_key(&token(word), &key, &cred, 0).approval_mode,
+                ApprovalMode::View,
+                "{word}"
+            );
+        }
         let body = claim_body_with_key(
             "n",
             "p",

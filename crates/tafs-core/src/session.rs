@@ -24,6 +24,9 @@ pub enum ApprovalMode {
     Key,
     /// Approves with a passkey.
     Passkey,
+    /// Approves nothing here, as view, but may ask the phone that paired it to sign an act
+    /// (`asks`): KIFF's `phone`, a software key added with a phone that still stands.
+    Phone,
 }
 
 impl ApprovalMode {
@@ -33,13 +36,20 @@ impl ApprovalMode {
         match word {
             Some("key") => ApprovalMode::Key,
             Some("passkey") => ApprovalMode::Passkey,
+            Some("phone") => ApprovalMode::Phone,
             _ => ApprovalMode::View,
         }
     }
 
-    /// The view-only notice shows exactly when KIFF says view.
+    /// Whether this computer approves nothing itself: KIFF's view, and its phone, which only
+    /// asks. Every check a view session meets, a phone one meets too.
     pub fn is_view_only(self) -> bool {
-        self == ApprovalMode::View
+        matches!(self, ApprovalMode::View | ApprovalMode::Phone)
+    }
+
+    /// Whether this computer may ask its phone to sign an act (`asks`): KIFF's phone alone.
+    pub fn asks_phone(self) -> bool {
+        self == ApprovalMode::Phone
     }
 }
 
