@@ -160,6 +160,9 @@ draws is kiff/tafs's `vectors/plan-cards.json`, walked case by case in the tests
   (`plans.choose_price`): "Get Solo Plus on kiff.dev, Choose Solo Plus · €49 a month".
 - **Why not, in the button's place** on every card without a Buy, never a blank card or a
   disabled button (`Offering::no_buy`): "Current plan" on the account's plan; KIFF's
+  `scheduled_line` on a plan KIFF marks `scheduled`, the one the store already moves the account to
+  at the renewal (a downgrade chosen in the period), before any other reason, since a Buy would ask
+  for the same change twice (a mark with no line, or a pack's, changes nothing); KIFF's
   `billed_elsewhere` while another channel bills it; KIFF's `cancel_first` while the account holds
   a plan kiff.dev's checkout can't change; else the app's own line, "Not available here right
   now." (`plans.not_available`), also where KIFF sent no period for the price.

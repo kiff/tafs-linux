@@ -59,6 +59,12 @@ pub struct Item {
     pub product: Option<String>,
     /// `change` (`upgrade`, `downgrade`): a plan that would replace the account's plan.
     pub change: Option<String>,
+    /// A plan's `scheduled` is exactly `true`: the account moves to it at the renewal (a
+    /// downgrade chosen in the period), as KIFF read it from the store's own record.
+    pub scheduled: bool,
+    /// A plan's `scheduled_line`, KIFF's words for when it moves: "You'll move to Solo Plus at
+    /// your next renewal, on 9 January 2027.".
+    pub scheduled_line: Option<String>,
 }
 
 /// What an item draws, as the shared rule says (`vectors/offering-buy.json`'s `expect.draw`).
@@ -152,6 +158,12 @@ fn read_item(v: &Value) -> Option<Item> {
         buy: flag("buy"),
         product: said(v, "product"),
         change: said(v, "change"),
+        scheduled: kind == Kind::Plan && flag("scheduled"),
+        scheduled_line: if kind == Kind::Plan {
+            said(v, "scheduled_line")
+        } else {
+            None
+        },
         id,
         kind,
     })
@@ -265,6 +277,9 @@ impl Offering {
 pub enum NoBuy {
     /// The account's plan: "Current plan".
     Current,
+    /// The account already moves to it at the renewal, and KIFF sent its `scheduled_line`: a
+    /// Buy would ask the store for the same change twice.
+    Scheduled,
     /// Another channel bills the account's plan, and KIFF sent its `billed_elsewhere`.
     BilledElsewhere,
     /// The account holds a plan kiff.dev bills, its checkout only starts one, and KIFF sent its
@@ -363,7 +378,8 @@ pub fn builds(plan: &Item, before: &Item) -> bool {
 
 impl Offering {
     /// Why a plan has no Buy, whatever its `buy` says (`vectors/plan-cards.json`'s `slot`): the
-    /// account's plan; another channel bills the account's plan, with KIFF's line for it; the
+    /// account's plan; the plan the account already moves to at the renewal, with KIFF's
+    /// `scheduled_line`; another channel bills the account's plan, with KIFF's line for it; the
     /// account holds a plan (or the plan names a change) and kiff.dev's checkout only starts
     /// one, with KIFF's line for it; else not available here, in the app's words.
     pub fn no_buy(&self, item: &Item) -> Option<NoBuy> {
@@ -378,6 +394,12 @@ impl Offering {
             } else {
                 None
             };
+        }
+        // The change the store already holds for the renewal, in KIFF's words: before any other
+        // reason, since it's what is true of this plan. Marked with no line, it's drawn as any
+        // other card with no Buy.
+        if item.kind == Kind::Plan && item.scheduled && item.scheduled_line.is_some() {
+            return Some(NoBuy::Scheduled);
         }
         if item.kind == Kind::Plan && self.billed_elsewhere() {
             if self.words.billed_elsewhere.is_some() {
@@ -413,6 +435,7 @@ pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
         };
         let why = match why_not {
             Some(NoBuy::Current) => Some(w.get("plans.current", &[])?),
+            Some(NoBuy::Scheduled) => p.scheduled_line.clone(),
             Some(NoBuy::BilledElsewhere) => o.words.billed_elsewhere.clone(),
             Some(NoBuy::CancelFirst) => o.words.cancel_first.clone(),
             // The app's own line ("Not available here right now.").
@@ -966,6 +989,109 @@ mod tests {
         // Beside an item on sale, the line isn't drawn.
         let v = view(&w, &offering("kiff-offering-web.json")).unwrap();
         assert_eq!(v.none, None);
+    }
+
+    /// KIFF's mark on a plan the account already moves to at the renewal: its `scheduled_line` in
+    /// the Buy's place, before any other reason, and no Buy. A mark with no line, a blank line or
+    /// one of only marks draws the card as if unmarked; a pack's mark is no mark.
+    #[test]
+    fn a_plan_the_account_already_moves_to_shows_kiff_s_scheduled_line_in_the_buy_s_place() {
+        const LINE: &str = "You'll move to Solo Plus at your next renewal, on 9 January 2027.";
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let base = contract("kiff-offering-web.json")["answer"].clone();
+        let plan = |a: &mut Value, id: &str| -> usize {
+            a["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|i| i["id"] == id)
+                .unwrap()
+        };
+        let drawn = |a: &Value| view(&w, &Offering::read(a).unwrap()).unwrap();
+        let reasons = |v: &PlansView| v.plans.iter().map(|p| p.why_not).collect::<Vec<_>>();
+
+        let mut marked = base.clone();
+        let i = plan(&mut marked, "solo_plus");
+        marked["items"][i]["scheduled"] = true.into();
+        marked["items"][i]["scheduled_line"] = LINE.into();
+        let v = drawn(&marked);
+        assert_eq!(
+            reasons(&v),
+            [
+                Some(NoBuy::Current),
+                Some(NoBuy::Scheduled),
+                Some(NoBuy::CancelFirst)
+            ]
+        );
+        assert_eq!(v.plans[1].why.as_deref(), Some(LINE));
+        assert!(v.plans[1].buy.is_none());
+
+        // While a store bills the plan, the change it holds is still what is true of that card.
+        let mut store = marked.clone();
+        store["billed_by"] = "apple".into();
+        store["words"]["billed_elsewhere"] =
+            "Your plan is billed by the App Store. Change it there.".into();
+        let v = drawn(&store);
+        assert_eq!(v.plans[1].why_not, Some(NoBuy::Scheduled));
+        assert_eq!(v.plans[2].why_not, Some(NoBuy::BilledElsewhere));
+
+        // A mark with no line, a blank line or one of only marks: as if unmarked.
+        for said in [None, Some(""), Some("   "), Some("\u{200f}\u{200e}")] {
+            let mut bare = base.clone();
+            let i = plan(&mut bare, "solo_plus");
+            bare["items"][i]["scheduled"] = true.into();
+            if let Some(t) = said {
+                bare["items"][i]["scheduled_line"] = t.into();
+            }
+            assert_eq!(
+                reasons(&drawn(&bare)),
+                [
+                    Some(NoBuy::Current),
+                    Some(NoBuy::CancelFirst),
+                    Some(NoBuy::CancelFirst)
+                ],
+                "{said:?}"
+            );
+        }
+
+        // A line without the mark draws nothing of it.
+        let mut unmarked = base.clone();
+        let i = plan(&mut unmarked, "solo_plus");
+        unmarked["items"][i]["scheduled_line"] = LINE.into();
+        assert_eq!(drawn(&unmarked).plans[1].why_not, Some(NoBuy::CancelFirst));
+
+        // The account's own plan stays Current.
+        let mut current = base.clone();
+        let i = plan(&mut current, "solo");
+        current["items"][i]["scheduled"] = true.into();
+        current["items"][i]["scheduled_line"] = LINE.into();
+        assert_eq!(drawn(&current).plans[0].why_not, Some(NoBuy::Current));
+
+        // A plan on sale keeps its Buy: the mark never takes one away.
+        let mut on_sale = contract("kiff-offering-web-no-plan.json")["answer"].clone();
+        let i = plan(&mut on_sale, "solo_plus");
+        on_sale["items"][i]["scheduled"] = true.into();
+        on_sale["items"][i]["scheduled_line"] = LINE.into();
+        let v = drawn(&on_sale);
+        assert_eq!(v.plans[1].why_not, None);
+        assert!(v.plans[1].buy.is_some());
+
+        // A pack's mark is no mark.
+        let mut pack = base.clone();
+        let p = pack["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|i| i["kind"] == "pack")
+            .unwrap();
+        pack["items"][p]["scheduled"] = true.into();
+        pack["items"][p]["scheduled_line"] = LINE.into();
+        let o = Offering::read(&pack).unwrap();
+        assert!(o
+            .items
+            .iter()
+            .filter(|i| i.kind == Kind::Pack)
+            .all(|i| !i.scheduled && i.scheduled_line.is_none()));
     }
 
     #[test]
