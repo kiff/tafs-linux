@@ -3760,6 +3760,11 @@ fn kinds_section(
     for g in &k.groups {
         let group = gtk::Box::new(gtk::Orientation::Vertical, 4);
         group.append(&text(&g.heading, 13, 600, &["tafs-ink"]));
+        // For an access gate: which calls ask or are closed, then what the tool's other calls
+        // get, as KIFF serves them.
+        for l in &g.lines {
+            group.append(&text(l, 12, 400, &["tafs-soft"]));
+        }
         for r in &g.rows {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             row.set_widget_name(&format!("kinds.row.{}", r.action));
