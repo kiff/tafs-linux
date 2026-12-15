@@ -252,7 +252,11 @@ mod tests {
         assert_eq!(why(Read::Answer(200, b"[]")), ours);
         assert_eq!(why(Read::Answer(200, b"nope")), ours);
         let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
-        let f = files_or_why(&en, Read::Answer(200, br#"{"readable":"hi","tafs":[]}"#)).unwrap();
-        assert_eq!(f.text, "hi");
+        // Any 2xx is the answer, not only a 200.
+        for status in [200, 201, 204, 299] {
+            let f =
+                files_or_why(&en, Read::Answer(status, br#"{"readable":"hi","tafs":[]}"#)).unwrap();
+            assert_eq!(f.text, "hi", "{status}");
+        }
     }
 }
