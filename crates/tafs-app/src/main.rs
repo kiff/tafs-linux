@@ -3273,8 +3273,13 @@ impl App {
         // View-only: before it's paired, the notice's "Add this computer" pairs it, replacing the
         // session it has; once paired, the notice says approvals go to the phone.
         let paired = self.paired || self.kept.borrow().as_ref().is_some_and(|kept| kept.paired);
+        let via_phone = self.kept.borrow().as_ref().is_some_and(|kept| {
+            kept.paired && kept.approval_mode == tafs_core::session::ApprovalMode::Phone
+        });
         let add = view_only.then(|| {
-            if paired {
+            if via_phone {
+                shell::ViewOnly::ViaPhone
+            } else if paired {
                 shell::ViewOnly::Paired
             } else {
                 let me = self.clone();

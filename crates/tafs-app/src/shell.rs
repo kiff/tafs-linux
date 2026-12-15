@@ -1471,19 +1471,27 @@ pub enum ViewOnly {
     /// approvals go to the phone. No button: pairing again can't lift it (as tafs-macos
     /// #90 does on macOS 12).
     Paired,
+    /// Added with a phone that KIFF lets it ask (`phone`): it approves nothing itself, and asks
+    /// the phone to sign its acts. "Approves on your phone" in place of View only, no button.
+    ViaPhone,
 }
 
 /// This computer is view-only (the pairing words): before it's paired, "It can't approve until you
 /// add it with your phone." and Add this computer; once paired, "This computer can't sign
-/// approvals itself. Approve on your phone, or with a passkey." and nothing to press.
+/// approvals itself. Approve on your phone, or with a passkey." and nothing to press; added with a
+/// phone KIFF lets it ask, "Approves on your phone" and that it asks the phone, nothing to press.
 fn view_only_notice(w: &WordBook, why: ViewOnly) -> gtk::Box {
     let device = w.line("device.linux").unwrap_or_default();
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     b.add_css_class("tafs-notice");
     let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
     v.set_hexpand(true);
+    let title_key = match why {
+        ViewOnly::ViaPhone => "pair.via_phone.title",
+        _ => "pair.view_only.title",
+    };
     v.append(&text(
-        &w.line("pair.view_only.title").unwrap_or_default(),
+        &w.line(title_key).unwrap_or_default(),
         15,
         600,
         &["tafs-ink"],
@@ -1491,6 +1499,7 @@ fn view_only_notice(w: &WordBook, why: ViewOnly) -> gtk::Box {
     let lead_key = match why {
         ViewOnly::CanPair(_) => "pair.view_only.lead",
         ViewOnly::Paired => "pair.added_passkey",
+        ViewOnly::ViaPhone => "pair.via_phone.lead",
     };
     let lead = text(
         &w.get(lead_key, &[("device", &device)]).unwrap_or_default(),
