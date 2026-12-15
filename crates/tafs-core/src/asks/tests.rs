@@ -309,7 +309,12 @@ fn kiffs_answers_read_as_said() {
     assert!(!taken.status.is_over());
     assert_eq!(taken.expires_at, "2026-12-15T01:05:00Z");
     assert_eq!(taken.path().as_deref(), Some("/v1/me/asks/ask_1"));
-    for id in ["..", "."] {
+    let safe = Asked {
+        id: "a.b~c_d-1".into(),
+        ..taken.clone()
+    };
+    assert_eq!(safe.path().as_deref(), Some("/v1/me/asks/a.b~c_d-1"));
+    for id in ["..", ".", "a/b", "a b", "a%2Fb", &"a".repeat(129)] {
         let odd = Asked {
             id: id.into(),
             ..taken.clone()
@@ -322,14 +327,14 @@ fn kiffs_answers_read_as_said() {
         ("expired", Status::Expired),
         ("ended", Status::Ended),
     ] {
-        let body = json!({"id": "ask_1", "status": word, "created_at": "x", "expires_at": "y", "ended_at": "z"});
+        let body = json!({"id": "ask_1", "status": word, "created_at": "x", "expires_at": "2026-12-15T01:10:00Z", "ended_at": "z"});
         let read = Asked::read(&serde_json::to_vec(&body).unwrap()).unwrap();
         assert_eq!(read.status, status, "{word}");
         assert!(read.status.is_over(), "{word}");
     }
     // A word this app doesn't know: not known, never done, and waited on.
     for word in ["signed", "DONE", "signing"] {
-        let body = json!({"id": "ask_1", "status": word, "expires_at": "y"});
+        let body = json!({"id": "ask_1", "status": word, "expires_at": "2026-12-15T01:10:00Z"});
         let read = Asked::read(&serde_json::to_vec(&body).unwrap()).unwrap();
         assert_eq!(read.status, Status::NotKnown, "{word}");
         assert!(!read.status.is_over(), "{word}");
@@ -343,6 +348,7 @@ fn kiffs_answers_read_as_said() {
         br#"{"id":"ask_1","status":"open"}"#,
         br#"{"id":"ask_1","status":"open","expires_at":""}"#,
         br#"{"id":"ask_1","status":"open","expires_at":7}"#,
+        br#"{"id":"ask_1","status":"open","expires_at":"soon"}"#,
         b"not json",
     ] {
         assert!(
@@ -531,7 +537,7 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
     let asked = Asked::read(&serde_json::to_vec(&open()).unwrap()).unwrap();
     let mut kiff = Fake::answering(vec![Ok((
         200,
-        json!({"id": "ask_1", "status": "done", "created_at": "x", "expires_at": "y", "ended_at": "z"}),
+        json!({"id": "ask_1", "status": "done", "created_at": "x", "expires_at": "2026-12-15T01:10:00Z", "ended_at": "z"}),
     ))]);
     let now = check(&w, &asked, &mut kiff);
     assert_eq!(kiff.read, vec!["/v1/me/asks/ask_1".to_string()]);
@@ -546,7 +552,7 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
         (
             Ok((
                 200,
-                json!({"id": "ask_2", "status": "done", "expires_at": "y"}),
+                json!({"id": "ask_2", "status": "done", "expires_at": "2026-12-15T01:10:00Z"}),
             )),
             Checked::Failed(unexpected.clone()),
         ),
@@ -569,7 +575,7 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
     // A word this app doesn't know is read, and waited on: never done.
     let mut kiff = Fake::answering(vec![Ok((
         200,
-        json!({"id": "ask_1", "status": "signed", "expires_at": "y"}),
+        json!({"id": "ask_1", "status": "signed", "expires_at": "2026-12-15T01:10:00Z"}),
     ))]);
     assert!(
         matches!(check(&w, &asked, &mut kiff), Checked::Now(a) if a.status == Status::NotKnown && !a.status.is_over())

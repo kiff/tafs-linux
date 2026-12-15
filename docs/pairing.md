@@ -85,13 +85,15 @@ A `phone` session approves nothing here, but it may ask the phone that paired it
 - **Signed by the device key with nothing asked of the person** (`Ask::sign`), over
   `kiff.request.v1` for `POST /v1/me/asks` and the ask's bytes, as the talks-first draft is: the
   ask grants nothing; the phone's signature does.
-- **KIFF's answers** (`Asked::read`, `Refused::read`): the ask's id, status and end; a status
+- **KIFF's answers** (`Asked::read`, `Refused::read`): the ask's id, status and end, a time KIFF
+  always says (an answer with none isn't KIFF's, so no wait goes on with no end); a status
   of `open`, `done`, `declined`, `expired` or `ended`, and any other word as not known, never as
-  done, and still waited on until the ask's end; refusals `409 ask_open`, `403 asks_paused`, `403 view_only` (its phone removed),
+  done, and still waited on until the ask's end; refusals `409 ask_open`, `403 asks_paused`, `403 view_only` (its phone removed: the screen that asks keeps the session as view from then on),
   `400 not_askable` and `503 ask_unavailable`.
 - **Sending and waiting** (`asks::ask`, `asks::check`, over the app's `asks::Calls`): nothing is
   sent for a session that may not ask or an act no phone is asked for. KIFF's `201` must name an
-  id this computer can read again, or it isn't an ask. Each read goes to that ask's own path, and an
+  id this computer can read again (an id the phone reads, so its path is the ask's own), or it
+  isn't an ask. Each read goes to that ask's own path, and an
   answer about another ask, or a failed read, is no answer: the wait goes on, never shown as done.
   A `401` ends the session.
 

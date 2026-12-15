@@ -112,14 +112,17 @@ fn matches(pattern: &str, path: &str) -> bool {
                     && !q.starts_with('0')
                     && q.parse::<u64>().is_ok_and(|v| v <= MAX_VERSION)
             }
-            _ if p.starts_with('{') && p.ends_with('}') => {
-                (1..=128).contains(&q.len())
-                    && q.bytes().all(|b| {
-                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-')
-                    })
-            }
+            _ if p.starts_with('{') && p.ends_with('}') => is_id(q),
             _ => p == q,
         })
+}
+
+/// An id as the phone reads one: 1 to 128 URL-safe characters (letters, digits, `.`, `_`, `~`, `-`).
+pub fn is_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'))
 }
 
 /// A path as KIFF takes one in an ask: under `/v1/`, with no escape, query, fragment, empty,
@@ -302,8 +305,8 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// The ask's id, status and end, as KIFF said them. No id, no status or no end isn't KIFF's
-    /// answer: KIFF always says when an ask ends, and a wait with no end would never stop.
+    /// The ask's id, status and end, as KIFF said them. No id, no status or no end (a time) isn't
+    /// KIFF's answer: KIFF always says when an ask ends, and a wait with no end would never stop.
     pub fn read(body: &[u8]) -> Option<Asked> {
         let v: Value = serde_json::from_slice(body).ok()?;
         let text = |k: &str| {
@@ -315,13 +318,16 @@ impl Asked {
         Some(Asked {
             id: text("id")?,
             status: Status::of(&text("status")?),
-            expires_at: text("expires_at")?,
+            expires_at: text("expires_at")
+                .filter(|t| chrono::DateTime::parse_from_rfc3339(t).is_ok())?,
         })
     }
 
-    /// The path to read this ask again, or none for an id that would name another route.
+    /// The path to read this ask again, or none for an id the phone wouldn't read, or `.`/`..`:
+    /// either could name another route.
     pub fn path(&self) -> Option<String> {
-        crate::access::path_part(&self.id).map(|id| format!("{ASKS_PATH}/{id}"))
+        (is_id(&self.id) && self.id != "." && self.id != "..")
+            .then(|| format!("{ASKS_PATH}/{}", self.id))
     }
 }
 
