@@ -1060,6 +1060,26 @@ mod tests {
         unmarked["items"][i]["scheduled_line"] = LINE.into();
         assert_eq!(drawn(&unmarked).plans[1].why_not, Some(NoBuy::CancelFirst));
 
+        // Only KIFF's own `true` is the mark: a string, a number, null or false with the line is
+        // no mark, so the card draws as if unmarked.
+        for not_true in [
+            Value::from("true"),
+            Value::from(1),
+            Value::Null,
+            Value::from(false),
+            Value::from("yes"),
+        ] {
+            let mut loose = base.clone();
+            let i = plan(&mut loose, "solo_plus");
+            loose["items"][i]["scheduled"] = not_true.clone();
+            loose["items"][i]["scheduled_line"] = LINE.into();
+            assert_eq!(
+                drawn(&loose).plans[1].why_not,
+                Some(NoBuy::CancelFirst),
+                "{not_true}"
+            );
+        }
+
         // The account's own plan stays Current.
         let mut current = base.clone();
         let i = plan(&mut current, "solo");
