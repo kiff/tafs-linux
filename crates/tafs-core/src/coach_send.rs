@@ -851,6 +851,10 @@ pub struct Conversation {
     /// digest it was read for (`drafts::setup_reads_preview`): its kinds are drawn on the re-ask's
     /// card, never once the re-ask is another.
     pub setup_reads_cards: HashMap<String, (String, crate::drafts::DraftCard)>,
+    /// Why KIFF's preview of Setup's read Card wasn't read, by grant, with the re-ask's digest it
+    /// was asked for: said on the re-ask's card, as a draft read's reason is, until Try again
+    /// (`read_setup_reads_again`), a read, or another re-ask.
+    pub setup_reads_why: HashMap<String, (String, String)>,
     /// planque's grants as this computer read them (`AppModel.grants`): None until read.
     pub grants: Option<Vec<crate::connections::Grant>>,
     /// Each dial card's taf's dial as tafs cloud read it, by tafs cloud's id (`knobs`).
@@ -1010,7 +1014,9 @@ impl Conversation {
             let Some(ask) = g.setup_reads_ask.as_ref().filter(|_| g.connected()) else {
                 continue;
             };
-            if self.setup_reads_card(&g.id, ask).is_some() || out.iter().any(|(id, _)| *id == g.id)
+            if self.setup_reads_card(&g.id, ask).is_some()
+                || self.setup_reads_why(&g.id, ask).is_some()
+                || out.iter().any(|(id, _)| *id == g.id)
             {
                 continue;
             }
@@ -1023,6 +1029,31 @@ impl Conversation {
     pub fn took_setup_reads(&mut self, grant: &str, digest: &str, card: crate::drafts::DraftCard) {
         self.setup_reads_cards
             .insert(grant.to_string(), (digest.to_string(), card));
+    }
+
+    /// KIFF's preview for the re-ask `digest` on `grant` wasn't read: `why` is KIFF's reason, or
+    /// the app's plain words for what went wrong. It's said on the card, and not read again until
+    /// Try again.
+    pub fn setup_reads_not_read(&mut self, grant: &str, digest: &str, why: String) {
+        self.setup_reads_why
+            .insert(grant.to_string(), (digest.to_string(), why));
+    }
+
+    /// Try again on the re-ask's card: its reason goes, and the preview is read again.
+    pub fn read_setup_reads_again(&mut self, grant: &str) {
+        self.setup_reads_why.remove(grant);
+    }
+
+    /// Why KIFF's preview for exactly `ask` on `grant` wasn't read: none for another re-ask's.
+    pub fn setup_reads_why(
+        &self,
+        grant: &str,
+        ask: &crate::connections::SetupReadsAsk,
+    ) -> Option<&str> {
+        self.setup_reads_why
+            .get(grant)
+            .filter(|(digest, _)| *digest == ask.digest)
+            .map(|(_, why)| why.as_str())
     }
 
     /// The tafs whose dial a dial card waits on (`KnobDraftCard`'s `loadKnob`): each card's taf
