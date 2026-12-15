@@ -961,12 +961,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
             // This computer can't approve it, but its session asks the phone that paired it
             // (KIFF's `approved_by`): "Approve once" sends the hold's Approve
             // once there, and the card says who it went to, the time left and how it ended.
-            if c.approvable_once
-                && !shown
-                && !c.install
-                && c.kiff_id.is_some()
-                && crate::ask_phone::offers(kept.as_ref())
-            {
+            if !shown && c.asks_phone() && crate::ask_phone::offers(kept.as_ref()) {
                 p.append(&crate::ask_phone::ask_box(w, ask_act, app_languages(w)));
             }
             // A third answer, for someone who manages Cards: change the Card so calls like this
