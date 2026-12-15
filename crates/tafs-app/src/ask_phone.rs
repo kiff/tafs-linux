@@ -34,7 +34,7 @@ pub fn offers(kept: Option<&KeptSession>) -> bool {
     kept.is_some_and(asks::may_ask)
 }
 
-/// The ask's place on a held call's card: "Approve on your phone instead", and, once asked, the
+/// The ask's place on a held call's card: "Approve once", and, once asked, the
 /// lines `asks::shown` gives, drawn again with each change.
 pub fn ask_box(w: &Rc<WordBook>, act: Act, languages: Vec<String>) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -111,7 +111,7 @@ fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &Act, languages: &[String]) {
         let label = if shown.ask_again {
             w.line("approval.ask_again").unwrap_or_default()
         } else {
-            tafs_core::security_key::words::on_phone(w).unwrap_or_default()
+            w.line("needs_you.approve_once").unwrap_or_default()
         };
         let a = crate::widgets::outline(&label);
         a.set_widget_name(if shown.ask_again {
@@ -158,7 +158,7 @@ fn kept() -> Option<KeptSession> {
     crate::store::load(chrono::Utc::now().timestamp())
 }
 
-/// "Approve on your phone instead", or Ask again: the act sent to KIFF as an ask, then waited on.
+/// "Approve once", or Ask again: the act sent to KIFF as an ask, then waited on.
 fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: Act, languages: Vec<String>) {
     let call = call_of(&act);
     if matches!(now_of(&call), Some(HeldAsk::Sending)) {

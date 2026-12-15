@@ -630,7 +630,7 @@ pub enum HeldAsk {
 }
 
 /// What the card shows for its ask: a line (who it went to, or how it ended), the countdown under
-/// it, and which buttons stand: "Approve on your phone instead" that sends it (`asks`, off while
+/// it, and which buttons stand: "Approve once" that sends it (`asks`, off while
 /// `busy`), Cancel while it's open, and "Ask again" after a decline or no answer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Shown {
@@ -714,9 +714,9 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
     }
 }
 
-/// "“Approve on your phone instead” didn't go through. {why}", trimmed when there's no why.
+/// "“Approve once” didn't go through. {why}", trimmed when there's no why.
 fn didnt_go(w: &WordBook, why: &str) -> Option<String> {
-    let what = crate::security_key::words::on_phone(w).ok()?;
+    let what = w.line("needs_you.approve_once").ok()?;
     w.get("common.didnt_go_through", &[("what", &what), ("why", why)])
         .ok()
         .map(|l| l.trim_end().to_string())

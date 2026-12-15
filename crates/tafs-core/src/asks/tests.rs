@@ -938,7 +938,7 @@ fn held(status: Status, phone: &str) -> HeldAsk {
     })
 }
 
-const DIDNT_GO: &str = "“Approve on your phone instead” didn't go through.";
+const DIDNT_GO: &str = "“Approve once” didn't go through.";
 const CANT: &str =
     "This device can't approve. Approve on another device signed in to your account.";
 
@@ -1109,7 +1109,7 @@ fn an_ask_that_didnt_get_there_says_why_and_the_button_asks_again() {
     let s = shown_at(Some(&HeldAsk::Failed("It didn't reach the server.".into())));
     assert_eq!(
         s.line.as_deref(),
-        Some("“Approve on your phone instead” didn't go through. It didn't reach the server.")
+        Some("“Approve once” didn't go through. It didn't reach the server.")
     );
     assert!(s.asks);
 }
