@@ -51,6 +51,9 @@ pub struct CaseList {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CaseRow {
     pub id: String,
+    /// Its handle ("Case 12"): a number tafs cloud keeps per taf, never given twice.
+    #[serde(default)]
+    pub handle: Option<String>,
     pub door: String,
     #[serde(default)]
     pub app: String,
@@ -81,6 +84,9 @@ impl CaseRow {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CaseView {
     pub id: String,
+    /// Its handle ("Case 12"), as the case list's.
+    #[serde(default)]
+    pub handle: Option<String>,
     pub door: String,
     #[serde(default)]
     pub app: String,
@@ -96,9 +102,32 @@ pub struct CaseView {
     pub proposal: Option<CaseProposal>,
     #[serde(default)]
     pub actions: Vec<CaseAction>,
+    /// Where the 20 messages before these are (`?older=`); none: the thread is whole.
+    #[serde(default)]
+    pub older: Option<String>,
 }
 
 impl CaseView {
+    /// This read with the one before it (read with `older`) above it: its messages first, oldest
+    /// first, each once (by id), and that read's `older`, so the thread is whole once a read names
+    /// none. Everything else is this read's, the newest.
+    pub fn with_earlier(mut self, earlier: CaseView) -> CaseView {
+        let shown: Vec<&str> = self
+            .messages
+            .iter()
+            .filter_map(|m| m.id.as_deref())
+            .collect();
+        let mut messages: Vec<CaseMessage> = earlier
+            .messages
+            .into_iter()
+            .filter(|m| m.id.as_deref().is_none_or(|id| !shown.contains(&id)))
+            .collect();
+        messages.append(&mut self.messages);
+        self.messages = messages;
+        self.older = earlier.older.filter(|o| !o.is_empty());
+        self
+    }
+
     pub fn who(&self) -> String {
         who(self.name.as_deref(), &self.from)
     }
@@ -107,6 +136,9 @@ impl CaseView {
 /// One message on the thread: in from the writer, or out (the taf's reply, or the owner's own).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CaseMessage {
+    /// Its id, kept across reads of the thread; none from a server before paging.
+    #[serde(default)]
+    pub id: Option<String>,
     pub dir: String,
     #[serde(default)]
     pub from: String,
@@ -314,6 +346,14 @@ pub fn case_path(taf: &str, case: &str) -> String {
         crate::work::segment(taf),
         crate::work::segment(case)
     )
+}
+
+/// A case's newest messages, or with `older` (a cursor a read gave) the 20 before.
+pub fn case_page_path(taf: &str, case: &str, older: Option<&str>) -> String {
+    match older.filter(|o| !o.is_empty()) {
+        Some(o) => format!("{}?older={}", case_path(taf, case), crate::work::segment(o)),
+        None => case_path(taf, case),
+    }
 }
 
 pub fn action_path(taf: &str, case: &str) -> String {
@@ -524,5 +564,75 @@ mod tests {
             serde_json::from_value(serde_json::json!({"kind": "draft"})).unwrap();
         assert_eq!(bare.concerns(), (none, false));
         assert!(concerns_shown(&w, None).is_empty());
+    }
+
+    fn page(handle: &str, ids: &[&str], older: Option<&str>) -> Vec<u8> {
+        let messages: Vec<String> = ids
+            .iter()
+            .map(|id| format!(r#"{{"id": "{id}", "dir": "in", "from": "ben@partner.example", "text": "{id}", "at": "2026-12-15T09:00:00Z"}}"#))
+            .collect();
+        let older = older
+            .map(|o| format!(r#", "older": "{o}""#))
+            .unwrap_or_default();
+        format!(
+            r#"{{"case": {{"id": "c1", "handle": "{handle}", "door": "email", "from": "ben@partner.example", "status": "working", "messages": [{}]{older}}}}}"#,
+            messages.join(", ")
+        )
+        .into_bytes()
+    }
+
+    fn texts(c: &CaseView) -> Vec<&str> {
+        c.messages
+            .iter()
+            .filter_map(|m| m.text.as_deref())
+            .collect()
+    }
+
+    #[test]
+    fn a_case_reads_its_handle_and_where_its_earlier_messages_are() {
+        let c = read_case(&page("Case 12", &["m21", "m22"], Some("20"))).unwrap();
+        assert_eq!(c.handle.as_deref(), Some("Case 12"));
+        assert_eq!(c.older.as_deref(), Some("20"));
+        assert_eq!(c.messages[0].id.as_deref(), Some("m21"));
+        // A case from before handles, and its whole thread: neither.
+        let whole = read_case(
+            br#"{"id": "c1", "door": "email", "from": "x@y.example", "status": "working"}"#,
+        )
+        .unwrap();
+        assert_eq!((whole.handle, whole.older), (None, None));
+        let rows = read_list(br#"{"cases": [{"id": "c1", "handle": "Case 3", "door": "email", "from": "x@y.example", "status": "working", "at": "2026-12-15T09:00:00Z"}]}"#).unwrap();
+        assert_eq!(rows.cases[0].handle.as_deref(), Some("Case 3"));
+    }
+
+    /// A long thread: its newest 20, then the 20 before them, read with the `older` tafs cloud gave,
+    /// go above, oldest first, each message once; the thread is whole when a read names no `older`.
+    #[test]
+    fn the_20_before_go_above_once_each_and_the_thread_ends_with_no_older() {
+        let newest: Vec<String> = (20..40).map(|n| format!("m{n:02}")).collect();
+        let before: Vec<String> = (0..21).map(|n| format!("m{n:02}")).collect();
+        let shown = read_case(&page(
+            "Case 12",
+            &newest.iter().map(String::as_str).collect::<Vec<_>>(),
+            Some("20"),
+        ))
+        .unwrap();
+        let earlier = read_case(&page(
+            "Case 12",
+            &before.iter().map(String::as_str).collect::<Vec<_>>(),
+            None,
+        ))
+        .unwrap();
+        let both = shown.with_earlier(earlier);
+        let want: Vec<String> = (0..40).map(|n| format!("m{n:02}")).collect();
+        assert_eq!(
+            texts(&both),
+            want.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+        assert_eq!(both.older, None);
+        assert_eq!(
+            case_page_path("t 1", "c/1", Some("20")),
+            "/v1/tafs/t%201/cases/c%2F1?older=20"
+        );
+        assert_eq!(case_page_path("t1", "c1", None), case_path("t1", "c1"));
     }
 }

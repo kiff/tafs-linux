@@ -254,6 +254,58 @@ fn case_row(model: &DoorsModel, row: &CaseRow, busy: bool) -> gtk::Button {
 /// tafs cloud offers now that this computer can take, and no others. Send and Reply myself need a
 /// signature, which this computer can't make: in their place the thread says they're done on
 /// another device.
+/// Above a thread's messages while earlier ones remain: a quiet "Loading…" line while they're
+/// read, else an edge that reads them once the person scrolls the page so it shows. Only a scroll
+/// reads them, never the thread being drawn, so a thread opens on its newest 20.
+fn earlier_edge(model: &DoorsModel, reading: bool) -> gtk::Widget {
+    if reading {
+        let l = text(
+            &model.w.line("common.loading").unwrap_or_default(),
+            13,
+            400,
+            &["tafs-dim"],
+        );
+        l.set_widget_name("case.earlier.loading");
+        return l.upcast();
+    }
+    let edge = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    edge.set_widget_name("case.earlier.edge");
+    edge.set_size_request(-1, 1);
+    let m = model.clone();
+    edge.connect_map(move |edge| {
+        let Some(scroller) = edge
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_then(|s| s.downcast::<gtk::ScrolledWindow>().ok())
+        else {
+            return;
+        };
+        let (m, seen) = (m.clone(), edge.downgrade());
+        let watching = scroller.vadjustment().connect_value_changed(move |_| {
+            let Some(edge) = seen.upgrade() else { return };
+            let Some(scroller) = edge
+                .ancestor(gtk::ScrolledWindow::static_type())
+                .and_then(|s| s.downcast::<gtk::ScrolledWindow>().ok())
+            else {
+                return;
+            };
+            let top = gtk::graphene::Point::new(0.0, 0.0);
+            if let Some(p) = edge.compute_point(&scroller, &top) {
+                if p.y() >= 0.0 && (p.y() as f64) < scroller.height() as f64 {
+                    m.earlier();
+                }
+            }
+        });
+        let adjustment = scroller.vadjustment();
+        let once = std::cell::Cell::new(Some(watching));
+        edge.connect_unmap(move |_| {
+            if let Some(w) = once.take() {
+                adjustment.disconnect(w);
+            }
+        });
+    });
+    edge.upcast()
+}
+
 fn case_thread(
     model: &DoorsModel,
     taf: Option<&str>,
@@ -274,9 +326,19 @@ fn case_thread(
         back.connect_clicked(move |_| m.close_case());
     }
     column.append(&back);
+    // Its handle ("Case 12"), tafs cloud's, above who wrote.
+    if let Some(handle) = view.handle.as_deref().filter(|h| !h.trim().is_empty()) {
+        column.append(&text(handle, 12, 600, &["tafs-dim"]));
+    }
     column.append(&written(&view.who(), 16, 700, &["tafs-ink"]));
     if let Some(subject) = view.subject.as_deref().filter(|s| !s.trim().is_empty()) {
         column.append(&written(subject, 14, 400, &["tafs-soft"]));
+    }
+    // A long thread: its newest 20; the 20 before are read as the person scrolls up to its top,
+    // with one quiet "Loading…" line, and so on until it's whole.
+    if view.older.is_some() {
+        let reading = model.state.borrow().earlier_reading;
+        column.append(&earlier_edge(model, reading));
     }
     for m in &view.messages {
         let card = panel(false);
