@@ -1337,7 +1337,18 @@ fn approval_lines(
                             None,
                             Some(SetupReadsNotRead {
                                 grant: g.id.clone(),
-                                why: w.get("coach.card_draft_not_read", &[("why", why)])?,
+                                // A read that failed with no words of its own still says why: the app's.
+                                why: w.get(
+                                    "coach.card_draft_not_read",
+                                    &[(
+                                        "why",
+                                        &if why.trim().is_empty() {
+                                            w.line("error.ours")?
+                                        } else {
+                                            why.to_string()
+                                        },
+                                    )],
+                                )?,
                                 try_again: w.line("common.try_again")?,
                             }),
                         ),
@@ -4160,6 +4171,18 @@ mod tests {
         let a = approval_of(&c);
         assert!(a.setup_reads.is_some());
         assert_eq!(a.setup_reads_not_read, None);
+        // A failure with no words of its own (the read's thread failed) still says why, never a bare sentence.
+        c.setup_reads_not_read("g1", "sha256:ask1", "  ".into());
+        c.setup_reads_cards.clear();
+        let n = approval_of(&c).setup_reads_not_read.expect("a reason");
+        let ours = WordBook::load(&WordBook::default_root(), "en")
+            .unwrap()
+            .line("error.ours")
+            .unwrap();
+        assert_eq!(
+            n.why,
+            format!("KIFF's draft of this Card couldn't be read. {ours}")
+        );
         // Answered: no reason, whatever is kept.
         let mut answered = grant_thread(Some("approved"));
         answered.grants = Some(vec![grant("connected", ask)]);

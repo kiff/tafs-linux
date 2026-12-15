@@ -4016,6 +4016,8 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         b.connect_clicked(move |_| {
             if let Some(pg) = pg.upgrade() {
                 pg.conv.borrow_mut().read_setup_reads_again(&grant);
+                // The reason goes at once, so the card says it's reading, not the old reason.
+                pg.draw();
                 glib::spawn_future_local(async move {
                     pg.read_setup_reads().await;
                 });
