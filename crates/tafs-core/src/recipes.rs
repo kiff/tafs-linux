@@ -93,6 +93,16 @@ pub struct OwnWords {
     pub line: String,
 }
 
+/// A first taf to try (`Home.FirstTaf`, first run v2): tafs cloud's first proved job in the
+/// person's language, sent only to who manages the tafs while Home lists the recipes. `say` is
+/// what Coach is handed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstTaf {
+    pub title: String,
+    pub line: String,
+    pub say: String,
+}
+
 /// What Home shows with no taf (`Recipes.Home`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HomeWords {
@@ -100,6 +110,8 @@ pub struct HomeWords {
     pub words: String,
     /// None when tafs cloud sent none, or one with no title.
     pub own_words: Option<OwnWords>,
+    /// None when tafs cloud sent none, or one missing its title, line or words for Coach.
+    pub first_taf: Option<FirstTaf>,
 }
 
 /// The recipe sheet's words (`Labels`): its three zones and its button.
@@ -237,10 +249,24 @@ fn home_words(v: &Value) -> Option<HomeWords> {
             line: lenient_str(w, "line").trim().to_string(),
         })
     });
+    let first_taf = o.get("first_taf").and_then(Value::as_object).and_then(|f| {
+        let (title, line, say) = (
+            lenient_str(f, "title").trim().to_string(),
+            lenient_str(f, "line").trim().to_string(),
+            lenient_str(f, "say").trim().to_string(),
+        );
+        // A card with any of the three missing isn't one.
+        (!title.is_empty() && !line.is_empty() && !say.is_empty()).then_some(FirstTaf {
+            title,
+            line,
+            say,
+        })
+    });
     Some(HomeWords {
         shown: lenient_bool(o, "shown"),
         words: lenient_str(o, "words"),
         own_words,
+        first_taf,
     })
 }
 
@@ -334,6 +360,13 @@ impl Recipes {
     /// `homeOwnWords`.
     pub fn home_own_words(&self) -> Option<&OwnWords> {
         self.home.as_ref().and_then(|h| h.own_words.as_ref())
+    }
+
+    /// `firstTafToTry`: the first taf to try, only while Home lists the recipes.
+    pub fn home_first_taf(&self) -> Option<&FirstTaf> {
+        self.home_lists_recipes()
+            .then(|| self.home.as_ref().and_then(|h| h.first_taf.as_ref()))
+            .flatten()
     }
 
     /// `zones(of:)`: does on its own, asks first, never does, titled by `labels`; a zone the Card

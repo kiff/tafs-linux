@@ -711,6 +711,16 @@ fn recipes_for_home_with_no_taf() {
     );
     assert_eq!(r.hand_words(), Some("Hand it to Coach"));
     assert!(!r.home_lists_recipes());
+    // The first taf to try is read, but shown only while Home lists the recipes.
+    let first = r.home.as_ref().unwrap().first_taf.as_ref().unwrap();
+    assert_eq!(first.title, "Chase overdue invoices");
+    assert!(first
+        .line
+        .starts_with("Reminds customers of overdue invoices"));
+    assert!(first
+        .say
+        .starts_with("Each weekday morning, find my overdue invoices"));
+    assert_eq!(r.home_first_taf(), None);
 
     answer["categories"] = serde_json::json!([
         {"id": "money", "title": "Money", "color": {"light": "#B45309", "dark": "#F59E0B"}},
@@ -726,6 +736,30 @@ fn recipes_for_home_with_no_taf() {
     ]);
     let r = Recipes::read(&serde_json::to_vec(&answer).unwrap()).expect("reads");
     assert!(r.home_lists_recipes());
+    assert_eq!(r.home_first_taf().unwrap().title, "Chase overdue invoices");
+    // Trimmed; any of its three missing or blank, or not text, is no card.
+    for (field, value) in [
+        ("title", serde_json::json!("  ")),
+        ("line", serde_json::json!(null)),
+        ("say", serde_json::json!(7)),
+    ] {
+        let mut a = answer.clone();
+        a["home"]["first_taf"][field] = value;
+        let r = Recipes::read(&serde_json::to_vec(&a).unwrap()).expect("reads");
+        assert_eq!(r.home_first_taf(), None, "{field}");
+        assert!(r.home_lists_recipes());
+    }
+    let mut a = answer.clone();
+    a["home"]["first_taf"]["title"] = serde_json::json!("  Chase invoices  ");
+    let r2 = Recipes::read(&serde_json::to_vec(&a).unwrap()).expect("reads");
+    assert_eq!(r2.home_first_taf().unwrap().title, "Chase invoices");
+    a["home"].as_object_mut().unwrap().remove("first_taf");
+    assert_eq!(
+        Recipes::read(&serde_json::to_vec(&a).unwrap())
+            .unwrap()
+            .home_first_taf(),
+        None
+    );
     // A colour either half of which isn't #RRGGBB is none.
     assert_eq!(
         r.categories[0].color,

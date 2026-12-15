@@ -22,6 +22,9 @@ pub struct RecipesPane {
     pub hand_words: Option<String>,
     /// The label over a job's sample, the gallery's; none when it sends none.
     pub sample_label: Option<String>,
+    /// The first taf's eyebrow and button ("A first taf to try", "Set it up with Coach"), in
+    /// the app's words; none where no first taf is drawn.
+    pub first_taf_words: Option<(String, String)>,
 }
 
 /// A recipe's category colour (`RecipeTint`), as a CSS colour for this appearance; none without
@@ -109,6 +112,15 @@ fn list_page(pane: Rc<RecipesPane>, m: Measure, head: &[gtk::Widget]) -> gtk::Wi
         b.connect_clicked(|_| crate::coach_start::new_taf());
         column.append(&b);
     }
+    // One job to start from, tafs cloud's, above the list: Set it up with Coach puts its words in
+    // Coach's box to edit and send. Only with a way to Coach.
+    if let (true, Some(first), Some((eyebrow_words, button))) = (
+        pane.may_use_coach,
+        pane.recipes.home_first_taf(),
+        pane.first_taf_words.as_ref(),
+    ) {
+        column.append(&first_taf_card(eyebrow_words, button, first));
+    }
     let all = pane.recipes.by_category();
     if all.len() > 1 {
         let chips = gtk::FlowBox::new();
@@ -163,6 +175,27 @@ fn list_page(pane: Rc<RecipesPane>, m: Measure, head: &[gtk::Widget]) -> gtk::Wi
 
 /// `OwnWordsRow`: its title (16 semibold), its line (14, soft) and a chevron, in a panel. It
 /// opens Coach with nothing in its box.
+/// "A first taf to try": its title and line, as tafs cloud sent them, and Set it up with Coach.
+fn first_taf_card(
+    eyebrow_words: &str,
+    button: &str,
+    first: &tafs_core::recipes::FirstTaf,
+) -> gtk::Widget {
+    let p = panel(false);
+    p.set_widget_name("home.first_taf");
+    p.append(&eyebrow(eyebrow_words, false));
+    p.append(&text(&first.title, 17, 600, &["tafs-ink"]));
+    p.append(&text(&first.line, 14, 400, &["tafs-soft"]));
+    let b = primary(button);
+    b.set_hexpand(false);
+    b.set_halign(gtk::Align::Start);
+    b.set_margin_top(8);
+    let say = first.say.clone();
+    b.connect_clicked(move |_| crate::coach_start::hand(&say));
+    p.append(&b);
+    p.upcast()
+}
+
 pub fn own_words_row(title: &str, line: &str) -> gtk::Button {
     let p = panel(false);
     let h = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -392,6 +425,7 @@ impl GalleryPane {
             sample_label: self.gallery.sample_label().map(str::to_string),
             recipes,
             may_use_coach: self.may_use_coach,
+            first_taf_words: None,
         }
     }
 
@@ -478,6 +512,7 @@ pub fn strip_sheet(pane: &GalleryPane, recipe: &Recipe, parent: &impl IsA<gtk::W
         may_use_coach: pane.may_use_coach,
         hand_words: None,
         sample_label: pane.gallery.sample_label().map(str::to_string),
+        first_taf_words: None,
     };
     sheet(&sheet_pane, recipe, parent);
 }

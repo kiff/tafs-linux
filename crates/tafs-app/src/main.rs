@@ -1155,6 +1155,7 @@ fn activate(app: &adw::Application, o: &Options) {
                             may_use_coach: true,
                             hand_words: None,
                             sample_label: None,
+                            first_taf_words: None,
                         };
                         recipes::sheet(&pane, recipe, &window);
                     }
@@ -3047,6 +3048,10 @@ impl App {
                             may_use_coach: model.may_use_coach,
                             hand_words: None,
                             sample_label: None,
+                            first_taf_words: Some((
+                                self.words.line("home.first_taf_try").unwrap_or_default(),
+                                self.words.line("home.first_taf_coach").unwrap_or_default(),
+                            )),
                         })
                     }),
                 _ => None,
