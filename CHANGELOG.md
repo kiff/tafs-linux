@@ -5,10 +5,12 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.13
 
-**Approve once asks the phone; a re-ask's preview says why**
+**Approve once asks the phone; a connection says which files it reaches; a re-ask's preview says why**
 - When this computer can't approve a held request itself (no security key), Approve once sends it to the phone, as
   the other apps do: the card says it was sent and how long is left, with Cancel, then how the phone answered, with
   Ask again after a decline or no answer. Nothing is signed on this computer for it.
+- A connection that reaches only the files picked, such as Google Sheets, says which on Connect apps: "Reaches only:"
+  with their names. Choosing other files is done on the phone.
 - When the reads Setup asks for again can't be previewed, the card says why, with Try again.
 
 ## v1.2.12
