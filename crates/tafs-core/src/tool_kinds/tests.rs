@@ -752,6 +752,20 @@ fn every_case_of_the_shared_gate_vector_draws_as_it_says() {
             None
         };
         assert_eq!(drawn_why, why, "{name}: why");
+        // The row's own mark and the "It only reads" offer, where the case names them.
+        let said = w.line("may_do.kind.you_said_reads").unwrap();
+        if let Some(mark) = c.get("mark") {
+            let want = mark.as_str().map(|k| w.line(k).unwrap());
+            let own = line.mark.clone().filter(|m| *m == said);
+            assert_eq!(own, want, "{name}: mark");
+        }
+        if let Some(offers) = c.get("offers_read") {
+            assert_eq!(
+                line.say_reads.is_some(),
+                offers.as_bool().unwrap(),
+                "{name}: offers_read"
+            );
+        }
     }
 }
 
