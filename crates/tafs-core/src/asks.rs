@@ -399,7 +399,8 @@ impl Asked {
 pub enum Refused {
     /// `409 ask_open`: one ask is already waiting on the phone.
     AskOpen,
-    /// `403 asks_paused`: three asks declined or expired within an hour; the phone lifts it.
+    /// `403 asks_paused`: three asks declined, expired or cancelled within an hour; the phone lifts
+    /// it.
     Paused,
     /// `403 view_only`: KIFF reads this computer as view now (its phone removed).
     ViewOnly,
@@ -429,6 +430,18 @@ impl Refused {
             _ => Refused::Other,
         }
     }
+
+    /// The phone KIFF names in a pause (`403 asks_paused`'s `phone_name`), drawn as an ask's
+    /// ([`phone_name`]); empty for any other refusal, or when KIFF named none.
+    pub fn phone(status: u16, body: &[u8]) -> String {
+        if Refused::read(status, body) != Refused::Paused {
+            return String::new();
+        }
+        serde_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|v| v.get("phone_name").and_then(Value::as_str).map(phone_name))
+            .unwrap_or_default()
+    }
 }
 
 /// The calls an ask makes, the app's HTTP: KIFF's API, with the session's token.
@@ -449,8 +462,8 @@ pub trait Calls {
 pub enum Sent {
     /// KIFF took it: the phone has it, and this computer waits on it ([`check`]).
     Asked(Asked),
-    /// KIFF didn't take it, and why.
-    Refused(Refused),
+    /// KIFF didn't take it, and why, with the phone it named in a pause ([`Refused::phone`]).
+    Refused(Refused, String),
     /// Nothing sent: this session may not ask ([`may_ask`]), or the act isn't one a phone is asked
     /// for.
     NotAsked,
@@ -485,7 +498,10 @@ pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) 
             Some(asked) if asked.path().is_some() => Sent::Asked(asked),
             _ => Sent::Failed(unexpected(w)),
         },
-        status => Sent::Refused(Refused::read(status, &answer.body)),
+        status => Sent::Refused(
+            Refused::read(status, &answer.body),
+            Refused::phone(status, &answer.body),
+        ),
     }
 }
 
@@ -603,13 +619,13 @@ pub fn refused_key(refused: Refused) -> Option<&'static str> {
 }
 
 /// A held call's ask, as Needs you keeps it while this computer can't approve: being sent, KIFF's
-/// ask once it took it (open, then how it ended), why KIFF didn't take it, or that it didn't get
-/// there (in the app's words).
+/// ask once it took it (open, then how it ended), why KIFF didn't take it (with the phone it
+/// named in a pause), or that it didn't get there (in the app's words).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeldAsk {
     Sending,
     Asked(Asked),
-    Refused(Refused),
+    Refused(Refused, String),
     Failed(String),
 }
 
@@ -665,9 +681,21 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
                 ..Shown::default()
             }
         }
-        Some(HeldAsk::Refused(refused)) => match refused_key(*refused) {
+        Some(HeldAsk::Refused(refused, phone)) => match refused_key(*refused) {
             Some(key) => Shown {
-                line: w.get(key, &[("device", &unnamed())]).ok(),
+                line: w
+                    .get(
+                        key,
+                        &[(
+                            "device",
+                            &if phone.is_empty() {
+                                unnamed()
+                            } else {
+                                phone.clone()
+                            },
+                        )],
+                    )
+                    .ok(),
                 ..Shown::default()
             },
             None if matches!(refused, Refused::ViewOnly | Refused::NotAskable) => Shown {

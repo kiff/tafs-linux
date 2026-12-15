@@ -188,8 +188,8 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: Act, languages: Vec<St
                 redraw(&b, &w, &act, &languages);
                 wait(b, w, act, languages, asked).await;
             }
-            Sent::Refused(refused) => {
-                set(&call, Some(HeldAsk::Refused(refused)));
+            Sent::Refused(refused, phone) => {
+                set(&call, Some(HeldAsk::Refused(refused, phone)));
                 redraw(&b, &w, &act, &languages);
             }
             Sent::Failed(why) => {

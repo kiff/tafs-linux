@@ -545,19 +545,19 @@ fn kiffs_refusals_end_the_ask_and_an_unreadable_taking_is_no_ask() {
     let cases = [
         (
             Ok((409, json!({"error": "ask_open"}))),
-            Sent::Refused(Refused::AskOpen),
+            Sent::Refused(Refused::AskOpen, String::new()),
         ),
         (
             Ok((403, json!({"error": "asks_paused"}))),
-            Sent::Refused(Refused::Paused),
+            Sent::Refused(Refused::Paused, String::new()),
         ),
         (
             Ok((403, json!({"error": "view_only"}))),
-            Sent::Refused(Refused::ViewOnly),
+            Sent::Refused(Refused::ViewOnly, String::new()),
         ),
         (
             Ok((503, json!({"error": "ask_unavailable"}))),
-            Sent::Refused(Refused::Unavailable),
+            Sent::Refused(Refused::Unavailable, String::new()),
         ),
         (Ok((401, json!({}))), Sent::SignedOut),
         (Err("offline".to_string()), Sent::Failed("offline".into())),
@@ -1025,7 +1025,7 @@ fn this_computers_own_cancel_puts_the_card_back_as_it_was() {
 
 #[test]
 fn a_pause_says_so_and_offers_no_way_to_ask_from_here() {
-    let s = shown_at(Some(&HeldAsk::Refused(Refused::Paused)));
+    let s = shown_at(Some(&HeldAsk::Refused(Refused::Paused, String::new())));
     assert!(s
         .line
         .as_deref()
@@ -1035,9 +1035,61 @@ fn a_pause_says_so_and_offers_no_way_to_ask_from_here() {
 }
 
 #[test]
+fn a_pause_names_the_phone_kiff_named() {
+    let s = shown_at(Some(&HeldAsk::Refused(Refused::Paused, "Pixel 9".into())));
+    assert!(s
+        .line
+        .as_deref()
+        .unwrap()
+        .starts_with("This computer can't ask Pixel 9 for now."));
+    assert!(!s.asks);
+}
+
+#[test]
+fn a_pause_carries_the_phone_kiff_names_drawn_as_an_asks() {
+    let w = words();
+    let key = DeviceKey::generate().to_kept();
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key);
+    let mut kiff = Fake::answering(vec![Ok((
+        403,
+        json!({"error": "asks_paused", "phone_name": "Pixel\u{200B} 9", "detail": "x"}),
+    ))]);
+    assert_eq!(
+        ask(&w, &kept, &confirm(), &mut kiff),
+        Sent::Refused(Refused::Paused, "Pixel 9".into())
+    );
+    let body = |v: serde_json::Value| serde_json::to_vec(&v).unwrap();
+    assert_eq!(
+        Refused::phone(
+            403,
+            &body(json!({"error": "asks_paused", "phone_name": "x".repeat(70)}))
+        ),
+        format!("{}…", "x".repeat(64))
+    );
+    // Only a pause names the phone; any other refusal, a name that isn't text, or none at all,
+    // names none.
+    assert_eq!(
+        Refused::phone(
+            403,
+            &body(json!({"error": "view_only", "phone_name": "Pixel 9"}))
+        ),
+        ""
+    );
+    assert_eq!(
+        Refused::phone(403, &body(json!({"error": "asks_paused", "phone_name": 7}))),
+        ""
+    );
+    assert_eq!(
+        Refused::phone(403, &body(json!({"error": "asks_paused"}))),
+        ""
+    );
+    assert_eq!(Refused::phone(403, b"not json"), "");
+}
+
+#[test]
 fn no_phone_to_ask_says_this_device_cant_approve_and_asks_no_more() {
     for refused in [Refused::NoPhone, Refused::ViewOnly, Refused::NotAskable] {
-        let s = shown_at(Some(&HeldAsk::Refused(refused)));
+        let s = shown_at(Some(&HeldAsk::Refused(refused, String::new())));
         assert_eq!(s.line.as_deref(), Some(CANT), "{refused:?}");
         assert!(!s.asks && !s.ask_again, "{refused:?}");
     }
@@ -1046,7 +1098,7 @@ fn no_phone_to_ask_says_this_device_cant_approve_and_asks_no_more() {
 #[test]
 fn any_other_refusal_says_it_didnt_go_through_and_the_button_asks_again() {
     for refused in [Refused::AskOpen, Refused::Unavailable, Refused::Other] {
-        let s = shown_at(Some(&HeldAsk::Refused(refused)));
+        let s = shown_at(Some(&HeldAsk::Refused(refused, String::new())));
         assert_eq!(s.line.as_deref(), Some(DIDNT_GO), "{refused:?}");
         assert!(s.asks && !s.busy, "{refused:?}");
     }
