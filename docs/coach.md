@@ -237,8 +237,10 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   request can't be approved here. You can decline it." (`approval.ask_cant_approve_here`), never "approve on another
   device", and Decline stays. The line that names the phone or iPad (`may_do.kind.unknown_why_phone`, with the app's
   name; right to left, the name sits in its own isolate) comes back only once an Android build and an iPhone/iPad
-  build that approve a re-ask are both in customers' hands. A preview that isn't read draws no kinds, and the card
-  still says what it does; a 401 signs out.
+  build that approve a re-ask are both in customers' hands. A preview that isn't read draws no kinds: the card
+  still says what it does, and says why in their place, as a draft read does ("KIFF's draft of this Card couldn't
+  be read." with KIFF's reason or the app's plain words, and Try again). It isn't read again until Try again, and a
+  reason kept for an earlier re-ask is never said; a 401 signs out.
 - **After the thread:** "While you were away" and how the tasks Coach handed out went, the dots
   while Coach is at work, and what was written to its run that it hasn't read yet.
 - **Where it opens, and ↓:** opened, the conversation lands on the card waiting for the owner
