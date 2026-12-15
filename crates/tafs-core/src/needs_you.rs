@@ -101,6 +101,48 @@ pub struct CardLines {
     pub partly_read: bool,
     /// A held mail send as it will leave, drawn under the reason (`HeldMailView`).
     pub mail: Option<crate::held_mail::HeldMail>,
+    /// A purchase (`HeldCall.purchase`): answered on the phone alone, never asked from here.
+    pub purchase: bool,
+}
+
+/// A held call's Approve once that this computer may ask of its phone. Only
+/// [`CardLines::phone_ask`] makes one, and only for a hold [`CardLines::asks_phone`] takes, so the
+/// card's button and the ask it sends can't name a purchase, a fill, an install or a hold read in
+/// part, whatever draws them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhoneAsk(crate::signed::Act);
+
+impl PhoneAsk {
+    /// The hold's Approve once, as the ask names it.
+    pub fn act(&self) -> &crate::signed::Act {
+        &self.0
+    }
+}
+
+impl CardLines {
+    /// Whether this computer, when it can't approve, sends the hold's Approve once to the phone
+    /// as an ask, as the Mac's `HeldAsk.offers` and Android's `heldAskable`: a hold of KIFF's,
+    /// with its accounting version, that approving once can pass and that reads whole. Never a
+    /// fill in the person's Chrome (only the phone's release allows it), an install (installed
+    /// from its card), or a purchase (answered on the phone alone, over what it drew).
+    pub fn asks_phone(&self) -> bool {
+        self.approvable_once
+            && !self.partly_read
+            && !self.needs_release
+            && !self.install
+            && !self.purchase
+            && self.kiff_id.is_some()
+            && self.accounting_version.is_some()
+    }
+
+    /// The hold's Approve once to ask of the phone: none unless [`Self::asks_phone`].
+    pub fn phone_ask(&self) -> Option<PhoneAsk> {
+        let call = self.kiff_id.clone().filter(|_| self.asks_phone())?;
+        Some(PhoneAsk(crate::signed::Act::ApproveOnce {
+            call,
+            accounting_version: self.accounting_version,
+        }))
+    }
 }
 
 /// A Card unit request's panel (`CardUnitExceptionPanel`): tafs cloud's title, words and history;
@@ -307,6 +349,7 @@ pub fn lines(
             action: call.action.clone(),
             partly_read: call.partly_read,
             mail: call.mail.clone(),
+            purchase: call.purchase,
             taf: call.taf.clone(),
             record: crate::record::held_key(
                 call.proposal_id.as_deref(),
@@ -498,5 +541,60 @@ mod tests {
             answer_page("a/b", "en"),
             "https://app.kiff.dev/needs-you/a%2Fb?lang=en"
         );
+    }
+
+    /// Which holds ask the phone (`CardLines::asks_phone`), as the Mac's `HeldAsk.offers` and
+    /// Android's `heldAskable`: each refusal pinned, since the card goes by it alone.
+    #[test]
+    fn the_phone_is_asked_only_for_a_whole_hold_approvable_once_never_a_purchase() {
+        use serde_json::json;
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let card = |extra: serde_json::Value| {
+            let mut e = json!({
+                "id": "exc_1", "subject": "agt_shop", "action": "order", "entity_id": "ch_1",
+                "status": "held", "created_at": "2026-12-15T10:00:00Z", "expires_at": null,
+                "accounting_version": 7, "summary": "Place an order", "details": [],
+                "arguments": {"item": "Paper"},
+                "breaches": [{"mandate_id": "m1", "outcome": "limit_reached"}],
+            });
+            for (k, v) in extra.as_object().unwrap() {
+                e[k] = v.clone();
+            }
+            let e: crate::held::CardException = serde_json::from_value(e).unwrap();
+            let call = crate::held::held(&w, &e, "taf-1").unwrap();
+            lines(&w, &[call], &[], true, true, false, chrono::Local::now())
+                .unwrap()
+                .cards
+                .remove(0)
+        };
+        assert!(card(json!({})).asks_phone());
+        // A purchase is answered on the phone alone; a null one is no purchase.
+        let purchase = card(json!({"purchase": {"case_id": "pc_1", "version": 2}}));
+        assert!(purchase.purchase);
+        assert!(!purchase.asks_phone());
+        // The ask itself is made only for a hold the phone is asked for.
+        assert_eq!(purchase.phone_ask(), None);
+        assert_eq!(
+            card(json!({})).phone_ask().map(|a| a.act().clone()),
+            Some(crate::signed::Act::ApproveOnce {
+                call: "exc_1".into(),
+                accounting_version: Some(7),
+            })
+        );
+        assert!(card(json!({"purchase": null})).asks_phone());
+        // A fill in the person's Chrome: only the phone's release allows it.
+        assert!(!card(
+            json!({"browser": {"site": "shop.example", "sealed_fill": {"field": "card"}}})
+        )
+        .asks_phone());
+        // Over a total approving once can't pass, or read only in part.
+        assert!(!card(json!({"can_approve_once": false})).asks_phone());
+        let part = card(json!({"arguments_unavailable": true}));
+        assert!(part.partly_read);
+        assert!(!part.asks_phone());
+        // An install, whatever its arguments say.
+        assert!(!card(json!({"action": "version_install"})).asks_phone());
+        // No accounting version: nothing an answer could name.
+        assert!(!card(json!({"accounting_version": null})).asks_phone());
     }
 }

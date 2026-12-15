@@ -263,11 +263,17 @@ fn signed_by_the_device_key_over_the_asks_own_post() {
 }
 
 #[test]
-fn only_a_phone_session_asks() {
+fn any_paired_session_asks_and_kiff_says_whether_a_phone_paired_it() {
+    // Who may ask is the pairing's approved_by, whatever the mode: KIFF answers 403
+    // no_phone_to_ask when no phone paired this computer.
     let key = DeviceKey::generate().to_kept();
-    assert!(may_ask(&session(ApprovalMode::Phone, Some("t_acme"), &key)));
-    for mode in [ApprovalMode::View, ApprovalMode::Key, ApprovalMode::Passkey] {
-        assert!(!may_ask(&session(mode, Some("t_acme"), &key)), "{mode:?}");
+    for mode in [
+        ApprovalMode::Phone,
+        ApprovalMode::View,
+        ApprovalMode::Key,
+        ApprovalMode::Passkey,
+    ] {
+        assert!(may_ask(&session(mode, Some("t_acme"), &key)), "{mode:?}");
     }
     assert!(!may_ask(&session(ApprovalMode::Phone, None, &key)));
     assert!(!may_ask(&session(ApprovalMode::Phone, Some(""), &key)));
@@ -361,6 +367,7 @@ fn kiffs_answers_read_as_said() {
         ("declined", Status::Declined),
         ("expired", Status::Expired),
         ("ended", Status::Ended),
+        ("cancelled", Status::Cancelled),
     ] {
         let body = json!({"id": "ask_1", "status": word, "created_at": "x", "expires_at": "2026-12-15T01:10:00Z", "ended_at": "z"});
         let read = Asked::read(&serde_json::to_vec(&body).unwrap()).unwrap();
@@ -405,6 +412,7 @@ fn kiffs_refusals_read_by_status_and_word() {
     assert_eq!(r(409, "ask_open"), Refused::AskOpen);
     assert_eq!(r(403, "asks_paused"), Refused::Paused);
     assert_eq!(r(403, "view_only"), Refused::ViewOnly);
+    assert_eq!(r(403, "no_phone_to_ask"), Refused::NoPhone);
     assert_eq!(r(400, "not_askable"), Refused::NotAskable);
     assert_eq!(r(503, "ask_unavailable"), Refused::Unavailable);
     assert_eq!(Refused::read(503, b""), Refused::Unavailable);
@@ -426,6 +434,7 @@ fn words() -> WordBook {
 struct Fake {
     sent: Vec<SignedAsk>,
     read: Vec<String>,
+    cancelled: Vec<(String, String)>,
     answers: Vec<Result<Answer, String>>,
 }
 
@@ -434,6 +443,7 @@ impl Fake {
         Fake {
             sent: vec![],
             read: vec![],
+            cancelled: vec![],
             answers: answers
                 .into_iter()
                 .map(|a| {
@@ -463,6 +473,11 @@ impl Calls for Fake {
         self.next()
     }
 
+    fn cancel(&mut self, path: &str, header: &str) -> Result<Answer, String> {
+        self.cancelled.push((path.into(), header.into()));
+        self.next()
+    }
+
     fn signed_at(&mut self) -> String {
         AT.into()
     }
@@ -485,6 +500,7 @@ fn an_ask_sends_the_acts_request_signed_and_waits_on_kiffs_id() {
             id: "ask_1".into(),
             status: Status::Open,
             expires_at: "2026-12-15T01:10:00Z".into(),
+            phone_name: String::new(),
         })
     );
     let expected = Ask::of_act(&confirm())
@@ -501,8 +517,7 @@ fn nothing_is_sent_for_a_session_that_may_not_ask_or_an_act_no_phone_is_asked_fo
     let w = words();
     let key = DeviceKey::generate().to_kept();
     for kept in [
-        session(ApprovalMode::View, Some("t_acme"), &key),
-        session(ApprovalMode::Key, Some("t_acme"), &key),
+        session(ApprovalMode::Key, None, &key),
         session(ApprovalMode::Phone, None, &key),
         session(ApprovalMode::Phone, Some("t_acme"), ""),
     ] {
@@ -530,19 +545,19 @@ fn kiffs_refusals_end_the_ask_and_an_unreadable_taking_is_no_ask() {
     let cases = [
         (
             Ok((409, json!({"error": "ask_open"}))),
-            Sent::Refused(Refused::AskOpen),
+            Sent::Refused(Refused::AskOpen, String::new()),
         ),
         (
             Ok((403, json!({"error": "asks_paused"}))),
-            Sent::Refused(Refused::Paused),
+            Sent::Refused(Refused::Paused, String::new()),
         ),
         (
             Ok((403, json!({"error": "view_only"}))),
-            Sent::Refused(Refused::ViewOnly),
+            Sent::Refused(Refused::ViewOnly, String::new()),
         ),
         (
             Ok((503, json!({"error": "ask_unavailable"}))),
-            Sent::Refused(Refused::Unavailable),
+            Sent::Refused(Refused::Unavailable, String::new()),
         ),
         (Ok((401, json!({}))), Sent::SignedOut),
         (Err("offline".to_string()), Sent::Failed("offline".into())),
@@ -626,4 +641,494 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
     let mut kiff = Fake::answering(vec![]);
     assert_eq!(check(&w, &dots, &mut kiff), Checked::Failed(unexpected));
     assert!(kiff.read.is_empty());
+}
+
+#[test]
+fn approving_a_held_call_once_is_asked_with_no_body_at_kiff() {
+    // The phone reads the held call itself and signs its own answer over KIFF's record: the ask
+    // names the hold, never its words.
+    let ask = Ask::of("POST", "/v1/me/card-exceptions/c_1/approve-once", b"").unwrap();
+    let v: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
+    assert_eq!(
+        v,
+        json!({"method": "POST", "url": format!("https://{KIFF_HOST}/v1/me/card-exceptions/c_1/approve-once"), "body": ""})
+    );
+    assert_eq!(
+        std::str::from_utf8(ask.body()).unwrap(),
+        format!(
+            r#"{{"method":"POST","url":"https://{KIFF_HOST}/v1/me/card-exceptions/c_1/approve-once","body":""}}"#
+        )
+    );
+    // From the dial's Approve once: the same ask, never the signed answer this computer can't make.
+    let act = Act::ApproveOnce {
+        call: "c_1".into(),
+        accounting_version: Some(3),
+    };
+    assert_eq!(Ask::of_act(&act), Some(ask));
+    // Coach's held install is approved only after this computer made the version live: never asked.
+    let installed = Act::ApproveInstalled {
+        call: "c_1".into(),
+        accounting_version: Some(3),
+    };
+    assert!(Ask::of_act(&installed).is_none());
+}
+
+#[test]
+fn approving_a_held_call_once_with_any_body_is_never_asked() {
+    for body in [
+        "{}",
+        "null",
+        " ",
+        "\n",
+        r#"{"note":"go ahead"}"#,
+        r#"{"answer":"approve-once"}"#,
+    ] {
+        assert!(
+            Ask::of(
+                "POST",
+                "/v1/me/card-exceptions/c_1/approve-once",
+                body.as_bytes()
+            )
+            .is_none(),
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
+fn no_other_act_on_a_held_call_is_asked() {
+    for (method, path) in [
+        ("POST", "/v1/me/card-exceptions/c_1/change-card"),
+        ("POST", "/v1/me/card-exceptions/c_1/allow-draft"),
+        ("GET", "/v1/me/card-exceptions/c_1"),
+        ("POST", "/v1/me/card-exceptions/c_1/reject"),
+        ("GET", "/v1/me/card-exceptions/c_1/approve-once"),
+        ("POST", "/v1/me/card-exceptions/c_1/approve-once/x"),
+    ] {
+        assert_eq!(askable(method, path), None, "{method} {path}");
+        assert!(Ask::of(method, path, b"").is_none(), "{method} {path}");
+    }
+    for (method, path) in [
+        ("POST", "/v1/me/card-exceptions/{id}/change-card"),
+        ("POST", "/v1/me/card-exceptions/{id}/allow-draft"),
+        ("GET", "/v1/me/card-exceptions/{id}"),
+    ] {
+        assert!(
+            NEVER_ASKABLE
+                .iter()
+                .any(|r| r.service == Service::Kiff && r.method == method && r.path == path),
+            "{method} {path}"
+        );
+    }
+}
+
+#[test]
+fn the_phones_name_is_kiffs_drawn_with_nothing_hidden_and_capped() {
+    let read = |name: serde_json::Value| {
+        Asked::read(
+            &serde_json::to_vec(&json!({"id": "ask_1", "status": "open", "expires_at": "2026-12-15T01:10:00Z", "phone_name": name})).unwrap(),
+        )
+        .unwrap()
+        .phone_name
+    };
+    assert_eq!(read(json!("Sam's Pixel")), "Sam's Pixel");
+    assert_eq!(read(json!(" \u{202e}Pixel\u{200b} ")), "Pixel");
+    assert_eq!(read(json!(7)), "");
+    assert_eq!(
+        read(json!("p".repeat(100))),
+        format!("{}…", "p".repeat(PHONE_NAME_LIMIT))
+    );
+    assert_eq!(
+        read(json!("p".repeat(PHONE_NAME_LIMIT))),
+        "p".repeat(PHONE_NAME_LIMIT)
+    );
+    let none =
+        Asked::read(br#"{"id":"ask_1","status":"open","expires_at":"2026-12-15T01:10:00Z"}"#)
+            .unwrap();
+    assert_eq!(none.phone_name, "");
+}
+
+fn asked_open() -> Asked {
+    Asked::read(&serde_json::to_vec(&open()).unwrap()).unwrap()
+}
+
+#[test]
+fn cancel_is_signed_by_this_computer_with_no_body_and_reads_kiffs_cancelled_ask() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Key, Some("t_acme"), &key.to_kept());
+    let mut kiff = Fake::answering(vec![Ok((
+        200,
+        json!({"id": "ask_1", "status": "cancelled", "expires_at": "2026-12-15T01:10:00Z"}),
+    ))]);
+    let done = cancel(&w, &kept, &asked_open(), &mut kiff);
+    assert!(matches!(done, Checked::Now(a) if a.status == Status::Cancelled && a.status.is_over()));
+    assert_eq!(kiff.cancelled.len(), 1);
+    let (path, header) = &kiff.cancelled[0];
+    assert_eq!(path, "/v1/me/asks/ask_1/cancel");
+    let (t, v1) = header.split_once(",v1=").unwrap();
+    assert_eq!(t, format!("t={AT}"));
+    let public = VerifyingKey::from_public_key_der(&key.public_spki_der()).unwrap();
+    let der = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, v1).unwrap();
+    let sig = DerSignature::try_from(der.as_slice()).unwrap();
+    let message = crate::passkey::request_v1("t_acme", "POST", path, &[], AT);
+    assert!(public.verify(&message, &sig).is_ok());
+}
+
+#[test]
+fn a_cancel_kiff_didnt_take_or_answered_for_another_ask_is_no_cancel() {
+    let w = words();
+    let key = DeviceKey::generate().to_kept();
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key);
+    for (status, body) in [
+        (409, json!({"error": "ask_not_open"})),
+        (404, json!({"error": "not_found"})),
+        (
+            200,
+            json!({"id": "ask_2", "status": "cancelled", "expires_at": "2026-12-15T01:10:00Z"}),
+        ),
+    ] {
+        let mut kiff = Fake::answering(vec![Ok((status, body))]);
+        assert!(
+            matches!(
+                cancel(&w, &kept, &asked_open(), &mut kiff),
+                Checked::Failed(_)
+            ),
+            "{status}"
+        );
+    }
+    let mut kiff = Fake::answering(vec![Ok((401, json!({})))]);
+    assert_eq!(
+        cancel(&w, &kept, &asked_open(), &mut kiff),
+        Checked::SignedOut
+    );
+    // Nothing is cancelled for a session that may not ask, or an id naming another route.
+    let mut kiff = Fake::answering(vec![]);
+    let dots = Asked {
+        id: "..".into(),
+        ..asked_open()
+    };
+    assert!(matches!(
+        cancel(&w, &kept, &dots, &mut kiff),
+        Checked::Failed(_)
+    ));
+    assert!(matches!(
+        cancel(
+            &w,
+            &session(ApprovalMode::Key, None, &key),
+            &asked_open(),
+            &mut kiff
+        ),
+        Checked::Failed(_)
+    ));
+    assert!(kiff.cancelled.is_empty());
+}
+
+#[test]
+fn the_time_left_is_minutes_and_seconds_to_the_asks_end_never_below_zero_or_past_five() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T17:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    for (ends, shown) in [
+        ("2026-12-15T17:05:00Z", Some("5:00")),
+        ("2026-12-15T17:04:12Z", Some("4:12")),
+        ("2026-12-15T17:00:09.900Z", Some("0:09")),
+        ("2026-12-15T18:04:12+01:00", Some("4:12")),
+        ("2026-12-15T16:59:00Z", Some("0:00")),
+        ("2026-12-15T19:00:00Z", Some("5:00")),
+        ("2026-12-15", None),
+    ] {
+        let asked = Asked {
+            expires_at: ends.into(),
+            ..asked_open()
+        };
+        assert_eq!(left(&asked, now).as_deref(), shown, "{ends}");
+    }
+}
+
+#[test]
+fn each_end_and_refusal_says_what_happened_in_one_line() {
+    assert_eq!(end_key(Status::Done), Some("approval.ask_approved_on"));
+    assert_eq!(end_key(Status::Declined), Some("approval.ask_declined_on"));
+    assert_eq!(end_key(Status::Expired), Some("approval.ask_no_answer"));
+    assert_eq!(
+        end_key(Status::Ended),
+        Some("approval.device_can_not_approve_approve")
+    );
+    for status in [Status::Open, Status::Cancelled, Status::NotKnown] {
+        assert_eq!(end_key(status), None, "{status:?}");
+    }
+    for (status, again) in [
+        (Status::Declined, true),
+        (Status::Expired, true),
+        (Status::Done, false),
+        (Status::Ended, false),
+        (Status::Cancelled, false),
+        (Status::Open, false),
+        (Status::NotKnown, false),
+    ] {
+        assert_eq!(offers_again(status), again, "{status:?}");
+    }
+    assert_eq!(refused_key(Refused::Paused), Some("approval.ask_paused"));
+    assert_eq!(
+        refused_key(Refused::NoPhone),
+        Some("approval.device_can_not_approve_approve")
+    );
+    for refused in [
+        Refused::AskOpen,
+        Refused::ViewOnly,
+        Refused::NotAskable,
+        Refused::Unavailable,
+        Refused::Other,
+    ] {
+        assert_eq!(refused_key(refused), None, "{refused:?}");
+    }
+}
+
+/// The pinned English, with the ask's lines (kiff/tafs's approval.json).
+fn ask_words() -> WordBook {
+    WordBook::load(&WordBook::default_root(), "en").unwrap()
+}
+
+fn shown_at(ask: Option<&HeldAsk>) -> Shown {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T17:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    shown(&ask_words(), ask, now)
+}
+
+fn held(status: Status, phone: &str) -> HeldAsk {
+    HeldAsk::Asked(Asked {
+        id: "a1".into(),
+        status,
+        expires_at: "2026-12-15T17:04:12Z".into(),
+        phone_name: phone.into(),
+    })
+}
+
+const DIDNT_GO: &str = "“Approve once” didn't go through.";
+const CANT: &str =
+    "This device can't approve. Approve on another device signed in to your account.";
+
+#[test]
+fn no_ask_yet_offers_the_button_that_asks() {
+    assert_eq!(
+        shown_at(None),
+        Shown {
+            asks: true,
+            ..Shown::default()
+        }
+    );
+}
+
+#[test]
+fn while_it_is_sent_the_button_stays_but_is_off() {
+    let s = shown_at(Some(&HeldAsk::Sending));
+    assert!(s.asks && s.busy && !s.cancel);
+}
+
+#[test]
+fn an_open_ask_names_the_phone_counts_down_and_offers_cancel_only() {
+    let s = shown_at(Some(&held(Status::Open, "Pixel 9")));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("Sent to Pixel 9. Approve it there.")
+    );
+    assert_eq!(
+        s.wait.as_deref(),
+        Some("Confirm it with your face or fingerprint. 4:12 left.")
+    );
+    assert!(s.cancel && !s.asks && !s.ask_again);
+}
+
+#[test]
+fn a_status_this_app_doesnt_know_still_waits() {
+    let s = shown_at(Some(&held(Status::NotKnown, "Pixel 9")));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("Sent to Pixel 9. Approve it there.")
+    );
+    assert!(s.cancel);
+}
+
+#[test]
+fn a_phone_with_no_name_reads_as_a_device() {
+    let s = shown_at(Some(&held(Status::Open, "")));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("Sent to A device. Approve it there.")
+    );
+    // A name with nothing left once cleaned is no name either, never "?"; a phone named "?" keeps it.
+    assert_eq!(phone_name("\u{200b}\u{202e} "), "");
+    let cleaned = shown_at(Some(&held(Status::Open, &phone_name("\u{200b}"))));
+    assert_eq!(
+        cleaned.line.as_deref(),
+        Some("Sent to A device. Approve it there.")
+    );
+    assert_eq!(phone_name("?"), "?");
+}
+
+#[test]
+fn an_ended_ask_says_how_with_ask_again_only_after_a_decline_or_no_answer() {
+    for (status, line, again) in [
+        (Status::Done, "Approved on Pixel 9.", false),
+        (
+            Status::Declined,
+            "Declined on Pixel 9. Nothing was sent.",
+            true,
+        ),
+        (
+            Status::Expired,
+            "No answer from Pixel 9. Nothing was sent.",
+            true,
+        ),
+        (Status::Ended, CANT, false),
+    ] {
+        let s = shown_at(Some(&held(status, "Pixel 9")));
+        assert_eq!(s.line.as_deref(), Some(line), "{status:?}");
+        assert_eq!(s.ask_again, again, "{status:?}");
+        assert!(s.wait.is_none() && !s.cancel && !s.asks, "{status:?}");
+    }
+}
+
+#[test]
+fn this_computers_own_cancel_puts_the_card_back_as_it_was() {
+    assert_eq!(
+        shown_at(Some(&held(Status::Cancelled, "Pixel 9"))),
+        shown_at(None)
+    );
+}
+
+#[test]
+fn a_pause_says_so_and_offers_no_way_to_ask_from_here() {
+    let s = shown_at(Some(&HeldAsk::Refused(Refused::Paused, String::new())));
+    assert!(s
+        .line
+        .as_deref()
+        .unwrap()
+        .starts_with("This computer can't ask A device for now."));
+    assert!(!s.asks && !s.ask_again);
+}
+
+#[test]
+fn a_pause_names_the_phone_kiff_named() {
+    let s = shown_at(Some(&HeldAsk::Refused(Refused::Paused, "Pixel 9".into())));
+    assert!(s
+        .line
+        .as_deref()
+        .unwrap()
+        .starts_with("This computer can't ask Pixel 9 for now."));
+    assert!(!s.asks);
+}
+
+#[test]
+fn a_pause_carries_the_phone_kiff_names_drawn_as_an_asks() {
+    let w = words();
+    let key = DeviceKey::generate().to_kept();
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key);
+    let mut kiff = Fake::answering(vec![Ok((
+        403,
+        json!({"error": "asks_paused", "phone_name": "Pixel\u{200B} 9", "detail": "x"}),
+    ))]);
+    assert_eq!(
+        ask(&w, &kept, &confirm(), &mut kiff),
+        Sent::Refused(Refused::Paused, "Pixel 9".into())
+    );
+    let body = |v: serde_json::Value| serde_json::to_vec(&v).unwrap();
+    assert_eq!(
+        Refused::phone(
+            403,
+            &body(json!({"error": "asks_paused", "phone_name": "x".repeat(70)}))
+        ),
+        format!("{}…", "x".repeat(64))
+    );
+    // Only a pause names the phone; any other refusal, a name that isn't text, or none at all,
+    // names none.
+    assert_eq!(
+        Refused::phone(
+            403,
+            &body(json!({"error": "view_only", "phone_name": "Pixel 9"}))
+        ),
+        ""
+    );
+    assert_eq!(
+        Refused::phone(403, &body(json!({"error": "asks_paused", "phone_name": 7}))),
+        ""
+    );
+    assert_eq!(
+        Refused::phone(403, &body(json!({"error": "asks_paused"}))),
+        ""
+    );
+    assert_eq!(Refused::phone(403, b"not json"), "");
+}
+
+#[test]
+fn no_phone_to_ask_says_this_device_cant_approve_and_asks_no_more() {
+    for refused in [Refused::NoPhone, Refused::ViewOnly, Refused::NotAskable] {
+        let s = shown_at(Some(&HeldAsk::Refused(refused, String::new())));
+        assert_eq!(s.line.as_deref(), Some(CANT), "{refused:?}");
+        assert!(!s.asks && !s.ask_again, "{refused:?}");
+    }
+}
+
+#[test]
+fn any_other_refusal_says_it_didnt_go_through_and_the_button_asks_again() {
+    for refused in [Refused::AskOpen, Refused::Unavailable, Refused::Other] {
+        let s = shown_at(Some(&HeldAsk::Refused(refused, String::new())));
+        assert_eq!(s.line.as_deref(), Some(DIDNT_GO), "{refused:?}");
+        assert!(s.asks && !s.busy, "{refused:?}");
+    }
+}
+
+#[test]
+fn an_ask_that_didnt_get_there_says_why_and_the_button_asks_again() {
+    let s = shown_at(Some(&HeldAsk::Failed("It didn't reach the server.".into())));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("“Approve once” didn't go through. It didn't reach the server.")
+    );
+    assert!(s.asks);
+}
+
+/// An ask KIFF last said was open (its later reads failed, or it hadn't said) waits until its end
+/// and the grace, then says no answer came, with Ask again, and the countdown stops: never
+/// "0:00 left" with Cancel for good.
+#[test]
+fn an_open_ask_past_its_end_and_the_grace_says_no_answer() {
+    let at = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    };
+    for status in [Status::Open, Status::NotKnown] {
+        let ask = held(status, "Pixel 9");
+        let waiting = shown(&ask_words(), Some(&ask), at("2026-12-15T17:04:41Z"));
+        assert_eq!(
+            waiting.wait.as_deref(),
+            Some("Confirm it with your face or fingerprint. 0:00 left."),
+            "{status:?}"
+        );
+        assert!(waiting.cancel, "{status:?}");
+        for now in ["2026-12-15T17:04:42Z", "2026-12-15T18:00:00Z"] {
+            let s = shown(&ask_words(), Some(&ask), at(now));
+            assert_eq!(
+                s.line.as_deref(),
+                Some("No answer from Pixel 9. Nothing was sent."),
+                "{status:?} {now}"
+            );
+            assert!(
+                s.ask_again && s.wait.is_none() && !s.cancel,
+                "{status:?} {now}"
+            );
+        }
+    }
+    // An end that isn't a time is never past: it waits on KIFF's word.
+    let HeldAsk::Asked(mut odd) = held(Status::Open, "Pixel 9") else {
+        unreachable!()
+    };
+    odd.expires_at = "soon".into();
+    assert!(!past_grace(&odd, at("2027-01-01T00:00:00Z")));
+    // An end more than 5 minutes ahead counts as 5 minutes from now, as the countdown does.
+    odd.expires_at = "2026-12-15T23:00:00Z".into();
+    assert!(!past_grace(&odd, at("2026-12-15T17:00:00Z")));
 }

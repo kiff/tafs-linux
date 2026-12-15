@@ -161,8 +161,19 @@ pub struct ApprovalLines {
     /// Card may do, by kind, from KIFF's preview, with no pick offered here. "It only reads" is
     /// said on the phone's approval (`tool_kinds::lines_on_phone`).
     pub setup_reads: Option<crate::tool_kinds::KindLines>,
+    /// KIFF's preview for that re-ask wasn't read: why, in its place, with Try again.
+    pub setup_reads_not_read: Option<SetupReadsNotRead>,
     /// Decline, beside where Approve would be, while the card asks.
     pub decline: Option<Refuse>,
+}
+
+/// A re-ask's preview of Setup's read Card that KIFF wouldn't give: its reason, as a draft read's
+/// is said, and Try again, which reads `grant`'s preview again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupReadsNotRead {
+    pub grant: String,
+    pub why: String,
+    pub try_again: String,
 }
 
 /// Approve on an approval card's Card step: the card it approves, and its words.
@@ -1306,26 +1317,52 @@ fn approval_lines(
     // exactly that re-ask. No row offers "It only reads", whose pick only a phone's approval key
     // signs, and none points to a phone while no phone people have approves a re-ask
     // (`tool_kinds::lines_on_phone`).
-    let setup_reads = match grant {
+    // KIFF wouldn't give that preview: its reason in the kinds' place, as a draft read's.
+    let (setup_reads, setup_reads_not_read) = match grant {
         Some(g)
             if !replaced && state == CardState::NeedsYou && g.connected() && c.draft.is_none() =>
         {
             match (&g.setup_reads_ask, drafts.kinds) {
                 (Some(ask), Some(conv)) => match conv.setup_reads_card(&g.id, ask) {
-                    Some(card) => crate::tool_kinds::lines_on_phone(
-                        w,
-                        &crate::tool_kinds::rows(std::slice::from_ref(card)),
-                        &vendor,
-                    )?,
-                    None => None,
+                    Some(card) => (
+                        crate::tool_kinds::lines_on_phone(
+                            w,
+                            &crate::tool_kinds::rows(std::slice::from_ref(card)),
+                            &vendor,
+                        )?,
+                        None,
+                    ),
+                    None => match conv.setup_reads_why(&g.id, ask) {
+                        Some(why) => (
+                            None,
+                            Some(SetupReadsNotRead {
+                                grant: g.id.clone(),
+                                // A read that failed with no words of its own still says why: the app's.
+                                why: w.get(
+                                    "coach.card_draft_not_read",
+                                    &[(
+                                        "why",
+                                        &if why.trim().is_empty() {
+                                            w.line("error.ours")?
+                                        } else {
+                                            why.to_string()
+                                        },
+                                    )],
+                                )?,
+                                try_again: w.line("common.try_again")?,
+                            }),
+                        ),
+                        None => (None, None),
+                    },
                 },
-                _ => None,
+                _ => (None, None),
             }
         }
-        _ => None,
+        _ => (None, None),
     };
     Ok(ApprovalLines {
         setup_reads,
+        setup_reads_not_read,
         decline: if asks {
             Some(Refuse {
                 kind: Kind::Approval,
@@ -4094,6 +4131,80 @@ mod tests {
         answered.grants = Some(vec![grant("connected", ask)]);
         answered.setup_reads_cards = c.setup_reads_cards.clone();
         assert_eq!(approval_of(&answered).setup_reads, None);
+    }
+
+    #[test]
+    fn a_reasks_preview_that_isnt_read_says_why_with_try_again() {
+        let ask =
+            json!({"setup_reads_ask": {"tools": ["stripe_get_balance"], "digest": "sha256:ask1"}});
+        let mut c = grant_thread(None);
+        c.grants = Some(vec![grant("connected", ask.clone())]);
+        assert_eq!(c.setup_reads_to_read().len(), 1);
+        // Not read yet: no reason on the card.
+        assert_eq!(approval_of(&c).setup_reads_not_read, None);
+        // KIFF wouldn't give it: its reason on the card, as a draft read's, with Try again.
+        c.setup_reads_not_read("g1", "sha256:ask1", "Not found.".into());
+        let a = approval_of(&c);
+        assert_eq!(a.setup_reads, None);
+        assert_eq!(
+            a.setup_reads_not_read,
+            Some(SetupReadsNotRead {
+                grant: "g1".into(),
+                why: "KIFF's draft of this Card couldn't be read. Not found.".into(),
+                try_again: "Try again".into(),
+            })
+        );
+        assert_eq!(a.eyebrow_tone, Tone::Amber, "the card still waits");
+        // It isn't read again on its own: only Try again reads it.
+        assert!(c.setup_reads_to_read().is_empty());
+        c.read_setup_reads_again("g1");
+        assert_eq!(approval_of(&c).setup_reads_not_read, None);
+        assert_eq!(c.setup_reads_to_read().len(), 1);
+        // A reason kept for another re-ask is never said, and this re-ask is read.
+        c.setup_reads_not_read("g1", "sha256:old", "Offline.".into());
+        assert_eq!(approval_of(&c).setup_reads_not_read, None);
+        assert_eq!(c.setup_reads_to_read().len(), 1);
+        // Read at last: the kinds, and the reason gone.
+        c.setup_reads_not_read("g1", "sha256:ask1", "Offline.".into());
+        let card = crate::drafts::setup_reads_card(SETUP_READS_PREVIEW.as_bytes(), "g1").unwrap();
+        c.took_setup_reads("g1", "sha256:ask1", card);
+        let a = approval_of(&c);
+        assert!(a.setup_reads.is_some());
+        assert_eq!(a.setup_reads_not_read, None);
+        // A failure with no words of its own (the read's thread failed) still says why, never a bare sentence.
+        c.setup_reads_not_read("g1", "sha256:ask1", "  ".into());
+        c.setup_reads_cards.clear();
+        let n = approval_of(&c).setup_reads_not_read.expect("a reason");
+        let ours = WordBook::load(&WordBook::default_root(), "en")
+            .unwrap()
+            .line("error.ours")
+            .unwrap();
+        assert_eq!(
+            n.why,
+            format!("KIFF's draft of this Card couldn't be read. {ours}")
+        );
+        // Answered: no reason, whatever is kept.
+        let mut answered = grant_thread(Some("approved"));
+        answered.grants = Some(vec![grant("connected", ask)]);
+        answered.setup_reads_not_read("g1", "sha256:ask1", "Not found.".into());
+        assert_eq!(approval_of(&answered).setup_reads_not_read, None);
+    }
+
+    #[test]
+    fn a_card_approving_a_tafs_card_never_says_the_reasks_reason() {
+        let ask =
+            json!({"setup_reads_ask": {"tools": ["stripe_get_balance"], "digest": "sha256:ask1"}});
+        let card = json!({
+            "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+            "component": {"type": "approval", "id": "card", "grant": "g1", "draft": "drf_refunds",
+                          "service": "gmail", "text": "Coach's own words.", "waits": "owner"},
+            "key": "sess1#card"
+        });
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(read(&json!({"messages": [], "components": [card]})), now());
+        c.grants = Some(vec![grant("connected", ask)]);
+        c.setup_reads_not_read("g1", "sha256:ask1", "Not found.".into());
+        assert_eq!(approval_of(&c).setup_reads_not_read, None);
     }
 
     /// A Shopify order desk, connected, whose Setup is asked again for four reads: the order list
