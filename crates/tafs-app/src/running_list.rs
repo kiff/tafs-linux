@@ -15,13 +15,16 @@ use tafs_core::words::WordBook;
 
 use crate::widgets::{eyebrow, panel, symbol, text};
 
-/// What a row opens on the taf's page: its Activity tab, and a run's own page there. A case
-/// opens through the taf's doors, which its Activity draws.
+/// What a row opens from the taf's page: its Activity tab, and a run's own page there; Needs you,
+/// at a hold's card when tafs cloud names one, for a run waiting on the person. A case opens
+/// through the taf's doors, which its Activity draws.
 #[derive(Clone)]
 pub struct ChatActivity {
     pub show: Rc<dyn Fn()>,
     /// Where its runs are read, for a run's own page; none where tafs cloud keeps no runs.
     pub runs: Option<crate::runs_panel::Opening>,
+    /// Needs you, with the hold whose card to bring into view, if any.
+    pub needs_you: Rc<dyn Fn(Option<String>)>,
 }
 
 /// Where the list is read: tafs cloud, as the session, and what a session tafs cloud says is
@@ -342,10 +345,17 @@ impl RunningList {
             self.column.append(&rows);
         }
         if s.reading {
-            let spinner = gtk::Spinner::new();
-            spinner.start();
-            spinner.set_margin_top(12);
-            self.column.append(&spinner);
+            // One quiet row while the next page is read (frame 7: "Loading…", no button).
+            let loading = text(
+                &w.line("common.loading").unwrap_or_default(),
+                14,
+                400,
+                &["tafs-dim"],
+            );
+            loading.set_xalign(0.0);
+            loading.set_margin_top(12);
+            loading.set_widget_name("chat.handling.loading");
+            self.column.append(&loading);
         } else if let Some(why) = &s.why {
             let line = text(why, 14, 400, &["tafs-dim"]);
             line.set_xalign(0.0);
@@ -402,6 +412,14 @@ impl RunningList {
                         doors.open_case(&case);
                     }) as Rc<dyn Fn(&gtk::Button)>
                 }),
+            // A run waiting on the person: Needs you, where its answer is (Activity has no buttons).
+            HandlingOpen::NeedsYou { taf, hold, .. } if *taf == self.taf => {
+                self.activity.clone().map(|a| {
+                    let hold = hold.clone();
+                    Rc::new(move |_: &gtk::Button| (a.needs_you)(hold.clone()))
+                        as Rc<dyn Fn(&gtk::Button)>
+                })
+            }
             HandlingOpen::Run { taf, run } if *taf == self.taf => {
                 self.activity.clone().and_then(|a| {
                     let opening = a.runs.clone()?;
@@ -475,6 +493,10 @@ mod tests {
         // One read at a time, and the next only while none failed.
         assert!(load.contains("if self.state.borrow().reading {"));
         assert!(body(SRC, "more_if_at_end").contains("s.why.is_some()"));
+        // While a page is read, one quiet "Loading…" row, never a button or a page number.
+        let draw = body(SRC, "draw");
+        assert!(draw.contains(r#"w.line("common.loading")"#));
+        assert!(!draw.contains("gtk::Spinner"));
     }
 
     #[test]
@@ -482,6 +504,8 @@ mod tests {
         let row = body(SRC, "row");
         assert!(row.contains("HandlingOpen::Case { taf, case } if *taf == self.taf"));
         assert!(row.contains("HandlingOpen::Run { taf, run } if *taf == self.taf"));
+        assert!(row.contains("HandlingOpen::NeedsYou { taf, hold, .. } if *taf == self.taf"));
+        assert!(row.contains("(a.needs_you)(hold.clone())"));
         assert_eq!(row.matches("(a.show)();").count(), 2);
         assert!(row.contains("doors.open_case(&case)"));
         assert!(row.contains("crate::runs_panel::request_sheet("));

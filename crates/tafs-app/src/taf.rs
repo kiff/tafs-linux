@@ -129,6 +129,7 @@ pub fn page(
     open_usage: Rc<dyn Fn()>,
     open_coach: Rc<dyn Fn()>,
     open_connect: Rc<dyn Fn()>,
+    open_needs_you: Rc<dyn Fn(Option<String>)>,
 ) -> gtk::Widget {
     // Its Record lines, for its chat's outcomes and amounts (`entries(for:)`).
     let chat_record: Vec<Entry> = entries.iter().filter(|e| e.taf == t.key).cloned().collect();
@@ -681,6 +682,7 @@ pub fn page(
                         )
                         .then(|| open_coach.clone()),
                     }),
+                needs_you: open_needs_you.clone(),
             }),
         }));
         let (panes, fold) = (panes.clone(), fold.clone());

@@ -1,6 +1,7 @@
 //! The running list's page (`GET /v1/tafs/{id}/handling`), as the design of record draws it:
 //! tafs cloud's groups in its order, each titled by it, so the app computes no day or week;
-//! every row opening a case's or a run's Activity; and the cursor for the next page, which
+//! every row opening its case, Needs you at a run waiting on the person, or a run's record in
+//! Activity; and the cursor for the next page, which
 //! Earlier loads as the person scrolls.
 
 use chrono::{DateTime, Utc};
@@ -15,8 +16,16 @@ use crate::work::segment;
 pub enum HandlingOpen {
     /// `{screen: "case", taf, case}`: the case's Activity.
     Case { taf: String, case: String },
-    /// `{screen: "activity", taf, run}`: the taf's Activity at that run.
+    /// `{screen: "activity", taf, run}`: the taf's Activity at that run, a run waiting on others.
     Run { taf: String, run: String },
+    /// `{screen: "needs_you", taf, run, hold?}`: a run waiting on the person opens Needs you, where
+    /// its answer is (Activity is a record with no buttons), at the card of KIFF's hold when tafs
+    /// cloud names it, else at the top.
+    NeedsYou {
+        taf: String,
+        run: String,
+        hold: Option<String>,
+    },
 }
 
 impl HandlingOpen {
@@ -37,6 +46,11 @@ impl HandlingOpen {
             "activity" => Some(HandlingOpen::Run {
                 taf,
                 run: text("run")?,
+            }),
+            "needs_you" => Some(HandlingOpen::NeedsYou {
+                taf,
+                run: text("run")?,
+                hold: text("hold").filter(|h| !h.trim().is_empty()),
             }),
             _ => None,
         }
@@ -398,6 +412,80 @@ mod tests {
         assert_eq!(page.next, None);
         assert_eq!(HandlingList::read(br#"{"groups": {}}"#), None);
         assert_eq!(HandlingList::read(b"[]"), None);
+    }
+
+    /// A run waiting on the person opens Needs you, where its answer is (Activity is a record with
+    /// no buttons): at the hold's card when tafs cloud names it, else at the top. One waiting on
+    /// others opens its record; a Needs you with no run, or a blank hold, is read as served.
+    #[test]
+    fn a_run_waiting_on_the_person_opens_needs_you_at_its_hold() {
+        let page = read(
+            r#"{"groups": [{"group": "need_you", "title": "Needs you", "items": [
+              {"item": "r1", "kind": "run", "state": "waiting_on_you", "line": "Needs you", "since": "2026-12-15T09:00:00Z",
+               "open": {"screen": "needs_you", "taf": "t1", "run": "r1", "hold": "ce_1"}},
+              {"item": "r2", "kind": "run", "state": "waiting_on_you", "line": "Needs you", "since": "2026-12-15T08:00:00Z",
+               "open": {"screen": "needs_you", "taf": "t1", "run": "r2"}},
+              {"item": "r3", "kind": "run", "state": "waiting_on_you", "line": "Needs you", "since": "2026-12-15T07:00:00Z",
+               "open": {"screen": "needs_you", "taf": "t1", "run": "r3", "hold": "  "}},
+              {"item": "r4", "kind": "run", "state": "waiting_on_you", "line": "Needs you", "since": "2026-12-15T06:00:00Z",
+               "open": {"screen": "needs_you", "taf": "t1"}},
+              {"item": "r5", "kind": "run", "state": "waiting_on_them", "line": "Waiting for them", "since": "2026-12-15T05:00:00Z",
+               "open": {"screen": "activity", "taf": "t1", "run": "r5"}}]}]}"#,
+        );
+        let opens: Vec<_> = page.groups[0]
+            .items
+            .iter()
+            .map(|i| i.open.clone())
+            .collect();
+        let needs_you = |run: &str, hold: Option<&str>| HandlingOpen::NeedsYou {
+            taf: "t1".into(),
+            run: run.into(),
+            hold: hold.map(str::to_string),
+        };
+        assert_eq!(
+            opens,
+            [
+                needs_you("r1", Some("ce_1")),
+                needs_you("r2", None),
+                needs_you("r3", None),
+                HandlingOpen::Run {
+                    taf: "t1".into(),
+                    run: "r5".into()
+                },
+            ]
+        );
+    }
+
+    /// Pages of 20 (the owner, 16 Dec: "pagination when there are 20 items or plus"): the first
+    /// 20 show, the next 20 join under the same group as the end shows, in tafs cloud's order,
+    /// none twice, and the list ends when a page names no next.
+    #[test]
+    fn twenty_then_the_next_twenty_join_once_each_in_order() {
+        let rows = |from: usize| -> Vec<String> {
+            (from..from + 20)
+                .map(|n| {
+                    let at = format!("2026-11-{:02}T09:{:02}:00Z", 28 - n / 60, 59 - n % 60);
+                    case_row(&format!("c{n:02}"), &at, "Handled", "email")
+                })
+                .collect()
+        };
+        let page = |from: usize, next: Option<&str>| {
+            let mut p = one("earlier", "Earlier", &rows(from));
+            if let Some(n) = next {
+                p.insert_str(p.len() - 1, &format!(r#", "next": "{n}""#));
+            }
+            read(&p)
+        };
+        let first = page(0, Some("k-20"));
+        assert_eq!(first.groups[0].items.len(), 20);
+        assert_eq!(first.next.as_deref(), Some("k-20"));
+        // The second page, and once more with a row the first already had: it shows once.
+        let both = first.then(page(20, None));
+        let want: Vec<String> = (0..40).map(|n| format!("c{n:02}")).collect();
+        assert_eq!(ids(&both.groups[0]), want);
+        assert_eq!(both.next, None);
+        let again = page(0, Some("k-20")).then(page(19, None));
+        assert_eq!(again.groups[0].items.len(), 39);
     }
 
     #[test]
