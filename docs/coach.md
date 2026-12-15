@@ -352,28 +352,54 @@ line where those buttons go.
 
 Under the Card being approved, the approval says what this taf may do, by kind (`tool_kinds`, as
 Android's and the iPhone's `ToolKinds`): Reads, Changes, Can't be undone, Deletes and Money, each
-with how it runs ("always allowed", "on its own, for this job", "asks you each time", "closed",
-"asks you every time"), then its tools.
+with how its calls run as KIFF serves it, then its tools.
+
+- **Each heading's rule is the gate KIFF serves, never worked out here** (kiff/cloud
+  `handlers/card_gate.go`; tafs `vectors/card-gate.json`, run case by case in `tool_kinds`'
+  tests). Each grant carries `gate`: `none` draws the kind's own rule ("always allowed" for a
+  read), then `closed`, `asks` ("asks you every time" for money), `limits` (KIFF's daily safety
+  limit alone with `gate_limit: guard`), `open` and `unknown`. A grant with no gate, or one this
+  app doesn't know (`Gate::Missing`), reads "not known", never a softer line; so does a
+  `gate_why` other than `access`. With `gate_when` the rule is drawn inside
+  `may_do.kind.rule_when`, in KIFF's own words for the values it holds for. With
+  `gate_why: access`, lines under the heading say which calls ask or are closed, then what the
+  tool's other calls get (`gate_else`), or that every call can give someone access when there's
+  none (`tool_kinds::access_lines`); a gate that isn't `asks` or `closed` gets no "asks" line.
+  Rows of one kind with different gates are different headings. Nothing reads a grant's openings
+  or the Card's counts for this.
 
 - **Only from KIFF's drafted grants.** A grant's kind is its own `kind` when it's at or above `kind_floor`, else its `tool_class`; a
   grant KIFF sends no class for isn't drawn. Nothing is worked out from a tool's name here. The
   fields are read leniently: text only as text, and `kind_known` and `kind_unknown` only as a JSON
   `true`. A field of another shape is left out and never fails the draft's read.
 - **How sure KIFF is:** "✓ known" where KIFF says review covers the tool (`kind_known`); "not
-  known" only where KIFF marks it so (`kind_unknown`), never worked out from the floor, with
-  "1 tool KIFF doesn't know" over the groups; "? guessed" where its floor is below its class
-  otherwise. Pressed, a mark says why in KIFF's terms: a tool KIFF doesn't know on a `read` floor
-  says its app marks it read-only, on any other floor only that it asks each time. A floor at the
-  class is unmarked.
+  known" where KIFF marks it so (`kind_unknown`), never worked out from the floor, or where its
+  gate is `unknown` or not served, with "1 tool KIFF doesn't know" (`kind_unknown` only) over the
+  groups; "? guessed" where its floor is below its class otherwise. Pressed, a not-known mark says
+  why by the gate (`tool_kinds::unknown_why_key`): asks says it asks each time (on a `read` floor
+  this computer offers the pick on, that its app marks it read-only), closed that KIFF refuses
+  it, unknown that KIFF can't yet say whether a call hands out access, and no gate that it isn't
+  known. A tool signed a read and counted (`limits`, `open`) has the mark and no why. A floor at
+  the class is unmarked.
 - **The kinds the person may pick** (for the change sheet that signs them): from `kind_floor` up to
   Deletes, never into Money, and money stays money. On a `read` floor, "it only reads" or the
   tool's class and stricter, never Changes (KIFF refuses `write` there).
 - **"It only reads"** is offered on one row only: a tool KIFF doesn't know (`kind_unknown`) on a
-  `read` floor above its class (`ToolKindRow::says_reads`). Pressed, KIFF's words for it
-  (`may_do.kind.you_say_reads`, naming the tool) are said first, and OK alone keeps the pick.
-  The row stays under its class, marked "you said it only reads", with its class's name to take
-  the pick back. Picks are kept by the draft's id and version (`tool_kinds::pick_key`), so a
-  changed Card asks again, and go with the conversation, at sign-out and at an account switch.
+  `read` floor above its class (`ToolKindRow::says_reads`), never on one whose Card already signs
+  it a read, where saying it again would change nothing. Pressed, KIFF's words for it
+  (`may_do.kind.you_say_reads`, naming the tool) are said first, and OK alone keeps the pick. The
+  row stays under its class, marked "you said it only reads", with its class's name to take the
+  pick back. Picks are kept by the draft's id and version (`tool_kinds::pick_key`), so a changed
+  Card asks again, and go with the conversation, at sign-out and at an account switch.
+- **Already signed "only reads".** Where KIFF serves `gate_from: person_read` beside a `limits`
+  gate for every call (no `gate_why`; kiff/cloud `gateFrom`: the person's signed read is why its
+  calls run within the Card's count), the row is marked "you said it only reads" in place of "not
+  known", with no why and nothing to pick or take back, on a re-ask's card too
+  (`ToolKindRow::said_reads`). It goes under its class, as KIFF classes the tool, never under
+  Reads (`ToolKindRow::filed_under`): the heading's rule is still true there, and the mark names
+  the person's word. A signed read with no mark stays under Reads. It's read from that mark alone, never from `kind` and `kind_from`:
+  with no mark, or a mark beside any other gate or one this app doesn't know, the row is drawn as
+  its gate says.
 - **KIFF's preview.** With picks, the draft is read again with them written in
   (`drafts::draft_picked_read`: `GET /v1/me/agent-drafts/{id}?kind=<action>:<kind>`, once for
   each, form-encoded, in the actions' order), and the Card is drawn from that read, "You said…"

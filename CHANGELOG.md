@@ -3,6 +3,31 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.11
+
+**What a taf may do, by kind; Setup's reads asked again; links named by their real site; KIFF's part of Download my data signed; tax IDs as kiff/tafs's table reads them**
+- Under the Card being approved, the approval says what the taf may do, by kind (Reads, Changes, Can't be undone,
+  Deletes, Money), from KIFF's drafted grants only, with what KIFF does with each tool's calls on the Card (the `gate`
+  it serves, never one worked out on this computer; one it can't say yet, or that this build can't read, reads "not
+  known") and how sure KIFF is of each tool; "It only reads" is offered on a tool KIFF doesn't know on a `read` floor
+  above its class, never again on one the person's Card already signs a read, which says "you said it only reads"
+  where KIFF marks it (`gate_from: person_read`) (`tool_kinds`).
+- When Setup's reads on a connection are asked for again, the card shows Setup's read Card by kind, offers no pick,
+  and, as no phone build people have approves a re-ask yet, says "This request can't be approved here. You can
+  decline it." in Approve's place, with Decline (`approval.ask_cant_approve_here`).
+- The link question names the site a link really goes to, then the whole address, and a step's link line on Needs you
+  shows its host whole, both as the shared host table reads it (`vectors/link-hosts.json`, `chat_links::host_shown`).
+- For an admin, Download my data carries KIFF's whole-account part, signed with this computer's device key, on a
+  view-only session too. While it's preparing, a read refused says so and stops the reads, and a read that fails once
+  is tried again quietly.
+- A Save that doesn't finish says what stopped it, the download or writing the file (`save_failed`); Save reads its
+  link after the pick; a time of day is in the app's language.
+- Tax IDs are read as kiff/tafs's `contracts/tax-ids.json` reads them (`tax_ids::of`), in place of this app's own VAT
+  rule: full-width forms and Arabic-Indic and Persian digits as ASCII, none asked where the country has none
+  (`tax_ids::asks_none`), and one holding a hidden character refused. A group's name holding one isn't saved
+  (`people::name_act`).
+- CI: a shared pin on no kiff/tafs main commit fails the drift check. The shared pin is set to kiff/tafs main.
+
 ## v1.2.10
 
 **An approval on Needs you goes back to the chat that asked; Save my data that never leaves half a file; the scripts and digits of every language**

@@ -1,6 +1,6 @@
 {
   "repo": "kiff/tafs",
-  "commit": "13320f4f1d8af4af8a299019db2ab6d05c3a1496",
+  "commit": "5c16c4cd3b1f409ca30b9b9448f479e9e48346e7",
   "paths": [
     "app/hosts.json",
     "app/strings",
@@ -10,6 +10,7 @@
     "vectors/agent-draft-keys.json",
     "vectors/api-door-endpoint.json",
     "vectors/buying-profile.json",
+    "vectors/card-gate.json",
     "vectors/currency-digits.json",
     "vectors/item-preview.json",
     "vectors/link-hosts.json",
