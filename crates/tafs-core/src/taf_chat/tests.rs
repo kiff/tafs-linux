@@ -2553,13 +2553,17 @@ fn the_chat_draws_how_a_silent_run_ended_in_the_dim_colour_last() {
         .expect("the chat draws `ended`");
     let capped = page.find("if let Some(capped) = &lines.capped {").unwrap();
     assert!(at > capped, "after the cap's line");
-    let block = &page[at..at + 400];
+    let end = at + page[at..].find("\n        }\n").expect("the block ends");
+    let block = &page[at..end];
     assert!(
-        block.contains(r#"text(ended, 14, 400, &["tafs-dim"])"#),
+        block.contains(r#"let l = text(ended, 14, 400, &["tafs-dim"]);"#),
         "{block}"
     );
     assert!(
-        block.contains(r#"set_widget_name("chat.ended")"#),
+        block.contains(r#"l.set_widget_name("chat.ended");"#),
         "{block}"
     );
+    // The words can be copied, as docs/chat.md says, and the line is in the chat at all.
+    assert!(block.contains("l.set_selectable(true);"), "{block}");
+    assert!(block.contains("column.append(&l);"), "{block}");
 }
