@@ -104,6 +104,11 @@ fn only_kiffs_askable_routes_are_asked() {
             Service::Kiff,
         ),
         ("POST", "/v1/tafs/t1/versions/10/live", Service::Tafs),
+        (
+            "POST",
+            "/v1/tafs/t1/versions/2147483647/live",
+            Service::Tafs,
+        ),
     ] {
         assert_eq!(askable(method, path), Some(service), "{method} {path}");
     }
@@ -146,6 +151,9 @@ fn only_kiffs_askable_routes_are_asked() {
         // What the phone never draws: a version not written plainly, an id it doesn't read.
         ("POST", "/v1/tafs/t1/versions/0/live"),
         ("POST", "/v1/tafs/t1/versions/03/switch"),
+        ("POST", "/v1/tafs/t1/versions/2147483648/live"),
+        ("POST", "/v1/tafs/t1/versions/99999999999999999999/live"),
+        ("POST", "/v1/tafs/t1/versions/+1/live"),
         ("POST", "/v1/tafs/t1/versions/-1/live"),
         ("POST", "/v1/tafs/t1/versions/v2/live"),
         ("POST", "/v1/tafs/t1/versions/1234567890123456789/live"),

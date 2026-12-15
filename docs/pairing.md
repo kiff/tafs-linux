@@ -75,7 +75,7 @@ A `phone` session approves nothing here, but it may ask the phone that paired it
   the asks themselves) is refused here too, as is any path with an escape, a query, a fragment, an
   empty, `.` or `..` segment. An ask is only what the phone draws (`vectors/asks-act.json`): each
   id 1 to 128 URL-safe characters (letters, digits, `.`, `_`, `~`, `-`), each version a positive
-  whole number written plainly (`3`, never `03` or `0`).
+  whole number written plainly (`3`, never `03` or `0`), at most 2147483647, the highest a phone reads.
 - **The ask is the act's own request** (`Ask::of_act`): `{"method", "url", "body"}` in that order,
   the url `https://` on the act's service (`api.kiff.dev` or `cloud.tafs.kiff.dev`), the body
   as text byte for byte, at most 64 KB, the whole ask at most 68 KB. A switch, which this computer

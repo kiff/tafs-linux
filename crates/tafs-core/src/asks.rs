@@ -74,6 +74,10 @@ pub const ASKABLE: [Route; 7] = [
 ];
 
 /// KIFF's `asks.NeverAskable`: routes no ask names, whatever [`ASKABLE`] says.
+/// The highest version a phone reads (`vectors/asks-act.json`): an ask past it would wait unseen
+/// until it expires.
+pub const MAX_VERSION: u64 = 2_147_483_647;
+
 pub const NEVER_ASKABLE: [Route; 18] = [
     route(Service::Kiff, "POST", "/v1/me/pairings"),
     route(Service::Kiff, "DELETE", "/v1/me/devices/{id}"),
@@ -97,13 +101,17 @@ pub const NEVER_ASKABLE: [Route; 18] = [
 
 /// Whether `pattern` matches `path` segment by segment, as the phone that signs it reads one
 /// (`vectors/asks-act.json`): `{n}` a version, a positive whole number written plainly (`3`, never
-/// `03` or `0`); any other `{name}` an id of URL-safe characters (letters, digits, `.`, `_`, `~`,
+/// `03` or `0`), at most [`MAX_VERSION`]; any other `{name}` an id of URL-safe characters (letters, digits, `.`, `_`, `~`,
 /// `-`), 1 to 128 of them.
 fn matches(pattern: &str, path: &str) -> bool {
     let (p, q): (Vec<&str>, Vec<&str>) = (pattern.split('/').collect(), path.split('/').collect());
     p.len() == q.len()
         && p.iter().zip(&q).all(|(p, q)| match *p {
-            "{n}" => q.len() <= 18 && q.bytes().all(|b| b.is_ascii_digit()) && !q.starts_with('0'),
+            "{n}" => {
+                q.bytes().all(|b| b.is_ascii_digit())
+                    && !q.starts_with('0')
+                    && q.parse::<u64>().is_ok_and(|v| v <= MAX_VERSION)
+            }
             _ if p.starts_with('{') && p.ends_with('}') => {
                 (1..=128).contains(&q.len())
                     && q.bytes().all(|b| {
