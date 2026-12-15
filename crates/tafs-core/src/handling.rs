@@ -462,9 +462,8 @@ mod tests {
         }
     }
 
-    /// Pages of 20 (the owner, 16 Dec: "pagination when there are 20 items or plus"): the first
-    /// 20 show, the next 20 join under the same group as the end shows, in tafs cloud's order,
-    /// none twice, and the list ends when a page names no next.
+    /// Pages of 20: the first 20 show, the next 20 join under the same group as the end shows,
+    /// in tafs cloud's order, none twice, and the list ends when a page names no next.
     #[test]
     fn twenty_then_the_next_twenty_join_once_each_in_order() {
         let rows = |from: usize| -> Vec<String> {
