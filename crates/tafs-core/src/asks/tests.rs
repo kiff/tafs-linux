@@ -552,10 +552,13 @@ fn kiffs_refusals_end_the_ask_and_an_unreadable_taking_is_no_ask() {
         assert_eq!(ask(&w, &kept, &confirm(), &mut kiff), expected);
     }
     let unexpected = w.line("kiff.kiff_did_not_answer_expected").unwrap();
+    // Each with an end, so only its id fails it: no id, an empty one, or one with no path of its own.
+    let end = "2026-12-15T01:10:00Z";
     for body in [
-        json!({"status": "open"}),
-        json!({"id": "..", "status": "open"}),
-        json!({"id": "", "status": "open"}),
+        json!({"status": "open", "expires_at": end}),
+        json!({"id": "..", "status": "open", "expires_at": end}),
+        json!({"id": "a/b", "status": "open", "expires_at": end}),
+        json!({"id": "", "status": "open", "expires_at": end}),
     ] {
         let mut kiff = Fake::answering(vec![Ok((201, body.clone()))]);
         assert_eq!(
