@@ -192,6 +192,10 @@ pub struct Grant {
     pub title: Option<String>,
     /// The tafs that use it, by their names (planque's rows).
     pub used_by: Option<Vec<String>>,
+    /// The files it may act on, when the owner picked them (`picked`: Google Sheets with only the
+    /// sheets chosen in Google's picker). Read only here: choosing other files is a signed
+    /// `picking`/`picked` pair the phone approves, so this computer offers no button.
+    pub picked: Option<Vec<Picked>>,
     pub health: Option<Health>,
     pub actions: Option<Vec<Action>>,
     pub tools: Option<Vec<String>>,
@@ -212,6 +216,56 @@ pub struct Grant {
     /// Setup's reads asked again on this connection (planque's re-ask): waiting for the owner's
     /// approve, which re-issues Setup's read Card.
     pub setup_reads_ask: Option<SetupReadsAsk>,
+}
+
+/// A file a connection reaches when only picked ones (`picked[]`), as the Mac's `Grant.Picked`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picked {
+    pub id: String,
+    /// The file's title as sent, direction marks taken out and control characters made spaces,
+    /// trimmed; its id when no title is left (the iPhone's `shownTitle`).
+    pub title: String,
+}
+
+/// Text as it's shown: direction marks taken out, each control character a space (the Mac's
+/// `CallNames.visible`).
+fn visible(s: &str) -> String {
+    s.chars()
+        .filter(|c| !crate::files::is_direction(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+impl Picked {
+    /// planque's `picked`, read leniently: a list of another shape is none, and a file that
+    /// doesn't read (no id, an id or title that isn't text) is left out, never the grant.
+    fn read_all(v: Option<&Value>) -> Option<Vec<Picked>> {
+        let files = v?.as_array()?;
+        Some(
+            files
+                .iter()
+                .filter_map(|f| {
+                    let o = f.as_object()?;
+                    let id = o.get("id")?.as_str()?.trim();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let title = match o.get("title") {
+                        None | Some(Value::Null) => String::new(),
+                        Some(t) => visible(t.as_str()?).trim().to_string(),
+                    };
+                    Some(Picked {
+                        id: id.to_string(),
+                        title: if title.is_empty() {
+                            visible(id).trim().to_string()
+                        } else {
+                            title
+                        },
+                    })
+                })
+                .collect(),
+        )
+    }
 }
 
 /// planque's `setup_reads_ask` on a grant: every Setup read on it, in KIFF's names, sorted, and the
@@ -272,6 +326,7 @@ impl Grant {
             account: text_if(o, "account")?,
             title: text_if(o, "title")?,
             used_by: array_if(o, "used_by", strings)?,
+            picked: Picked::read_all(field(o, "picked")),
             health,
             actions,
             tools: array_if(o, "tools", strings)?,
@@ -859,6 +914,21 @@ pub fn row_used_by(w: &WordBook, g: &Grant) -> Result<Option<String>, WordsError
     }
 }
 
+/// "Reaches only: Orders 2026, Stock" under planque's row, when the owner picked its files
+/// (`connect.picked.reaches`, the titles joined by ", "); none when no file is picked.
+pub fn row_picked(w: &WordBook, g: &Grant) -> Result<Option<String>, WordsError> {
+    match g.picked.as_ref().filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let titles: Vec<&str> = p.iter().map(|f| f.title.as_str()).collect();
+            Ok(Some(w.get(
+                "connect.picked.reaches",
+                &[("files", &titles.join(", "))],
+            )?))
+        }
+        None => Ok(None),
+    }
+}
+
 /// `misplacedNote`: a connection made under a taf that doesn't need the app.
 pub fn misplaced(w: &WordBook, app: &App, g: &Grant) -> Result<Option<String>, WordsError> {
     match app.misplaced.iter().find(|m| m.grant == g.id) {
@@ -1442,5 +1512,60 @@ mod tests {
         // planque gave none, or a blank: the app's own.
         let g = grant(serde_json::json!({"status": "needs_reconnect", "status_words": "  "}));
         assert_eq!(signed_out_words(&w, &g), "Signed out · sign in again");
+    }
+
+    #[test]
+    fn picked_files_are_read_leniently_and_drawn_as_one_read_only_line() {
+        let w = words("en");
+        let g = grant(serde_json::json!({"picked": [
+            {"id": "f1", "title": "Orders 2026"},
+            {"id": "f2", "title": "Stock\u{202E} list"},
+            {"id": "", "title": "No id"},
+            {"id": "f3"},
+            {"id": "f4", "title": "  "},
+            {"id": "f5", "title": "Tab\there"},
+            {"id": "f6", "title": 7},
+            {"id": 8, "title": "Number id"},
+            7
+        ]}));
+        let titles: Vec<(&str, &str)> = g
+            .picked
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|p| (p.id.as_str(), p.title.as_str()))
+            .collect();
+        // A file without an id, or with an id or title that isn't text, is left out; one with no
+        // title left is shown by its id, as the iPhone, the Mac and Windows.
+        assert_eq!(
+            titles,
+            [
+                ("f1", "Orders 2026"),
+                ("f2", "Stock list"),
+                ("f3", "f3"),
+                ("f4", "f4"),
+                ("f5", "Tab here"),
+            ]
+        );
+        assert_eq!(
+            row_picked(&w, &g).unwrap().as_deref(),
+            Some("Reaches only: Orders 2026, Stock list, f3, f4, Tab here")
+        );
+        // Nothing picked, or a list of another shape: no line, and the grant still reads.
+        assert_eq!(
+            row_picked(&w, &grant(serde_json::json!({"picked": []}))).unwrap(),
+            None
+        );
+        let other = grant(serde_json::json!({"picked": "all"}));
+        assert_eq!(other.picked, None);
+        assert_eq!(row_picked(&w, &other).unwrap(), None);
+        let none = grant(serde_json::json!({}));
+        assert_eq!(none.picked, None);
+        assert_eq!(row_picked(&w, &none).unwrap(), None);
+        // Every language has the line, with its files.
+        for lang in ["fr", "de", "ja", "ar"] {
+            let line = row_picked(&words(lang), &g).unwrap().unwrap();
+            assert!(line.contains("Orders 2026, Stock list"), "{lang}: {line}");
+        }
     }
 }

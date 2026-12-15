@@ -128,8 +128,9 @@ for a key where it goes ("The key goes from this phone…"), and in the approve 
   is read: "Start from Connected apps on this computer first."
 - A section per taf the connections were made for, those needing attention first (a sign-in that
   waits, one its vendor signed out), then by name (`connectionGroups`). A connection planque draws
-  (`rowFromPlanque`: its health and actions) is its name, "Used by …", its health (dim, amber
-  when not ok) and a misplaced line (`misplaced`), and opens its detail; any other is its name,
+  (`rowFromPlanque`: its health and actions) is its name, "Used by …", "Reaches only: …" when
+  its files were picked (below), its health (dim, amber when not ok) and a misplaced line
+  (`misplaced`), and opens its detail; any other is its name,
   planque's status words or "Waiting for the sign-in at …", the misplaced line, how to fix it (a
   provider's connection says to remove and connect again; else Replace the key, which opens the
   key's sheet, or Sign in again), and Remove access, or Cancel the request / Cancel while it
@@ -141,9 +142,18 @@ for a key where it goes ("The key goes from this phone…"), and in the approve 
 - The footer, "Removing access takes its tools from that taf only…", to whoever manages Cards
   where a connection here is a taf's.
 
-`ConnectionDetailView`: the connection's name, its health, "Used by …", and the actions planque
-offers that the app knows (`known`), Remove in red asking once more in planque's words with what
-stops.
+`ConnectionDetailView`: the connection's name, its health, "Used by …", "Reaches only: …", and
+the actions planque offers that the app knows (`known`), Remove in red asking once more in
+planque's words with what stops.
+
+**The files it reaches, when only picked ones** (`picked`: Google Sheets with only the sheets
+chosen in Google's picker, planque's `PLANQUE_PICKED_FILES`): planque's `picked[]` (`id`,
+`title`), through `connect.picked.reaches` ("Reaches only: Orders 2026, Stock"), the titles joined
+by ", ". A title is drawn with its direction marks taken out and each control character a space,
+then trimmed. A file without an id, or with an id or title that isn't text, is left out, and one
+with no title left is shown by its id, as the iPhone, the Mac and Windows. A list of another shape
+is none, never the connection. It's read only: choosing other files is a signed `picking`/`picked`
+pair the phone approves, so this computer offers no button, as the Mac (`row_picked`).
 
 **A connection's last failure** (`lastFailure`): on its row and its detail, in red, the newest
 Record line through one of its tools that wasn't done, its own taf's first ("Last failed: … · …"),
