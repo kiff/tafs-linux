@@ -4,7 +4,8 @@
 //! session bus, the desktop's screen saver: `ActiveChanged`. And logind's `PrepareForSleep`, on
 //! its manager. Each is heard only from its own name,
 //! never from another sender. A bus or a service that isn't there is left: that desktop keeps the
-//! call, as before. The watch goes with the call: dropping it unsubscribes everything.
+//! call, as before. The app's window put away or minimised ends it too (`Watch::window`). The
+//! watch goes with the call: dropping it unsubscribes everything.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -25,6 +26,8 @@ pub struct Watch {
 struct Inner {
     on_lock: Box<dyn Fn()>,
     subs: RefCell<Vec<(gio::DBusConnection, gio::SignalSubscriptionId)>>,
+    /// The window's own handlers: its `visible`, and its surface's `state`.
+    window: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
     gone: Cell<bool>,
 }
 
@@ -34,10 +37,44 @@ impl Watch {
             inner: Rc::new(Inner {
                 on_lock: Box::new(on_lock),
                 subs: RefCell::new(Vec::new()),
+                window: RefCell::new(Vec::new()),
                 gone: Cell::new(false),
             }),
         }
     }
+
+    /// Also hears `widget`'s window: put away (no longer shown) or minimised, it ends the call as a
+    /// lock does (`tafs_core::call_lock::out_of_view`). Behind another app it goes on.
+    pub fn window(&self, widget: &gtk::Widget) {
+        let Some(native) = widget.native() else {
+            return;
+        };
+        let heard = {
+            let (inner, widget) = (Rc::downgrade(&self.inner), widget.downgrade());
+            move || lock_heard(&inner, widget.upgrade().is_none_or(|w| out_of_view(&w)))
+        };
+        let mut window = self.inner.window.borrow_mut();
+        let shown = heard.clone();
+        let id = native.connect_notify_local(Some("visible"), move |_, _| shown());
+        window.push((native.clone().upcast(), id));
+        if let Some(surface) = native.surface() {
+            let id = surface.connect_notify_local(Some("state"), move |_, _| heard());
+            window.push((surface.upcast(), id));
+        }
+    }
+}
+
+/// Whether `widget`'s window is out of view: not shown, or minimised. A widget no longer in a
+/// window is out of view too.
+pub fn out_of_view(widget: &gtk::Widget) -> bool {
+    let Some(native) = widget.native() else {
+        return true;
+    };
+    let minimised = native
+        .surface()
+        .and_then(|s| s.downcast::<gtk::gdk::Toplevel>().ok())
+        .is_some_and(|t| t.state().contains(gtk::gdk::ToplevelState::MINIMIZED));
+    tafs_core::call_lock::out_of_view(minimised, native.is_visible())
 }
 
 impl Drop for Watch {
@@ -45,6 +82,9 @@ impl Drop for Watch {
         self.inner.gone.set(true);
         for (bus, id) in self.inner.subs.borrow_mut().drain(..) {
             bus.signal_unsubscribe(id);
+        }
+        for (object, id) in self.inner.window.borrow_mut().drain(..) {
+            object.disconnect(id);
         }
     }
 }
@@ -152,7 +192,13 @@ fn subscribe(
 /// A signal heard: a lock ends the call on the main loop, after this signal (ending the call drops
 /// the watch), unless the watch went in between.
 fn heard_on(inner: &Weak<Inner>, interface: &str, member: &str, params: &glib::Variant) {
-    if !read(interface, member, params).is_some_and(ends) {
+    lock_heard(inner, read(interface, member, params).is_some_and(ends));
+}
+
+/// What ends the call does so on the main loop, after what said it (ending the call drops the
+/// watch), unless the watch went in between.
+fn lock_heard(inner: &Weak<Inner>, ends: bool) {
+    if !ends {
         return;
     }
     let inner = inner.clone();
@@ -577,5 +623,69 @@ mod tests {
         })
         .expect("the test's own main loop");
         bus.down();
+    }
+
+    /// The window put away or minimised ends the call as a lock does, on the main loop and only
+    /// while the watch lasts; shown again, it ends nothing.
+    #[test]
+    fn the_window_out_of_view_ends_the_call_as_a_lock_does() {
+        let ctx = glib::MainContext::new();
+        ctx.with_thread_default(|| {
+            ctx.block_on(async {
+                let locks = Rc::new(Cell::new(0u32));
+                let l2 = locks.clone();
+                let watch = Watch::new(move || l2.set(l2.get() + 1));
+                let weak = Rc::downgrade(&watch.inner);
+                lock_heard(&weak, false);
+                glib::timeout_future(std::time::Duration::from_millis(50)).await;
+                assert_eq!(locks.get(), 0, "in view");
+                lock_heard(&weak, true);
+                assert_eq!(locks.get(), 0, "not before the main loop");
+                glib::timeout_future(std::time::Duration::from_millis(50)).await;
+                assert_eq!(locks.get(), 1, "out of view");
+                lock_heard(&weak, true);
+                drop(watch);
+                glib::timeout_future(std::time::Duration::from_millis(50)).await;
+                assert_eq!(locks.get(), 1, "the watch gone");
+            })
+        })
+        .expect("the test's own main loop");
+    }
+
+    /// The window is heard where it says it changed: its `visible` (put away) and its surface's
+    /// `state` (minimised), each read through `out_of_view`, which minimised or not shown ends and
+    /// nothing else does; the watch gone, both handlers go.
+    #[test]
+    fn the_window_is_heard_while_the_watch_lasts() {
+        let src = include_str!("call_lock.rs");
+        let body = |name: &str| {
+            let f = &src[src.find(name).unwrap()..];
+            f[..f.find("\n    }\n").unwrap()].to_string()
+        };
+        let window = body("pub fn window(&self, widget: &gtk::Widget)");
+        assert!(window.contains(
+            "move || lock_heard(&inner, widget.upgrade().is_none_or(|w| out_of_view(&w)))"
+        ));
+        assert!(
+            window.contains("native.connect_notify_local(Some(\"visible\"), move |_, _| shown());")
+        );
+        assert!(
+            window.contains("surface.connect_notify_local(Some(\"state\"), move |_, _| heard());")
+        );
+        assert_eq!(window.matches("window.push(").count(), 2);
+        let seen = &src[src
+            .find("pub fn out_of_view(widget: &gtk::Widget)")
+            .unwrap()..];
+        let seen = &seen[..seen.find("\n}\n").unwrap()];
+        assert!(seen.contains("t.state().contains(gtk::gdk::ToplevelState::MINIMIZED)"));
+        assert!(
+            !seen.contains("SUSPENDED"),
+            "behind another app, the call goes on"
+        );
+        assert!(seen.contains("tafs_core::call_lock::out_of_view(minimised, native.is_visible())"));
+        let dropped = body("fn drop(&mut self)");
+        assert!(dropped.contains(
+            "for (object, id) in self.inner.window.borrow_mut().drain(..) {\n            object.disconnect(id);"
+        ));
     }
 }

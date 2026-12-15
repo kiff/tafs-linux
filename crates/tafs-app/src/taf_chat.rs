@@ -380,7 +380,8 @@ fn start_call(p: &Rc<Page>) {
         return;
     };
     p.starting.set(true);
-    // A locked screen ends the start too: its watch goes, so the answer opens nothing.
+    // A locked screen, or the window put away or minimised, ends the start too: its watch goes, so
+    // the answer opens nothing.
     *p.lock_watch.borrow_mut() = Some(lock_watch(p));
     let weak = Rc::downgrade(p);
     let path = tafs_core::voice::session_path(&p.taf.id);
@@ -411,9 +412,13 @@ fn start_call(p: &Rc<Page>) {
         p.starting.set(false);
         let watch = p.lock_watch.borrow_mut().take();
         // Left while the start was on its way (Back, another taf, or the window put away), or the
-        // screen locked then (its watch gone): as leaving the app, it opens nothing, no call
-        // screen, no socket, no microphone, and asks nothing. Signed out still signs out.
-        if !p.call_layer.is_mapped() || watch.is_none() {
+        // screen locked or the window went out of view then (its watch gone, and the window read
+        // again here): as leaving the app, it opens nothing, no call screen, no socket, no
+        // microphone, and asks nothing. Signed out still signs out.
+        if !p.call_layer.is_mapped()
+            || watch.is_none()
+            || crate::call_lock::out_of_view(p.root.upcast_ref())
+        {
             if matches!(&sent, Some(Ok(Some(r))) if r.status == 401) {
                 p.signed_out();
             }
@@ -462,19 +467,21 @@ fn start_call(p: &Rc<Page>) {
     });
 }
 
-/// What a locked screen, this session leaving it, or the computer going to sleep does
-/// (`call_lock`): the open call ends as End call ends it; a start on its way loses its watch, so
-/// its answer opens nothing. The watch goes with the call (`end_call`).
+/// What a locked screen, this session leaving it, the computer going to sleep, or the window put
+/// away or minimised does (`call_lock`): the open call ends as End call ends it; a start on its way
+/// loses its watch, so its answer opens nothing. The watch goes with the call (`end_call`).
 fn lock_watch(p: &Rc<Page>) -> crate::call_lock::Watch {
     let weak = Rc::downgrade(p);
-    crate::call_lock::watch(move || {
+    let watch = crate::call_lock::watch(move || {
         let Some(p) = weak.upgrade() else { return };
         if p.call.borrow().is_some() {
             end_call(&p);
         } else {
             p.lock_watch.borrow_mut().take();
         }
-    })
+    });
+    watch.window(p.root.upcast_ref());
+    watch
 }
 
 /// The call screen over the chat, End focused.
@@ -3193,8 +3200,10 @@ mod tests {
         assert_eq!(tafs_core::voice_socket::call_time(58), "0:58");
     }
 
-    /// A locked screen ends the call (`call_lock`): the watch starts with the start, before
-    /// tafs cloud is asked; a lock then takes it, and the answer opens nothing, no microphone. Once
+    /// A locked screen ends the call (`call_lock`), and so does the window put away or minimised:
+    /// the watch, the window's with it, starts with the start, before tafs cloud is asked; a lock
+    /// then takes it, the window is read again at the answer, and that opens nothing, no
+    /// microphone. Once
     /// open, a lock ends the call as End call does (the hangup, then no audio: `voice_link`'s
     /// `no_audio_goes_out_once_end_call_has_asked`), and the watch goes with the call.
     #[test]
@@ -3215,9 +3224,13 @@ mod tests {
             .find("let watch = p.lock_watch.borrow_mut().take();")
             .unwrap();
         let gate = answered
-            .find("if !p.call_layer.is_mapped() || watch.is_none() {")
+            .find("if !p.call_layer.is_mapped()\n            || watch.is_none()")
             .unwrap();
-        assert!(taken < gate && gate < answered.find("open_call(&p, start, watch)").unwrap());
+        let read_again = answered
+            .find("|| crate::call_lock::out_of_view(p.root.upcast_ref())")
+            .unwrap();
+        assert!(taken < gate && gate < read_again);
+        assert!(read_again < answered.find("open_call(&p, start, watch)").unwrap());
         let open = body("fn open_call(");
         let kept = open.find("*p.lock_watch.borrow_mut() = watch;").unwrap();
         assert!(
@@ -3227,6 +3240,7 @@ mod tests {
         );
         let watch = body("fn lock_watch(p: &Rc<Page>)");
         assert!(watch.contains("let Some(p) = weak.upgrade() else { return };"));
+        assert!(watch.ends_with("watch.window(p.root.upcast_ref());\n    watch"));
         let ends = watch.find("if p.call.borrow().is_some() {").unwrap();
         assert!(
             watch[ends..].starts_with("if p.call.borrow().is_some() {\n            end_call(&p);")

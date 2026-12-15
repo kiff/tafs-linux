@@ -222,6 +222,11 @@ In the iPad's order, in a column at most 720 wide:
   tafs cloud is asked: a start that answers after a lock opens nothing, no microphone. Unlocking
   starts nothing; a new call is a new tap on Talk. The watch goes with the call. A desktop that
   says none of this keeps the call.
+  - **The window put away or minimised ends it too,** as on the Mac and on Windows
+    (`tafs_core::call_lock::out_of_view`, `Watch::window`): the watch hears the window's `visible`
+    and its surface's `state`. During the start, the answer reads the window again and opens
+    nothing if it's out of view. Behind another app, on another workspace, or made small in the
+    app, the call goes on.
 - **A call's turns:** a taf's own chat asks for them (`?spoken_turns=1`, `taf_chat::conversation_path`),
   the person's (`from: owner, spoken: true`) and the voice's (`from: voice`), and reads them as said
   in the call (`From::OwnerSpoken`, `From::Voice`), never as typed and never as the taf's. The

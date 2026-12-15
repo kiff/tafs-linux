@@ -3,7 +3,8 @@
 //! starts nothing: a new call is a new tap on Talk. What a Linux desktop says, and where: logind on
 //! the system bus (the session's `Lock`, and its `LockedHint` and `Active`), and the desktop's
 //! screen saver on the session bus (`ActiveChanged`). Going to sleep ends it too (logind's
-//! `PrepareForSleep`). A desktop that says neither keeps the call.
+//! `PrepareForSleep`). A desktop that says neither keeps the call. The window put away or
+//! minimised ends it too, as on the Mac and on Windows (`out_of_view`).
 
 /// logind on the system bus.
 pub const LOGIND: &str = "org.freedesktop.login1";
@@ -54,6 +55,13 @@ pub fn ends(signal: LockSignal) -> bool {
         LockSignal::ScreenSaver(on) => on,
         LockSignal::Sleep(going) => going,
     }
+}
+
+/// Whether the app's window is out of view, which ends the call as a lock does: minimised, or
+/// not shown at all (put away). Behind another app, on another workspace or made small in the app,
+/// it's still in view, and the call goes on.
+pub fn out_of_view(minimised: bool, shown: bool) -> bool {
+    minimised || !shown
 }
 
 #[cfg(test)]
@@ -115,5 +123,13 @@ mod tests {
         assert_eq!(LOGIND_MANAGER, "org.freedesktop.login1.Manager");
         assert!(SCREEN_SAVERS.contains(&"org.freedesktop.ScreenSaver"));
         assert!(SCREEN_SAVERS.contains(&"org.gnome.ScreenSaver"));
+    }
+
+    #[test]
+    fn a_minimised_or_put_away_window_is_out_of_view() {
+        assert!(out_of_view(true, true));
+        assert!(out_of_view(false, false));
+        assert!(out_of_view(true, false));
+        assert!(!out_of_view(false, true));
     }
 }
