@@ -885,41 +885,9 @@ fn each_end_and_refusal_says_what_happened_in_one_line() {
     }
 }
 
-/// The pinned English, with the ask's lines (kiff/tafs's approval.json) added from a test file of
-/// their own until the pin carries them: once it does, the pinned ones are read.
+/// The pinned English, with the ask's lines (kiff/tafs's approval.json).
 fn ask_words() -> WordBook {
-    let root = std::env::temp_dir().join(format!(
-        "tafs-held-ask-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let en = root.join("en");
-    std::fs::create_dir_all(&en).unwrap();
-    let pinned = WordBook::default_root().join("en");
-    for file in std::fs::read_dir(&pinned).unwrap() {
-        let file = file.unwrap().path();
-        std::fs::copy(&file, en.join(file.file_name().unwrap())).unwrap();
-    }
-    if !std::fs::read_to_string(en.join("approval.json"))
-        .unwrap()
-        .contains("\"approval.ask_wait_left\"")
-    {
-        std::fs::write(
-            en.join("asktest.json"),
-            r#"{
-  "approval.ask_again": "Ask again",
-  "approval.ask_approved_on": "Approved on {device}.",
-  "approval.ask_declined_on": "Declined on {device}. Nothing was sent.",
-  "approval.ask_no_answer": "No answer from {device}. Nothing was sent.",
-  "approval.ask_paused": "This computer can't ask {device} for now. On the phone, open Devices and let this computer ask again.",
-  "approval.ask_wait_left": "Confirm it with your face or fingerprint. {time} left."
-}"#,
-        )
-        .unwrap();
-    }
-    let w = WordBook::load(&root, "en").unwrap();
-    std::fs::remove_dir_all(&root).ok();
-    w
+    WordBook::load(&WordBook::default_root(), "en").unwrap()
 }
 
 fn shown_at(ask: Option<&HeldAsk>) -> Shown {
