@@ -808,6 +808,38 @@ fn a_read_the_person_signed_says_so_only_where_kiff_serves_it() {
             "{g}"
         );
     }
+    // Signed a read but not marked (KIFF can't say yet whether a call hands out access, or some
+    // calls do): it reads already, so "It only reads" isn't offered again, and its why never says
+    // the person can say so.
+    for (g, why) in [
+        (
+            SIGNED.replace(
+                r#""gate":"limits","gate_from":"person_read""#,
+                r#""gate":"unknown""#,
+            ),
+            "may_do.kind.unknown_why_hands_out",
+        ),
+        (
+            SIGNED.replace(
+                r#""gate":"limits","gate_from":"person_read""#,
+                r#""gate":"asks","gate_why":"access","gate_else":"limits""#,
+            ),
+            "may_do.kind.unknown_why_write",
+        ),
+    ] {
+        let row = rows(&cards(&g)).remove(0);
+        assert!(!row.says_reads(), "{g}");
+        let drawn = lines(&w, &[row], &BTreeMap::new(), "Stripe")
+            .unwrap()
+            .unwrap();
+        let line = &drawn.groups[0].rows[0];
+        assert_eq!(line.say_reads, None, "{g}");
+        assert_eq!(
+            line.why.as_deref(),
+            Some(w.get(why, &[("app", "Stripe")]).unwrap().as_str()),
+            "{g}"
+        );
+    }
 }
 
 /// Past the vector: a gate this computer can't read never says "asks" for the access calls; a
