@@ -263,11 +263,17 @@ fn signed_by_the_device_key_over_the_asks_own_post() {
 }
 
 #[test]
-fn only_a_phone_session_asks() {
+fn any_paired_session_asks_and_kiff_says_whether_a_phone_paired_it() {
+    // Who may ask is the pairing's approved_by, whatever the mode: KIFF answers 403
+    // no_phone_to_ask when no phone paired this computer.
     let key = DeviceKey::generate().to_kept();
-    assert!(may_ask(&session(ApprovalMode::Phone, Some("t_acme"), &key)));
-    for mode in [ApprovalMode::View, ApprovalMode::Key, ApprovalMode::Passkey] {
-        assert!(!may_ask(&session(mode, Some("t_acme"), &key)), "{mode:?}");
+    for mode in [
+        ApprovalMode::Phone,
+        ApprovalMode::View,
+        ApprovalMode::Key,
+        ApprovalMode::Passkey,
+    ] {
+        assert!(may_ask(&session(mode, Some("t_acme"), &key)), "{mode:?}");
     }
     assert!(!may_ask(&session(ApprovalMode::Phone, None, &key)));
     assert!(!may_ask(&session(ApprovalMode::Phone, Some(""), &key)));
@@ -361,6 +367,7 @@ fn kiffs_answers_read_as_said() {
         ("declined", Status::Declined),
         ("expired", Status::Expired),
         ("ended", Status::Ended),
+        ("cancelled", Status::Cancelled),
     ] {
         let body = json!({"id": "ask_1", "status": word, "created_at": "x", "expires_at": "2026-12-15T01:10:00Z", "ended_at": "z"});
         let read = Asked::read(&serde_json::to_vec(&body).unwrap()).unwrap();
@@ -405,6 +412,7 @@ fn kiffs_refusals_read_by_status_and_word() {
     assert_eq!(r(409, "ask_open"), Refused::AskOpen);
     assert_eq!(r(403, "asks_paused"), Refused::Paused);
     assert_eq!(r(403, "view_only"), Refused::ViewOnly);
+    assert_eq!(r(403, "no_phone_to_ask"), Refused::NoPhone);
     assert_eq!(r(400, "not_askable"), Refused::NotAskable);
     assert_eq!(r(503, "ask_unavailable"), Refused::Unavailable);
     assert_eq!(Refused::read(503, b""), Refused::Unavailable);
@@ -426,6 +434,7 @@ fn words() -> WordBook {
 struct Fake {
     sent: Vec<SignedAsk>,
     read: Vec<String>,
+    cancelled: Vec<(String, String)>,
     answers: Vec<Result<Answer, String>>,
 }
 
@@ -434,6 +443,7 @@ impl Fake {
         Fake {
             sent: vec![],
             read: vec![],
+            cancelled: vec![],
             answers: answers
                 .into_iter()
                 .map(|a| {
@@ -463,6 +473,11 @@ impl Calls for Fake {
         self.next()
     }
 
+    fn cancel(&mut self, path: &str, header: &str) -> Result<Answer, String> {
+        self.cancelled.push((path.into(), header.into()));
+        self.next()
+    }
+
     fn signed_at(&mut self) -> String {
         AT.into()
     }
@@ -485,6 +500,7 @@ fn an_ask_sends_the_acts_request_signed_and_waits_on_kiffs_id() {
             id: "ask_1".into(),
             status: Status::Open,
             expires_at: "2026-12-15T01:10:00Z".into(),
+            phone_name: String::new(),
         })
     );
     let expected = Ask::of_act(&confirm())
@@ -501,8 +517,7 @@ fn nothing_is_sent_for_a_session_that_may_not_ask_or_an_act_no_phone_is_asked_fo
     let w = words();
     let key = DeviceKey::generate().to_kept();
     for kept in [
-        session(ApprovalMode::View, Some("t_acme"), &key),
-        session(ApprovalMode::Key, Some("t_acme"), &key),
+        session(ApprovalMode::Key, None, &key),
         session(ApprovalMode::Phone, None, &key),
         session(ApprovalMode::Phone, Some("t_acme"), ""),
     ] {
@@ -626,4 +641,246 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
     let mut kiff = Fake::answering(vec![]);
     assert_eq!(check(&w, &dots, &mut kiff), Checked::Failed(unexpected));
     assert!(kiff.read.is_empty());
+}
+
+#[test]
+fn approving_a_held_call_once_is_asked_with_no_body_at_kiff() {
+    // The phone reads the held call itself and signs its own answer over KIFF's record: the ask
+    // names the hold, never its words.
+    let ask = Ask::of("POST", "/v1/me/card-exceptions/c_1/approve-once", b"").unwrap();
+    let v: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
+    assert_eq!(
+        v,
+        json!({"method": "POST", "url": format!("https://{KIFF_HOST}/v1/me/card-exceptions/c_1/approve-once"), "body": ""})
+    );
+    assert_eq!(
+        std::str::from_utf8(ask.body()).unwrap(),
+        format!(
+            r#"{{"method":"POST","url":"https://{KIFF_HOST}/v1/me/card-exceptions/c_1/approve-once","body":""}}"#
+        )
+    );
+    // From the dial's Approve once: the same ask, never the signed answer this computer can't make.
+    let act = Act::ApproveOnce {
+        call: "c_1".into(),
+        accounting_version: Some(3),
+    };
+    assert_eq!(Ask::of_act(&act), Some(ask));
+    // Coach's held install is approved only after this computer made the version live: never asked.
+    let installed = Act::ApproveInstalled {
+        call: "c_1".into(),
+        accounting_version: Some(3),
+    };
+    assert!(Ask::of_act(&installed).is_none());
+}
+
+#[test]
+fn approving_a_held_call_once_with_any_body_is_never_asked() {
+    for body in [
+        "{}",
+        "null",
+        " ",
+        "\n",
+        r#"{"note":"go ahead"}"#,
+        r#"{"answer":"approve-once"}"#,
+    ] {
+        assert!(
+            Ask::of(
+                "POST",
+                "/v1/me/card-exceptions/c_1/approve-once",
+                body.as_bytes()
+            )
+            .is_none(),
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
+fn no_other_act_on_a_held_call_is_asked() {
+    for (method, path) in [
+        ("POST", "/v1/me/card-exceptions/c_1/change-card"),
+        ("POST", "/v1/me/card-exceptions/c_1/allow-draft"),
+        ("GET", "/v1/me/card-exceptions/c_1"),
+        ("POST", "/v1/me/card-exceptions/c_1/reject"),
+        ("GET", "/v1/me/card-exceptions/c_1/approve-once"),
+        ("POST", "/v1/me/card-exceptions/c_1/approve-once/x"),
+    ] {
+        assert_eq!(askable(method, path), None, "{method} {path}");
+        assert!(Ask::of(method, path, b"").is_none(), "{method} {path}");
+    }
+    for (method, path) in [
+        ("POST", "/v1/me/card-exceptions/{id}/change-card"),
+        ("POST", "/v1/me/card-exceptions/{id}/allow-draft"),
+        ("GET", "/v1/me/card-exceptions/{id}"),
+    ] {
+        assert!(
+            NEVER_ASKABLE
+                .iter()
+                .any(|r| r.service == Service::Kiff && r.method == method && r.path == path),
+            "{method} {path}"
+        );
+    }
+}
+
+#[test]
+fn the_phones_name_is_kiffs_drawn_with_nothing_hidden_and_capped() {
+    let read = |name: serde_json::Value| {
+        Asked::read(
+            &serde_json::to_vec(&json!({"id": "ask_1", "status": "open", "expires_at": "2026-12-15T01:10:00Z", "phone_name": name})).unwrap(),
+        )
+        .unwrap()
+        .phone_name
+    };
+    assert_eq!(read(json!("Sam's Pixel")), "Sam's Pixel");
+    assert_eq!(read(json!(" \u{202e}Pixel\u{200b} ")), "Pixel");
+    assert_eq!(read(json!(7)), "");
+    assert_eq!(
+        read(json!("p".repeat(100))),
+        format!("{}…", "p".repeat(PHONE_NAME_LIMIT))
+    );
+    assert_eq!(
+        read(json!("p".repeat(PHONE_NAME_LIMIT))),
+        "p".repeat(PHONE_NAME_LIMIT)
+    );
+    let none =
+        Asked::read(br#"{"id":"ask_1","status":"open","expires_at":"2026-12-15T01:10:00Z"}"#)
+            .unwrap();
+    assert_eq!(none.phone_name, "");
+}
+
+fn asked_open() -> Asked {
+    Asked::read(&serde_json::to_vec(&open()).unwrap()).unwrap()
+}
+
+#[test]
+fn cancel_is_signed_by_this_computer_with_no_body_and_reads_kiffs_cancelled_ask() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Key, Some("t_acme"), &key.to_kept());
+    let mut kiff = Fake::answering(vec![Ok((
+        200,
+        json!({"id": "ask_1", "status": "cancelled", "expires_at": "2026-12-15T01:10:00Z"}),
+    ))]);
+    let done = cancel(&w, &kept, &asked_open(), &mut kiff);
+    assert!(matches!(done, Checked::Now(a) if a.status == Status::Cancelled && a.status.is_over()));
+    assert_eq!(kiff.cancelled.len(), 1);
+    let (path, header) = &kiff.cancelled[0];
+    assert_eq!(path, "/v1/me/asks/ask_1/cancel");
+    let (t, v1) = header.split_once(",v1=").unwrap();
+    assert_eq!(t, format!("t={AT}"));
+    let public = VerifyingKey::from_public_key_der(&key.public_spki_der()).unwrap();
+    let der = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, v1).unwrap();
+    let sig = DerSignature::try_from(der.as_slice()).unwrap();
+    let message = crate::passkey::request_v1("t_acme", "POST", path, &[], AT);
+    assert!(public.verify(&message, &sig).is_ok());
+}
+
+#[test]
+fn a_cancel_kiff_didnt_take_or_answered_for_another_ask_is_no_cancel() {
+    let w = words();
+    let key = DeviceKey::generate().to_kept();
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key);
+    for (status, body) in [
+        (409, json!({"error": "ask_not_open"})),
+        (404, json!({"error": "not_found"})),
+        (
+            200,
+            json!({"id": "ask_2", "status": "cancelled", "expires_at": "2026-12-15T01:10:00Z"}),
+        ),
+    ] {
+        let mut kiff = Fake::answering(vec![Ok((status, body))]);
+        assert!(
+            matches!(
+                cancel(&w, &kept, &asked_open(), &mut kiff),
+                Checked::Failed(_)
+            ),
+            "{status}"
+        );
+    }
+    let mut kiff = Fake::answering(vec![Ok((401, json!({})))]);
+    assert_eq!(
+        cancel(&w, &kept, &asked_open(), &mut kiff),
+        Checked::SignedOut
+    );
+    // Nothing is cancelled for a session that may not ask, or an id naming another route.
+    let mut kiff = Fake::answering(vec![]);
+    let dots = Asked {
+        id: "..".into(),
+        ..asked_open()
+    };
+    assert!(matches!(
+        cancel(&w, &kept, &dots, &mut kiff),
+        Checked::Failed(_)
+    ));
+    assert!(matches!(
+        cancel(
+            &w,
+            &session(ApprovalMode::Key, None, &key),
+            &asked_open(),
+            &mut kiff
+        ),
+        Checked::Failed(_)
+    ));
+    assert!(kiff.cancelled.is_empty());
+}
+
+#[test]
+fn the_time_left_is_minutes_and_seconds_to_the_asks_end_never_below_zero_or_past_five() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T17:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    for (ends, shown) in [
+        ("2026-12-15T17:05:00Z", Some("5:00")),
+        ("2026-12-15T17:04:12Z", Some("4:12")),
+        ("2026-12-15T17:00:09.900Z", Some("0:09")),
+        ("2026-12-15T18:04:12+01:00", Some("4:12")),
+        ("2026-12-15T16:59:00Z", Some("0:00")),
+        ("2026-12-15T19:00:00Z", Some("5:00")),
+        ("2026-12-15", None),
+    ] {
+        let asked = Asked {
+            expires_at: ends.into(),
+            ..asked_open()
+        };
+        assert_eq!(left(&asked, now).as_deref(), shown, "{ends}");
+    }
+}
+
+#[test]
+fn each_end_and_refusal_says_what_happened_in_one_line() {
+    assert_eq!(end_key(Status::Done), Some("approval.ask_approved_on"));
+    assert_eq!(end_key(Status::Declined), Some("approval.ask_declined_on"));
+    assert_eq!(end_key(Status::Expired), Some("approval.ask_no_answer"));
+    assert_eq!(
+        end_key(Status::Ended),
+        Some("approval.device_can_not_approve_approve")
+    );
+    for status in [Status::Open, Status::Cancelled, Status::NotKnown] {
+        assert_eq!(end_key(status), None, "{status:?}");
+    }
+    for (status, again) in [
+        (Status::Declined, true),
+        (Status::Expired, true),
+        (Status::Done, false),
+        (Status::Ended, false),
+        (Status::Cancelled, false),
+        (Status::Open, false),
+        (Status::NotKnown, false),
+    ] {
+        assert_eq!(offers_again(status), again, "{status:?}");
+    }
+    assert_eq!(refused_key(Refused::Paused), Some("approval.ask_paused"));
+    assert_eq!(
+        refused_key(Refused::NoPhone),
+        Some("approval.device_can_not_approve_approve")
+    );
+    for refused in [
+        Refused::AskOpen,
+        Refused::ViewOnly,
+        Refused::NotAskable,
+        Refused::Unavailable,
+        Refused::Other,
+    ] {
+        assert_eq!(refused_key(refused), None, "{refused:?}");
+    }
 }
