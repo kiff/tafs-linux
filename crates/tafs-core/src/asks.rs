@@ -346,9 +346,14 @@ pub struct Asked {
 pub const PHONE_NAME_LIMIT: usize = 64;
 
 /// A phone's name as drawn: each hidden code point dropped ([`crate::buying::shown`]) and capped
-/// at [`PHONE_NAME_LIMIT`].
+/// at [`PHONE_NAME_LIMIT`]. A name with nothing left once cleaned is no name, so the lines say "A
+/// device" (`settings.devices.unnamed`), never `buying::shown`'s "?".
 pub fn phone_name(name: &str) -> String {
     let shown = crate::buying::shown(name);
+    // `shown` says "?" for a name it emptied; a phone named "?" keeps it.
+    if shown == "?" && name.trim() != "?" {
+        return String::new();
+    }
     if shown.chars().count() > PHONE_NAME_LIMIT {
         shown.chars().take(PHONE_NAME_LIMIT).chain(['…']).collect()
     } else {

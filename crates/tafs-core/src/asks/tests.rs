@@ -958,6 +958,14 @@ fn a_phone_with_no_name_reads_as_a_device() {
         s.line.as_deref(),
         Some("Sent to A device. Approve it there.")
     );
+    // A name with nothing left once cleaned is no name either, never "?"; a phone named "?" keeps it.
+    assert_eq!(phone_name("\u{200b}\u{202e} "), "");
+    let cleaned = shown_at(Some(&held(Status::Open, &phone_name("\u{200b}"))));
+    assert_eq!(
+        cleaned.line.as_deref(),
+        Some("Sent to A device. Approve it there.")
+    );
+    assert_eq!(phone_name("?"), "?");
 }
 
 #[test]
