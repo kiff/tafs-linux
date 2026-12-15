@@ -884,3 +884,180 @@ fn each_end_and_refusal_says_what_happened_in_one_line() {
         assert_eq!(refused_key(refused), None, "{refused:?}");
     }
 }
+
+/// The pinned English, with the ask's lines (kiff/tafs's approval.json) added from a test file of
+/// their own until the pin carries them: once it does, the pinned ones are read.
+fn ask_words() -> WordBook {
+    let root = std::env::temp_dir().join(format!(
+        "tafs-held-ask-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let en = root.join("en");
+    std::fs::create_dir_all(&en).unwrap();
+    let pinned = WordBook::default_root().join("en");
+    for file in std::fs::read_dir(&pinned).unwrap() {
+        let file = file.unwrap().path();
+        std::fs::copy(&file, en.join(file.file_name().unwrap())).unwrap();
+    }
+    if !std::fs::read_to_string(en.join("approval.json"))
+        .unwrap()
+        .contains("\"approval.ask_wait_left\"")
+    {
+        std::fs::write(
+            en.join("asktest.json"),
+            r#"{
+  "approval.ask_again": "Ask again",
+  "approval.ask_approved_on": "Approved on {device}.",
+  "approval.ask_declined_on": "Declined on {device}. Nothing was sent.",
+  "approval.ask_no_answer": "No answer from {device}. Nothing was sent.",
+  "approval.ask_paused": "This computer can't ask {device} for now. On the phone, open Devices and let this computer ask again.",
+  "approval.ask_wait_left": "Confirm it with your face or fingerprint. {time} left."
+}"#,
+        )
+        .unwrap();
+    }
+    let w = WordBook::load(&root, "en").unwrap();
+    std::fs::remove_dir_all(&root).ok();
+    w
+}
+
+fn shown_at(ask: Option<&HeldAsk>) -> Shown {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T17:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    shown(&ask_words(), ask, now)
+}
+
+fn held(status: Status, phone: &str) -> HeldAsk {
+    HeldAsk::Asked(Asked {
+        id: "a1".into(),
+        status,
+        expires_at: "2026-12-15T17:04:12Z".into(),
+        phone_name: phone.into(),
+    })
+}
+
+const DIDNT_GO: &str = "“Approve on your phone instead” didn't go through.";
+const CANT: &str =
+    "This device can't approve. Approve on another device signed in to your account.";
+
+#[test]
+fn no_ask_yet_offers_the_button_that_asks() {
+    assert_eq!(
+        shown_at(None),
+        Shown {
+            asks: true,
+            ..Shown::default()
+        }
+    );
+}
+
+#[test]
+fn while_it_is_sent_the_button_stays_but_is_off() {
+    let s = shown_at(Some(&HeldAsk::Sending));
+    assert!(s.asks && s.busy && !s.cancel);
+}
+
+#[test]
+fn an_open_ask_names_the_phone_counts_down_and_offers_cancel_only() {
+    let s = shown_at(Some(&held(Status::Open, "Pixel 9")));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("Sent to Pixel 9. Approve it there.")
+    );
+    assert_eq!(
+        s.wait.as_deref(),
+        Some("Confirm it with your face or fingerprint. 4:12 left.")
+    );
+    assert!(s.cancel && !s.asks && !s.ask_again);
+}
+
+#[test]
+fn a_status_this_app_doesnt_know_still_waits() {
+    let s = shown_at(Some(&held(Status::NotKnown, "Pixel 9")));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("Sent to Pixel 9. Approve it there.")
+    );
+    assert!(s.cancel);
+}
+
+#[test]
+fn a_phone_with_no_name_reads_as_a_device() {
+    let s = shown_at(Some(&held(Status::Open, "")));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("Sent to A device. Approve it there.")
+    );
+}
+
+#[test]
+fn an_ended_ask_says_how_with_ask_again_only_after_a_decline_or_no_answer() {
+    for (status, line, again) in [
+        (Status::Done, "Approved on Pixel 9.", false),
+        (
+            Status::Declined,
+            "Declined on Pixel 9. Nothing was sent.",
+            true,
+        ),
+        (
+            Status::Expired,
+            "No answer from Pixel 9. Nothing was sent.",
+            true,
+        ),
+        (Status::Ended, CANT, false),
+    ] {
+        let s = shown_at(Some(&held(status, "Pixel 9")));
+        assert_eq!(s.line.as_deref(), Some(line), "{status:?}");
+        assert_eq!(s.ask_again, again, "{status:?}");
+        assert!(s.wait.is_none() && !s.cancel && !s.asks, "{status:?}");
+    }
+}
+
+#[test]
+fn this_computers_own_cancel_puts_the_card_back_as_it_was() {
+    assert_eq!(
+        shown_at(Some(&held(Status::Cancelled, "Pixel 9"))),
+        shown_at(None)
+    );
+}
+
+#[test]
+fn a_pause_says_so_and_offers_no_way_to_ask_from_here() {
+    let s = shown_at(Some(&HeldAsk::Refused(Refused::Paused)));
+    assert!(s
+        .line
+        .as_deref()
+        .unwrap()
+        .starts_with("This computer can't ask A device for now."));
+    assert!(!s.asks && !s.ask_again);
+}
+
+#[test]
+fn no_phone_to_ask_says_this_device_cant_approve_and_asks_no_more() {
+    for refused in [Refused::NoPhone, Refused::ViewOnly, Refused::NotAskable] {
+        let s = shown_at(Some(&HeldAsk::Refused(refused)));
+        assert_eq!(s.line.as_deref(), Some(CANT), "{refused:?}");
+        assert!(!s.asks && !s.ask_again, "{refused:?}");
+    }
+}
+
+#[test]
+fn any_other_refusal_says_it_didnt_go_through_and_the_button_asks_again() {
+    for refused in [Refused::AskOpen, Refused::Unavailable, Refused::Other] {
+        let s = shown_at(Some(&HeldAsk::Refused(refused)));
+        assert_eq!(s.line.as_deref(), Some(DIDNT_GO), "{refused:?}");
+        assert!(s.asks && !s.busy, "{refused:?}");
+    }
+}
+
+#[test]
+fn an_ask_that_didnt_get_there_says_why_and_the_button_asks_again() {
+    let s = shown_at(Some(&HeldAsk::Failed("It didn't reach the server.".into())));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("“Approve on your phone instead” didn't go through. It didn't reach the server.")
+    );
+    assert!(s.asks);
+}

@@ -602,6 +602,98 @@ pub fn refused_key(refused: Refused) -> Option<&'static str> {
     }
 }
 
+/// A held call's ask, as Needs you keeps it while this computer can't approve: being sent, KIFF's
+/// ask once it took it (open, then how it ended), why KIFF didn't take it, or that it didn't get
+/// there (in the app's words).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeldAsk {
+    Sending,
+    Asked(Asked),
+    Refused(Refused),
+    Failed(String),
+}
+
+/// What the card shows for its ask: a line (who it went to, or how it ended), the countdown under
+/// it, and which buttons stand: "Approve on your phone instead" that sends it (`asks`, off while
+/// `busy`), Cancel while it's open, and "Ask again" after a decline or no answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Shown {
+    pub line: Option<String>,
+    pub wait: Option<String>,
+    pub asks: bool,
+    pub busy: bool,
+    pub cancel: bool,
+    pub ask_again: bool,
+}
+
+/// The card's ask lines in `w`'s words at `now`. No ask, or this computer's own Cancel: the button
+/// that asks, as before. Open: "Sent to {device}. Approve it there." and the time left, with
+/// Cancel. Ended: its line ([`end_key`]), with "Ask again" only where [`offers_again`]. Refused:
+/// KIFF's pause or no phone in its own words, with no way to ask again from here; anything else
+/// KIFF refused, or an ask that didn't get there, says it didn't go through, and the button asks
+/// again.
+pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::Utc>) -> Shown {
+    let asks = Shown {
+        asks: true,
+        ..Shown::default()
+    };
+    let unnamed = || w.line("settings.devices.unnamed").unwrap_or_default();
+    match ask {
+        None => asks,
+        Some(HeldAsk::Sending) => Shown { busy: true, ..asks },
+        Some(HeldAsk::Asked(asked)) => {
+            let phone = if asked.phone_name.is_empty() {
+                unnamed()
+            } else {
+                asked.phone_name.clone()
+            };
+            if asked.status == Status::Cancelled {
+                return asks;
+            }
+            if !asked.status.is_over() {
+                return Shown {
+                    line: w.get("approval.sent_to_device", &[("device", &phone)]).ok(),
+                    wait: left(asked, now)
+                        .and_then(|t| w.get("approval.ask_wait_left", &[("time", &t)]).ok()),
+                    cancel: true,
+                    ..Shown::default()
+                };
+            }
+            Shown {
+                line: end_key(asked.status).and_then(|k| w.get(k, &[("device", &phone)]).ok()),
+                ask_again: offers_again(asked.status),
+                ..Shown::default()
+            }
+        }
+        Some(HeldAsk::Refused(refused)) => match refused_key(*refused) {
+            Some(key) => Shown {
+                line: w.get(key, &[("device", &unnamed())]).ok(),
+                ..Shown::default()
+            },
+            None if matches!(refused, Refused::ViewOnly | Refused::NotAskable) => Shown {
+                line: w.line(CANT_APPROVE).ok(),
+                ..Shown::default()
+            },
+            None => Shown {
+                line: didnt_go(w, ""),
+                ..asks
+            },
+        },
+        Some(HeldAsk::Failed(why)) => Shown {
+            line: didnt_go(w, why),
+            ..asks
+        },
+    }
+}
+
+/// "“Approve on your phone instead” didn't go through. {why}", trimmed when there's no why.
+fn didnt_go(w: &WordBook, why: &str) -> Option<String> {
+    let what = crate::security_key::words::on_phone(w).ok()?;
+    w.get("common.didnt_go_through", &[("what", &what), ("why", why)])
+        .ok()
+        .map(|l| l.trim_end().to_string())
+}
+
 fn unexpected(w: &WordBook) -> String {
     w.line("kiff.kiff_did_not_answer_expected")
         .unwrap_or_default()

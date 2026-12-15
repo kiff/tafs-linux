@@ -868,6 +868,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
             let kept = crate::store::load(chrono::Utc::now().timestamp());
             let shown = crate::key_approval::can_approve(kept.as_ref(), &once)
                 || (KEY_SHOWN.with(|k| k.get()) && once.answer().is_some());
+            let ask_act = once.clone();
             // Over a total the Card keeps across calls: Extra room, for someone who manages Cards
             // (`change-card`), signed the same way. The iPad's over-total line says why.
             let extra = tafs_core::signed::Act::ExtraRoom {
@@ -956,6 +957,17 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                 });
                 p.append(&b);
                 p.append(&slot);
+            }
+            // This computer can't approve it, but its session asks the phone that paired it
+            // (KIFF's `approved_by`): "Approve on your phone instead" sends the hold's Approve
+            // once there, and the card says who it went to, the time left and how it ended.
+            if c.approvable_once
+                && !shown
+                && !c.install
+                && c.kiff_id.is_some()
+                && crate::ask_phone::offers(kept.as_ref())
+            {
+                p.append(&crate::ask_phone::ask_box(w, ask_act, app_languages(w)));
             }
             // A third answer, for someone who manages Cards: change the Card so calls like this
             // go on their own (`offersAllow`), approved with this computer's security key. Shown

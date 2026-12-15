@@ -585,6 +585,64 @@ pub fn send_device_signed(
     )
 }
 
+/// An ask of the phone (`asks::SignedAsk`), to KIFF's `POST /v1/me/asks` as the session with the
+/// device key's header: only an ask's own bytes, which only `Ask::sign` makes.
+pub fn send_ask(
+    token: &str,
+    languages: &[&str],
+    signed: &tafs_core::asks::SignedAsk,
+) -> Result<Answer, KiffError> {
+    post_signed(
+        token,
+        languages,
+        tafs_core::asks::ASKS_PATH,
+        signed.body(),
+        signed.header(),
+    )
+}
+
+/// This computer's Cancel of its ask (`POST /v1/me/asks/{id}/cancel`), with no body and the device
+/// key's header: only that route, for an id that names no other.
+pub fn cancel_ask(
+    token: &str,
+    languages: &[&str],
+    path: &str,
+    header: &str,
+) -> Result<Answer, KiffError> {
+    let id = path
+        .strip_prefix(tafs_core::asks::ASKS_PATH)
+        .and_then(|p| p.strip_prefix('/'))
+        .and_then(|p| p.strip_suffix("/cancel"));
+    if !id.is_some_and(|id| !id.is_empty() && id != "." && id != ".." && tafs_core::asks::is_id(id))
+    {
+        return Err(KiffError::Unreadable);
+    }
+    post_signed(token, languages, path, &[], header)
+}
+
+fn post_signed(
+    token: &str,
+    languages: &[&str],
+    path: &str,
+    body: &[u8],
+    header: &str,
+) -> Result<Answer, KiffError> {
+    let url = format!("{KIFF_API}{path}");
+    if !may_send_to(&url) {
+        return Err(KiffError::Unreadable);
+    }
+    Kiff::read(
+        agent()
+            .post(&url)
+            .set("Accept", "application/json")
+            .set("Accept-Language", &accept_language(languages))
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Content-Type", "application/json")
+            .set(tafs_core::device_signed::HEADER, header)
+            .send_bytes(body),
+    )
+}
+
 /// Coach's talks-first draft (`talks_first::Signed`), to KIFF as the session with the device key's
 /// header: only to `POST /v1/me/agent-drafts`, and only the body a talks-first start served, which
 /// is all a `Signed` can hold.
