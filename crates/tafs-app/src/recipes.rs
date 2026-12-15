@@ -102,6 +102,16 @@ fn list_page(pane: Rc<RecipesPane>, m: Measure, head: &[gtk::Widget]) -> gtk::Wi
         })
     };
 
+    // One job to start from, tafs cloud's, leading Home above its line and list
+    // (docs/onboarding.md): Set it up with Coach puts its words in Coach's box to edit and send.
+    // Only with a way to Coach.
+    if let (true, Some(first), Some((eyebrow_words, button))) = (
+        pane.may_use_coach,
+        pane.recipes.home_first_taf(),
+        pane.first_taf_words.as_ref(),
+    ) {
+        column.append(&first_taf_card(eyebrow_words, button, first));
+    }
     if let Some(words) = pane.recipes.home_words() {
         column.append(&text(words, 17, 600, &["tafs-ink"]));
     }
@@ -111,15 +121,6 @@ fn list_page(pane: Rc<RecipesPane>, m: Measure, head: &[gtk::Widget]) -> gtk::Wi
         let b = own_words_row(&own.title, &own.line);
         b.connect_clicked(|_| crate::coach_start::new_taf());
         column.append(&b);
-    }
-    // One job to start from, tafs cloud's, above the list: Set it up with Coach puts its words in
-    // Coach's box to edit and send. Only with a way to Coach.
-    if let (true, Some(first), Some((eyebrow_words, button))) = (
-        pane.may_use_coach,
-        pane.recipes.home_first_taf(),
-        pane.first_taf_words.as_ref(),
-    ) {
-        column.append(&first_taf_card(eyebrow_words, button, first));
     }
     let all = pane.recipes.by_category();
     if all.len() > 1 {
