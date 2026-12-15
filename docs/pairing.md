@@ -96,6 +96,10 @@ A `phone` session approves nothing here, but it may ask the phone that paired it
   isn't an ask. Each read goes to that ask's own path, and an
   answer about another ask, or a failed read, is no answer: the wait goes on, never shown as done.
   A `401` ends the session.
+- **The lines that name the phone** (`asks::shown`): sent, approved, declined, no answer and
+  paused each name the phone as KIFF gives it (`phone_name`, cleaned). With no name, each takes its
+  own whole line (`<key>_unnamed`, "your phone"), since the ask only goes to the phone this
+  computer pairs with; "A device" is never put into a sentence.
 
 ## The session
 

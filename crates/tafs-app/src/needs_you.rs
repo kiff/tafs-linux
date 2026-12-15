@@ -1321,6 +1321,29 @@ mod tests {
         assert!(asking.contains("asks::ask(&words, &kept, act2.act(), &mut calls)"));
     }
 
+    /// The phone is asked only when this computer can't approve the hold itself: the gate takes
+    /// the ask only while `shown` is false, and `shown` is this computer's own Approve once for
+    /// that hold (`can_approve` with the hold's `ApproveOnce`), so a computer that can sign never
+    /// sends its hold to the phone as well.
+    #[test]
+    fn the_phone_is_asked_only_when_this_computer_cannot_approve() {
+        let this = include_str!("needs_you.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        assert_eq!(this.matches("c.phone_ask()").count(), 1);
+        let gate = this.find("c.phone_ask()").unwrap();
+        assert!(this[gate..].starts_with("c.phone_ask().filter(|_| !shown)"));
+        let before = &this[..gate];
+        let set = before
+            .rfind("let shown = ")
+            .expect("shown, before the gate");
+        assert_eq!(before[set..].matches("let shown").count(), 1, "one shown");
+        assert!(before[set..]
+            .starts_with("let shown = crate::key_approval::can_approve(kept.as_ref(), &once)"));
+        let once = before[..set].rfind("let once = ").expect("the hold's act");
+        assert!(before[once..].starts_with("let once = tafs_core::signed::Act::ApproveOnce {"));
+        assert_eq!(before[once..].matches("let once").count(), 1);
+    }
+
     #[test]
     fn a_continue_asks_in_the_apps_language_first() {
         // Someone who picked French in Account › Language gets tafs cloud's words in French,
