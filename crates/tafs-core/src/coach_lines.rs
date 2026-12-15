@@ -3088,6 +3088,62 @@ mod tests {
         assert_eq!(c.kinds_to_confirm(&v2), Ok(None));
     }
 
+    /// KIFF's preview marks a pick `person_read`, beside a `limits` gate, before anything is
+    /// signed. The rows stay the draft's: the picked row reads as it did before the preview came,
+    /// with its take-back, so the pick can still be taken back. Only the lines are the preview's.
+    #[test]
+    fn a_preview_that_marks_the_pick_never_takes_away_its_take_back() {
+        let mut c = approval_thread(None);
+        let d = classed("v1", None);
+        c.took_draft("drf_s1", Ok(d.clone()));
+        let row = |c: &crate::coach_send::Conversation| match approval_of(c).draft {
+            Some(DraftShown::Card { kinds, .. }) => kinds
+                .unwrap()
+                .groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .find(|r| r.action == "api_details")
+                .unwrap()
+                .clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!(c.say_reads(&d, "api_details"));
+        let before = row(&c);
+        assert!(before.picked && before.take_back.is_some(), "{before:?}");
+        // The preview as KIFF serves it for the pick: the tool now a read the person said.
+        let marked = AgentDraft::read(
+            json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1",
+                   "label": "Refunds", "cards": [{"id": "crd_1", "kinds_said": "ks_1",
+                   "lines": ["Refund a payment: up to €5 each", "You said API details only reads"],
+                   "grants": [
+                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read",
+                        "kind": "read", "kind_from": "person", "gate": "limits", "gate_from": "person_read"},
+                       {"action": "refund", "title": "Refund a payment", "tool_class": "money", "gate": "asks"}]}]})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        let key = crate::tool_kinds::pick_key(&d);
+        c.took_preview(
+            &key,
+            c.kind_picks[&key].clone(),
+            c.kind_pick_seq,
+            Ok(marked),
+            "changed",
+        );
+        assert!(c.preview_of(&d).is_some(), "the preview is the one drawn");
+        let after = row(&c);
+        assert!(after.picked, "{after:?}");
+        assert!(
+            after.take_back.is_some(),
+            "the pick can still be taken back: {after:?}"
+        );
+        assert_eq!(
+            after, before,
+            "the row is the draft's, whatever the preview marks"
+        );
+    }
+
     #[test]
     fn a_late_preview_for_earlier_picks_never_replaces_or_drops_the_current_one() {
         let mut c = approval_thread(None);
