@@ -300,6 +300,41 @@ fn a_phone_session_approves_nothing_here() {
 }
 
 #[test]
+fn an_asks_end_is_a_time_as_rfc_3339_writes_one() {
+    // As KIFF's Go writes expires_at, RFC 3339's other ways, and what isn't a time; the Windows
+    // core takes and refuses the same.
+    let cases = [
+        ("2026-12-15T01:05:00Z", true),
+        ("2026-12-15T01:00:00.123456789Z", true),
+        ("2026-12-15T01:00:00.000000007Z", true),
+        ("2026-12-15T01:00:00.1Z", true),
+        ("2026-12-15T02:00:00+01:00", true),
+        ("2026-12-14T15:30:00-09:30", true),
+        ("9999-12-31T23:59:59.999999999Z", true),
+        ("2026-12-15 01:00:00Z", true),
+        ("2026-12-15t01:00:00z", true),
+        ("2026-12-15T01:00:60Z", true),
+        ("2026-12-15T01:00:00-00:00", true),
+        ("2026-12-15T01:00:00", false),
+        ("2026-12-15T01:00Z", false),
+        ("2026-12-15", false),
+        ("12/15/2026 01:00:00", false),
+        ("Tue, 15 Dec 2026 01:00:00 GMT", false),
+        ("2026-12-15T01:00:00+0100", false),
+        ("2026-12-15T01:00:00.Z", false),
+        (" 2026-12-15T01:00:00Z", false),
+        ("2026-02-30T01:00:00Z", false),
+        ("2026-12-15T25:00:00Z", false),
+        ("soon", false),
+    ];
+    for (ends, time) in cases {
+        let body = json!({"id": "ask_1", "status": "open", "expires_at": ends});
+        let read = Asked::read(&serde_json::to_vec(&body).unwrap());
+        assert_eq!(read.is_some(), time, "{ends}");
+    }
+}
+
+#[test]
 fn kiffs_answers_read_as_said() {
     let taken =
         Asked::read(br#"{"id":"ask_1","status":"open","expires_at":"2026-12-15T01:05:00Z"}"#)
