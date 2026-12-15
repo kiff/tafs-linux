@@ -959,7 +959,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                 p.append(&slot);
             }
             // This computer can't approve it, but its session asks the phone that paired it
-            // (KIFF's `approved_by`): "Approve on your phone instead" sends the hold's Approve
+            // (KIFF's `approved_by`): "Approve once" sends the hold's Approve
             // once there, and the card says who it went to, the time left and how it ended.
             if c.approvable_once
                 && !shown

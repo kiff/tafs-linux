@@ -1081,3 +1081,46 @@ fn an_ask_that_didnt_get_there_says_why_and_the_button_asks_again() {
     );
     assert!(s.asks);
 }
+
+/// An ask KIFF last said was open (its later reads failed, or it hadn't said) waits until its end
+/// and the grace, then says no answer came, with Ask again, and the countdown stops: never
+/// "0:00 left" with Cancel for good.
+#[test]
+fn an_open_ask_past_its_end_and_the_grace_says_no_answer() {
+    let at = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    };
+    for status in [Status::Open, Status::NotKnown] {
+        let ask = held(status, "Pixel 9");
+        let waiting = shown(&ask_words(), Some(&ask), at("2026-12-15T17:04:41Z"));
+        assert_eq!(
+            waiting.wait.as_deref(),
+            Some("Confirm it with your face or fingerprint. 0:00 left."),
+            "{status:?}"
+        );
+        assert!(waiting.cancel, "{status:?}");
+        for now in ["2026-12-15T17:04:42Z", "2026-12-15T18:00:00Z"] {
+            let s = shown(&ask_words(), Some(&ask), at(now));
+            assert_eq!(
+                s.line.as_deref(),
+                Some("No answer from Pixel 9. Nothing was sent."),
+                "{status:?} {now}"
+            );
+            assert!(
+                s.ask_again && s.wait.is_none() && !s.cancel,
+                "{status:?} {now}"
+            );
+        }
+    }
+    // An end that isn't a time is never past: it waits on KIFF's word.
+    let HeldAsk::Asked(mut odd) = held(Status::Open, "Pixel 9") else {
+        unreachable!()
+    };
+    odd.expires_at = "soon".into();
+    assert!(!past_grace(&odd, at("2027-01-01T00:00:00Z")));
+    // An end more than 5 minutes ahead counts as 5 minutes from now, as the countdown does.
+    odd.expires_at = "2026-12-15T23:00:00Z".into();
+    assert!(!past_grace(&odd, at("2026-12-15T17:00:00Z")));
+}

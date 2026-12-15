@@ -587,6 +587,18 @@ pub fn left(asked: &Asked, now: chrono::DateTime<chrono::Utc>) -> Option<String>
     Some(format!("{}:{:02}", seconds / 60, seconds % 60))
 }
 
+/// How long past its end an ask KIFF still says is open is waited on: past it, the card says no
+/// answer came, whatever the last read said (a read that failed for the last minute included).
+pub const GRACE_SECONDS: i64 = 30;
+
+/// Whether `asked`, still open by KIFF's last word, is past its end and [`GRACE_SECONDS`] at
+/// `now`, its end never later than 5 minutes ahead. An end that isn't a time is never past.
+pub fn past_grace(asked: &Asked, now: chrono::DateTime<chrono::Utc>) -> bool {
+    chrono::DateTime::parse_from_rfc3339(&asked.expires_at).is_ok_and(|end| {
+        now.timestamp() >= end.timestamp().min(now.timestamp() + 5 * 60) + GRACE_SECONDS
+    })
+}
+
 /// "This device can't approve. Approve on another device signed in to your account."
 const CANT_APPROVE: &str = "approval.device_can_not_approve_approve";
 
@@ -666,7 +678,13 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
             if asked.status == Status::Cancelled {
                 return asks;
             }
-            if !asked.status.is_over() {
+            // Open past its end and the grace: no answer came, as KIFF's own expiry says it.
+            let status = if !asked.status.is_over() && past_grace(asked, now) {
+                Status::Expired
+            } else {
+                asked.status
+            };
+            if !status.is_over() {
                 return Shown {
                     line: w.get("approval.sent_to_device", &[("device", &phone)]).ok(),
                     wait: left(asked, now)
@@ -676,8 +694,8 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
                 };
             }
             Shown {
-                line: end_key(asked.status).and_then(|k| w.get(k, &[("device", &phone)]).ok()),
-                ask_again: offers_again(asked.status),
+                line: end_key(status).and_then(|k| w.get(k, &[("device", &phone)]).ok()),
+                ask_again: offers_again(status),
                 ..Shown::default()
             }
         }

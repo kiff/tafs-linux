@@ -26,9 +26,6 @@ thread_local! {
 /// How often an open ask is read again: the phone's answer shows within this.
 const READ_EVERY: Duration = Duration::from_secs(3);
 
-/// How long past its end an ask KIFF still says is open is read again.
-const GRACE_SECONDS: i64 = 30;
-
 /// Whether this session asks its phone (KIFF's `approved_by`) when it can't approve.
 pub fn offers(kept: Option<&KeptSession>) -> bool {
     kept.is_some_and(asks::may_ask)
@@ -220,7 +217,7 @@ async fn wait(
         .map(|e| e.timestamp())
         .unwrap_or_else(|_| chrono::Utc::now().timestamp())
         .min(chrono::Utc::now().timestamp() + 5 * 60);
-    while !asked.status.is_over() && chrono::Utc::now().timestamp() < end + GRACE_SECONDS {
+    while !asked.status.is_over() && chrono::Utc::now().timestamp() < end + asks::GRACE_SECONDS {
         glib::timeout_future(READ_EVERY).await;
         if !same_ask(&call, &asked) {
             return;
@@ -258,6 +255,11 @@ async fn wait(
             }
             _ => {}
         }
+    }
+    // Still open by the last read past its end and the grace (the reads failed, or KIFF hadn't
+    // said): drawn again, so the card says no answer came and its countdown stops.
+    if !asked.status.is_over() && same_ask(&call, &asked) {
+        redraw(&b, &w, &act, &languages);
     }
 }
 
