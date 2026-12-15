@@ -19,6 +19,7 @@ pub mod brief;
 pub mod browser_ways;
 pub mod buying;
 pub mod calendar;
+pub mod call_lock;
 pub mod card;
 pub mod cards;
 pub mod chat_links;

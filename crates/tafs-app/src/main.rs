@@ -13,6 +13,7 @@ mod attach;
 mod brief;
 mod buying;
 mod calendar;
+mod call_lock;
 mod chat;
 mod chrome;
 mod chrome_shots;

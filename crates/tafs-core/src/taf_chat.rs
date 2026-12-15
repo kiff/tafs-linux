@@ -176,6 +176,33 @@ pub struct TafThread {
     /// Whether Talk can be drawn on this chat (`voice`), as tafs cloud says. None where it says
     /// nothing: Talk isn't drawn.
     pub voice: Option<Voice>,
+    /// How the latest run ended, when it ended done with no answer while a call wasn't sent or
+    /// its outcome isn't known (`ended`). None while a `failed` is served.
+    pub ended: Option<RunEnded>,
+}
+
+/// A run that ended done with no answer while a call wasn't sent or its outcome isn't known, as
+/// tafs cloud's conversation says it (`ended: {run, words}`, tafs docs/chat.md, "Stop, caps and
+/// failures"): the run, and tafs cloud's words for it, Activity's line for that run. The app
+/// writes none of its own and draws them as they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunEnded {
+    pub run: String,
+    pub words: String,
+}
+
+impl RunEnded {
+    /// Leniently: one without its run or its words is none, never the thread with it. None
+    /// while the conversation serves a `failed` (a null one is none): that run says its own line.
+    fn read(r: &serde_json::Map<String, Value>) -> Option<RunEnded> {
+        if field(r, "failed").is_some_and(|f| !f.is_null()) {
+            return None;
+        }
+        let e = object(field(r, "ended")?).ok()?;
+        let run = text(e, "run").ok().filter(|r| !r.is_empty())?;
+        let words = text(e, "words").ok()?.trim().to_string();
+        (!words.is_empty()).then_some(RunEnded { run, words })
+    }
 }
 
 /// A chat's `voice`: `{available: true}`, or `{available: false, why}`.
@@ -255,6 +282,7 @@ impl TafThread {
             loop_cards,
             results,
             voice: field(r, "voice").and_then(Voice::read),
+            ended: RunEnded::read(r),
         })
     }
 }
@@ -1632,6 +1660,10 @@ pub struct ChatLines {
     pub capped: Option<String>,
     /// What tafs cloud holds for this chat, to go once the taf is done, and that it waits.
     pub queued: Option<(String, String)>,
+    /// How the latest run ended, when it wrote no answer and a call wasn't sent or its outcome
+    /// isn't known: tafs cloud's words as they are, the chat's last line. None beside a failed
+    /// line, while the taf is at work, a message sends, or a run is followed live.
+    pub ended: Option<String>,
     /// An owner's message's menu: Send again, Edit and send, Copy.
     pub menu: (String, String, String),
     /// The owner's messages among `lines`, by their line: what the pin can hold.
@@ -1987,6 +2019,11 @@ pub fn lines(
         queued: match c.thread.steering.as_ref().and_then(|s| s.held.as_ref()) {
             Some(m) => Some((m.text.clone(), w.line("chat.held")?)),
             None => None,
+        },
+        ended: match (&c.thread.ended, &c.ended) {
+            (_, Some(Ended::Failed { .. })) => None,
+            (Some(e), _) if !thinking && !c.sending && c.live.is_none() => Some(e.words.clone()),
+            _ => None,
         },
         menu: (
             w.line("chat.send_again")?,

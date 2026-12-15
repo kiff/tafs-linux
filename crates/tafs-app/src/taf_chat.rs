@@ -249,6 +249,8 @@ struct Page {
     /// The open call's socket, and whether a start is on its way to tafs cloud.
     link: RefCell<Option<crate::voice_link::Link>>,
     starting: Cell<bool>,
+    /// While a call is open: what ends it when the screen locks (`call_lock`).
+    lock_watch: RefCell<Option<crate::call_lock::Watch>>,
     /// The call made small: its bar over the chat, the call screen put aside until the bar opens it.
     bar: RefCell<Option<Rc<crate::voice_bar::CallBar>>>,
     /// The call as last drawn (Muted included), and when it began, for the bar's time.
@@ -378,6 +380,9 @@ fn start_call(p: &Rc<Page>) {
         return;
     };
     p.starting.set(true);
+    // A locked screen, or the window put away or minimised, ends the start too: its watch goes, so
+    // the answer opens nothing.
+    *p.lock_watch.borrow_mut() = Some(lock_watch(p));
     let weak = Rc::downgrade(p);
     let path = tafs_core::voice::session_path(&p.taf.id);
     let body =
@@ -405,10 +410,15 @@ fn start_call(p: &Rc<Page>) {
         };
         let Some(p) = weak.upgrade() else { return };
         p.starting.set(false);
-        // Left while the start was on its way (Back, another taf, or the window put away): as
-        // leaving the app, it opens nothing, no call screen, no socket, no microphone, and asks
-        // nothing. Signed out still signs out.
-        if !p.call_layer.is_mapped() {
+        let watch = p.lock_watch.borrow_mut().take();
+        // Left while the start was on its way (Back, another taf, or the window put away), or the
+        // screen locked or the window went out of view then (its watch gone, and the window read
+        // again here): as leaving the app, it opens nothing, no call screen, no socket, no
+        // microphone, and asks nothing. Signed out still signs out.
+        if !p.call_layer.is_mapped()
+            || watch.is_none()
+            || crate::call_lock::out_of_view(p.root.upcast_ref())
+        {
             if matches!(&sent, Some(Ok(Some(r))) if r.status == 401) {
                 p.signed_out();
             }
@@ -426,7 +436,7 @@ fn start_call(p: &Rc<Page>) {
             Ok(Some(r)) if r.status == 401 => p.signed_out(),
             Ok(Some(r)) if (200..300).contains(&r.status) => {
                 match tafs_core::voice::VoiceStart::read(&r.body) {
-                    Some(start) => open_call(&p, start),
+                    Some(start) => open_call(&p, start, watch),
                     None => said(unavailable()),
                 }
             }
@@ -455,6 +465,23 @@ fn start_call(p: &Rc<Page>) {
             Err(why) => said(if why.is_empty() { unavailable() } else { why }),
         }
     });
+}
+
+/// What a locked screen, this session leaving it, the computer going to sleep, or the window put
+/// away or minimised does (`call_lock`): the open call ends as End call ends it; a start on its way
+/// loses its watch, so its answer opens nothing. The watch goes with the call (`end_call`).
+fn lock_watch(p: &Rc<Page>) -> crate::call_lock::Watch {
+    let weak = Rc::downgrade(p);
+    let watch = crate::call_lock::watch(move || {
+        let Some(p) = weak.upgrade() else { return };
+        if p.call.borrow().is_some() {
+            end_call(&p);
+        } else {
+            p.lock_watch.borrow_mut().take();
+        }
+    });
+    watch.window(p.root.upcast_ref());
+    watch
 }
 
 /// The call screen over the chat, End focused.
@@ -491,8 +518,13 @@ fn call_screen(
 
 /// The live call: the screen, then the socket; what the relay says is drawn as it comes. Once it
 /// has ended, the screen says why for a moment and the chat comes back.
-fn open_call(p: &Rc<Page>, start: tafs_core::voice::VoiceStart) {
+fn open_call(
+    p: &Rc<Page>,
+    start: tafs_core::voice::VoiceStart,
+    watch: Option<crate::call_lock::Watch>,
+) {
     let screen = call_screen(p, Some(&start));
+    *p.lock_watch.borrow_mut() = watch;
     let (tell, heard) = async_channel::unbounded();
     let weak = Rc::downgrade(p);
     glib::spawn_future_local(async move {
@@ -691,6 +723,7 @@ fn set_muted(p: &Rc<Page>, muted: bool) {
 /// where the results are, at its latest (`Jump::call_ended`), as Android and the iPhone land:
 /// read again from tafs cloud then, so what the call sent and its answer are there at once.
 fn end_call(p: &Rc<Page>) {
+    p.lock_watch.borrow_mut().take();
     if let Some(link) = p.link.borrow_mut().take() {
         link.hangup();
     }
@@ -909,6 +942,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         call: RefCell::new(None),
         link: RefCell::new(None),
         starting: Cell::new(false),
+        lock_watch: RefCell::new(None),
         bar: RefCell::new(None),
         call_now: RefCell::new(Default::default()),
         call_since: Cell::new(None),
@@ -2793,6 +2827,14 @@ impl Page {
             b.append(&text(capped, 14, 400, &["tafs-ink"]));
             column.append(&b);
         }
+        // How a silent run ended: tafs cloud's words as they are, last, in the dim colour (it isn't
+        // a failure), with nothing to press.
+        if let Some(ended) = &lines.ended {
+            let l = text(ended, 14, 400, &["tafs-dim"]);
+            l.set_selectable(true);
+            l.set_widget_name("chat.ended");
+            column.append(&l);
+        }
         // tafs cloud holds it, and sends it once the taf is done (`QueuedBubble`).
         if let Some((words, waits)) = &lines.queued {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -3164,6 +3206,57 @@ mod tests {
         assert!(since < shot.find("make_small(p);").unwrap());
         assert_eq!(tafs_core::voice_socket::call_time(42), "0:42");
         assert_eq!(tafs_core::voice_socket::call_time(58), "0:58");
+    }
+
+    /// A locked screen ends the call (`call_lock`), and so does the window put away or minimised:
+    /// the watch, the window's with it, starts with the start, before tafs cloud is asked; a lock
+    /// then takes it, the window is read again at the answer, and that opens nothing, no
+    /// microphone. Once
+    /// open, a lock ends the call as End call does (the hangup, then no audio: `voice_link`'s
+    /// `no_audio_goes_out_once_end_call_has_asked`), and the watch goes with the call.
+    #[test]
+    fn a_locked_screen_ends_the_call() {
+        let src = include_str!("taf_chat.rs");
+        let body = |name: &str| {
+            let f = &src[src.find(name).unwrap()..];
+            f[..f.find("\n}\n").unwrap()].to_string()
+        };
+        let start = body("fn start_call(p: &Rc<Page>)");
+        let watched = start
+            .find("*p.lock_watch.borrow_mut() = Some(lock_watch(p));")
+            .unwrap();
+        assert!(start.find("p.starting.set(true);").unwrap() < watched);
+        assert!(watched < start.find("crate::ai_consent::send_within(").unwrap());
+        let answered = &start[start.find("p.starting.set(false);").unwrap()..];
+        let taken = answered
+            .find("let watch = p.lock_watch.borrow_mut().take();")
+            .unwrap();
+        let gate = answered
+            .find("if !p.call_layer.is_mapped()\n            || watch.is_none()")
+            .unwrap();
+        let read_again = answered
+            .find("|| crate::call_lock::out_of_view(p.root.upcast_ref())")
+            .unwrap();
+        assert!(taken < gate && gate < read_again);
+        assert!(read_again < answered.find("open_call(&p, start, watch)").unwrap());
+        let open = body("fn open_call(");
+        let kept = open.find("*p.lock_watch.borrow_mut() = watch;").unwrap();
+        assert!(
+            kept < open
+                .find("crate::voice_audio::Audio::microphone()")
+                .unwrap()
+        );
+        let watch = body("fn lock_watch(p: &Rc<Page>)");
+        assert!(watch.contains("let Some(p) = weak.upgrade() else { return };"));
+        assert!(watch.ends_with("watch.window(p.root.upcast_ref());\n    watch"));
+        let ends = watch.find("if p.call.borrow().is_some() {").unwrap();
+        assert!(
+            watch[ends..].starts_with("if p.call.borrow().is_some() {\n            end_call(&p);")
+        );
+        assert!(watch[ends..].contains("} else {\n            p.lock_watch.borrow_mut().take();"));
+        let end = body("fn end_call(p: &Rc<Page>)");
+        let gone = end.find("p.lock_watch.borrow_mut().take();").unwrap();
+        assert!(gone < end.find("link.hangup();").unwrap());
     }
 
     /// Talk is hidden while a call is on, the screen's or the bar's.
