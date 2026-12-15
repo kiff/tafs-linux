@@ -210,6 +210,18 @@ In the iPad's order, in a column at most 720 wide:
   before the call lets go, and one sent just before it doesn't take the top when it comes
   (`Pin::call_ended`). The thread is read again from tafs cloud then, so what the call sent and the
   taf's answer are there at once (`end_call`).
+- **A locked screen ends the call,** as on the Mac and on Windows, on most Linux desktops: those
+  that say so on D-Bus. While a call starts or is open, the app listens to logind on the system bus
+  (this session's object, from `GetSession("auto")`: its `Lock`, and `LockedHint` or `Active`
+  changing; and `PrepareForSleep` on its manager) and to the desktop's screen saver on the session bus
+  (`ActiveChanged` from the freedesktop, GNOME, Cinnamon or MATE one), each heard only from its own
+  name. A lock, the lock hint set, the session no longer the active one on its seat, the screen
+  saver on, or the computer going to sleep ends the call as End call does: `hangup` sent, no audio
+  after it, the socket, microphone and speaker closed, the screen gone
+  (`tafs_core::call_lock::ends`, `call_lock::watch`). The watch starts with the start, before
+  tafs cloud is asked: a start that answers after a lock opens nothing, no microphone. Unlocking
+  starts nothing; a new call is a new tap on Talk. The watch goes with the call. A desktop that
+  says none of this keeps the call.
 - **A call's turns:** a taf's own chat asks for them (`?spoken_turns=1`, `taf_chat::conversation_path`),
   the person's (`from: owner, spoken: true`) and the voice's (`from: voice`), and reads them as said
   in the call (`From::OwnerSpoken`, `From::Voice`), never as typed and never as the taf's. The
