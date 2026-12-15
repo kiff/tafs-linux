@@ -3,6 +3,17 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.12
+
+**A call ends when the screen locks or the window goes out of view; a silent run says how it ended; a refused export says why**
+- A call ends as End call does when the screen locks, the session leaves the screen, the computer goes to sleep (logind
+  and the desktop's screen saver, on D-Bus), or the window is minimised or hidden; a start that answers after any of
+  these opens nothing (`call_lock`). A desktop that says none of this keeps the call.
+- A run that ended without a word says how it ended, last in its chat, in the dim colour (`ended`).
+- A refused Export my chats says why, not "check your connection".
+- A tool's row in "What this taf may do" is its name on its own line, then its mark and "It only reads" under it.
+- A test pins that a preview never takes away a pick's take-back.
+
 ## v1.2.11
 
 **What a taf may do, by kind; Setup's reads asked again; links named by their real site; KIFF's part of Download my data signed; tax IDs as kiff/tafs's table reads them**
