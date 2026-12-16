@@ -188,7 +188,7 @@ pub fn page(w: Rc<WordBook>, source: ChromeSource) -> gtk::Widget {
             while let Some(c) = refused.first_child() {
                 refused.remove(&c);
             }
-            // Where to pair it: tafs on the phone. Before those words are shared, that this computer can't.
+            // Where to pair it: tafs on the phone. A language without those words says this computer can't, as before.
             if let Some(said) = &pair_on_phone {
                 refused.append(&text(said, 13, 400, &["tafs-amber"]));
                 refused.set_visible(true);

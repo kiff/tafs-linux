@@ -31,7 +31,7 @@ the person's own first, in tafs cloud's order and words. The lines are
   computer has no web view to hold it, and the view signs the person in for a connection, so it says this
   computer can't, with "Approve on your phone instead". Account › Chrome's Pair a Chrome says where to pair it
   instead: tafs on the phone, Account › Chrome › Pair a Chrome (`chrome.pair_on_phone`, `chrome::Lines::pair_on_phone`),
-  since the extension trusts only the phone's approval key. Until those words are shared, it says this computer
+  since the extension trusts only the phone's approval key. A language without those words says this computer
   can't approve, with "Approve on your phone instead", as before.
   **Watch the run**, before it, as the Mac's (`watch_run.open`), says the same: planque starts a watch
   (`POST …/grants/{id}/watch`) only on a routine signature, and this computer signs only planque's

@@ -119,7 +119,7 @@ pub struct Lines {
     pub pair: String,
     pub profile_note: String,
     pub remove: String,
-    /// Where to pair a Chrome (`chrome.pair_on_phone`): tafs on the phone. None until those words are shared; the screen
+    /// Where to pair a Chrome (`chrome.pair_on_phone`): tafs on the phone. None in a language without those words; the screen
     /// then says this computer can't approve, as before.
     pub pair_on_phone: Option<String>,
 }
@@ -236,28 +236,32 @@ mod tests {
     }
 
     /// Pair a Chrome is the phone's (the extension trusts only the phone's approval key), so this
-    /// computer says where to go; until those words are shared it says it can't approve, never nothing.
+    /// computer says where to go; a language without those words says it can't approve, never nothing.
     #[test]
     fn pair_a_chrome_says_to_pair_it_from_the_phone() {
+        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let said = lines(&en)
+            .unwrap()
+            .pair_on_phone
+            .expect("the shared words say where to pair a Chrome");
+        assert_eq!(said, en.line("chrome.pair_on_phone").unwrap());
+        assert!(said.contains("Pair a Chrome"), "{said}");
+
+        // The same words with that line taken out: no line, so the screen says this computer can't approve.
         let root = std::env::temp_dir().join(format!("tafs-pair-on-phone-{}", std::process::id()));
-        let en = root.join("en");
-        std::fs::create_dir_all(&en).unwrap();
+        let dir = root.join("en");
+        std::fs::create_dir_all(&dir).unwrap();
         for f in std::fs::read_dir(WordBook::default_root().join("en")).unwrap() {
             let f = f.unwrap().path();
-            std::fs::copy(&f, en.join(f.file_name().unwrap())).unwrap();
+            let mut v: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+            if let Some(o) = v.as_object_mut() {
+                o.remove("chrome.pair_on_phone");
+            }
+            std::fs::write(dir.join(f.file_name().unwrap()), v.to_string()).unwrap();
         }
-        let said = "Pair it from your phone: open tafs, then Account › Chrome › Pair a Chrome, and type the code it shows into Chrome.";
-        std::fs::write(
-            en.join("zz-pair-on-phone.json"),
-            serde_json::json!({ "chrome.pair_on_phone": said }).to_string(),
-        )
-        .unwrap();
-        let with = WordBook::load(&root, "en").unwrap();
-        assert_eq!(lines(&with).unwrap().pair_on_phone.as_deref(), Some(said));
-        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
-        if en.raw("chrome.pair_on_phone").is_none() {
-            assert_eq!(lines(&en).unwrap().pair_on_phone, None);
-        }
+        let without = WordBook::load(&root, "en").unwrap();
+        assert_eq!(lines(&without).unwrap().pair_on_phone, None);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
