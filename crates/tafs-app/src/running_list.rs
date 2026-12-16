@@ -565,7 +565,7 @@ mod tests {
         };
         let list = super::HandlingList::read(&answer("taf-handling.json")).unwrap();
         let groups: Vec<_> = list.groups.iter().map(|g| g.group.as_str()).collect();
-        assert_eq!(groups, ["need_you", "today", "week", "earlier"]);
+        assert_eq!(groups, ["need_you", "today", "this_week", "earlier"]);
         assert_eq!(list.groups.iter().map(|g| g.items.len()).sum::<usize>(), 6);
         assert!(list.next.is_none());
         assert!(list.groups[0].items.iter().any(|i| matches!(

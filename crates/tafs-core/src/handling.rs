@@ -263,14 +263,20 @@ mod tests {
         g.items.iter().map(|i| i.item.as_str()).collect()
     }
 
-    /// tafs cloud's own first page (contracts/taf-handling.json on its route's branch).
+    /// A pinned contract's answer, as tafs cloud serves it.
+    fn contract(name: &str) -> String {
+        let path = format!(
+            "{}/../../shared/contracts/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        file["answer"].to_string()
+    }
+
+    /// tafs cloud's own first page (the pinned contracts/taf-handling.json).
     #[test]
     fn tafs_clouds_first_page_is_read_as_served() {
-        let page = read(
-            r#"{"groups": [{"group": "need_you", "title": "Needs you", "items": [{"item": "c-0000000000000000000000", "kind": "case",
-              "state": "waiting_on_you", "line": "Needs you", "since": "2026-10-24T09:00:00.000Z", "door": "email",
-              "open": {"screen": "case", "taf": "taf-aaaa0000000000000000", "case": "c-0000000000000000000000"}}]}]}"#,
-        );
+        let page = read(&contract("taf-handling.json"));
         let row = &page.groups[0].items[0];
         assert_eq!(
             row,
@@ -293,14 +299,10 @@ mod tests {
         assert_eq!(page.next, None);
     }
 
-    /// The German page once the case is closed (contracts/taf-handling-closed.json).
+    /// The German page once the case is closed (the pinned contracts/taf-handling-closed.json).
     #[test]
     fn a_closed_cases_page_draws_tafs_clouds_words() {
-        let page = read(
-            r#"{"groups": [{"group": "today", "title": "Heute", "items": [{"item": "c-0000000000000000000000", "kind": "case",
-              "state": "closed", "line": "Geschlossen", "since": "2026-10-24T09:00:00.000Z", "door": "E-Mail",
-              "open": {"screen": "case", "taf": "taf-aaaa0000000000000000", "case": "c-0000000000000000000000"}}]}]}"#,
-        );
+        let page = read(&contract("taf-handling-closed.json"));
         let g = &page.groups[0];
         assert_eq!(
             (

@@ -23,7 +23,7 @@
             "item": "run-0000000000000000002",
             "kind": "run",
             "state": "waiting_on_you",
-            "line": "Needs you: approve the payment run",
+            "line": "Needs you",
             "since": "2026-10-24T09:10:00.000Z",
             "open": {
               "screen": "needs_you",
@@ -67,14 +67,14 @@
         ]
       },
       {
-        "group": "week",
+        "group": "this_week",
         "title": "This week",
         "items": [
           {
             "item": "run-0000000000000000005",
             "kind": "run",
-            "state": "working",
-            "line": "Scheduled: Monday's invoices",
+            "state": "waiting_on_them",
+            "line": "Waiting for them",
             "since": "2026-10-21T07:00:00.000Z",
             "open": {
               "screen": "activity",

@@ -202,7 +202,9 @@ impl HandlingCount {
     }
 
     /// Leniently: none without it, with nothing open, or without its line (a non-object has
-    /// neither), so nothing open draws no line. A count that isn't a whole number from 0 is 0.
+    /// neither), so nothing open draws no line. None too unless both counts are whole numbers
+    /// from 0 and no more need the person than are open, as the phones and the Mac read it: a
+    /// count that can't be true is never drawn, in part or with its mark.
     fn read(r: &serde_json::Map<String, Value>) -> Option<HandlingCount> {
         let h = object(field(r, "handling_count")?).ok()?;
         let count = |key: &str| {
@@ -211,10 +213,11 @@ impl HandlingCount {
                 .and_then(|n| u32::try_from(n).ok())
         };
         let open = count("open").filter(|n| *n > 0)?;
+        let need_you = count("need_you").filter(|n| *n <= open)?;
         let line = text(h, "line").ok()?.trim().to_string();
-        (!line.is_empty()).then(|| HandlingCount {
+        (!line.is_empty()).then_some(HandlingCount {
             open,
-            need_you: count("need_you").unwrap_or(0),
+            need_you,
             line,
         })
     }
