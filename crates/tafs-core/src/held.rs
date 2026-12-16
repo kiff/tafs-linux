@@ -89,6 +89,15 @@ pub struct CardException {
     pub reason_text: Option<String>,
     #[serde(default)]
     pub can_approve_once: Option<bool>,
+    /// Whether this computer may ask the phone to approve it once (`askable`), by KIFF's own
+    /// rule for an approve-once ask (kiff/cloud docs/held-call-asks.md): never a purchase, a
+    /// sealed fill, an install, a hold past its time or one approving once can't pass. A hold
+    /// with no word on it isn't askable: the app keeps no copy of the rule.
+    #[serde(default)]
+    pub askable: Option<bool>,
+    /// Why it isn't (`askable_reason`), when KIFF says.
+    #[serde(default)]
+    pub askable_reason: Option<String>,
     /// The taf's own words: one that isn't text is left out, never the hold.
     #[serde(default)]
     pub taf_about: Value,
@@ -229,6 +238,8 @@ pub struct HeldCall {
     pub mail: Option<crate::held_mail::HeldMail>,
     /// A purchase (KIFF's `purchase` on the hold): answered on the phone alone, over what it drew.
     pub purchase: bool,
+    /// KIFF says the phone may be asked to approve it once (`CardException::askable`).
+    pub askable: bool,
 }
 
 impl HeldCall {
@@ -334,6 +345,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         partly_read,
         mail: crate::held_mail::HeldMail::of(&e.mail),
         purchase: !e.purchase.is_null(),
+        askable: e.askable == Some(true),
     })
 }
 
