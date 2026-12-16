@@ -773,7 +773,17 @@ impl Screens {
             b.set_sensitive(!busy);
             let knobs = self.knobs.clone();
             b.connect_clicked(move |_| knobs.set_paused(!paused));
-            self.column.append(&b);
+            // Its ⓘ, only with tafs cloud's whole sheet: what it does, what it doesn't stop,
+            // when to use it.
+            if let Some(sheet) = &k.pause_sheet {
+                let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                b.set_hexpand(true);
+                line.append(&b);
+                line.append(&crate::doors::sheet_button(sheet, "setup.sheet.pause"));
+                self.column.append(&line);
+            } else {
+                self.column.append(&b);
+            }
         }
     }
 

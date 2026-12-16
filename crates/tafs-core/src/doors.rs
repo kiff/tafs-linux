@@ -59,6 +59,12 @@ pub struct DoorWords {
     pub pair_sheet: Option<DoorSettingSheet>,
 }
 
+/// A sheet only when whole, as another read serves it (the dial's `pause_sheet`): none when it
+/// isn't one or is half of one, and nothing else of that read goes with it.
+pub fn whole_sheet<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DoorSettingSheet>, D::Error> {
+    Ok(any_sheet(d)?.filter(DoorSettingSheet::whole))
+}
+
 /// A sheet as served, or none when it isn't one: a sheet that can't be read takes nothing else
 /// of the door with it.
 fn any_sheet<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DoorSettingSheet>, D::Error> {

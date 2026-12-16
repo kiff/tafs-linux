@@ -2632,7 +2632,7 @@ pub fn sheet(model: DoorsModel, taf: DoorsTaf, opens: Opens, parent: &impl IsA<g
 /// A setting's ⓘ sheet: tafs cloud's title, then each section's heading and text, as served.
 /// It only reads; the switch is where the setting changes.
 /// An ⓘ that opens a sheet, named by the sheet's title for a screen reader.
-fn sheet_button(sheet: &doors::DoorSettingSheet, name: &str) -> gtk::Button {
+pub(crate) fn sheet_button(sheet: &doors::DoorSettingSheet, name: &str) -> gtk::Button {
     let info = gtk::Button::from_icon_name("dialog-information-symbolic");
     info.add_css_class("flat");
     info.set_valign(gtk::Align::Center);
