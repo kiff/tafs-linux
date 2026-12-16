@@ -48,12 +48,13 @@ fn fact(name: &str, value: &str, bold: bool) -> gtk::Box {
     r
 }
 
-/// When, in the account's zone, with the date (`zonedShown(date: .abbreviated, time: .standard)`).
-fn when(at: chrono::DateTime<chrono::Utc>) -> String {
+/// When, in the account's zone, with the date (`zonedShown(date: .abbreviated, time: .standard)`), in the app's
+/// language: never English's month in another language.
+fn when(language: &str, at: chrono::DateTime<chrono::Utc>) -> String {
     let local = tafs_core::account_time::local(&at);
     format!(
         "{}{}",
-        local.format("%d %b %Y, %H:%M:%S"),
+        tafs_core::locale::date_time_seconds(language, local),
         tafs_core::account_time::label(&at)
     )
 }
@@ -111,7 +112,7 @@ fn facts_line(w: &WordBook, e: &Entry, raw: &[u8]) -> gtk::Label {
         .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
     {
         let at = issued.with_timezone(&chrono::Utc);
-        if let Ok(l) = w.get("receipt.issued", &[("at", &when(at))]) {
+        if let Ok(l) = w.get("receipt.issued", &[("at", &when(w.language(), at))]) {
             lines.push(l);
         }
     }
@@ -464,7 +465,11 @@ pub fn present(
         taf_name.as_deref().unwrap_or("–"),
         false,
     ));
-    facts.append(&fact(&l("receipt.fact.at"), &when(e.at), false));
+    facts.append(&fact(
+        &l("receipt.fact.at"),
+        &when(w.language(), e.at),
+        false,
+    ));
     if let Some(on) = &e.on_value {
         facts.append(&fact(
             &l("receipt.fact.on"),
