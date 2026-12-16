@@ -227,6 +227,11 @@ fn failed_note(step: &Step, w: &WordBook, device: &str) -> Option<String> {
     }
 }
 
+/// Where a claim KIFF refused stops.
+fn claim_step(e: &KiffError, w: &WordBook) -> Step {
+    Step::Failed(why(e, w))
+}
+
 /// Why a pairing didn't work, as `pair.failed` names it: KIFF's own code for a refusal, else the
 /// app's line for what happened.
 fn why(e: &KiffError, w: &WordBook) -> String {
@@ -568,9 +573,7 @@ pub fn body(
                             changed();
                         }
                     }
-                    Err(Ended::Stopped(Stopped::Failed(e))) => {
-                        show(&ui, &w, &Step::Failed(why(&e, &w)))
-                    }
+                    Err(Ended::Stopped(Stopped::Failed(e))) => show(&ui, &w, &claim_step(&e, &w)),
                     Err(Ended::Keyring) => show(&ui, &w, &keyring_step(&w)),
                 }
             });
@@ -843,5 +846,39 @@ mod tests {
             failed_note(&Step::Failed("pairing_expired".into()), &w, "this computer").unwrap();
         assert!(note.contains("pairing_expired"), "{note}");
         assert_eq!(failed_note(&Step::Expired, &w, "this computer"), None);
+    }
+    /// KIFF answers 409 `already_paired` (or `key_registered`) when the claim's key is already
+    /// one of the account's devices. That's said in words, alone, in every shipped language:
+    /// never KIFF's code inside `pair.failed`. Any other 409 still says its reason.
+    #[test]
+    fn an_already_paired_key_is_said_in_words_never_as_kiffs_code() {
+        for language in tafs_core::words::SHIPPED {
+            let w =
+                WordBook::load(&WordBook::default_root(), language).expect("the words at the pin");
+            let device = w.line("device.linux").unwrap();
+            let line = w
+                .get("pair.refused_key_registered", &[("device", &device)])
+                .unwrap();
+            let framed = w
+                .get("pair.failed", &[("device", &device), ("why", "")])
+                .unwrap();
+            for code in ["already_paired", "key_registered"] {
+                let e = KiffError::Server {
+                    status: 409,
+                    message: code.into(),
+                };
+                let note = failed_note(&claim_step(&e, &w), &w, &device).unwrap();
+                assert_eq!(note, line, "{language}: {code} is its own line");
+                assert!(!note.contains(code), "{language}: never the code");
+                assert!(!note.contains(framed.trim()), "{language}: never inside pair.failed");
+            }
+        }
+        let w = WordBook::load(&WordBook::default_root(), "en").expect("the words at the pin");
+        let other = KiffError::Server {
+            status: 409,
+            message: "nonce_used".into(),
+        };
+        let note = failed_note(&claim_step(&other, &w), &w, "this computer").unwrap();
+        assert!(note.contains("nonce_used"), "{note}");
     }
 }
