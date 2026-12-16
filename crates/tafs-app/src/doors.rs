@@ -1878,7 +1878,15 @@ impl Ctx {
                 let b = outline(&self.l("door.pair_someone"));
                 let (model, d, root) = (self.model.clone(), door.clone(), self.parent());
                 b.connect_clicked(move |_| pair_sheet(&model, &d, &root));
-                k.append(&b);
+                // Its ⓘ, only with tafs cloud's whole sheet.
+                if let Some(sheet) = doors::pair_info(door) {
+                    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                    line.append(&b);
+                    line.append(&sheet_button(&sheet, "door.sheet.pair"));
+                    k.append(&line);
+                } else {
+                    k.append(&b);
+                }
             }
         } else {
             k.append(&text(&lines.keys_foot, 15, 400, &["tafs-ink"]));
@@ -1919,18 +1927,13 @@ impl Ctx {
             // Its ⓘ, only with tafs cloud's whole sheet: what it does, why it starts off,
             // what could go wrong and when to turn it on.
             if let Some(sheet) = &a.sheet {
-                let info = gtk::Button::from_icon_name("dialog-information-symbolic");
-                info.add_css_class("flat");
-                info.set_valign(gtk::Align::Center);
-                info.set_widget_name(match a.which {
-                    doors::Answers::ProvenSenders => "door.sheet.proven_senders",
-                    doors::Answers::Replies => "door.sheet.replies",
-                });
-                info.set_tooltip_text(Some(&sheet.title));
-                info.update_property(&[gtk::accessible::Property::Label(&sheet.title)]);
-                let sheet = sheet.clone();
-                info.connect_clicked(move |b| setting_sheet(&sheet, b.upcast_ref()));
-                head.append(&info);
+                head.append(&sheet_button(
+                    sheet,
+                    match a.which {
+                        doors::Answers::ProvenSenders => "door.sheet.proven_senders",
+                        doors::Answers::Replies => "door.sheet.replies",
+                    },
+                ));
             }
             v.append(&head);
             v.append(&text(&a.line, 12, 400, &["tafs-soft"]));
@@ -2628,6 +2631,19 @@ pub fn sheet(model: DoorsModel, taf: DoorsTaf, opens: Opens, parent: &impl IsA<g
 
 /// A setting's ⓘ sheet: tafs cloud's title, then each section's heading and text, as served.
 /// It only reads; the switch is where the setting changes.
+/// An ⓘ that opens a sheet, named by the sheet's title for a screen reader.
+fn sheet_button(sheet: &doors::DoorSettingSheet, name: &str) -> gtk::Button {
+    let info = gtk::Button::from_icon_name("dialog-information-symbolic");
+    info.add_css_class("flat");
+    info.set_valign(gtk::Align::Center);
+    info.set_widget_name(name);
+    info.set_tooltip_text(Some(&sheet.title));
+    info.update_property(&[gtk::accessible::Property::Label(&sheet.title)]);
+    let sheet = sheet.clone();
+    info.connect_clicked(move |b| setting_sheet(&sheet, b.upcast_ref()));
+    info
+}
+
 fn setting_sheet(sheet: &doors::DoorSettingSheet, parent: &gtk::Widget) {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 14);
     column.set_margin_start(24);

@@ -53,6 +53,17 @@ pub struct DoorWords {
     pub proven_senders: Option<DoorSettingWords>,
     #[serde(default)]
     pub replies: Option<DoorSettingWords>,
+    /// Pair someone's ⓘ sheet (`words.pair_sheet`): who a paired person is to the taf, drawn
+    /// beside Pair someone only when whole.
+    #[serde(default, deserialize_with = "any_sheet")]
+    pub pair_sheet: Option<DoorSettingSheet>,
+}
+
+/// A sheet as served, or none when it isn't one: a sheet that can't be read takes nothing else
+/// of the door with it.
+fn any_sheet<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DoorSettingSheet>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
 }
 
 /// One of an email door's answer settings, in tafs cloud's words (`DoorSettingWords`): its
@@ -68,7 +79,7 @@ pub struct DoorSettingWords {
     pub on_prompt: String,
     /// What the setting does, why it starts off, what could go wrong and when to turn it on,
     /// filled with this taf's facts: the ⓘ beside its switch, drawn only when whole.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "any_sheet")]
     pub sheet: Option<DoorSettingSheet>,
 }
 
@@ -159,6 +170,16 @@ pub fn answer_settings(door: &Door) -> Vec<AnswerSetting> {
         });
     }
     out
+}
+
+/// Pair someone's ⓘ sheet, only when tafs cloud serves it whole; none on a door that holds no
+/// keys, where there's no Pair someone.
+pub fn pair_info(door: &Door) -> Option<DoorSettingSheet> {
+    door.words
+        .as_ref()
+        .filter(|_| door.holds_keys())
+        .and_then(|w| w.pair_sheet.clone())
+        .filter(DoorSettingSheet::whole)
 }
 
 /// The one body this computer sends for a setting: turning it off (`setDoorAnswers`).
@@ -1356,6 +1377,7 @@ mod tests {
             settings: "Below.".into(),
             proven_senders: None,
             replies: None,
+            pair_sheet: None,
         });
         let c = dial_lines(&w, &closed, 0, "Rae").unwrap();
         assert_eq!(c.center, "EMAIL · CLOSED");
@@ -1752,6 +1774,65 @@ mod tests {
             sections: vec![],
         });
         assert_eq!(answer_settings(&d).len(), 2);
+    }
+
+    #[test]
+    fn pair_someone_s_sheet_is_drawn_only_when_tafs_cloud_serves_it_whole() {
+        let with = |pair: serde_json::Value| -> Door {
+            let mut v = serde_json::to_value(serde_json::json!({
+                "id": "d1", "app": "email", "kind": "email", "label": "Email", "open": true,
+                "address": "rae@doors.example", "proof": "proven", "how": "It checks the sender",
+                "keys": [], "today": 0, "limit": 50, "resting": false,
+                "words": {"state": "Open", "tap": "Tap to close", "settings": "Below."}
+            }))
+            .unwrap();
+            v["words"]["pair_sheet"] = pair;
+            serde_json::from_value(v).unwrap()
+        };
+        let whole = pair_info(&with(
+            serde_json::json!({"title": "Pair someone", "sections": [
+                {"heading": "What it does", "text": "Their mail starts Rae as yours does."},
+                {"heading": "When to pair", "text": "A colleague you'd let ask Rae directly."}
+            ]}),
+        ))
+        .unwrap();
+        assert_eq!(whole.title, "Pair someone");
+        assert_eq!(whole.sections.len(), 2);
+        // Half of it, none, or not a sheet at all: no ⓘ, and the door is still read.
+        assert!(pair_info(&with(
+            serde_json::json!({"title": " ", "sections": [{"heading": "a", "text": "b"}]})
+        ))
+        .is_none());
+        assert!(pair_info(&with(
+            serde_json::json!({"title": "Pair someone", "sections": [{"heading": "a"}]})
+        ))
+        .is_none());
+        assert!(pair_info(&with(
+            serde_json::json!({"title": "Pair someone", "sections": []})
+        ))
+        .is_none());
+        let odd = with(serde_json::json!("Pair someone"));
+        assert!(pair_info(&odd).is_none());
+        assert_eq!(odd.words.unwrap().state, "Open");
+        assert!(pair_info(&answering("ask", true)).is_none());
+        // A setting's sheet that isn't one takes nothing else of the door with it either.
+        let mut v = serde_json::to_value(serde_json::json!({
+            "id": "d1", "app": "email", "kind": "email", "label": "Email", "open": true,
+            "address": "rae@doors.example", "proof": "proven", "how": "x", "keys": [], "today": 0,
+            "limit": 50, "resting": false, "replies": "ask", "proven_senders": true,
+            "words": {"state": "Open", "tap": "t", "settings": "s",
+              "proven_senders": {"title": "T", "line": "L", "on_prompt": "P", "sheet": [1]}}
+        }))
+        .unwrap();
+        let d: Door = serde_json::from_value(v.take()).unwrap();
+        assert_eq!(answer_settings(&d).len(), 1);
+        assert!(answer_settings(&d)[0].sheet.is_none());
+        // A door that holds no keys has no Pair someone, so no ⓘ for it.
+        let mut keyless = with(
+            serde_json::json!({"title": "Pair someone", "sections": [{"heading": "a", "text": "b"}]}),
+        );
+        keyless.proof = "none".into();
+        assert!(pair_info(&keyless).is_none());
     }
 
     #[test]
