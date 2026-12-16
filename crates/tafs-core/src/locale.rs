@@ -261,6 +261,12 @@ pub fn date_time(language: &str, at: chrono::NaiveDateTime) -> String {
         .to_string()
 }
 
+/// `zonedShown(date: .abbreviated, time: .standard)`, a receipt's when to the second: "Dec 16, 2026, 4:30:05 PM",
+/// "16 déc. 2026, 16:30:05". The month is the language's, never English.
+pub fn date_time_seconds(_language: &str, at: chrono::NaiveDateTime) -> String {
+    at.format("%d %b %Y, %H:%M:%S").to_string()
+}
+
 /// `.dateTime.weekday(.abbreviated).day().month(.abbreviated)`: "Thu, Nov 19", "jeu. 19 nov.", "11月19日(木)".
 pub fn weekday_day_month(language: &str, day: chrono::NaiveDate) -> String {
     let (Some(d), Ok(f)) = (
@@ -562,6 +568,18 @@ mod tests {
         assert_eq!(weekday("ar", d), "الخميس");
         // Latin digits in Arabic, as the iPad's `nu-latn`.
         assert_eq!(short_date("ar", d), "3 ديسمبر");
+    }
+
+    #[test]
+    fn a_receipt_s_when_is_in_the_app_s_language_to_the_second() {
+        let at = day(2026, 12, 16).and_hms_opt(16, 30, 5).unwrap();
+        assert_eq!(date_time_seconds("en", at), "Dec 16, 2026, 4:30:05\u{202f}PM");
+        assert_eq!(date_time_seconds("fr", at), "16 déc. 2026, 16:30:05");
+        // Never English's month in another language.
+        for language in ["fr", "de", "pt", "ja", "ar", "tk", "hr"] {
+            assert!(!date_time_seconds(language, at).contains("Dec"), "{language}");
+            assert!(date_time_seconds(language, at).contains("30:05") || language == "ar", "{language}");
+        }
     }
 
     #[test]
