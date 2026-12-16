@@ -3,6 +3,15 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.14
+
+**The ask's lines name "your phone" when the phone has no name**
+- A phone paired with no name read "Sent to A device." on the ask's card. Each line that names the phone (sent,
+  approved, declined, no answer, paused) now has its own line for a phone with no name ("your phone"), in every
+  language; "A device" stays a label, on Devices only.
+- Tests pin that a cancel names one ask or sends nothing, and that the phone is asked only when this computer can't
+  approve.
+
 ## v1.2.13
 
 **Approve once asks the phone; a connection says which files it reaches; a re-ask's preview says why**
