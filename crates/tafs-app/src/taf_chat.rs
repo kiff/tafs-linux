@@ -41,6 +41,9 @@ pub enum ChatSource {
         report: bool,
         /// A stream's events (`--chat-stream`): an answer as it streams, after the thread.
         stream: Option<std::path::PathBuf>,
+        /// What it's handling (`--handling`), the list's page as tafs cloud answers it, and
+        /// whether it opens at once (`--open-handling`).
+        handling: Option<(std::path::PathBuf, bool)>,
     },
     /// The sample's chat (`sampleReply`): nothing is read or sent. `now_line`: what the taf is
     /// doing, for its hello; `done`, its Record lines' titles, newest first; `waiting`, its calls
@@ -923,10 +926,20 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
                     signed_out,
                 },
                 false,
-            ) => Some(crate::running_list::ListSource {
+            ) => Some(crate::running_list::ListSource::Cloud {
                 token: token.clone(),
                 languages: languages.clone(),
                 signed_out: signed_out.clone(),
+            }),
+            (
+                ChatSource::File {
+                    handling: Some((path, open)),
+                    ..
+                },
+                false,
+            ) => Some(crate::running_list::ListSource::File {
+                path: path.clone(),
+                open: *open,
             }),
             _ => None,
         },
@@ -1046,6 +1059,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
             thread: path,
             report,
             stream,
+            ..
         } => {
             let read = std::fs::read(&path)
                 .ok()
@@ -2549,6 +2563,7 @@ impl Page {
         let c = self.chat.borrow();
         self.running
             .show_line(c.thread.handling.as_ref(), self.taf.trial);
+        self.running.open_if_asked();
         // The list in the thread's place keeps the error out of view until Back.
         match &c.error {
             Some(why) => {

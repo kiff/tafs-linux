@@ -27,12 +27,19 @@ pub struct ChatActivity {
     pub needs_you: Rc<dyn Fn(Option<String>)>,
 }
 
-/// Where the list is read: tafs cloud, as the session, and what a session tafs cloud says is
-/// over does.
-pub struct ListSource {
-    pub token: String,
-    pub languages: Vec<&'static str>,
-    pub signed_out: Rc<dyn Fn()>,
+/// Where the list is read: tafs cloud, as the session, and what a session tafs cloud says is over
+/// does; or a screenshot's file (`--handling`, the page as tafs cloud answers it), one page, whose
+/// rows open nothing, the list opened at once with `open`.
+pub enum ListSource {
+    Cloud {
+        token: String,
+        languages: Vec<&'static str>,
+        signed_out: Rc<dyn Fn()>,
+    },
+    File {
+        path: std::path::PathBuf,
+        open: bool,
+    },
 }
 
 #[derive(Default)]
@@ -62,6 +69,8 @@ pub struct RunningList {
     hides: RefCell<Vec<gtk::Widget>>,
     state: RefCell<State>,
     watched: Cell<bool>,
+    /// A screenshot's list was opened at once.
+    at_once: Cell<bool>,
     /// Back: the chat draws again, its error as it is.
     on_close: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -123,6 +132,7 @@ impl RunningList {
             hides: RefCell::new(vec![]),
             state: RefCell::new(State::default()),
             watched: Cell::new(false),
+            at_once: Cell::new(false),
             on_close: RefCell::new(None),
         });
         let m = Rc::downgrade(&me);
@@ -158,6 +168,15 @@ impl RunningList {
                 self.line.set_visible(!s.open);
             }
             None => self.line.set_visible(false),
+        }
+    }
+
+    /// A screenshot's list asked open at once (`--open-handling`): opened the first time its line
+    /// is drawn, as a click on it would.
+    pub fn open_if_asked(self: &Rc<Self>) {
+        let asked = matches!(self.source, Some(ListSource::File { open: true, .. }));
+        if asked && self.state.borrow().count.is_some() && !self.at_once.replace(true) {
+            self.open();
         }
     }
 
@@ -212,9 +231,31 @@ impl RunningList {
         if self.state.borrow().reading {
             return;
         }
+        let (token, languages) = match source {
+            ListSource::Cloud {
+                token, languages, ..
+            } => (token.clone(), languages.clone()),
+            // A screenshot's list: its one page, as tafs cloud answers it (`answer`, else the
+            // whole file).
+            ListSource::File { path, .. } => {
+                if cursor.is_none() {
+                    let page = std::fs::read(path)
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                        .and_then(|v| serde_json::to_vec(v.get("answer").unwrap_or(&v)).ok())
+                        .and_then(|b| HandlingList::read(&b));
+                    let mut s = self.state.borrow_mut();
+                    match page {
+                        Some(page) => s.list = Some(HandlingList { next: None, ..page }),
+                        None => s.why = self.w.line("error.ours").ok(),
+                    }
+                }
+                self.draw();
+                return;
+            }
+        };
         self.state.borrow_mut().reading = true;
         self.draw();
-        let (token, languages) = (source.token.clone(), source.languages.clone());
         let path = handling::path(&self.taf, cursor.as_deref());
         let words = (*self.w).clone();
         let me = self.clone();
@@ -248,8 +289,8 @@ impl RunningList {
                 match read {
                     Err(None) => {
                         drop(s);
-                        if let Some(source) = &me.source {
-                            (source.signed_out)();
+                        if let Some(ListSource::Cloud { signed_out, .. }) = &me.source {
+                            signed_out();
                         }
                         return;
                     }
@@ -510,5 +551,34 @@ mod tests {
         assert!(row.contains("doors.open_case(&case)"));
         assert!(row.contains("crate::runs_panel::request_sheet("));
         assert!(row.contains("None => b.set_sensitive(false)"));
+    }
+
+    /// The screenshots' list and chat read as tafs cloud's: every row drawn, a run waiting on the
+    /// person opening Needs you at its hold, one page with no next, and the chat's line whole.
+    #[test]
+    fn the_screenshots_list_and_line_read_as_tafs_clouds() {
+        let answer = |name: &str| {
+            let path = format!("{}/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+            let v: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            serde_json::to_vec(&v["answer"]).unwrap()
+        };
+        let list = super::HandlingList::read(&answer("taf-handling.json")).unwrap();
+        let groups: Vec<_> = list.groups.iter().map(|g| g.group.as_str()).collect();
+        assert_eq!(groups, ["need_you", "today", "week", "earlier"]);
+        assert_eq!(list.groups.iter().map(|g| g.items.len()).sum::<usize>(), 6);
+        assert!(list.next.is_none());
+        assert!(list.groups[0].items.iter().any(|i| matches!(
+            &i.open,
+            super::HandlingOpen::NeedsYou { hold: Some(h), .. } if !h.is_empty()
+        )));
+        let thread =
+            tafs_core::taf_chat::TafThread::read(&answer("taf-chat-handling.json")).unwrap();
+        let count = thread.handling.unwrap();
+        assert_eq!(count.line, "Handling 6 · 2 need you");
+        assert!(count.needs_you());
+        // A file's list is one page: no cursor is ever read from it.
+        let load = body(SRC, "load");
+        assert!(load.contains("s.list = Some(HandlingList { next: None, ..page })"));
     }
 }

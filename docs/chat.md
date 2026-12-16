@@ -437,6 +437,10 @@ no words and applies no plural or zero rule of its own. No line with nothing ope
   why, with Try again, and keeps what was shown. A 401 signs out, as every tafs cloud read does.
 - Tests: `handling.rs` (the page read leniently, each `open`, the titles, paging 20 then 20 joined
   once each in order) and `taf_chat` (the count and its line).
+- `--handling <file>` with `--chat` draws the list from a file (the page as tafs cloud answers it,
+  one page), and `--open-handling` opens it at once: `crates/tafs-app/fixtures/taf-handling.json`
+  and `taf-chat-handling.json` (synthetic, shaped as kiff/tafs `contracts/taf-handling.json`), CI's
+  `taf-chat-handling` (the line) and `taf-handling` (the list). Nothing is sent.
 
 ## A door's knocks
 

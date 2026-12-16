@@ -262,6 +262,10 @@ struct Options {
     coach_stream: Option<String>,
     /// With `--chat`: an answer streaming in it, from a stream's events. Nothing is read.
     chat_stream: Option<String>,
+    /// What a taf is handling, from a file: the running list's page as tafs cloud answers it.
+    handling: Option<String>,
+    /// The running list opened at once, over the chat (`--open-handling`).
+    open_handling: bool,
     /// With `--home`: a taf's chat as tafs cloud answers `GET /v1/tafs/{id}/conversation`, read
     /// from a file: nothing is sent.
     chat: Option<String>,
@@ -351,6 +355,8 @@ fn options() -> Result<Options, String> {
             "--call-small" => voice_consent::make_small(false),
             "--call-small=muted" => voice_consent::make_small(true),
             "--chat-stream" => o.chat_stream = Some(value()?),
+            "--handling" => o.handling = Some(value()?),
+            "--open-handling" => o.open_handling = true,
             "--pin-check" => crate::chat::PIN_CHECK.with(|c| c.set(true)),
             "--strip-check" => crate::calendar::STRIP_CHECK.with(|c| c.set(true)),
             "--title-check" => crate::calendar::TITLE_CHECK.with(|c| c.set(true)),
@@ -777,6 +783,8 @@ fn activate(app: &adw::Application, o: &Options) {
         coach_stream: o.coach_stream.as_ref().map(std::path::PathBuf::from),
         chat_file: o.chat.as_ref().map(std::path::PathBuf::from),
         chat_stream: o.chat_stream.as_ref().map(std::path::PathBuf::from),
+        handling_file: o.handling.as_ref().map(std::path::PathBuf::from),
+        open_handling: o.open_handling,
         open_report: o.report,
         brief_file: o.brief.as_ref().map(std::path::PathBuf::from),
         mission_log_file: o.mission_log.as_ref().map(std::path::PathBuf::from),
@@ -1348,6 +1356,8 @@ struct App {
     chat_file: Option<std::path::PathBuf>,
     /// `--chat-stream`: an answer streaming in that chat, from a stream's events.
     chat_stream: Option<std::path::PathBuf>,
+    handling_file: Option<std::path::PathBuf>,
+    open_handling: bool,
     /// `--report`: Report this answer open over the chat.
     open_report: bool,
     /// `--brief`'s answer: the screenshots' brief, every read of it, never sent.
@@ -1898,6 +1908,7 @@ impl App {
                 thread: file.clone(),
                 report: self.open_report,
                 stream: self.chat_stream.clone(),
+                handling: self.handling_file.clone().map(|f| (f, self.open_handling)),
             },
             (Mode::Kiff, Some(kept), None) => taf_chat::ChatSource::Cloud {
                 token: kept.token.clone(),
