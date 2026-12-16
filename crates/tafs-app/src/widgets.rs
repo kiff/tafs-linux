@@ -616,8 +616,15 @@ mod tests {
     fn every_page_column_comes_from_page_column() {
         use super::PageColumn;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        // Not pages: Account's sheets, a taf's chat column and a file's preview keep their own.
-        let not_pages = ["widgets.rs", "sheet.rs", "taf_chat.rs", "files.rs"];
+        // Not pages: Account's sheets, a taf's chat column (its running list in the thread's
+        // place takes the same) and a file's preview keep their own.
+        let not_pages = [
+            "widgets.rs",
+            "sheet.rs",
+            "taf_chat.rs",
+            "running_list.rs",
+            "files.rs",
+        ];
         let mut own = Vec::new();
         let mut pages = Vec::new();
         for entry in std::fs::read_dir(&dir).unwrap() {

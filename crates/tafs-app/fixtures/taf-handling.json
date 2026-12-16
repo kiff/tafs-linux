@@ -1,0 +1,108 @@
+{
+  "about": "GET /v1/tafs/{id}/handling, the running list's page, shaped as kiff/tafs contracts/taf-handling.json: a case and a run that need the person, today's and this week's work, and an earlier case. Synthetic; nothing is sent.",
+  "answer": {
+    "groups": [
+      {
+        "group": "need_you",
+        "title": "Needs you",
+        "items": [
+          {
+            "item": "c-0000000000000000000001",
+            "kind": "case",
+            "state": "waiting_on_you",
+            "line": "Needs you",
+            "since": "2026-10-24T09:40:00.000Z",
+            "door": "email",
+            "open": {
+              "screen": "case",
+              "taf": "taf-aaaa0000000000000000",
+              "case": "c-0000000000000000000001"
+            }
+          },
+          {
+            "item": "run-0000000000000000002",
+            "kind": "run",
+            "state": "waiting_on_you",
+            "line": "Needs you",
+            "since": "2026-10-24T09:10:00.000Z",
+            "open": {
+              "screen": "needs_you",
+              "taf": "taf-aaaa0000000000000000",
+              "run": "run-0000000000000000002",
+              "hold": "hold-0000000000000000000001"
+            }
+          }
+        ]
+      },
+      {
+        "group": "today",
+        "title": "Today",
+        "items": [
+          {
+            "item": "c-0000000000000000000003",
+            "kind": "case",
+            "state": "working",
+            "line": "Working on it",
+            "since": "2026-10-24T08:55:00.000Z",
+            "door": "email",
+            "open": {
+              "screen": "case",
+              "taf": "taf-aaaa0000000000000000",
+              "case": "c-0000000000000000000003"
+            }
+          },
+          {
+            "item": "c-0000000000000000000004",
+            "kind": "case",
+            "state": "waiting_on_them",
+            "line": "Waiting for them",
+            "since": "2026-10-24T08:20:00.000Z",
+            "door": "phone",
+            "open": {
+              "screen": "case",
+              "taf": "taf-aaaa0000000000000000",
+              "case": "c-0000000000000000000004"
+            }
+          }
+        ]
+      },
+      {
+        "group": "this_week",
+        "title": "This week",
+        "items": [
+          {
+            "item": "run-0000000000000000005",
+            "kind": "run",
+            "state": "waiting_on_them",
+            "line": "Waiting for them",
+            "since": "2026-10-21T07:00:00.000Z",
+            "open": {
+              "screen": "activity",
+              "taf": "taf-aaaa0000000000000000",
+              "run": "run-0000000000000000005"
+            }
+          }
+        ]
+      },
+      {
+        "group": "earlier",
+        "title": "Earlier",
+        "items": [
+          {
+            "item": "c-0000000000000000000006",
+            "kind": "case",
+            "state": "waiting_on_them",
+            "line": "Waiting for them",
+            "since": "2026-10-12T15:30:00.000Z",
+            "door": "email",
+            "open": {
+              "screen": "case",
+              "taf": "taf-aaaa0000000000000000",
+              "case": "c-0000000000000000000006"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

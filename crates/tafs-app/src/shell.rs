@@ -527,7 +527,8 @@ pub fn build(
                                 }
                                 _ => None,
                             };
-                            let (o1, o2, o3) = (open.clone(), open.clone(), open.clone());
+                            let (o1, o2, o3, o4) =
+                                (open.clone(), open.clone(), open.clone(), open.clone());
                             let files_entry = match (&files, &t.cloud_id) {
                                 (crate::files::FilesSource::None, _) | (_, None) => None,
                                 (source, Some(id)) => {
@@ -546,6 +547,14 @@ pub fn build(
                                 Rc::new(move || o1(Selection::Usage)),
                                 Rc::new(move || o2(Selection::Coach)),
                                 Rc::new(move || o3(Selection::ConnectApps)),
+                                // The running list's run waiting on the person: Needs you, its
+                                // hold's card brought into view once it's listed.
+                                Rc::new(move |hold: Option<String>| {
+                                    if let Some(hold) = hold {
+                                        crate::needs_you::request_hold(&hold);
+                                    }
+                                    o4(Selection::NeedsYou)
+                                }),
                             );
                             // Who it's shared with, and Share, under the head row and its version
                             // (`headerLine`'s `ShareLine`): the taf's manager's to see, signed in with KIFF.
