@@ -47,6 +47,7 @@ pub mod first_welcome;
 pub mod follow;
 pub mod halt;
 pub mod handling;
+pub mod hands;
 pub mod held;
 pub mod held_mail;
 pub mod hold_alert;
