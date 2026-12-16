@@ -1,0 +1,29 @@
+{
+  "cases": {
+    "kind": "cases",
+    "title": "Cases",
+    "entries": [
+      {"id": "c-12", "kind": "case", "title": "Case 12", "subject": "Order 4471", "line": "Needs you", "source_line": "By email",
+       "time": "09:12", "day_title": "Today", "at": "2026-12-15T09:12:00.000Z",
+       "open": {"screen": "case", "taf": "taf-aaaa0000000000000000", "case": "c-12"}, "link": "Answer in Rae's chat"},
+      {"id": "c-11", "kind": "case", "title": "Case 11", "subject": "Invoice for November", "line": "Handled", "source_line": "By email",
+       "time": "08:40", "day_title": "Today", "at": "2026-12-15T08:40:00.000Z",
+       "open": {"screen": "case", "taf": "taf-aaaa0000000000000000", "case": "c-11"}},
+      {"id": "c-10", "kind": "case", "title": "Case 10", "subject": "Change of address", "line": "Waiting for them", "source_line": "By WhatsApp",
+       "time": "17:05", "day_title": "Yesterday", "at": "2026-12-14T17:05:00.000Z",
+       "open": {"screen": "case", "taf": "taf-aaaa0000000000000000", "case": "c-10"}},
+      {"id": "c-9", "kind": "case", "title": "Case 9", "line": "Closed", "source_line": "By email",
+       "time": "Tue 8 Dec", "day_title": "Tuesday 8 December", "at": "2026-12-08T10:00:00.000Z",
+       "open": {"screen": "case", "taf": "taf-aaaa0000000000000000", "case": "c-9"}}
+    ]
+  },
+  "unknown": {
+    "kind": "unknown",
+    "title": "Unknown senders",
+    "entries": [
+      {"id": "k-3", "kind": "knock", "title": "An unknown sender wrote", "line": "By email · not paired · nothing was done",
+       "time": "07:58", "day_title": "Today", "at": "2026-12-15T07:58:00.000Z",
+       "open": {"screen": "door", "taf": "taf-aaaa0000000000000000", "door": "door_email"}}
+    ]
+  }
+}

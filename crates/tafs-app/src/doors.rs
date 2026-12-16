@@ -85,8 +85,13 @@ pub struct DoorsState {
     /// The door's mail threads, one case each, as tafs cloud lists them (`door_cases`); none while
     /// it keeps no cases. A read that fails leaves the last list.
     pub cases: Vec<CaseRow>,
-    /// The case open on Activity, read whole.
+    /// The case open on Activity: its newest messages, and the earlier ones read since.
     pub open_case: Option<CaseView>,
+    /// The 20 messages before the open case's are being read (`older`).
+    pub earlier_reading: bool,
+    /// Activity's record sections are served and drawn: the cases and knocks are listed there,
+    /// so the doors' panel only draws an open thread.
+    pub record_served: bool,
     /// The last cases read failed: the last list stays, and Activity says it wasn't read, since
     /// a knock its threads cover is left out of the knocks and would otherwise vanish unsaid.
     pub cases_not_read: bool,
@@ -443,8 +448,61 @@ impl DoorsModel {
 
     /// Back from a thread to the list.
     pub fn close_case(&self) {
-        self.state.borrow_mut().open_case = None;
+        let mut s = self.state.borrow_mut();
+        (s.open_case, s.earlier_reading) = (None, false);
+        drop(s);
         self.changed();
+    }
+
+    /// The 20 messages before the open case's, read with the `older` tafs cloud gave, joined above
+    /// them; once at a time, and dropped if another case opened meanwhile. A read that fails says
+    /// why and keeps the thread.
+    pub fn earlier(&self) {
+        let (case, older) = {
+            let s = self.state.borrow();
+            match (&s.open_case, s.earlier_reading) {
+                (Some(c), false) => match &c.older {
+                    Some(o) => (c.id.clone(), o.clone()),
+                    None => return,
+                },
+                _ => return,
+            }
+        };
+        let DoorsSource::Cloud { token, languages } = self.source.clone() else {
+            return;
+        };
+        self.state.borrow_mut().earlier_reading = true;
+        self.changed();
+        let me = self.clone();
+        let (words, id, c) = ((*self.w).clone(), self.id.clone(), case.clone());
+        glib::spawn_future_local(async move {
+            let read = gio::spawn_blocking(move || -> Result<CaseView, String> {
+                let path = door_cases::case_page_path(&id, &c, Some(&older));
+                let a = crate::kiff::cloud(&token, &languages, &path)
+                    .map_err(|e| e.words(&words).unwrap_or_default())?;
+                match (a.status, door_cases::read_case(&a.body)) {
+                    (200, Some(v)) => Ok(v),
+                    _ => Err(DoorsModel::refused(&words, &a, false)),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| Err(String::new()));
+            {
+                let mut s = me.state.borrow_mut();
+                s.earlier_reading = false;
+                let same = s.open_case.as_ref().is_some_and(|o| o.id == case);
+                match read {
+                    Ok(earlier) if same => {
+                        if let Some(shown) = s.open_case.take() {
+                            s.open_case = Some(shown.with_earlier(earlier));
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(why) => s.error = Some(why),
+                }
+            }
+            me.changed();
+        });
     }
 
     /// Takes one of a case's actions as tafs cloud offers it, unsigned: never one the route takes a

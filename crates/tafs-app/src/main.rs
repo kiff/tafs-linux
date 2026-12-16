@@ -1,6 +1,7 @@
 //! tafs for Linux: GTK 4 and libadwaita. The same product, account and words as the iPad app.
 
 mod account;
+mod activity_sections;
 mod ai_consent;
 mod alerts;
 mod align_check;
@@ -56,6 +57,7 @@ mod recipes;
 mod record;
 mod record_search;
 mod report_sheet;
+mod running_list;
 mod runs_panel;
 mod sample_setup;
 mod scheme;
@@ -209,6 +211,7 @@ struct Options {
     /// With `--home`: a taf's doors as tafs cloud answers `GET /v1/tafs/{id}/doors`; its knocks'
     /// answers send nothing.
     doors: Option<String>,
+    sections: Option<String>,
     /// With `--home`: a taf's knob as tafs cloud answers `GET /v1/tafs/{id}/knob` (Starts when,
     /// Results go to, the dial); its changes send nothing.
     knob: Option<String>,
@@ -259,6 +262,10 @@ struct Options {
     coach_stream: Option<String>,
     /// With `--chat`: an answer streaming in it, from a stream's events. Nothing is read.
     chat_stream: Option<String>,
+    /// What a taf is handling, from a file: the running list's page as tafs cloud answers it.
+    handling: Option<String>,
+    /// The running list opened at once, over the chat (`--open-handling`).
+    open_handling: bool,
     /// With `--home`: a taf's chat as tafs cloud answers `GET /v1/tafs/{id}/conversation`, read
     /// from a file: nothing is sent.
     chat: Option<String>,
@@ -320,6 +327,7 @@ fn options() -> Result<Options, String> {
             "--work" => o.work = Some(value()?),
             "--items" => o.items = Some(value()?),
             "--doors" => o.doors = Some(value()?),
+            "--sections" => o.sections = Some(value()?),
             "--knob" => o.knob = Some(value()?),
             "--setup" => o.setup = Some(value()?),
             "--taf-activity" => o.taf_activity = Some(value()?),
@@ -347,6 +355,8 @@ fn options() -> Result<Options, String> {
             "--call-small" => voice_consent::make_small(false),
             "--call-small=muted" => voice_consent::make_small(true),
             "--chat-stream" => o.chat_stream = Some(value()?),
+            "--handling" => o.handling = Some(value()?),
+            "--open-handling" => o.open_handling = true,
             "--pin-check" => crate::chat::PIN_CHECK.with(|c| c.set(true)),
             "--strip-check" => crate::calendar::STRIP_CHECK.with(|c| c.set(true)),
             "--title-check" => crate::calendar::TITLE_CHECK.with(|c| c.set(true)),
@@ -758,6 +768,7 @@ fn activate(app: &adw::Application, o: &Options) {
         work_file: o.work.as_ref().map(std::path::PathBuf::from),
         items_file: o.items.as_ref().map(std::path::PathBuf::from),
         doors_file: o.doors.as_ref().map(std::path::PathBuf::from),
+        sections_file: o.sections.as_ref().map(std::path::PathBuf::from),
         knob_file: o.knob.as_ref().map(std::path::PathBuf::from),
         setup_file: o.setup.as_ref().map(std::path::PathBuf::from),
         taf_activity_file: o.taf_activity.as_ref().map(std::path::PathBuf::from),
@@ -772,6 +783,8 @@ fn activate(app: &adw::Application, o: &Options) {
         coach_stream: o.coach_stream.as_ref().map(std::path::PathBuf::from),
         chat_file: o.chat.as_ref().map(std::path::PathBuf::from),
         chat_stream: o.chat_stream.as_ref().map(std::path::PathBuf::from),
+        handling_file: o.handling.as_ref().map(std::path::PathBuf::from),
+        open_handling: o.open_handling,
         open_report: o.report,
         brief_file: o.brief.as_ref().map(std::path::PathBuf::from),
         mission_log_file: o.mission_log.as_ref().map(std::path::PathBuf::from),
@@ -1313,6 +1326,8 @@ struct App {
     items_file: Option<std::path::PathBuf>,
     /// `--doors`: a taf's doors as tafs cloud answers them, for its knocks' screenshot.
     doors_file: Option<std::path::PathBuf>,
+    /// `--sections`: Activity's record sections as tafs cloud answers them (`{cases, unknown}`).
+    sections_file: Option<std::path::PathBuf>,
     /// `--knob`'s dial: Setup's screens read it, and their changes send nothing.
     knob_file: Option<std::path::PathBuf>,
     /// `--setup`'s Setup read, in the contract's place beside `--home`.
@@ -1341,6 +1356,8 @@ struct App {
     chat_file: Option<std::path::PathBuf>,
     /// `--chat-stream`: an answer streaming in that chat, from a stream's events.
     chat_stream: Option<std::path::PathBuf>,
+    handling_file: Option<std::path::PathBuf>,
+    open_handling: bool,
     /// `--report`: Report this answer open over the chat.
     open_report: bool,
     /// `--brief`'s answer: the screenshots' brief, every read of it, never sent.
@@ -1891,13 +1908,25 @@ impl App {
                 thread: file.clone(),
                 report: self.open_report,
                 stream: self.chat_stream.clone(),
+                handling: self.handling_file.clone().map(|f| (f, self.open_handling)),
             },
             (Mode::Kiff, Some(kept), None) => taf_chat::ChatSource::Cloud {
                 token: kept.token.clone(),
                 languages: self.languages.clone(),
-                signed_out,
+                signed_out: signed_out.clone(),
             },
             _ => taf_chat::ChatSource::None,
+        };
+        // Where Activity's record sections are read: tafs cloud as the session; a screenshot's
+        // from `--sections`.
+        let sections = match (self.kept.borrow().as_ref(), &self.sections_file) {
+            (_, Some(file)) => activity_sections::SectionsSource::File(file.clone()),
+            (Some(kept), None) => activity_sections::SectionsSource::Cloud {
+                token: kept.token.clone(),
+                languages: self.languages.clone(),
+                signed_out,
+            },
+            _ => activity_sections::SectionsSource::None,
         };
         // `issuer(of:)`: who manages a taf isn't read yet, so a KIFF taf's Cards are the account's.
         let issuer = cloud
@@ -1964,6 +1993,7 @@ impl App {
                         job: String::new(),
                         setup: setup_pane::SetupSource::None,
                         doors: knocks::DoorsSource::None,
+                        sections: activity_sections::SectionsSource::None,
                         card_units: vec![],
                         steps: vec![],
                         may_use_coach: false,
@@ -2057,6 +2087,7 @@ impl App {
                         } else {
                             knocks::DoorsSource::None
                         },
+                        sections: sections.clone(),
                         // `model.cardUnitExceptions.filter { $0.taf == cloud id }`.
                         card_units: c
                             .home
