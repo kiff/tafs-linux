@@ -176,10 +176,6 @@ fn each_ask_goes_to_its_hand_on_its_grant() {
         "/v1/accounts/t_1/grants/grt_1/hands/hh_1/view"
     );
     assert_eq!(
-        send_path("t_1", "grt_1", "hh_1").unwrap(),
-        "/v1/accounts/t_1/grants/grt_1/hands/hh_1/send"
-    );
-    assert_eq!(
         decline_path("t_1", "grt_1", "hh_1").unwrap(),
         "/v1/accounts/t_1/grants/grt_1/hands/hh_1/decline"
     );
@@ -194,7 +190,6 @@ fn each_ask_goes_to_its_hand_on_its_grant() {
         ("", "g", "hh"),
     ] {
         assert_eq!(view_path(t, g, h), None, "{t}/{g}/{h}");
-        assert_eq!(send_path(t, g, h), None);
         assert_eq!(decline_path(t, g, h), None);
     }
 }
@@ -236,10 +231,25 @@ fn not_now_and_ok_decline_only_a_hand_home_lists_for_this_account() {
 }
 
 #[test]
-fn open_and_not_now_sign_an_empty_object_and_send_it_signs_the_digest_its_view_showed() {
+fn open_and_not_now_sign_an_empty_object() {
     assert_eq!(EMPTY, b"{}");
-    let body: Value = serde_json::from_slice(&send_body("sha256:ab12", "n_1")).unwrap();
-    assert_eq!(body, json!({"digest": "sha256:ab12", "nonce": "n_1"}));
+}
+
+/// Send it is on planque's own view (d-2026-12-08-planque714-merged): this computer's asks are Open
+/// and Not now, and nothing here builds a send's path or body, or reads its answer.
+#[test]
+fn this_computer_has_no_way_to_ask_planque_to_send_a_held_request() {
+    let src = include_str!("../hands.rs");
+    for gone in [
+        "hand, \"send\")",
+        "fn send_path",
+        "fn send_body",
+        "fn read_send(",
+        "HeldSendAnswer",
+        "HeldSendEnd",
+    ] {
+        assert!(!src.contains(gone), "hands.rs has {gone}");
+    }
 }
 
 fn view() -> Value {
@@ -441,169 +451,6 @@ fn a_turn_no_longer_waiting_is_gone_with_no_line() {
     assert_eq!(read_turn_view(&en(), 410, &gone), Opened::Gone(None));
 }
 
-#[test]
-fn only_planques_sent_true_says_it_was_sent() {
-    let w = en();
-    let sent = read_send(
-        &w,
-        200,
-        &body(&json!({"sent": true, "title": "Sent", "words": "It went to desk.example.com."})),
-    );
-    assert_eq!(
-        sent,
-        HeldSendAnswer {
-            end: HeldSendEnd::Sent,
-            title: Some("Sent".into()),
-            words: Some("It went to desk.example.com.".into())
-        }
-    );
-    for said in [
-        json!({"sent": "true"}),
-        json!({"sent": 1}),
-        json!({}),
-        json!({"sent": false}),
-    ] {
-        let a = read_send(&w, 200, &body(&said));
-        assert_eq!(a.end, HeldSendEnd::Unknown, "{said}");
-        assert_eq!(a.words, Some(w.line("error.ours").unwrap()));
-    }
-}
-
-#[test]
-fn a_send_planque_didnt_make_says_why_in_planques_words() {
-    let w = en();
-    let not = read_send(
-        &w,
-        409,
-        &body(
-            &json!({"sent": false, "code": "held_mismatch", "title": "Not sent", "words": "It changed before it went."}),
-        ),
-    );
-    assert_eq!(
-        not,
-        HeldSendAnswer {
-            end: HeldSendEnd::NotSent,
-            title: Some("Not sent".into()),
-            words: Some("It changed before it went.".into())
-        }
-    );
-    let plain = read_send(&w, 409, &body(&json!({"sent": false, "code": "held_gone"})));
-    assert_eq!(
-        (plain.end, plain.words),
-        (HeldSendEnd::NotSent, Some(w.line("error.changed").unwrap()))
-    );
-    let gone = read_send(
-        &w,
-        410,
-        &body(&json!({"title": "Gone", "words": "It no longer waits."})),
-    );
-    assert_eq!(
-        gone,
-        HeldSendAnswer {
-            end: HeldSendEnd::Gone,
-            title: Some("Gone".into()),
-            words: Some("It no longer waits.".into())
-        }
-    );
-}
-
-#[test]
-fn a_send_whose_answer_was_lost_is_unknown_never_not_sent() {
-    let w = en();
-    for (status, key) in [
-        (0u16, "error.offline"),
-        (502, "error.down"),
-        (500, "error.down"),
-    ] {
-        let a = read_send(&w, status, b"");
-        assert_eq!(
-            a,
-            HeldSendAnswer {
-                end: HeldSendEnd::Unknown,
-                title: None,
-                words: Some(w.line(key).unwrap())
-            },
-            "{status}"
-        );
-    }
-}
-
-#[test]
-fn a_409_that_doesnt_say_sent_false_is_not_yet_and_the_send_still_waits() {
-    let w = en();
-    let down = Some(w.line("error.down").unwrap());
-    for said in [
-        body(
-            &json!({"error": "the page couldn't be checked, so nothing was sent; try again in a moment"}),
-        ),
-        body(&json!({"error": "this send can be sent only from its view"})),
-        body(&json!({"sent": "false", "words": "not planque's final word"})),
-        b"conflict".to_vec(),
-    ] {
-        let a = read_send(&w, 409, &said);
-        assert_eq!(
-            a,
-            HeldSendAnswer {
-                end: HeldSendEnd::NotYet,
-                title: None,
-                words: down.clone()
-            },
-            "{}",
-            String::from_utf8_lossy(&said)
-        );
-    }
-}
-
-#[test]
-fn a_row_stays_while_the_send_may_still_wait_and_is_sent_again_only_when_nothing_went() {
-    let w = en();
-    let cases: Vec<(u16, Vec<u8>, HeldSendEnd, bool, bool)> = vec![
-        (
-            200,
-            body(&json!({"sent": true, "title": "Sent"})),
-            HeldSendEnd::Sent,
-            false,
-            false,
-        ),
-        (
-            409,
-            body(&json!({"sent": false, "code": "held_moved"})),
-            HeldSendEnd::NotSent,
-            false,
-            false,
-        ),
-        (
-            410,
-            body(&json!({"error": "this send is already answered"})),
-            HeldSendEnd::Gone,
-            false,
-            false,
-        ),
-        (
-            409,
-            body(
-                &json!({"error": "the page couldn't be checked, so nothing was sent; try again in a moment"}),
-            ),
-            HeldSendEnd::NotYet,
-            true,
-            true,
-        ),
-        (0, Vec::new(), HeldSendEnd::Unknown, true, false),
-        (502, Vec::new(), HeldSendEnd::Unknown, true, false),
-    ];
-    for (status, said, end, stays, again) in cases {
-        let a = read_send(&w, status, &said);
-        assert_eq!(
-            (a.end, a.stays(), a.can_send_again()),
-            (end, stays, again),
-            "{status}"
-        );
-    }
-}
-
-/// A decline that planque took, or for a hand that no longer waits, ends the card; one this
-/// computer's key isn't enough for says "Approve on your phone instead"; anything else keeps the
-/// card and says why.
 #[test]
 fn a_declines_answer_ends_the_card_or_says_why_it_stays() {
     let w = en();

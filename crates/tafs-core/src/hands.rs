@@ -266,11 +266,6 @@ pub fn view_path(tenant: &str, grant: &str, hand: &str) -> Option<String> {
     hand_path(tenant, grant, hand, "view")
 }
 
-/// Send it, on a held send.
-pub fn send_path(tenant: &str, grant: &str, hand: &str) -> Option<String> {
-    hand_path(tenant, grant, hand, "send")
-}
-
 /// Not now on a turn or a held send, and OK on a notice.
 pub fn decline_path(tenant: &str, grant: &str, hand: &str) -> Option<String> {
     hand_path(tenant, grant, hand, "decline")
@@ -293,12 +288,6 @@ pub fn decline<'a>(
     path_part(listed.0)?;
     path_part(listed.1)?;
     Some(crate::planque::Safe::Decline(listed.0, listed.1))
-}
-
-/// Send it's body, exactly: the digest the view showed, and a nonce so the signed request is never
-/// the same twice.
-pub fn send_body(digest: &str, nonce: &str) -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({"digest": digest, "nonce": nonce})).unwrap_or_default()
 }
 
 /// Whether planque wrote a view as an address is written (RFC 3986): only its letters, digits and
@@ -487,78 +476,6 @@ fn fields(j: &Value, key: &str) -> Vec<HeldField> {
             })
         })
         .collect()
-}
-
-/// How Send it ended: sent, as planque says (`sent: true`); not sent, as planque says
-/// (`sent: false`), final; not yet (planque sent nothing and the send still waits, so it can be sent
-/// again from its view); gone (it no longer waits); or unknown (no answer that says either), which
-/// the next read of Home settles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HeldSendEnd {
-    Sent,
-    NotSent,
-    NotYet,
-    Gone,
-    Unknown,
-}
-
-/// Send it's answer: how it ended, and planque's words for it, else the plain line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldSendAnswer {
-    pub end: HeldSendEnd,
-    pub title: Option<String>,
-    pub words: Option<String>,
-}
-
-impl HeldSendAnswer {
-    /// Whether the row stays in Needs you: it does while the send still waits (not yet) or may
-    /// still wait (unknown, until the next read of Home says), and leaves once planque says it
-    /// went, didn't, or no longer waits.
-    pub fn stays(&self) -> bool {
-        matches!(self.end, HeldSendEnd::NotYet | HeldSendEnd::Unknown)
-    }
-
-    /// Whether Send it can be pressed again on the row: only on not yet, where planque said nothing
-    /// went. On unknown it may have gone, so it waits for the next read of Home rather than ask
-    /// twice.
-    pub fn can_send_again(&self) -> bool {
-        self.end == HeldSendEnd::NotYet
-    }
-}
-
-/// planque's answer to Send it.
-///
-/// - Only `sent: true` is sent.
-/// - A 409 with `sent: false` is not sent, final, in planque's words when it sends them.
-/// - Any other 409 (`{error}` alone: the page couldn't be checked, or the send wasn't viewed) is
-///   not yet: nothing went, the send still waits, and the row stays. planque's `error` is for the
-///   log, so the line is the plain one.
-/// - 410 is gone.
-/// - Anything else (no answer, planque down, an answer that says neither) is unknown: it may have
-///   gone, and the next read of Home says which.
-pub fn read_send(w: &WordBook, status: u16, body: &[u8]) -> HeldSendAnswer {
-    let j = json(body);
-    let title = || j.as_ref().and_then(|j| text(j, "title")).and_then(shown);
-    let words = || planque_words(j.as_ref());
-    let answer = |end, title, words| HeldSendAnswer { end, title, words };
-    match status {
-        200..=299 if j.as_ref().and_then(|j| j.get("sent")) == Some(&Value::Bool(true)) => {
-            answer(HeldSendEnd::Sent, title(), words())
-        }
-        409 if j.as_ref().and_then(|j| j.get("sent")) == Some(&Value::Bool(false)) => answer(
-            HeldSendEnd::NotSent,
-            title(),
-            Some(words().unwrap_or_else(|| plain(w, status))),
-        ),
-        409 => answer(HeldSendEnd::NotYet, None, Some(line(w, "error.down"))),
-        410 => answer(HeldSendEnd::Gone, title(), words()),
-        200..=299 => answer(HeldSendEnd::Unknown, None, Some(line(w, "error.ours"))),
-        _ => answer(
-            HeldSendEnd::Unknown,
-            None,
-            Some(words().unwrap_or_else(|| plain(w, status))),
-        ),
-    }
 }
 
 /// What planque's answer to a decline means for its card.

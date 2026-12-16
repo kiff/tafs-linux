@@ -252,10 +252,9 @@ means "Nothing is waiting." doesn't show.
     window only until planque asks a computer for one; this computer can't open one.
   - Anything else: the card stays, with planque's words when it sends them, else the plain line.
   - A computer without its key, or that KIFF doesn't name, says "Approve on your phone instead" and sends nothing.
-- **What tafs-core reads already** (`hands.rs`), for the day this computer has a view: the paths, the bodies (`{}`,
-  and `{digest, nonce}` for Send it), a view opened only on planque's own `/browser/view/`, and planque's answer to Send
-  it: only `sent: true` is sent; a 409 with `sent: false` is not sent, final; any other 409 is not yet; 410 is gone;
-  anything else is unknown. A masked value is never kept.
+- **What tafs-core reads already** (`hands.rs`), for the day this computer has a view: Open's and Not now's paths and
+  their body (`{}`), and a view opened only on planque's own `/browser/view/`. A masked value is never kept. There is no
+  Send it here: it's on planque's own view, so this computer never asks planque to send a held request.
 - The `needs-you-hands` screenshot shows a held send, a send that couldn't be shown and a "Your turn" step.
 
 ## Did this happen?
