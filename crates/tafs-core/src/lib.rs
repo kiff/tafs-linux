@@ -107,6 +107,7 @@ pub mod talks_first;
 pub mod tax_ids;
 pub mod theme;
 pub mod tool_kinds;
+pub mod trace;
 pub mod unproven;
 pub mod update;
 pub mod usage;

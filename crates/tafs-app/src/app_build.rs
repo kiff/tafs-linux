@@ -1,11 +1,18 @@
-//! Every request this app makes goes through one agent builder, [`builder`], whose middleware
-//! adds `X-Tafs-App` (tafs_core::app_build) to the ones that go to tafs cloud, and to no other.
+//! Every request this app makes goes through one agent builder, [`builder`] or
+//! [`builder_to_our_hosts`], whose middleware adds `X-Tafs-App` (tafs_core::app_build) to the
+//! ones that go to tafs cloud, and to no other. An agent made by [`builder_to_our_hosts`] follows
+//! no redirect, and puts a fresh `traceparent` (tafs_core::trace) on each request to KIFF or tafs
+//! cloud: ureq keeps a request's headers on a redirect, so only an agent that follows none may
+//! carry a trace.
 
 use tafs_core::app_build::{sent_to, value, HEADER};
 
 /// Adds this build's `X-Tafs-App` to a request to tafs cloud. Only here: ureq keeps every
-/// `X-` header it's given, so one set anywhere else would be sent twice.
-struct Carrier;
+/// `X-` header it's given, so one set anywhere else would be sent twice. With `traces`, adds a
+/// fresh `traceparent` to a request to KIFF or tafs cloud, replacing any set before.
+struct Carrier {
+    traces: bool,
+}
 
 impl ureq::Middleware for Carrier {
     fn handle(
@@ -18,13 +25,26 @@ impl ureq::Middleware for Carrier {
         } else {
             request
         };
+        let request = if self.traces && tafs_core::trace::goes_to(request.url()) {
+            request.set(tafs_core::trace::HEADER, &tafs_core::trace::new())
+        } else {
+            request
+        };
         next.handle(request)
     }
 }
 
-/// The app's only way to make an agent: ureq's builder with [`Carrier`].
+/// An agent for anywhere (GitHub's releases): ureq's builder with [`Carrier`], and no trace.
 pub fn builder() -> ureq::AgentBuilder {
-    ureq::AgentBuilder::new().middleware(Carrier)
+    ureq::AgentBuilder::new().middleware(Carrier { traces: false })
+}
+
+/// An agent for KIFF and tafs cloud (and the links they give): no redirect followed, and a fresh
+/// trace on each request to KIFF or tafs cloud.
+pub fn builder_to_our_hosts() -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new()
+        .redirects(0)
+        .middleware(Carrier { traces: true })
 }
 
 #[cfg(test)]
@@ -133,6 +153,109 @@ mod tests {
         assert!(!head.contains("x-tafs-app"), "{head}");
     }
 
+    fn traces(agent: ureq::AgentBuilder, url: &str, set: Option<&str>) -> Vec<String> {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let agent = agent.middleware(Seen(seen.clone())).build();
+        let mut r = agent.get(url);
+        if let Some(v) = set {
+            r = r.set("traceparent", v);
+        }
+        let _ = r.call();
+        let got = seen.lock().unwrap();
+        got.iter()
+            .filter(|(n, _)| n == "traceparent")
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+
+    fn w3c(v: &str) -> bool {
+        let p: Vec<&str> = v.split('-').collect();
+        let hex = |s: &str, n: usize| {
+            s.len() == n
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        p.len() == 4 && p[0] == "00" && hex(p[1], 32) && hex(p[2], 16) && p[3] == "01"
+    }
+
+    const OURS: [&str; 3] = [
+        "https://api.kiff.dev/v1/me",
+        "https://cloud.tafs.kiff.dev/v1/tafs",
+        "https://cloud.tafs.kiff.dev/v1/tafs/a/messages",
+    ];
+
+    #[test]
+    fn each_request_to_kiff_or_tafs_cloud_carries_a_fresh_trace_once() {
+        let mut made = std::collections::HashSet::new();
+        let mut ours: Vec<String> = OURS.iter().map(|u| u.to_string()).collect();
+        if let Some(h) = tafs_core::stream::stream_host() {
+            ours.push(format!("https://{h}/v1/tafs/a/messages/stream"));
+        }
+        for url in &ours {
+            for _ in 0..3 {
+                let got = traces(builder_to_our_hosts(), url, None);
+                assert_eq!(got.len(), 1, "{url}: {got:?}");
+                assert!(w3c(&got[0]), "{url}: {}", got[0]);
+                assert!(made.insert(got[0].clone()), "{url}: the same trace twice");
+            }
+        }
+        // One set before is replaced, never sent beside ours.
+        let before = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+        let got = traces(builder_to_our_hosts(), OURS[0], Some(before));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_ne!(got[0], before);
+    }
+
+    #[test]
+    fn no_other_host_and_no_agent_that_follows_redirects_gets_one() {
+        for url in [
+            "https://api.github.com/repos/kiff/tafs-linux/releases/latest",
+            "https://storage.example/upload",
+            "https://planque.kiff.dev/v1/connections",
+            "http://cloud.tafs.kiff.dev/v1/tafs",
+            "https://api.kiff.dev:8443/v1/me",
+            "https://x.cloud.tafs.kiff.dev/v1/me",
+        ] {
+            assert!(
+                traces(builder_to_our_hosts(), url, None).is_empty(),
+                "{url}"
+            );
+        }
+        // builder() is for anywhere, follows redirects, and sends no trace even to our hosts.
+        for url in OURS {
+            assert!(traces(builder(), url, None).is_empty(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_real_request_to_our_hosts_agent_follows_no_redirect() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).unwrap();
+            s.write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: https://storage.example/x\r\nContent-Length: 0\r\n\r\n",
+            )
+            .unwrap();
+            // Only one request ever comes: a followed redirect would go elsewhere, or come back.
+            listener.set_nonblocking(true).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            1 + usize::from(listener.accept().is_ok())
+        });
+        let answer = builder_to_our_hosts()
+            .build()
+            .get(&format!("http://127.0.0.1:{port}/"))
+            .call();
+        assert_eq!(server.join().unwrap(), 1);
+        match answer {
+            Ok(r) => assert_eq!(r.status(), 302),
+            Err(ureq::Error::Status(code, _)) => assert_eq!(code, 302),
+            Err(e) => panic!("followed or failed: {e}"),
+        }
+    }
+
     #[test]
     fn every_agent_in_the_app_is_made_by_builder() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -171,8 +294,32 @@ mod tests {
                         "{name}:{}: the header is set only here",
                         i + 1
                     );
-                    if code.contains("app_build::builder()") {
+                    assert!(
+                        !code.to_ascii_lowercase().contains("\"traceparent\"")
+                            && !code.to_ascii_lowercase().contains("\"tracestate\"")
+                            && !code.to_ascii_lowercase().contains("\"baggage\"")
+                            && !code.contains("trace::new()")
+                            && !code.contains("trace::HEADER"),
+                        "{name}:{}: the trace is made and set only here",
+                        i + 1
+                    );
+                    if let Some(at) = code.find(".redirects(") {
+                        assert!(
+                            code[at..].starts_with(".redirects(0)"),
+                            "{name}:{}: an agent that follows redirects",
+                            i + 1
+                        );
+                    }
+                    if code.contains("app_build::builder()")
+                        || code.contains("app_build::builder_to_our_hosts()")
+                    {
                         found += 1;
+                    }
+                    if code.contains("app_build::builder()") {
+                        assert_eq!(
+                            name, "update.rs",
+                            "only the update check goes beyond our hosts"
+                        );
                     }
                 }
             }
