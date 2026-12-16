@@ -2412,7 +2412,7 @@ impl App {
                     tafs_core::alerts::announce(store::alerts_on(), store::alert_sound());
                 if let (true, Some(sound)) = (notifies, announce) {
                     let mut rang = false;
-                    for hold in hold_alert::fresh(seen.as_ref(), &holds) {
+                    for hold in hold_alert::fresh(seen.as_ref(), &holds, chrono::Utc::now()) {
                         let named = hold_alert::named(
                             &me.words,
                             hold,

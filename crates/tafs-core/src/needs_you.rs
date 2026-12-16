@@ -103,6 +103,8 @@ pub struct CardLines {
     pub mail: Option<crate::held_mail::HeldMail>,
     /// A purchase (`HeldCall.purchase`): answered on the phone alone, never asked from here.
     pub purchase: bool,
+    /// KIFF says the phone may be asked to approve it once (`HeldCall.askable`).
+    pub askable: bool,
 }
 
 /// A held call's Approve once that this computer may ask of its phone. Only
@@ -121,16 +123,13 @@ impl PhoneAsk {
 
 impl CardLines {
     /// Whether this computer, when it can't approve, sends the hold's Approve once to the phone
-    /// as an ask, as the Mac's `HeldAsk.offers` and Android's `heldAskable`: a hold of KIFF's,
-    /// with its accounting version, that approving once can pass and that reads whole. Never a
-    /// fill in the person's Chrome (only the phone's release allows it), an install (installed
-    /// from its card), or a purchase (answered on the phone alone, over what it drew).
+    /// as an ask: only when KIFF says it may (`askable`, by the rule KIFF holds the ask to, so a
+    /// purchase, a sealed fill, an install, a hold past its time or one approving once can't pass
+    /// is never offered), and the hold reads whole here, with KIFF's id and accounting version
+    /// for the ask to name. This computer keeps no copy of KIFF's rule.
     pub fn asks_phone(&self) -> bool {
-        self.approvable_once
+        self.askable
             && !self.partly_read
-            && !self.needs_release
-            && !self.install
-            && !self.purchase
             && self.kiff_id.is_some()
             && self.accounting_version.is_some()
     }
@@ -354,6 +353,7 @@ pub fn lines(
             partly_read: call.partly_read,
             mail: call.mail.clone(),
             purchase: call.purchase,
+            askable: call.askable,
             taf: call.taf.clone(),
             record: crate::record::held_key(
                 call.proposal_id.as_deref(),
@@ -553,10 +553,11 @@ mod tests {
         );
     }
 
-    /// Which holds ask the phone (`CardLines::asks_phone`), as the Mac's `HeldAsk.offers` and
-    /// Android's `heldAskable`: each refusal pinned, since the card goes by it alone.
+    /// Which holds ask the phone (`CardLines::asks_phone`): those KIFF says are `askable`, by the
+    /// rule it holds the ask to, and that this computer reads whole. The app keeps no copy of
+    /// KIFF's rule, so a hold KIFF says nothing about is never asked.
     #[test]
-    fn the_phone_is_asked_only_for_a_whole_hold_approvable_once_never_a_purchase() {
+    fn the_phone_is_asked_only_for_a_hold_kiff_says_is_askable_and_that_reads_whole() {
         use serde_json::json;
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let card = |extra: serde_json::Value| {
@@ -566,6 +567,7 @@ mod tests {
                 "accounting_version": 7, "summary": "Place an order", "details": [],
                 "arguments": {"item": "Paper"},
                 "breaches": [{"mandate_id": "m1", "outcome": "limit_reached"}],
+                "askable": true,
             });
             for (k, v) in extra.as_object().unwrap() {
                 e[k] = v.clone();
@@ -578,12 +580,6 @@ mod tests {
                 .remove(0)
         };
         assert!(card(json!({})).asks_phone());
-        // A purchase is answered on the phone alone; a null one is no purchase.
-        let purchase = card(json!({"purchase": {"case_id": "pc_1", "version": 2}}));
-        assert!(purchase.purchase);
-        assert!(!purchase.asks_phone());
-        // The ask itself is made only for a hold the phone is asked for.
-        assert_eq!(purchase.phone_ask(), None);
         assert_eq!(
             card(json!({})).phone_ask().map(|a| a.act().clone()),
             Some(crate::signed::Act::ApproveOnce {
@@ -591,20 +587,34 @@ mod tests {
                 accounting_version: Some(7),
             })
         );
-        assert!(card(json!({"purchase": null})).asks_phone());
-        // A fill in the person's Chrome: only the phone's release allows it.
-        assert!(!card(
-            json!({"browser": {"site": "shop.example", "sealed_fill": {"field": "card"}}})
-        )
-        .asks_phone());
-        // Over a total approving once can't pass, or read only in part.
-        assert!(!card(json!({"can_approve_once": false})).asks_phone());
+        // KIFF says no, for each of its reasons: never asked, and no ask is made.
+        for why in [
+            "not_held",
+            "expired",
+            "not_approvable_once",
+            "install",
+            "phone_only",
+            "unchecked",
+        ] {
+            let c = card(json!({"askable": false, "askable_reason": why}));
+            assert!(!c.asks_phone(), "{why}");
+            assert_eq!(c.phone_ask(), None, "{why}");
+        }
+        // KIFF says nothing (an older KIFF, or a null): not asked, rather than guessed here.
+        assert!(!card(json!({"askable": null})).asks_phone());
+        let mut quiet = card(json!({}));
+        quiet.askable = false;
+        assert!(!quiet.asks_phone());
+        // A purchase KIFF says is phone-only stays so, whatever this computer reads of it.
+        let purchase = card(json!({"purchase": {"case_id": "pc_1", "version": 2},
+            "askable": false, "askable_reason": "phone_only"}));
+        assert!(purchase.purchase);
+        assert!(!purchase.asks_phone());
+        // Read here only in part: the card has Refuse only, so it offers no ask.
         let part = card(json!({"arguments_unavailable": true}));
         assert!(part.partly_read);
         assert!(!part.asks_phone());
-        // An install, whatever its arguments say.
-        assert!(!card(json!({"action": "version_install"})).asks_phone());
-        // No accounting version: nothing an answer could name.
+        // No accounting version: nothing an ask could name.
         assert!(!card(json!({"accounting_version": null})).asks_phone());
     }
 }

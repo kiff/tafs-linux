@@ -31,6 +31,9 @@ signs this computer's key. The iPad has no computer side to port (it has the pho
    goes inside `pair.failed` (`Step::Refused`). The keyring's own error goes to the log only.
 2. **A new device key and a new nonce** (32 random bytes, base64url) for each code. KIFF refuses a
    pairing for a key that's already a device's, so a view-only computer never pairs its old key.
+   That refusal (409 `already_paired`, or `key_registered`) is said in words, alone:
+   `pair.refused_key_registered` ("this computer is already paired with your account"), never KIFF's
+   code inside `pair.failed` (`claim_step`). The next code is a new key, so showing one works.
 3. **The QR code's text**, `kiff.pair.v1`, keys sorted, slashes as they are:
    `{"exp","key_store":"software","kind":"passkey","name","nonce","platform":"linux","pub","v"}`.
    `pub` is base64url (no padding) of the key's SPKI DER; `exp` is RFC 3339 UTC to the second, 5
@@ -96,6 +99,11 @@ A `phone` session approves nothing here, but it may ask the phone that paired it
   isn't an ask. Each read goes to that ask's own path, and an
   answer about another ask, or a failed read, is no answer: the wait goes on, never shown as done.
   A `401` ends the session.
+- **Which held calls offer it** (`CardLines::asks_phone`): only one KIFF serves as `askable: true` on
+  `GET /v1/me/card-exceptions`, read whole, with its id and accounting version. KIFF says why not in
+  `askable_reason` (`not_held`, `expired`, `not_approvable_once`, `install`, `phone_only`, `unchecked`), and
+  `POST /v1/me/asks` checks the same rule, so this computer keeps no copy of it. A hold KIFF says nothing about
+  is never offered.
 - **The lines that name the phone** (`asks::shown`): sent, approved, declined, no answer and
   paused each name the phone as KIFF gives it (`phone_name`, cleaned). With no name, each takes its
   own whole line (`<key>_unnamed`, "your phone"), since the ask only goes to the phone this

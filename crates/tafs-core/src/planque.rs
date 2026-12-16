@@ -127,10 +127,10 @@ pub enum Safe<'a> {
     ExportAccount,
     /// `POST …/grants/{grant}/hands/{hand}/decline`, with no body: Not now on a hand-over, or OK
     /// on a held send that couldn't be shown (`hands::decline`). It only ends that one hand:
-    /// nothing is sent, nothing is kept, nothing is widened. planque files it as a routine route,
-    /// so it takes this computer's device key only while planque doesn't ask a computer for an
-    /// approval window; once it does, it answers `window_required`, said here as "Approve on your
-    /// phone instead".
+    /// nothing is sent, nothing is kept, nothing is widened. planque takes it as a sign-in's cancel:
+    /// this computer's device key alone, with no approval window, even once planque asks a computer
+    /// for one. Should it ever answer `window_required`, that's said as "Approve on your phone
+    /// instead".
     Decline(&'a str, &'a str),
 }
 
