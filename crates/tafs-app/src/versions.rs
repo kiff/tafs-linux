@@ -1474,6 +1474,7 @@ impl Opener {
                 reread: None,
                 record: vec![],
                 doors: crate::doors::DoorsSource::None,
+                activity: None,
             },
             self.taf.chat.clone(),
         );

@@ -2567,3 +2567,87 @@ fn the_chat_draws_how_a_silent_run_ended_in_the_dim_colour_last() {
     assert!(block.contains("l.set_selectable(true);"), "{block}");
     assert!(block.contains("column.append(&l);"), "{block}");
 }
+
+/// `taf-chat.json`'s conversation, with `handling_count` set to `handling` (none: left out).
+fn with_handling(handling: Option<&str>) -> TafThread {
+    let mut answer: Value = serde_json::from_slice(&fixture("taf-chat.json")).unwrap();
+    if let Some(h) = handling {
+        answer["handling_count"] = serde_json::from_str(h).unwrap();
+    }
+    TafThread::read(&serde_json::to_vec(&answer).unwrap()).unwrap()
+}
+
+/// The running list's line (`handling_count`) is tafs cloud's, drawn as it is, trimmed, with a
+/// mark only while something needs the person.
+#[test]
+fn the_handling_line_is_tafs_clouds_drawn_as_it_is() {
+    let h = with_handling(Some(
+        r#"{"open": 11, "need_you": 2, "line": " Handling 11 · 2 need you\n"}"#,
+    ))
+    .handling
+    .unwrap();
+    assert_eq!(
+        h,
+        HandlingCount {
+            open: 11,
+            need_you: 2,
+            line: "Handling 11 · 2 need you".into()
+        }
+    );
+    assert!(h.needs_you());
+    let quiet = with_handling(Some(r#"{"open": 3, "need_you": 0, "line": "Handling 3"}"#))
+        .handling
+        .unwrap();
+    assert_eq!(
+        (quiet.line.as_str(), quiet.needs_you()),
+        ("Handling 3", false)
+    );
+    // All of them may need the person.
+    let all = with_handling(Some(
+        r#"{"open": 2, "need_you": 2, "line": "Handling 2 · 2 need you"}"#,
+    ))
+    .handling
+    .unwrap();
+    assert!(all.needs_you());
+}
+
+/// A count that can't be true draws nothing, neither its line nor its mark, as the phones and the
+/// Mac read it: more needing the person than are open, or a need-you that isn't a whole number
+/// from 0 (missing, negative, a fraction or text).
+#[test]
+fn a_count_that_cannot_be_true_draws_none() {
+    for wrong in [
+        r#"{"open": 1, "need_you": 5, "line": "Handling 1 · 5 need you"}"#,
+        r#"{"open": 3, "need_you": 4, "line": "Handling 3 · 4 need you"}"#,
+        r#"{"open": 3, "need_you": -1, "line": "Handling 3"}"#,
+        r#"{"open": 3, "need_you": 1.5, "line": "Handling 3"}"#,
+        r#"{"open": 3, "need_you": "2", "line": "Handling 3"}"#,
+        r#"{"open": 3, "line": "Handling 3"}"#,
+    ] {
+        let t = with_handling(Some(wrong));
+        assert_eq!(t.handling, None, "{wrong}");
+        assert!(!t.messages.is_empty(), "{wrong}");
+    }
+}
+
+/// Nothing open, no line, or a field of another type: no line, and the rest of the chat read as
+/// ever.
+#[test]
+fn no_handling_count_or_no_line_draws_none() {
+    for none in [
+        None,
+        Some("null"),
+        Some(r#"{"open": 0, "need_you": 0, "line": "Handling 0"}"#),
+        Some(r#"{"open": 2, "need_you": 1}"#),
+        Some(r#"{"open": 2, "need_you": 1, "line": "   "}"#),
+        Some(r#"{"open": 2, "need_you": 1, "line": 3}"#),
+        Some(r#"{"open": "2", "need_you": 1, "line": "Handling 2 · 1 needs you"}"#),
+        Some(r#"{"open": 2.5, "line": "Handling 2"}"#),
+        Some(r#""Handling 2""#),
+        Some("[]"),
+    ] {
+        let t = with_handling(none);
+        assert_eq!(t.handling, None, "{none:?}");
+        assert!(!t.messages.is_empty(), "{none:?}");
+    }
+}

@@ -82,6 +82,8 @@ pub struct TafPage {
     /// Where its doors are read and its knocks answered (`TafKnocksPanel`), where tafs cloud
     /// offers doors.
     pub doors: crate::knocks::DoorsSource,
+    /// Where Activity's record sections are read (for whoever manages the taf).
+    pub sections: crate::activity_sections::SectionsSource,
     /// Its Card unit requests as Home sent them, drawn until its Activity's own are read, and
     /// whether this person may use Coach (their Coach button, dimmed).
     pub card_units: Vec<tafs_core::waits::CardUnitException>,
@@ -129,6 +131,7 @@ pub fn page(
     open_usage: Rc<dyn Fn()>,
     open_coach: Rc<dyn Fn()>,
     open_connect: Rc<dyn Fn()>,
+    open_needs_you: Rc<dyn Fn(Option<String>)>,
 ) -> gtk::Widget {
     // Its Record lines, for its chat's outcomes and amounts (`entries(for:)`).
     let chat_record: Vec<Entry> = entries.iter().filter(|e| e.taf == t.key).cloned().collect();
@@ -306,6 +309,55 @@ pub fn page(
     let body = gtk::Box::new(gtk::Orientation::Vertical, 16);
     body.set_margin_top(4);
     body.set_margin_bottom(12);
+    // Activity as the record: its Cases and Unknown senders sections, as tafs cloud serves them,
+    // for whoever manages the taf; each row opens a case's thread here, or a door's page over it.
+    if let (false, true, Some(id), false, false) = (
+        t.sample,
+        t.manages,
+        &t.cloud_id,
+        matches!(t.sections, crate::activity_sections::SectionsSource::None),
+        matches!(t.doors, crate::knocks::DoorsSource::None),
+    ) {
+        let model = crate::doors::shared(w.clone(), id.clone(), t.doors.clone());
+        let doors_taf = crate::doors::DoorsTaf {
+            name: t.name.clone(),
+            initial: t.initial.clone(),
+            color: t.color,
+        };
+        let (manages, my_email) = (t.manages, t.my_email.clone());
+        let opens = crate::activity_sections::SectionOpens {
+            case: {
+                let model = model.clone();
+                Rc::new(move |case: &str| model.open_case(case))
+            },
+            door: {
+                let model = model.clone();
+                Rc::new(move |door: &str, from: &gtk::Widget| {
+                    let opens = crate::doors::Opens {
+                        manages,
+                        my_email: my_email.clone(),
+                        focus: Some(door.to_string()),
+                        ..Default::default()
+                    };
+                    crate::doors::sheet(model.clone(), doors_taf.clone(), opens, from);
+                })
+            },
+            served: {
+                let model = model.clone();
+                Rc::new(move || {
+                    if !std::mem::replace(&mut model.state.borrow_mut().record_served, true) {
+                        model.changed();
+                    }
+                })
+            },
+        };
+        body.append(&crate::activity_sections::panel_for(
+            w.clone(),
+            id.clone(),
+            t.sections.clone(),
+            opens,
+        ));
+    }
     // `TafActivityList.parts`: for whoever manages the taf, its doors' knocks come first.
     if let (false, true, Some(id)) = (t.sample, t.manages, &t.cloud_id) {
         body.append(&crate::knocks::panel_for(
@@ -654,6 +706,35 @@ pub fn page(
             reread: t.held_reread.clone(),
             record: chat_record,
             doors: t.doors.clone(),
+            // The running list's rows open on Activity: a case through its doors, a run's own
+            // page over it.
+            activity: Some(crate::running_list::ChatActivity {
+                show: {
+                    let tab = activity_tab.downgrade();
+                    Rc::new(move || {
+                        if let Some(tab) = tab.upgrade() {
+                            tab.set_active(true);
+                        }
+                    })
+                },
+                runs: t
+                    .cloud_id
+                    .clone()
+                    .filter(|_| !matches!(t.runs, crate::runs_panel::RunsSource::None))
+                    .map(|cloud| crate::runs_panel::Opening {
+                        w: w.clone(),
+                        id: cloud,
+                        source: t.runs.clone(),
+                        manages: t.manages,
+                        coach: tafs_core::runs::offers_ask_coach(
+                            t.sample,
+                            t.may_use_coach,
+                            t.manages,
+                        )
+                        .then(|| open_coach.clone()),
+                    }),
+                needs_you: open_needs_you.clone(),
+            }),
         }));
         let (panes, fold) = (panes.clone(), fold.clone());
         chat_tab.connect_toggled(move |b| {

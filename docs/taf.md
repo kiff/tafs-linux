@@ -141,6 +141,10 @@ shown, so nothing shows twice and nothing waiting goes unseen.
   `concerns`, kiff/tafs `contracts/door-case-concerns.json`), each line amber as served, and "Held
   for a reason this app couldn't read" when one can't be read, so Send is never drawn without them;
   the draft that would go, with its subject, on an amber edge.
+- **Its handle** ("Case 12", tafs cloud's `handle`) shows above who wrote. A long thread opens on its
+  newest 20 messages, and the 20 before are read (`GET …/cases/{case}?older=…`) only as the owner
+  scrolls up to its top, with one quiet "Loading…" line, until the thread is whole. Each message is
+  kept once, by its id.
 - **Its buttons come only from `actions`,** in tafs cloud's order, each one this build knows
   (`door_cases::KNOWN`) with a label: Close, Archive, Keep, Undo, Pair, and Do it, which opens the
   same "Tell Rae what to do" sheet as a knock's and sends the owner's words as `say`. Each goes
@@ -158,6 +162,29 @@ shown, so nothing shows twice and nothing waiting goes unseen.
 `--doors <file>` reads a file's `cases` beside its doors, and `open_case` as the thread open:
 `crates/tafs-app/fixtures/taf-doors-cases.json` and `taf-doors-case-open.json` (the contract's
 case), CI's `taf-cases` and `taf-case`. Nothing is sent.
+
+## Its record
+
+Where tafs cloud serves them, a managed taf's Activity is its record: a **Cases** section and an
+**Unknown senders** section above its runs (`GET /v1/tafs/{id}/activity/sections/{cases|unknown}`
+as the session; `tafs-core/src/record_sections.rs`, `crates/tafs-app/src/activity_sections.rs`).
+
+- **Each section:** its title as tafs cloud gives it (eyebrow), then its rows under tafs cloud's day
+  titles (`day_title`), in its order. The app computes no day.
+- **Each row** says what happened and when, in tafs cloud's words: a case's handle or a knock's
+  title, its subject, its time, and its line (with where it came from, `source_line`); its link in
+  amber where it has one. There are no buttons on the record: the whole row only opens where its
+  item is, a case's thread on Activity, or the door's page for a knock, where it's answered.
+- **20 at a time:** the next 20 are read as the section's end scrolls into view, with one quiet
+  "Loading…" line. Rows are kept once by id, the newest kept. A page that can't be read says why
+  with Try again and keeps what was shown. A section tafs cloud doesn't serve yet (404), or one with
+  no rows, isn't drawn, and the panel above stays as it was.
+- **Nothing twice:** once a section is served with rows, its cases and knocks are listed there only,
+  and the knocks and threads panel above steps aside (it still shows an open case's thread).
+- `--sections <file>` draws both sections from a file (`{cases, unknown}`, each as tafs cloud answers
+  it), whose rows open nothing: `crates/tafs-app/fixtures/taf-sections.json` (synthetic), CI's
+  `taf-record`. Tests: `record_sections.rs` (each section read leniently, its opens, its days, paging
+  with each row once) and `door_cases.rs` (the handle, the older page, a thread joined once each).
 
 ## Its doors
 
