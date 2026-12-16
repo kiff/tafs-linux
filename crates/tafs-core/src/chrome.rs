@@ -119,6 +119,9 @@ pub struct Lines {
     pub pair: String,
     pub profile_note: String,
     pub remove: String,
+    /// Where to pair a Chrome (`chrome.pair_on_phone`): tafs on the phone. None until those words are shared; the screen
+    /// then says this computer can't approve, as before.
+    pub pair_on_phone: Option<String>,
 }
 
 pub fn lines(w: &WordBook) -> Result<Lines, WordsError> {
@@ -129,6 +132,7 @@ pub fn lines(w: &WordBook) -> Result<Lines, WordsError> {
         pair: w.line("chrome.pair")?,
         profile_note: w.line("chrome.profile_note")?,
         remove: w.line("chrome.remove")?,
+        pair_on_phone: None,
     })
 }
 
@@ -225,5 +229,31 @@ mod tests {
             lines(&w).unwrap_or_else(|e| panic!("{lang}: {e:?}"));
             assert!(!not_loaded(&w, "x").unwrap().contains('{'), "{lang}");
         }
+    }
+
+    /// Pair a Chrome is the phone's (the extension trusts only the phone's approval key), so this
+    /// computer says where to go; until those words are shared it says it can't approve, never nothing.
+    #[test]
+    fn pair_a_chrome_says_to_pair_it_from_the_phone() {
+        let root = std::env::temp_dir().join(format!("tafs-pair-on-phone-{}", std::process::id()));
+        let en = root.join("en");
+        std::fs::create_dir_all(&en).unwrap();
+        for f in std::fs::read_dir(WordBook::default_root().join("en")).unwrap() {
+            let f = f.unwrap().path();
+            std::fs::copy(&f, en.join(f.file_name().unwrap())).unwrap();
+        }
+        let said = "Pair it from your phone: open tafs, then Account › Chrome › Pair a Chrome, and type the code it shows into Chrome.";
+        std::fs::write(
+            en.join("zz-pair-on-phone.json"),
+            serde_json::json!({ "chrome.pair_on_phone": said }).to_string(),
+        )
+        .unwrap();
+        let with = WordBook::load(&root, "en").unwrap();
+        assert_eq!(lines(&with).unwrap().pair_on_phone.as_deref(), Some(said));
+        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        if en.raw("chrome.pair_on_phone").is_none() {
+            assert_eq!(lines(&en).unwrap().pair_on_phone, None);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
