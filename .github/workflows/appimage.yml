@@ -66,7 +66,7 @@ jobs:
         # tools/check-appimage.sh, in a container with no GTK. Its screenshots aren't kept.
         run: |
           mkdir -p shots
-          docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 tools/check-appimage.sh "$(ls tafs-*-x86_64.AppImage)" shots
+          docker run --rm -v "$PWD:/w" -w /w public.ecr.aws/docker/library/ubuntu:24.04 tools/check-appimage.sh "$(ls tafs-*-x86_64.AppImage)" shots
       - name: Signing, as a dry run with a throwaway key
         # The release's signing step, run with a key made here and thrown away, so the step is
         # known to work before the real key exists. Nothing signed here is kept.
@@ -156,7 +156,7 @@ jobs:
         # No draft is made of an AppImage that fails here. Its screenshots aren't kept.
         run: |
           mkdir -p shots
-          docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 tools/check-appimage.sh "$(ls tafs-*-x86_64.AppImage)" shots
+          docker run --rm -v "$PWD:/w" -w /w public.ecr.aws/docker/library/ubuntu:24.04 tools/check-appimage.sh "$(ls tafs-*-x86_64.AppImage)" shots
       - name: Its SHA-256, for the owner to check the download against
         run: sha256sum tafs-*-x86_64.AppImage | tee SHA256SUMS
       - name: SHA256SUMS signed, once the signing key exists

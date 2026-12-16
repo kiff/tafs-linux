@@ -3,6 +3,32 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.16
+
+**An email door's two answer settings, and the switches' ⓘ sheets**
+- An email door that proves who writes shows its two settings on the door's screen, each with its state, in tafs cloud's
+  words. Whoever manages the taf can turn one off here; turning one on stays the phone's. Each setting, and Pair
+  someone, has an ⓘ sheet.
+
+**What a taf handed the person, in Needs you**
+- A held send, a send that couldn't be shown, and a "Your turn" step are listed in Needs you. Not now, or OK on a
+  notice, declines that one hand at planque, signed by this computer; Open says to approve on the phone.
+- The Record reads a send handed to the person as waiting for them, never as sent.
+
+**A fresh trace id on each request to KIFF and tafs cloud**, and to no other host.
+
+**The phone is offered only for a hold KIFF serves as askable.**
+
+**Pair a Chrome says to pair it from the phone**, in the shared words, with the old line kept for words that lack it.
+
+**One served date rule**: the shared pin moves to tafs `35530ff`, whose lines with a time say today's time alone,
+yesterday, a weekday within the week and a date beyond it.
+
+**Fixes**
+- Adding this computer when KIFF already has its key says so in tafs's words, and the next code pairs.
+- A held call past its time raises no alert.
+- A receipt's date is written in the app's language.
+
 ## v1.2.15
 
 **What a taf is handling, in one line and a list**
