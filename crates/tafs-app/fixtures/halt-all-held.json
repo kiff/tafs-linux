@@ -1,0 +1,33 @@
+{
+  "about": "Synthetic: Halt all as tafs cloud answers it, halted at 09:30 UTC with every part holding it, 3 messages kept meanwhile, with Halt all's sheet and Resume's line in tafs cloud's English, for the Halt all screens' screenshots (--halt). Made up, not from any account.",
+  "answer": {
+    "halt": {
+      "state": "halted",
+      "halted_at": "2026-11-16T09:30:00Z",
+      "runtime": true,
+      "kiff": true,
+      "planque": true,
+      "account": false,
+      "stopped": 1
+    },
+    "held_count": 3,
+    "sheet": {
+      "title": "Halt all",
+      "sections": [
+        {
+          "heading": "What it does",
+          "text": "Stops every taf at once, Coach included: nothing runs and nothing is sent until you resume."
+        },
+        {
+          "heading": "What waits",
+          "text": "Mail to their doors and app events wait, up to 48 hours. When you resume, they run on their own, oldest first. To keep a door's mail from running, close its door before you resume."
+        },
+        {
+          "heading": "When to use it",
+          "text": "When a taf does what it shouldn't and everything has to stop now. To stop one taf starting on its own, use Pause every start."
+        }
+      ]
+    },
+    "held_line": "3 messages wait: they run as soon as you resume, oldest first."
+  }
+}

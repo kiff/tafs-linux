@@ -874,6 +874,76 @@ fn the_jobs_gallery() {
     assert!(Gallery::read(b"[]").is_none());
 }
 
+/// Halt all's ⓘ sheet and Resume's line, beside the halt as tafs cloud's English serves them
+/// (`GET /v1/halt`'s `sheet` and `held_line`): each read only when whole or words, and either
+/// one wrong takes nothing of the halt with it.
+#[test]
+fn halt_all_s_sheet_and_resume_s_line_beside_the_halt() {
+    use tafs_core::halt::{self, State};
+    let halted = serde_json::json!({"state": "halted", "runtime": true, "kiff": true,
+        "planque": true, "account": false});
+    let read = |v: serde_json::Value| halt::read(&serde_json::to_vec(&v).unwrap()).expect("reads");
+    let h = read(serde_json::json!({"halt": halted, "held_count": 3,
+        "sheet": {"title": "Halt all", "sections": [
+            {"heading": "What it does", "text": "Stops every taf at once, Coach included: nothing runs and nothing is sent until you resume."},
+            {"heading": "What waits", "text": "Mail to their doors and app events wait, up to 48 hours. When you resume, they run on their own, oldest first. To keep a door's mail from running, close its door before you resume."},
+            {"heading": "When to use it", "text": "When a taf does what it shouldn't and everything has to stop now. To stop one taf starting on its own, use Pause every start."}]},
+        "held_line": "3 messages wait: they run as soon as you resume, oldest first."}));
+    assert_eq!(h.state, State::Halted);
+    let sheet = h.sheet.expect("the sheet, whole");
+    assert_eq!(sheet.title, "Halt all");
+    assert_eq!(
+        sheet
+            .sections
+            .iter()
+            .map(|s| s.heading.as_str())
+            .collect::<Vec<_>>(),
+        ["What it does", "What waits", "When to use it"]
+    );
+    assert_eq!(
+        h.held_line.as_deref(),
+        Some("3 messages wait: they run as soon as you resume, oldest first.")
+    );
+    // None served (a taf's own halt, nothing waiting, a language without the words): none.
+    let plain = read(serde_json::json!({"halt": halted, "held_count": 0}));
+    assert_eq!((plain.sheet, plain.held_line), (None, None));
+    // Half a sheet, or a line that isn't words: none, and the halt is read all the same.
+    for (sheet, line) in [
+        (
+            serde_json::json!({"title": "Halt all", "sections": [{"heading": "What it does", "text": " "}]}),
+            serde_json::json!("  "),
+        ),
+        (
+            serde_json::json!({"title": "", "sections": [{"heading": "a", "text": "b"}]}),
+            serde_json::json!(3),
+        ),
+        (serde_json::json!("Halt all"), serde_json::json!(["x"])),
+        (serde_json::json!([1]), serde_json::json!(null)),
+    ] {
+        let h = read(serde_json::json!({"halt": halted, "sheet": sheet, "held_line": line}));
+        assert_eq!(h.state, State::Halted, "{sheet} {line}");
+        assert_eq!((h.sheet, h.held_line), (None, None), "{sheet} {line}");
+    }
+}
+
+/// The Halt all screens' fixture (`halt-all-held.json`) reads as tafs cloud answers it: halted,
+/// with the sheet whole and Resume's line.
+#[test]
+fn the_halt_all_screens_fixture_reads_with_its_sheet_and_line() {
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../tafs-app/fixtures/halt-all-held.json")).unwrap();
+    let h = tafs_core::halt::read(&serde_json::to_vec(&v["answer"]).unwrap()).expect("reads");
+    assert_eq!(h.state, tafs_core::halt::State::Halted);
+    assert_eq!(
+        h.sheet.map(|s| (s.title, s.sections.len())),
+        Some(("Halt all".to_string(), 3))
+    );
+    assert_eq!(
+        h.held_line.as_deref(),
+        Some("3 messages wait: they run as soon as you resume, oldest first.")
+    );
+}
+
 #[test]
 fn a_halt_as_tafs_cloud_answers_it() {
     use tafs_core::halt::{self, Action, State};

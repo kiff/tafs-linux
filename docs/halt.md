@@ -57,11 +57,22 @@ Beside the sidebar:
 - **Halt**, at the foot of a taf's Card (`HaltRow`, framed): for a tafs cloud taf this person
   manages that isn't revoked. It reads its own state when it's drawn.
 
+## Halt all's sheet and Resume's line
+
+Beside the halt, `GET /v1/halt` serves Halt all's ⓘ sheet (`sheet`: `{title, sections: [{heading,
+text}]}`: what it does, what waits, when to use it) and, when anything waits, Resume's line
+(`held_line`: "3 messages wait: they run as soon as you resume, oldest first."), in tafs cloud's
+words, only in a language that has them. The Halt all screen draws the ⓘ beside "All your tafs"
+and the line above Resume, the account's only; a sheet that isn't whole, or a line that isn't
+words, draws nothing and takes nothing of the halt with it (`halt::read`).
+
 ## Screenshots
 
 `--halt crates/tafs-app/fixtures/halt-halting.json` or `halt-halted.json` (synthetic), with
 `--home` and `--page halt-all` or `--page halt:<id>`, draws the screens from that answer: every
 read is the file's, and **nothing is ever sent**. CI's `halt-all`, `halt-all-halted` and `halt-one`.
+`halt-all-held.json` adds Halt all's sheet and Resume's line in tafs cloud's English: CI's
+`halt-all-held`, and `halt-all-sheet` with `--page halt-all:halt.sheet`, its ⓘ pressed.
 
 ## Not yet
 

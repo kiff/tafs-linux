@@ -327,6 +327,9 @@ pub struct Knob {
     /// Older servers didn't send it: Pause stays offered until they do.
     #[serde(default = "yes", deserialize_with = "on_by_default")]
     pub can_pause: bool,
+    /// Pause every start's ⓘ sheet, beside `can_pause`: only when tafs cloud serves it whole.
+    #[serde(default, deserialize_with = "crate::doors::whole_sheet")]
+    pub pause_sheet: Option<crate::doors::DoorSettingSheet>,
     #[serde(default)]
     pub pending: Option<Pending>,
     #[serde(default)]
