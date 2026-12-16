@@ -37,6 +37,14 @@ pub struct Halt {
     /// How many runs this halt stopped.
     #[serde(default)]
     pub stopped: Option<i64>,
+    /// Halt all's ⓘ sheet (the answer's `sheet`, beside `halt`): the account's only, and only
+    /// when tafs cloud serves it whole in the person's language.
+    #[serde(skip)]
+    pub sheet: Option<crate::doors::DoorSettingSheet>,
+    /// Resume's line on what runs first once it's resumed (the answer's `held_line`), in tafs
+    /// cloud's words: only when something waits.
+    #[serde(skip)]
+    pub held_line: Option<String>,
 }
 
 // An RFC 3339 time, or none; a time that isn't one fails the read, as the iPad's date decoding.
@@ -61,19 +69,34 @@ impl Halt {
             planque: false,
             account: false,
             stopped: None,
+            sheet: None,
+            held_line: None,
         }
     }
 }
 
-/// tafs cloud's answer (`HaltResponse`: `{ "halt": … }`), or none when it can't be read.
+/// tafs cloud's answer (`HaltResponse`: `{ "halt": … }`), or none when it can't be read. Beside
+/// it, Halt all's sheet and Resume's line, each read on its own: one that isn't whole, or isn't
+/// words, is none and takes nothing of the halt with it.
 pub fn read(body: &[u8]) -> Option<Halt> {
     #[derive(Deserialize)]
     struct Response {
         halt: Halt,
+        #[serde(default, deserialize_with = "crate::doors::whole_sheet")]
+        sheet: Option<crate::doors::DoorSettingSheet>,
+        #[serde(default)]
+        held_line: serde_json::Value,
     }
-    serde_json::from_slice::<Response>(body)
-        .ok()
-        .map(|r| r.halt)
+    serde_json::from_slice::<Response>(body).ok().map(|r| Halt {
+        sheet: r.sheet,
+        held_line: r
+            .held_line
+            .as_str()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string),
+        ..r.halt
+    })
 }
 
 /// `haltPath`: a taf's halt by tafs cloud's id, or with none the account's. The id is escaped as
