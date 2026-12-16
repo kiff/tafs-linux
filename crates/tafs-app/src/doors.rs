@@ -634,6 +634,17 @@ impl DoorsModel {
         );
     }
 
+    /// `setDoorAnswers` with a setting off: the one change to an email door's answers this
+    /// computer makes. Turning one on is signed on the phone.
+    pub fn answers_off(&self, door: &Door, which: doors::Answers) {
+        self.work(
+            "PATCH",
+            doors::door_path(&self.id, &door.id),
+            Some(doors::answers_off_body(which)),
+            Rc::new(|_| {}),
+        );
+    }
+
     /// `DoorsModel.remove`: the door goes once tafs cloud has taken it away.
     pub fn remove(&self, door: &Door, done: Rc<dyn Fn()>) {
         // An `api` door is never removed unsigned (`removeAPI`).
@@ -1819,6 +1830,7 @@ impl Ctx {
         if let Some(others) = &lines.others {
             p.append(&text(others, 12, 400, &["tafs-dim"]));
         }
+        self.answer_settings(&p, door, manages, busy);
         self.details.append(&p);
 
         let k = panel(false);
@@ -1873,6 +1885,49 @@ impl Ctx {
             k.append(&b);
         }
         self.details.append(&k);
+    }
+
+    /// An email door's two answer settings, in tafs cloud's words and only with all of them
+    /// (`doors::answer_settings`): each its title, its line and its switch. A switch that's on
+    /// turns off here, for whoever manages the taf; one that's off is turned on on the phone,
+    /// which signs it, and says so once under them.
+    fn answer_settings(&self, p: &gtk::Box, door: &Door, manages: bool, busy: bool) {
+        let settings = doors::answer_settings(door);
+        if settings.is_empty() {
+            return;
+        }
+        for a in &settings {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.set_margin_top(6);
+            let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            v.set_hexpand(true);
+            v.append(&text(&a.title, 14, 600, &["tafs-ink"]));
+            v.append(&text(&a.line, 12, 400, &["tafs-soft"]));
+            row.append(&v);
+            let s = gtk::Switch::new();
+            s.set_active(a.on);
+            s.set_valign(gtk::Align::Center);
+            s.set_sensitive(manages && a.on && !busy);
+            s.add_css_class("tafs-ok-switch");
+            s.update_property(&[gtk::accessible::Property::Label(&a.title)]);
+            let (model, d, which, on) = (self.model.clone(), door.clone(), a.which, a.on);
+            s.connect_state_set(move |_, now| {
+                if on && !now {
+                    model.answers_off(&d, which);
+                }
+                glib::Propagation::Stop
+            });
+            row.append(&s);
+            p.append(&row);
+        }
+        if manages && settings.iter().any(|a| !a.on) {
+            p.append(&text(
+                &self.l("approval.device_can_not_approve_approve"),
+                12,
+                400,
+                &["tafs-dim"],
+            ));
+        }
     }
 
     /// `APIDoorPanel`: a door "From another application". Its kind and name, the open switch,

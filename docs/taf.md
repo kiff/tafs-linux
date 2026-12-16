@@ -189,6 +189,14 @@ sheet over the page.
   ("You" only on this person's own sign-in email; a name that is only the address isn't said
   twice; Unpair for one the owner paired), how it knows who wrote, Pair someone; or, for a door
   that can't tell, why no one can give work. Remove door in red.
+- **An email door's two answer settings** (`answer_settings`): Answers any proven address
+  (`proven_senders`) and Sends its replies by itself (`replies` "auto"), each its title, its line and a
+  switch showing its state, drawn only where tafs cloud's door words carry all three of its lines
+  (`title`, `line`, `on_prompt`) and only on an email door. Turning one on stays the phone's: the
+  switch is live only while it's on and only for whoever manages the taf, and turning it off sends
+  `PATCH …/doors/{door}` with `{"proven_senders": false}` or `{"replies": "ask"}`, as the session,
+  unsigned. With either off, the line that this device can't approve and another one can.
+  `crates/tafs-app/fixtures/taf-doors-answers.json` draws it (`--page doors:<id>:door_email`).
 - **With no door:** for whoever manages it, ADD A DOOR, what a door is, and Add a door (none left:
   "No more doors can be added here."); for anyone else, that someone who manages it can add one.
   A door removed from its own screen: "This door was removed."

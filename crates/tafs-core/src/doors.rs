@@ -47,6 +47,88 @@ pub struct DoorWords {
     pub state: String,
     pub tap: String,
     pub settings: String,
+    /// An email door that proves who writes: the lines of its two answer settings, in tafs
+    /// cloud's words (`words.proven_senders`, `words.replies`). None on any other door.
+    #[serde(default)]
+    pub proven_senders: Option<DoorSettingWords>,
+    #[serde(default)]
+    pub replies: Option<DoorSettingWords>,
+}
+
+/// One of an email door's answer settings, in tafs cloud's words (`DoorSettingWords`): its
+/// name, what turning it on does, and the phone's prompt to turn it on. Its switch is drawn only
+/// with all three: no setting that lets a taf write to strangers is drawn in this app's words.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DoorSettingWords {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub line: String,
+    #[serde(default)]
+    pub on_prompt: String,
+}
+
+impl DoorSettingWords {
+    fn whole(&self) -> bool {
+        [&self.title, &self.line, &self.on_prompt]
+            .iter()
+            .all(|t| !t.trim().is_empty())
+    }
+}
+
+/// An email door's two answer settings (`PATCH /v1/tafs/{taf}/doors/{door}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answers {
+    /// `proven_senders`: any proven sender who isn't paired runs the taf.
+    ProvenSenders,
+    /// `replies: "auto"`: the door's replies go out without waiting for the owner.
+    Replies,
+}
+
+/// A setting's switch as drawn: which, its lines, and whether it's on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnswerSetting {
+    pub which: Answers,
+    pub title: String,
+    pub line: String,
+    pub on: bool,
+}
+
+/// An email door's answer settings, each only with all its lines (`words.proven_senders`,
+/// `words.replies`), in tafs cloud's order. Turning one on is signed on the phone, so this
+/// computer only shows it, and turns it off: off takes authority away and isn't signed.
+pub fn answer_settings(door: &Door) -> Vec<AnswerSetting> {
+    let Some(w) = door.words.as_ref().filter(|_| door.kind == "email") else {
+        return vec![];
+    };
+    let mut out = vec![];
+    if let Some(p) = w.proven_senders.as_ref().filter(|p| p.whole()) {
+        out.push(AnswerSetting {
+            which: Answers::ProvenSenders,
+            title: p.title.clone(),
+            line: p.line.clone(),
+            on: door.proven_senders == Some(true),
+        });
+    }
+    if let Some(r) = w.replies.as_ref().filter(|r| r.whole()) {
+        out.push(AnswerSetting {
+            which: Answers::Replies,
+            title: r.title.clone(),
+            line: r.line.clone(),
+            on: door.replies.as_deref() == Some("auto"),
+        });
+    }
+    out
+}
+
+/// The one body this computer sends for a setting: turning it off (`setDoorAnswers`).
+pub fn answers_off_body(which: Answers) -> Vec<u8> {
+    match which {
+        Answers::ProvenSenders => serde_json::json!({ "proven_senders": false }),
+        Answers::Replies => serde_json::json!({ "replies": "ask" }),
+    }
+    .to_string()
+    .into_bytes()
 }
 
 /// One door (`TafsCloud.Door`), decoded as the iPad's synthesized decoder does: every field it
@@ -71,6 +153,12 @@ pub struct Door {
     pub others_limit: Option<i64>,
     #[serde(default)]
     pub words: Option<DoorWords>,
+    /// An email door's answer settings as tafs cloud keeps them: `replies` (`ask` or `auto`) and
+    /// `proven_senders`. Read only with their lines (`answer_settings`).
+    #[serde(default)]
+    pub replies: Option<String>,
+    #[serde(default)]
+    pub proven_senders: Option<bool>,
     #[serde(default)]
     pub grant: Option<String>,
     #[serde(default)]
@@ -1226,6 +1314,8 @@ mod tests {
             state: "Closed since 9:00".into(),
             tap: "Tap to open the email door.".into(),
             settings: "Below.".into(),
+            proven_senders: None,
+            replies: None,
         });
         let c = dial_lines(&w, &closed, 0, "Rae").unwrap();
         assert_eq!(c.center, "EMAIL · CLOSED");
@@ -1505,5 +1595,82 @@ mod tests {
                 assert!(!line.contains('{'), "{lang}: {line}");
             }
         }
+    }
+
+    /// An email door that proves who writes, as tafs cloud's `doorView` serves it: its two
+    /// answer settings, each with its three lines.
+    fn answering(replies: &str, proven: bool) -> Door {
+        serde_json::from_value(serde_json::json!({
+            "id": "d1", "app": "email", "kind": "email", "label": "Email", "open": true,
+            "address": "rae@doors.example", "proof": "proven", "how": "It checks the sender",
+            "keys": [], "today": 0, "limit": 50, "resting": false,
+            "replies": replies, "proven_senders": proven,
+            "words": {"state": "Open", "tap": "Tap to close", "settings": "Below.",
+              "proven_senders": {"title": "Answers any proven address",
+                "line": "Mail from someone you haven't paired runs the taf.", "on_prompt": "Let it answer anyone proven"},
+              "replies": {"title": "Sends its replies by itself",
+                "line": "Replies go out without waiting for you.", "on_prompt": "Let it send its replies"}}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_email_door_s_answer_settings_are_tafs_clouds_lines_and_state() {
+        let off = answer_settings(&answering("ask", false));
+        assert_eq!(
+            off.iter().map(|a| (a.which, a.on)).collect::<Vec<_>>(),
+            vec![(Answers::ProvenSenders, false), (Answers::Replies, false)]
+        );
+        assert_eq!(off[0].title, "Answers any proven address");
+        assert_eq!(off[1].line, "Replies go out without waiting for you.");
+        let on = answer_settings(&answering("auto", true));
+        assert!(on.iter().all(|a| a.on));
+        // A state tafs cloud doesn't send reads as off: nothing is shown as on that isn't.
+        let mut unsure = answering("sometimes", true);
+        unsure.proven_senders = None;
+        assert!(answer_settings(&unsure).iter().all(|a| !a.on));
+    }
+
+    #[test]
+    fn a_setting_is_drawn_only_with_all_its_lines_and_only_on_an_email_door() {
+        let mut d = answering("auto", true);
+        d.words
+            .as_mut()
+            .unwrap()
+            .replies
+            .as_mut()
+            .unwrap()
+            .on_prompt = " ".into();
+        assert_eq!(
+            answer_settings(&d)
+                .iter()
+                .map(|a| a.which)
+                .collect::<Vec<_>>(),
+            vec![Answers::ProvenSenders]
+        );
+        d.words.as_mut().unwrap().proven_senders = None;
+        assert!(answer_settings(&d).is_empty());
+        // The pinned doors (no settings' lines) draw none, and a door that isn't email none.
+        assert!(read(DOORS.as_bytes())
+            .unwrap()
+            .doors
+            .iter()
+            .all(|d| answer_settings(d).is_empty()));
+        let mut api = answering("auto", true);
+        api.kind = "api".into();
+        assert!(answer_settings(&api).is_empty());
+    }
+
+    #[test]
+    fn this_computer_only_turns_a_setting_off() {
+        let v = |b: Vec<u8>| serde_json::from_slice::<serde_json::Value>(&b).unwrap();
+        assert_eq!(
+            v(answers_off_body(Answers::ProvenSenders)),
+            serde_json::json!({"proven_senders": false})
+        );
+        assert_eq!(
+            v(answers_off_body(Answers::Replies)),
+            serde_json::json!({"replies": "ask"})
+        );
     }
 }
