@@ -692,6 +692,17 @@ impl DoorsModel {
         );
     }
 
+    /// `setDoorAnswers` with a setting off: the one change to an email door's answers this
+    /// computer makes. Turning one on is signed on the phone.
+    pub fn answers_off(&self, door: &Door, which: doors::Answers) {
+        self.work(
+            "PATCH",
+            doors::door_path(&self.id, &door.id),
+            Some(doors::answers_off_body(which)),
+            Rc::new(|_| {}),
+        );
+    }
+
     /// `DoorsModel.remove`: the door goes once tafs cloud has taken it away.
     pub fn remove(&self, door: &Door, done: Rc<dyn Fn()>) {
         // An `api` door is never removed unsigned (`removeAPI`).
@@ -1466,15 +1477,18 @@ impl Dial {
 
 thread_local! {
     /// A screenshot's button pressed once the door is drawn (`--page doors:<taf>:<door>:<name>`):
-    /// `door.api.new_key`, `door.api.instructions`.
+    /// `door.api.new_key`, `door.api.instructions`, a sheet's ⓘ; or once Starts when is
+    /// (`--page starts:<taf>:<name>`): `setup.sheet.pause`; or once Halt all is
+    /// (`--page halt-all:<name>`): `halt.sheet`.
     pub static PRESS: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// The screenshot's button, pressed once it's drawn: found by its name under `under`.
-fn press_for_screenshot(under: &gtk::Widget) {
+pub(crate) fn press_for_screenshot(under: &gtk::Widget) {
     let Some(name) = PRESS.with(|p| p.borrow().clone()) else {
         return;
     };
+
     fn find(w: &gtk::Widget, name: &str) -> Option<gtk::Button> {
         if w.widget_name() == name {
             if let Ok(b) = w.clone().downcast::<gtk::Button>() {
@@ -1491,8 +1505,28 @@ fn press_for_screenshot(under: &gtk::Widget) {
         None
     }
     if let Some(b) = find(under, &name) {
-        PRESS.with(|p| *p.borrow_mut() = None);
-        glib::idle_add_local_once(move || b.emit_clicked());
+        // A button on a screen still opening (a door's own screen, or a copy drawn behind it) is
+        // pressed only once it shows, so what it opens has somewhere to open; the press is spent
+        // on the first one that does.
+        if b.is_mapped() {
+            PRESS.with(|p| *p.borrow_mut() = None);
+            // A screen drawn again meanwhile (Starts when, once its dial is read again) puts a new
+            // button in this one's place: the one there at the press is pressed.
+            let under = under.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                find(&under, &name)
+                    .filter(|b| b.is_mapped())
+                    .unwrap_or(b)
+                    .emit_clicked()
+            });
+        } else {
+            b.connect_map(move |b| {
+                if PRESS.with(|p| p.borrow_mut().take()).is_some() {
+                    let b = b.clone();
+                    glib::idle_add_local_once(move || b.emit_clicked());
+                }
+            });
+        }
     }
 }
 
@@ -1877,6 +1911,7 @@ impl Ctx {
         if let Some(others) = &lines.others {
             p.append(&text(others, 12, 400, &["tafs-dim"]));
         }
+        self.answer_settings(&p, door, manages, busy);
         self.details.append(&p);
 
         let k = panel(false);
@@ -1912,7 +1947,15 @@ impl Ctx {
                 let b = outline(&self.l("door.pair_someone"));
                 let (model, d, root) = (self.model.clone(), door.clone(), self.parent());
                 b.connect_clicked(move |_| pair_sheet(&model, &d, &root));
-                k.append(&b);
+                // Its ⓘ, only with tafs cloud's whole sheet.
+                if let Some(sheet) = doors::pair_info(door) {
+                    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                    line.append(&b);
+                    line.append(&sheet_button(&sheet, "door.sheet.pair"));
+                    k.append(&line);
+                } else {
+                    k.append(&b);
+                }
             }
         } else {
             k.append(&text(&lines.keys_foot, 15, 400, &["tafs-ink"]));
@@ -1931,6 +1974,63 @@ impl Ctx {
             k.append(&b);
         }
         self.details.append(&k);
+        press_for_screenshot(self.details.upcast_ref());
+    }
+
+    /// An email door's two answer settings, in tafs cloud's words and only with all of them
+    /// (`doors::answer_settings`): each its title, its line and its switch. A switch that's on
+    /// turns off here, for whoever manages the taf; one that's off is turned on on the phone,
+    /// which signs it, and says so once under them.
+    fn answer_settings(&self, p: &gtk::Box, door: &Door, manages: bool, busy: bool) {
+        let settings = doors::answer_settings(door);
+        if settings.is_empty() {
+            return;
+        }
+        for a in &settings {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.set_margin_top(6);
+            let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            v.set_hexpand(true);
+            let head = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            head.append(&text(&a.title, 14, 600, &["tafs-ink"]));
+            // Its ⓘ, only with tafs cloud's whole sheet: what it does, why it starts off,
+            // what could go wrong and when to turn it on.
+            if let Some(sheet) = &a.sheet {
+                head.append(&sheet_button(
+                    sheet,
+                    match a.which {
+                        doors::Answers::ProvenSenders => "door.sheet.proven_senders",
+                        doors::Answers::Replies => "door.sheet.replies",
+                    },
+                ));
+            }
+            v.append(&head);
+            v.append(&text(&a.line, 12, 400, &["tafs-soft"]));
+            row.append(&v);
+            let s = gtk::Switch::new();
+            s.set_active(a.on);
+            s.set_valign(gtk::Align::Center);
+            s.set_sensitive(manages && a.on && !busy);
+            s.add_css_class("tafs-ok-switch");
+            s.update_property(&[gtk::accessible::Property::Label(&a.title)]);
+            let (model, d, which, on) = (self.model.clone(), door.clone(), a.which, a.on);
+            s.connect_state_set(move |_, now| {
+                if on && !now {
+                    model.answers_off(&d, which);
+                }
+                glib::Propagation::Stop
+            });
+            row.append(&s);
+            p.append(&row);
+        }
+        if manages && settings.iter().any(|a| !a.on) {
+            p.append(&text(
+                &self.l("approval.device_can_not_approve_approve"),
+                12,
+                400,
+                &["tafs-dim"],
+            ));
+        }
     }
 
     /// `APIDoorPanel`: a door "From another application". Its kind and name, the open switch,
@@ -2595,5 +2695,49 @@ pub fn sheet(model: DoorsModel, taf: DoorsTaf, opens: Opens, parent: &impl IsA<g
     dialog.set_child(Some(&toolbar));
     dialog.set_content_width(560);
     dialog.set_content_height(1000);
+    dialog.present(Some(parent));
+}
+
+/// A setting's ⓘ sheet: tafs cloud's title, then each section's heading and text, as served.
+/// It only reads; the switch is where the setting changes.
+/// An ⓘ that opens a sheet, named by the sheet's title for a screen reader.
+pub(crate) fn sheet_button(sheet: &doors::DoorSettingSheet, name: &str) -> gtk::Button {
+    let info = gtk::Button::from_icon_name("dialog-information-symbolic");
+    info.add_css_class("flat");
+    info.set_valign(gtk::Align::Center);
+    info.set_widget_name(name);
+    info.set_tooltip_text(Some(&sheet.title));
+    info.update_property(&[gtk::accessible::Property::Label(&sheet.title)]);
+    let sheet = sheet.clone();
+    info.connect_clicked(move |b| setting_sheet(&sheet, b.upcast_ref()));
+    info
+}
+
+fn setting_sheet(sheet: &doors::DoorSettingSheet, parent: &gtk::Widget) {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    column.set_margin_start(24);
+    column.set_margin_end(24);
+    column.set_margin_top(8);
+    column.set_margin_bottom(24);
+    for section in &sheet.sections {
+        let part = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let heading = text(&section.heading, 14, 600, &["tafs-ink"]);
+        heading.set_accessible_role(gtk::AccessibleRole::Heading);
+        part.append(&heading);
+        part.append(&text(&section.text, 13, 400, &["tafs-soft"]));
+        column.append(&part);
+    }
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+    scroller.set_propagate_natural_height(true);
+    scroller.set_child(Some(&column));
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&scroller));
+    crate::widgets::ground(&toolbar);
+    let dialog = adw::Dialog::new();
+    dialog.set_title(&sheet.title);
+    dialog.set_child(Some(&toolbar));
+    dialog.set_content_width(520);
     dialog.present(Some(parent));
 }

@@ -1,6 +1,7 @@
 use super::*;
 
 const SETUP: &str = include_str!("../../../tafs-app/fixtures/taf-knob-setup.json");
+const PAUSE_SHEET: &str = include_str!("../../../tafs-app/fixtures/taf-knob-pause-sheet.json");
 
 fn words(lang: &str) -> WordBook {
     WordBook::load(&WordBook::default_root(), lang).unwrap()
@@ -354,4 +355,65 @@ fn the_menu_and_the_rim() {
     assert_eq!(arcs[1].2, "blue");
     assert!((arcs[0].1 - (0.75 - 1.2 / 360.0)).abs() < 1e-9);
     assert!(rim_arcs(&Rim::default()).is_empty());
+}
+
+/// Pause every start's ⓘ sheet (`pause_sheet`, beside `can_pause`), as tafs cloud's English
+/// serves it: read only when whole; half of one, or one that isn't a sheet, is none and takes
+/// nothing else of the dial with it.
+#[test]
+fn pause_every_start_s_sheet_is_read_only_when_whole() {
+    let k = read(br#"{"can_pause": true, "pause_sheet": {"title": "Pause every start", "sections": [
+      {"heading": "What it does", "text": "Stops what starts Rae on its own: its schedule, follow-ups still to come and app events. Runs already going finish. Resume brings them back. An app's event that arrives meanwhile is let go, not kept for later."},
+      {"heading": "What it doesn't stop", "text": "Mail to its door still starts it. To stop mail, close its door."},
+      {"heading": "When to use it", "text": "When Rae starts when it shouldn't. To stop every taf at once, use Halt all."}]}}"#)
+    .unwrap();
+    let sheet = k.pause_sheet.unwrap();
+    assert_eq!(sheet.title, "Pause every start");
+    assert_eq!(
+        sheet
+            .sections
+            .iter()
+            .map(|s| s.heading.as_str())
+            .collect::<Vec<_>>(),
+        ["What it does", "What it doesn't stop", "When to use it"]
+    );
+    assert!(nav_knob().pause_sheet.is_none());
+    for half in [
+        r#"{"title": " ", "sections": [{"heading": "a", "text": "b"}]}"#,
+        r#"{"title": "Pause every start", "sections": [{"heading": "a", "text": ""}]}"#,
+        r#"{"title": "Pause every start", "sections": []}"#,
+        r#""Pause every start""#,
+        "[1]",
+    ] {
+        let k = read(format!(r#"{{"can_pause": true, "pause_sheet": {half}}}"#).as_bytes())
+            .unwrap_or_else(|| panic!("the dial is read with {half}"));
+        assert!(k.pause_sheet.is_none(), "{half}");
+        assert!(k.can_pause, "{half}");
+    }
+}
+
+/// The `taf-starts-pause-sheet` screen's dial: Starts when's own (`taf-knob-setup.json`) with
+/// only Pause every start's sheet beside it, whole, in tafs cloud's English; so the screen shows
+/// the same Starts when, with the sheet open over it.
+#[test]
+fn the_pause_sheet_screen_s_dial_is_starts_when_s_with_the_sheet() {
+    let k = read(PAUSE_SHEET.as_bytes()).unwrap();
+    let sheet = k.pause_sheet.clone().expect("the sheet, whole");
+    assert_eq!(sheet.title, "Pause every start");
+    assert_eq!(
+        sheet
+            .sections
+            .iter()
+            .map(|s| s.heading.as_str())
+            .collect::<Vec<_>>(),
+        ["What it does", "What it doesn't stop", "When to use it"]
+    );
+    assert!(k.can_pause);
+    let mut with: serde_json::Value = serde_json::from_str(PAUSE_SHEET).unwrap();
+    let without: serde_json::Value = serde_json::from_str(SETUP).unwrap();
+    let o = with.as_object_mut().unwrap();
+    o.remove("pause_sheet");
+    assert_eq!(o.remove("can_pause"), Some(serde_json::Value::Bool(true)));
+    assert_eq!(with, without);
+    assert!(read(SETUP.as_bytes()).unwrap().pause_sheet.is_none());
 }

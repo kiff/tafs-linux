@@ -1,0 +1,178 @@
+{
+  "doors": [
+    {
+      "id": "door_email",
+      "app": "email",
+      "kind": "email",
+      "label": "Email",
+      "open": true,
+      "address": "refunds@tafs.example",
+      "proof": "proven",
+      "how": "It checks the sender's server signed the message",
+      "keys": [
+        {
+          "id": "owner@acme.example",
+          "name": "owner@acme.example",
+          "auto": true
+        },
+        {
+          "id": "ana@company.example",
+          "name": "Ana"
+        }
+      ],
+      "today": 3,
+      "limit": 20,
+      "resting": false,
+      "others_today": 1,
+      "others_limit": 10,
+      "replies": "ask",
+      "proven_senders": true,
+      "words": {
+        "state": "Open: messages from you and paired senders to refunds@tafs.example start work. Mail from someone you haven't paired runs the taf when their address is proven. Automatic mail never does, and each address gets at most 3 a day.",
+        "tap": "Tap to close the email door.",
+        "settings": "Paired senders and today's limits are below.",
+        "proven_senders": {
+          "title": "Answers any proven address",
+          "line": "Mail from someone you haven't paired runs the taf when their address is proven. Automatic mail never does, and each address gets at most 3 a day.",
+          "on_prompt": "Let this taf answer anyone whose address is proven",
+          "sheet": {
+            "title": "Answers any proven address",
+            "sections": [
+              {
+                "heading": "What it does",
+                "text": "Mail from someone you haven't paired can start Rae, if the door proves the mail really comes from that address. Up to 3 a day from one address, and 30 a day in all. Anything else waits for you under Unknown senders, and nothing runs."
+              },
+              {
+                "heading": "Why it starts off",
+                "text": "Rae acts for you. A stranger who can start it can ask it for what it does."
+              },
+              {
+                "heading": "What could go wrong",
+                "text": "A proven address shows where the mail came from, not who wrote it or whether the request is fair. A stranger can ask Rae for anything its Card and tools let it do. Newsletters and notifications never start it, and the daily limits stop a flood."
+              },
+              {
+                "heading": "When to turn it on",
+                "text": "For a desk that answers the public, when its Card can't move money or send by itself."
+              }
+            ]
+          }
+        },
+        "replies": {
+          "title": "Sends its replies by itself",
+          "line": "Replies to your paired senders go out without waiting for you, up to 20 a day. Replies to anyone else, and any over the day's limit, wait for you. So does a reply that links a document, names an app or names another sender.",
+          "on_prompt": "Let this taf send its replies by itself",
+          "sheet": {
+            "title": "Sends its replies by itself",
+            "sections": [
+              {
+                "heading": "What it does",
+                "text": "A reply to someone you paired goes out without waiting for you, up to 20 a day. Replies to anyone else, and any past 20, always wait for you."
+              },
+              {
+                "heading": "Why it starts off",
+                "text": "What Rae writes goes out in your name. Off, you read every reply before it leaves."
+              },
+              {
+                "heading": "What could go wrong",
+                "text": "A wrong reply reaches someone you paired before you see it."
+              },
+              {
+                "heading": "When to turn it on",
+                "text": "For routine answers to people you trust, once Rae's drafts have been right for a while."
+              }
+            ]
+          }
+        },
+        "pair_sheet": {
+          "title": "Pair someone",
+          "sections": [
+            {
+              "heading": "What it does",
+              "text": "That person's mail starts Rae as yours does, when the door proves it's from them. You and everyone you pair share 20 starts a day. Replies to them wait for you unless \"Sends its replies by itself\" is on."
+            },
+            {
+              "heading": "Why no one is paired at first",
+              "text": "Anyone you pair can give Rae work in your name, within its Card."
+            },
+            {
+              "heading": "What could go wrong",
+              "text": "Anyone who can send from that address can start Rae. Pair one person, not a shared inbox or a list."
+            },
+            {
+              "heading": "When to pair",
+              "text": "A colleague or client you'd let ask Rae directly."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "door_whatsapp",
+      "app": "whatsapp",
+      "kind": "whatsapp",
+      "label": "WhatsApp",
+      "open": false,
+      "address": "+34 600 000 000",
+      "proof": "proven",
+      "how": "WhatsApp gives the sender's number",
+      "keys": [],
+      "today": 0,
+      "limit": 20,
+      "resting": false
+    }
+  ],
+  "apps": [
+    {
+      "id": "email",
+      "label": "Email",
+      "kind": "email",
+      "proof": "proven",
+      "how": "It checks the sender's server signed the message"
+    },
+    {
+      "id": "whatsapp",
+      "label": "WhatsApp",
+      "kind": "whatsapp",
+      "proof": "proven",
+      "how": "WhatsApp gives the sender's number"
+    },
+    {
+      "id": "telegram",
+      "label": "Telegram",
+      "kind": "telegram",
+      "proof": "proven",
+      "how": "Telegram gives the sender's user id"
+    },
+    {
+      "id": "sms",
+      "label": "Text message",
+      "kind": "sms",
+      "proof": "none",
+      "how": "A text can't prove who sent it"
+    }
+  ],
+  "knocks": [
+    {
+      "id": "knock_sample",
+      "door": "door_email",
+      "app": "email",
+      "from": "mara@customer.example",
+      "name": "Mara",
+      "proof": "pass",
+      "subject": "Refund request",
+      "text": "Hi, I'd like $15 back on order T-3001.",
+      "at": "2026-11-16T09:50:00Z",
+      "state": "open"
+    },
+    {
+      "id": "knock_rest",
+      "door": "door_email",
+      "app": "email",
+      "from": "door_email",
+      "at": "2026-11-16T10:30:00Z",
+      "state": "open",
+      "rest": "others",
+      "dropped": 4
+    }
+  ]
+}
