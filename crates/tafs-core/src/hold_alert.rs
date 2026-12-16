@@ -84,6 +84,7 @@ pub fn notifies(capabilities: Option<&[String]>) -> bool {
 pub fn fresh<'a>(
     seen: Option<&BTreeSet<String>>,
     holds: &'a [CardException],
+    _now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<&'a CardException> {
     match seen {
         None => vec![],
@@ -136,21 +137,47 @@ mod tests {
         let h = holds();
         assert!(!h.is_empty());
         // The first read notifies nothing and removes nothing.
-        assert!(fresh(None, &h).is_empty());
+        assert!(fresh(None, &h, before()).is_empty());
         assert!(gone(None, &h).is_empty());
         let mut seen: BTreeSet<String> = h.iter().map(|x| x.id.clone()).collect();
-        assert!(fresh(Some(&seen), &h).is_empty());
+        assert!(fresh(Some(&seen), &h, before()).is_empty());
         let first = h[0].id.clone();
         seen.remove(&first);
         seen.insert("answered".into());
         assert_eq!(
-            fresh(Some(&seen), &h)
+            fresh(Some(&seen), &h, before())
                 .iter()
                 .map(|x| x.id.clone())
                 .collect::<Vec<_>>(),
             vec![first]
         );
         assert_eq!(gone(Some(&seen), &h), vec!["answered".to_string()]);
+    }
+
+    /// A minute before the fixture's holds end (12:10).
+    fn before() -> chrono::DateTime<chrono::Utc> {
+        "2026-11-15T12:09:00Z".parse().unwrap()
+    }
+
+    /// A hold whose time to answer has ended (its `expires_at` at or before now; none says, its
+    /// hold time plus 10 minutes) gets no notification, as on the phones: it can't be approved any
+    /// more, though KIFF may still list it as held. It stays in Needs you.
+    #[test]
+    fn a_hold_at_or_past_its_time_is_never_fresh() {
+        let h = holds();
+        let seen: BTreeSet<String> = ["answered".to_string()].into();
+        let at = |t: &str| t.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        assert_eq!(fresh(Some(&seen), &h, at("2026-11-15T12:09:59Z")).len(), 2);
+        assert!(fresh(Some(&seen), &h, at("2026-11-15T12:10:00Z")).is_empty());
+        assert!(fresh(Some(&seen), &h, at("2026-11-15T13:00:00Z")).is_empty());
+        // No expires_at: held at 12:00, so it ends at 12:10 too.
+        let mut none = h.clone();
+        none[0].expires_at = None;
+        assert_eq!(
+            fresh(Some(&seen), &none, at("2026-11-15T12:09:59Z")).len(),
+            2
+        );
+        assert!(fresh(Some(&seen), &none, at("2026-11-15T12:10:00Z")).is_empty());
     }
 
     #[test]
