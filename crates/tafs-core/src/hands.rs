@@ -454,12 +454,15 @@ fn fields(j: &Value, key: &str) -> Vec<HeldField> {
         .collect()
 }
 
-/// How Send it ended: sent, as planque says (`sent: true`); not sent, as planque says; gone (it no
-/// longer waits); or unknown (no answer that says either), which the next read of Home settles.
+/// How Send it ended: sent, as planque says (`sent: true`); not sent, as planque says
+/// (`sent: false`), final; not yet (planque sent nothing and the send still waits, so it can be sent
+/// again from its view); gone (it no longer waits); or unknown (no answer that says either), which
+/// the next read of Home settles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeldSendEnd {
     Sent,
     NotSent,
+    NotYet,
     Gone,
     Unknown,
 }
@@ -472,9 +475,16 @@ pub struct HeldSendAnswer {
     pub words: Option<String>,
 }
 
-/// planque's answer to Send it. Only `sent: true` is sent; a 409 is not sent, in planque's words
-/// when it sends them; 410 is gone; anything else (no answer, planque down, an answer that says
-/// neither) is unknown: it may have gone, and the next read of Home says which.
+/// planque's answer to Send it.
+///
+/// - Only `sent: true` is sent.
+/// - A 409 with `sent: false` is not sent, final, in planque's words when it sends them.
+/// - Any other 409 (`{error}` alone: the page couldn't be checked, or the send wasn't viewed) is
+///   not yet: nothing went, the send still waits, and the row stays. planque's `error` is for the
+///   log, so the line is the plain one.
+/// - 410 is gone.
+/// - Anything else (no answer, planque down, an answer that says neither) is unknown: it may have
+///   gone, and the next read of Home says which.
 pub fn read_send(w: &WordBook, status: u16, body: &[u8]) -> HeldSendAnswer {
     let j = json(body);
     let title = || j.as_ref().and_then(|j| text(j, "title")).and_then(shown);
@@ -484,11 +494,12 @@ pub fn read_send(w: &WordBook, status: u16, body: &[u8]) -> HeldSendAnswer {
         200..=299 if j.as_ref().and_then(|j| j.get("sent")) == Some(&Value::Bool(true)) => {
             answer(HeldSendEnd::Sent, title(), words())
         }
-        409 => answer(
+        409 if j.as_ref().and_then(|j| j.get("sent")) == Some(&Value::Bool(false)) => answer(
             HeldSendEnd::NotSent,
             title(),
             Some(words().unwrap_or_else(|| plain(w, status))),
         ),
+        409 => answer(HeldSendEnd::NotYet, None, Some(line(w, "error.down"))),
         410 => answer(HeldSendEnd::Gone, title(), words()),
         200..=299 => answer(HeldSendEnd::Unknown, None, Some(line(w, "error.ours"))),
         _ => answer(

@@ -440,7 +440,7 @@ fn a_send_planque_didnt_make_says_why_in_planques_words() {
         &w,
         409,
         &body(
-            &json!({"sent": false, "code": "digest_changed", "title": "Not sent", "words": "It changed before it went."}),
+            &json!({"sent": false, "code": "held_mismatch", "title": "Not sent", "words": "It changed before it went."}),
         ),
     );
     assert_eq!(
@@ -451,7 +451,7 @@ fn a_send_planque_didnt_make_says_why_in_planques_words() {
             words: Some("It changed before it went.".into())
         }
     );
-    let plain = read_send(&w, 409, b"conflict");
+    let plain = read_send(&w, 409, &body(&json!({"sent": false, "code": "held_gone"})));
     assert_eq!(
         (plain.end, plain.words),
         (HeldSendEnd::NotSent, Some(w.line("error.changed").unwrap()))
@@ -488,6 +488,32 @@ fn a_send_whose_answer_was_lost_is_unknown_never_not_sent() {
                 words: Some(w.line(key).unwrap())
             },
             "{status}"
+        );
+    }
+}
+
+#[test]
+fn a_409_that_doesnt_say_sent_false_is_not_yet_and_the_send_still_waits() {
+    let w = en();
+    let down = Some(w.line("error.down").unwrap());
+    for said in [
+        body(
+            &json!({"error": "the page couldn't be checked, so nothing was sent; try again in a moment"}),
+        ),
+        body(&json!({"error": "this send can be sent only from its view"})),
+        body(&json!({"sent": "false", "words": "not planque's final word"})),
+        b"conflict".to_vec(),
+    ] {
+        let a = read_send(&w, 409, &said);
+        assert_eq!(
+            a,
+            HeldSendAnswer {
+                end: HeldSendEnd::NotYet,
+                title: None,
+                words: down.clone()
+            },
+            "{}",
+            String::from_utf8_lossy(&said)
         );
     }
 }
