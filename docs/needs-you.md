@@ -229,6 +229,34 @@ doesn't draw, without its connection, site or taf, or without every word it need
 - **Sign in again** opens planque's live view on the phone and the Mac. This computer has no web view to hold it,
   so it says this computer can't, with "Approve on your phone instead".
 
+## What a taf handed the person in planque's hosted browser
+
+Home's `held_sends` and `your_turns` (tafs cloud's `heldSendsOf` and `handsOf`), after the sign-ins
+(`tafs_core::hands`, `needs_you.rs` › `held_send_card`, `your_turn_card`): held sends first, then "Your turn"
+steps, each oldest first, at most 20 of each. Each is read on its own, and one that doesn't read (an id or host
+that isn't one, no taf, or without the words its kind is drawn with) is left out, never Home. Either one waiting
+means "Nothing is waiting." doesn't show.
+- **The card:** every word tafs cloud's: the taf, the title, the line (a "Your turn" step's is the taf's ask,
+  quoted), and until when it waits. A held send and a step have **Not now** and **Open**; a send that couldn't be
+  shown has **OK** alone.
+- **Open** asks planque for its live view (`…/grants/{grant}/hands/{hand}/view`). This computer has no web view to
+  hold it, so Open says this computer can't, with "Approve on your phone instead", as Sign in again does.
+- **Not now, and OK on a notice,** are planque's decline of that one hand (`…/hands/{hand}/decline`), signed by this
+  computer's device key with no prompt (`planque.rs`, `Safe::Decline`): it only ends that hand (nothing is sent, kept
+  or widened). Only a hand Home listed for this account is declined (`hands::decline`), with its connection and hand
+  as Home gave them; the signature covers this account, that connection and that hand, so it can't be taken for any
+  other. It goes to planque alone, never with the session, with the empty body it was signed over.
+  - 2xx, or 410 (it no longer waits): the card goes, and Home is read again.
+  - 401 (KIFF doesn't vouch for this computer), or 403 `window_required`: "Approve on your phone instead", the card
+    staying. planque files the decline as a routine route, so it takes a computer's device key with no approval
+    window only until planque asks a computer for one; this computer can't open one.
+  - Anything else: the card stays, with planque's words when it sends them, else the plain line.
+  - A computer without its key, or that KIFF doesn't name, says "Approve on your phone instead" and sends nothing.
+- **What tafs-core reads already** (`hands.rs`), for the day this computer has a view: Open's and Not now's paths and
+  their body (`{}`), and a view opened only on planque's own `/browser/view/`. A masked value is never kept. There is no
+  Send it here: it's on planque's own view, so this computer never asks planque to send a held request.
+- The `needs-you-hands` screenshot shows a held send, a send that couldn't be shown and a "Your turn" step.
+
 ## Did this happen?
 
 A money call whose outcome KIFF can't prove (`DidThisHappenCard`): its answer was lost, the tool

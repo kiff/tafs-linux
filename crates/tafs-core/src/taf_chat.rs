@@ -1339,7 +1339,10 @@ pub fn outcomes(
         first.is_some_and(|first| e.at >= first)
             && (matches!(e.kind, Kind::Approved | Kind::Refused)
                 || (e.owner_approved
-                    && matches!(e.kind, Kind::NotDone | Kind::Sending | Kind::Unknown)))
+                    && matches!(
+                        e.kind,
+                        Kind::NotDone | Kind::Sending | Kind::Handed | Kind::Unknown
+                    )))
     })
 }
 
@@ -1758,7 +1761,8 @@ pub fn outcome_line(
     let title = [("title", e.title.as_str())];
     let text = match e.kind {
         // Why, as the Record says it: a vendor's refusal still counts (kiff/tafs#206 6.13).
-        Kind::NotDone => w.get(
+        // A send handed to the person reads in KIFF's own line, as the Record says it: never "sent".
+        Kind::NotDone | Kind::Handed => w.get(
             "chat.outcome.not_done",
             &[("title", e.title.as_str()), ("detail", e.detail.as_str())],
         )?,
@@ -1777,12 +1781,12 @@ pub fn outcome_line(
         tone: match e.kind {
             Kind::Approved => Tone::Ok,
             Kind::NotDone => Tone::No,
-            Kind::Sending | Kind::Unknown => Tone::Amber,
+            Kind::Sending | Kind::Handed | Kind::Unknown => Tone::Amber,
             _ => Tone::Dim,
         },
         mark: match e.kind {
             Kind::Approved => Mark::Check,
-            Kind::Sending => Mark::Clock,
+            Kind::Sending | Kind::Handed => Mark::Clock,
             Kind::Unknown => Mark::Question,
             _ => Mark::Cross,
         },

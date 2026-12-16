@@ -28,6 +28,18 @@ fn sign_ins<'de, D: Deserializer<'de>>(
     Ok(crate::sign_in_needs::read_list(&Value::deserialize(d)?))
 }
 
+/// Home's `your_turns`, each read on its own: any shape, and one that doesn't read is left out,
+/// never Home.
+fn your_turns<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::hands::YourTurn>, D::Error> {
+    Ok(crate::hands::your_turns_list(&Value::deserialize(d)?))
+}
+
+/// Home's `held_sends`, each read on its own: any shape, and one that doesn't read is left out,
+/// never Home.
+fn held_sends<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::hands::HeldSend>, D::Error> {
+    Ok(crate::hands::held_sends_list(&Value::deserialize(d)?))
+}
+
 /// Home's `refusals`, each read on its own: any shape, and one that doesn't read is left out,
 /// never Home.
 fn refusals<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::refusals::Refusal>, D::Error> {
@@ -635,6 +647,12 @@ pub struct Home {
     /// doesn't read is left out, never Home.
     #[serde(default, deserialize_with = "sign_ins")]
     pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
+    /// Steps a taf handed the person in planque's hosted browser (`your_turns`), oldest first.
+    #[serde(default, deserialize_with = "your_turns")]
+    pub your_turns: Vec<crate::hands::YourTurn>,
+    /// Sends planque's hosted browser held, and those it couldn't show (`held_sends`), oldest first.
+    #[serde(default, deserialize_with = "held_sends")]
+    pub held_sends: Vec<crate::hands::HeldSend>,
     /// A taf's fill and click refused because it's closed on its Card (`refusals`), each read on
     /// its own: one that doesn't read is left out, never Home.
     #[serde(default, deserialize_with = "refusals")]
