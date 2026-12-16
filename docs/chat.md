@@ -410,6 +410,34 @@ As the iPad's `streamingItems`, `anchorHeld` and `placed` (kiff/tafs#206):
   that answer streams, else by when it was answered.
 - The rules are `tafs-core/src/taf_chat.rs` › `items_of`, `placed`, `anchor_held`, with tests.
 
+## What it's handling
+
+As the design of record's running list (kiff/tafs `contracts/taf-handling.json` at the pin): one
+line above a tafs cloud taf's thread, in tafs cloud's words whole (the thread's `handling_count`,
+"Handling 11 · 2 need you"), with an amber mark only while something needs the owner
+(`tafs-core/src/taf_chat.rs` `HandlingCount`, `crates/tafs-app/src/running_list.rs`). The app joins
+no words and applies no plural or zero rule of its own. No line with nothing open, or in a trial.
+
+- **A click opens the whole list in the thread's place,** with Back and no box under it
+  (`GET /v1/tafs/{id}/handling` as the session, `tafs-core/src/handling.rs`): tafs cloud's groups
+  (Needs you, Today, This week, Earlier) in its order, each titled by it, so the app computes no
+  day or week. Back shows the thread as it was, its error included.
+- **Each row:** its title, a case "From {door}" and a run "A scheduled run"
+  (`chat.handling.case_from`, `chat.handling.run`), then tafs cloud's line for it. A case with no
+  door shows its line alone. A row whose target this build can't read isn't drawn, and the rest of
+  the page still is.
+- **Where a row opens** comes from its `open`: a case opens its thread on Activity; a run waiting on
+  others opens that run's page on Activity; a run waiting on the owner (`needs_you`) opens Needs you,
+  where its answer is, with the card of KIFF's hold brought into view when tafs cloud names it
+  (`hold`), else at the top.
+- **20 at a time:** the next page is read with tafs cloud's cursor as the list is scrolled near its
+  end, with one quiet "Loading…" line. A page's rows join their group at its end, or a new group
+  after it in tafs cloud's order. One row per item, the newest kept, so an item that moved shows
+  once, where it is now. The list ends when a page names no next. A page that can't be read says
+  why, with Try again, and keeps what was shown. A 401 signs out, as every tafs cloud read does.
+- Tests: `handling.rs` (the page read leniently, each `open`, the titles, paging 20 then 20 joined
+  once each in order) and `taf_chat` (the count and its line).
+
 ## A door's knocks
 
 As the iPad's `.knock` items and `KnockCard` in TafChatView: where Home says tafs cloud offers doors
