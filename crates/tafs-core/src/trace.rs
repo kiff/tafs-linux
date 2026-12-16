@@ -154,6 +154,9 @@ mod tests {
             "http://abc.lambda-url.eu-west-1.on.aws/x",
             "https://xabc.lambda-url.eu-west-1.on.aws/x",
             "https://abc.lambda-url.eu-west-1.on.aws:444/x",
+            "https://someone@abc.lambda-url.eu-west-1.on.aws/x",
+            "https://someone:secret@abc.lambda-url.eu-west-1.on.aws/x",
+            "https://:secret@abc.lambda-url.eu-west-1.on.aws/x",
         ] {
             assert!(
                 !goes_to_stream(other, Some("abc.lambda-url.eu-west-1.on.aws")),
