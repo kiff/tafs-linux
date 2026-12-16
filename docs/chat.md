@@ -256,8 +256,9 @@ In the iPad's order, in a column at most 720 wide:
 - **The trace on each request:** an agent for KIFF and tafs cloud (`builder_to_our_hosts`) puts a
   fresh W3C `traceparent` (`tafs_core::trace`: `00`, a new 32-hex trace id and 16-hex parent id from
   the system's secure random, flags `01`) on each request to KIFF's API and tafs cloud's two hosts,
-  over https, and to no other host. Any `traceparent`, `tracestate` or `baggage` set before is taken
-  off. ureq keeps a request's headers on a redirect, so that agent follows none, and an agent for
+  over https, and to no other host. It replaces any `traceparent` set before, and only this
+  middleware makes or sets one; no code sets `tracestate` or `baggage` (a test reads every source
+  file for them). ureq keeps a request's headers on a redirect, so that agent follows none, and an agent for
   anywhere else (GitHub's releases) carries no trace. It's never logged, and never in a link.
 - **A call's zone and its microphone's counts:** a call's start carries this computer's IANA zone
   (`time_zone` in its body, `voice::start_body`), and every send to tafs cloud and every stream
