@@ -227,8 +227,23 @@ fn failed_note(step: &Step, w: &WordBook, device: &str) -> Option<String> {
     }
 }
 
-/// Where a claim KIFF refused stops.
+/// Where a claim KIFF refused stops. KIFF answers 409 `already_paired` (or `key_registered`) when
+/// the claim's key is already one of the account's devices: that's said in words, alone
+/// (`pair.refused_key_registered`), and the next code makes a new key. Anything else is KIFF's
+/// reason inside `pair.failed`.
 fn claim_step(e: &KiffError, w: &WordBook) -> Step {
+    if let KiffError::Server {
+        status: 409,
+        message,
+    } = e
+    {
+        if message == "already_paired" || message == "key_registered" {
+            let device = w.line("device.linux").unwrap_or_default();
+            if let Ok(line) = w.get("pair.refused_key_registered", &[("device", &device)]) {
+                return Step::Refused(line);
+            }
+        }
+    }
     Step::Failed(why(e, w))
 }
 
@@ -870,7 +885,10 @@ mod tests {
                 let note = failed_note(&claim_step(&e, &w), &w, &device).unwrap();
                 assert_eq!(note, line, "{language}: {code} is its own line");
                 assert!(!note.contains(code), "{language}: never the code");
-                assert!(!note.contains(framed.trim()), "{language}: never inside pair.failed");
+                assert!(
+                    !note.contains(framed.trim()),
+                    "{language}: never inside pair.failed"
+                );
             }
         }
         let w = WordBook::load(&WordBook::default_root(), "en").expect("the words at the pin");
