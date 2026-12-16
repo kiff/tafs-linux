@@ -1444,8 +1444,20 @@ fn press_for_screenshot(under: &gtk::Widget) {
         None
     }
     if let Some(b) = find(under, &name) {
-        PRESS.with(|p| *p.borrow_mut() = None);
-        glib::idle_add_local_once(move || b.emit_clicked());
+        // A button on a screen still opening (a door's own screen, or a copy drawn behind it) is
+        // pressed only once it shows, so what it opens has somewhere to open; the press is spent
+        // on the first one that does.
+        if b.is_mapped() {
+            PRESS.with(|p| *p.borrow_mut() = None);
+            glib::idle_add_local_once(move || b.emit_clicked());
+        } else {
+            b.connect_map(move |b| {
+                if PRESS.with(|p| p.borrow_mut().take()).is_some() {
+                    let b = b.clone();
+                    glib::idle_add_local_once(move || b.emit_clicked());
+                }
+            });
+        }
     }
 }
 
@@ -1885,6 +1897,7 @@ impl Ctx {
             k.append(&b);
         }
         self.details.append(&k);
+        press_for_screenshot(self.details.upcast_ref());
     }
 
     /// An email door's two answer settings, in tafs cloud's words and only with all of them
@@ -1901,7 +1914,25 @@ impl Ctx {
             row.set_margin_top(6);
             let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
             v.set_hexpand(true);
-            v.append(&text(&a.title, 14, 600, &["tafs-ink"]));
+            let head = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            head.append(&text(&a.title, 14, 600, &["tafs-ink"]));
+            // Its ⓘ, only with tafs cloud's whole sheet: what it does, why it starts off,
+            // what could go wrong and when to turn it on.
+            if let Some(sheet) = &a.sheet {
+                let info = gtk::Button::from_icon_name("dialog-information-symbolic");
+                info.add_css_class("flat");
+                info.set_valign(gtk::Align::Center);
+                info.set_widget_name(match a.which {
+                    doors::Answers::ProvenSenders => "door.sheet.proven_senders",
+                    doors::Answers::Replies => "door.sheet.replies",
+                });
+                info.set_tooltip_text(Some(&sheet.title));
+                info.update_property(&[gtk::accessible::Property::Label(&sheet.title)]);
+                let sheet = sheet.clone();
+                info.connect_clicked(move |b| setting_sheet(&sheet, b.upcast_ref()));
+                head.append(&info);
+            }
+            v.append(&head);
             v.append(&text(&a.line, 12, 400, &["tafs-soft"]));
             row.append(&v);
             let s = gtk::Switch::new();
@@ -2592,5 +2623,36 @@ pub fn sheet(model: DoorsModel, taf: DoorsTaf, opens: Opens, parent: &impl IsA<g
     dialog.set_child(Some(&toolbar));
     dialog.set_content_width(560);
     dialog.set_content_height(1000);
+    dialog.present(Some(parent));
+}
+
+/// A setting's ⓘ sheet: tafs cloud's title, then each section's heading and text, as served.
+/// It only reads; the switch is where the setting changes.
+fn setting_sheet(sheet: &doors::DoorSettingSheet, parent: &gtk::Widget) {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    column.set_margin_start(24);
+    column.set_margin_end(24);
+    column.set_margin_top(8);
+    column.set_margin_bottom(24);
+    for section in &sheet.sections {
+        let part = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let heading = text(&section.heading, 14, 600, &["tafs-ink"]);
+        heading.set_accessible_role(gtk::AccessibleRole::Heading);
+        part.append(&heading);
+        part.append(&text(&section.text, 13, 400, &["tafs-soft"]));
+        column.append(&part);
+    }
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+    scroller.set_propagate_natural_height(true);
+    scroller.set_child(Some(&column));
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&scroller));
+    crate::widgets::ground(&toolbar);
+    let dialog = adw::Dialog::new();
+    dialog.set_title(&sheet.title);
+    dialog.set_child(Some(&toolbar));
+    dialog.set_content_width(520);
     dialog.present(Some(parent));
 }

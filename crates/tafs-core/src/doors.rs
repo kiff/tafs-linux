@@ -66,6 +66,42 @@ pub struct DoorSettingWords {
     pub line: String,
     #[serde(default)]
     pub on_prompt: String,
+    /// What the setting does, why it starts off, what could go wrong and when to turn it on,
+    /// filled with this taf's facts: the ⓘ beside its switch, drawn only when whole.
+    #[serde(default)]
+    pub sheet: Option<DoorSettingSheet>,
+}
+
+/// A setting's ⓘ sheet, as tafs cloud serves it: its title and its sections, each a heading
+/// and its text.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DoorSettingSheet {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub sections: Vec<SheetSection>,
+}
+
+/// One section of a setting's sheet.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SheetSection {
+    #[serde(default)]
+    pub heading: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+impl DoorSettingSheet {
+    /// Whole: a title, at least one section, and no blank heading or text. Anything less isn't
+    /// drawn, so the sheet never shows half of what tafs cloud says.
+    fn whole(&self) -> bool {
+        !self.title.trim().is_empty()
+            && !self.sections.is_empty()
+            && self
+                .sections
+                .iter()
+                .all(|s| !s.heading.trim().is_empty() && !s.text.trim().is_empty())
+    }
 }
 
 impl DoorSettingWords {
@@ -92,6 +128,8 @@ pub struct AnswerSetting {
     pub title: String,
     pub line: String,
     pub on: bool,
+    /// Its ⓘ sheet, only when tafs cloud serves it whole.
+    pub sheet: Option<DoorSettingSheet>,
 }
 
 /// An email door's answer settings, each only with all its lines (`words.proven_senders`,
@@ -108,6 +146,7 @@ pub fn answer_settings(door: &Door) -> Vec<AnswerSetting> {
             title: p.title.clone(),
             line: p.line.clone(),
             on: door.proven_senders == Some(true),
+            sheet: p.sheet.clone().filter(DoorSettingSheet::whole),
         });
     }
     if let Some(r) = w.replies.as_ref().filter(|r| r.whole()) {
@@ -116,6 +155,7 @@ pub fn answer_settings(door: &Door) -> Vec<AnswerSetting> {
             title: r.title.clone(),
             line: r.line.clone(),
             on: door.replies.as_deref() == Some("auto"),
+            sheet: r.sheet.clone().filter(DoorSettingSheet::whole),
         });
     }
     out
@@ -1659,6 +1699,59 @@ mod tests {
         let mut api = answering("auto", true);
         api.kind = "api".into();
         assert!(answer_settings(&api).is_empty());
+    }
+
+    #[test]
+    fn a_setting_s_sheet_is_drawn_only_when_tafs_cloud_serves_it_whole() {
+        // None served: the switch is drawn, with no ⓘ.
+        assert!(answer_settings(&answering("ask", true))
+            .iter()
+            .all(|a| a.sheet.is_none()));
+        let sheet = |sections: serde_json::Value| -> Option<DoorSettingSheet> {
+            let mut d = answering("ask", true);
+            d.words
+                .as_mut()
+                .unwrap()
+                .proven_senders
+                .as_mut()
+                .unwrap()
+                .sheet = serde_json::from_value(serde_json::json!({
+                "title": "Answers any proven address", "sections": sections
+            }))
+            .unwrap();
+            answer_settings(&d)[0].sheet.clone()
+        };
+        let whole = sheet(serde_json::json!([
+            {"heading": "What it does", "text": "Mail from someone you haven't paired runs the taf."},
+            {"heading": "Why it starts off", "text": "Only you and paired senders give work at first."}
+        ]))
+        .unwrap();
+        assert_eq!(whole.title, "Answers any proven address");
+        assert_eq!(
+            whole
+                .sections
+                .iter()
+                .map(|s| s.heading.as_str())
+                .collect::<Vec<_>>(),
+            ["What it does", "Why it starts off"]
+        );
+        // A blank heading or text, or no sections, and the sheet isn't drawn: never half of it.
+        assert!(sheet(serde_json::json!([{"heading": "What it does", "text": " "}])).is_none());
+        assert!(sheet(serde_json::json!([{"heading": "", "text": "x"}])).is_none());
+        assert!(sheet(serde_json::json!([])).is_none());
+        // The switch stays, whatever the sheet: they're drawn apart.
+        let mut d = answering("ask", true);
+        d.words
+            .as_mut()
+            .unwrap()
+            .proven_senders
+            .as_mut()
+            .unwrap()
+            .sheet = Some(DoorSettingSheet {
+            title: " ".into(),
+            sections: vec![],
+        });
+        assert_eq!(answer_settings(&d).len(), 2);
     }
 
     #[test]

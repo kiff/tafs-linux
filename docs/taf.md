@@ -196,7 +196,11 @@ sheet over the page.
   switch is live only while it's on and only for whoever manages the taf, and turning it off sends
   `PATCH …/doors/{door}` with `{"proven_senders": false}` or `{"replies": "ask"}`, as the session,
   unsigned. With either off, the line that this device can't approve and another one can.
-  `crates/tafs-app/fixtures/taf-doors-answers.json` draws it (`--page doors:<id>:door_email`).
+  Where tafs cloud serves a setting's `sheet` whole (its title and every section's heading and text),
+  an ⓘ beside the title (`door.sheet.proven_senders`, `door.sheet.replies`) opens it as a dialog: its
+  title, then each section's heading and text, in tafs cloud's words and order.
+  `crates/tafs-app/fixtures/taf-doors-answers.json` draws it (`--page doors:<id>:door_email`; the
+  `doors-answers-sheet` screen opens Answers any proven address's sheet).
 - **With no door:** for whoever manages it, ADD A DOOR, what a door is, and Add a door (none left:
   "No more doors can be added here."); for anyone else, that someone who manages it can add one.
   A door removed from its own screen: "This door was removed."

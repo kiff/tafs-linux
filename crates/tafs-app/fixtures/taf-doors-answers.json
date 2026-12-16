@@ -34,12 +34,54 @@
         "proven_senders": {
           "title": "Answers any proven address",
           "line": "Mail from someone you haven't paired runs the taf when their address is proven. Automatic mail never does, and each address gets at most 3 a day.",
-          "on_prompt": "Let this taf answer anyone whose address is proven"
+          "on_prompt": "Let this taf answer anyone whose address is proven",
+          "sheet": {
+            "title": "Answers any proven address",
+            "sections": [
+              {
+                "heading": "What it does",
+                "text": "Mail from someone you haven't paired can start Rae, if the door proves the mail really comes from that address. Up to 3 a day from one address, and 30 a day in all. Anything else waits in Needs you, and nothing runs."
+              },
+              {
+                "heading": "Why it starts off",
+                "text": "Rae acts for you. A stranger who can start it can ask it for what it does."
+              },
+              {
+                "heading": "What could go wrong",
+                "text": "Anyone can write. Rae still keeps to its Card, newsletters and notifications never start it, and the daily limits stop a flood."
+              },
+              {
+                "heading": "When to turn it on",
+                "text": "For a desk that answers the public, when its Card can't move money or send by itself."
+              }
+            ]
+          }
         },
         "replies": {
           "title": "Sends its replies by itself",
           "line": "Replies to your paired senders go out without waiting for you, up to 20 a day. Replies to anyone else, and any over the day's limit, wait for you. So does a reply that links a document, names an app or names another sender.",
-          "on_prompt": "Let this taf send its replies by itself"
+          "on_prompt": "Let this taf send its replies by itself",
+          "sheet": {
+            "title": "Sends its replies by itself",
+            "sections": [
+              {
+                "heading": "What it does",
+                "text": "A reply to someone you paired goes out without waiting for you, up to 20 a day. Replies to anyone else, and any past 20, always wait for you."
+              },
+              {
+                "heading": "Why it starts off",
+                "text": "What Rae writes goes out in your name. Off, you read every reply before it leaves."
+              },
+              {
+                "heading": "What could go wrong",
+                "text": "A wrong reply reaches someone you paired before you see it."
+              },
+              {
+                "heading": "When to turn it on",
+                "text": "For routine answers to people you trust, once Rae's drafts have been right for a while."
+              }
+            ]
+          }
         }
       }
     },
