@@ -675,7 +675,11 @@ impl Screens {
         let knob = self.knobs.knob.borrow().clone();
         let error = self.knobs.error.borrow().clone();
         match (self.screen, knob) {
-            (Screen::StartsWhen, Some(k)) => self.starts_when(&k),
+            (Screen::StartsWhen, Some(k)) => {
+                self.starts_when(&k);
+                // A screenshot's ⓘ (`--page starts:<taf>:setup.sheet.pause`), once it shows.
+                crate::doors::press_for_screenshot(self.column.upcast_ref());
+            }
             (Screen::ResultsGoTo, Some(k)) => self.results_go_to(&k),
             (screen, None) => {
                 self.column.append(&text(

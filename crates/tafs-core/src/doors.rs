@@ -91,7 +91,7 @@ pub struct DoorSettingWords {
 
 /// A setting's ⓘ sheet, as tafs cloud serves it: its title and its sections, each a heading
 /// and its text.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DoorSettingSheet {
     #[serde(default)]
     pub title: String,
@@ -100,7 +100,7 @@ pub struct DoorSettingSheet {
 }
 
 /// One section of a setting's sheet.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SheetSection {
     #[serde(default)]
     pub heading: String,

@@ -175,7 +175,18 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
             let head = panel(false);
             let name = eyebrow(&l.name, false);
             name.add_css_class(if l.stopped { "tafs-no" } else { "tafs-dim" });
-            head.append(&name);
+            // Halt all's ⓘ, only with tafs cloud's whole sheet: what it does, what waits, when
+            // to use it. A taf's own halt has none.
+            match h.sheet.as_ref().filter(|_| whose.id.is_none()) {
+                Some(sheet) => {
+                    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                    name.set_hexpand(true);
+                    line.append(&name);
+                    line.append(&crate::doors::sheet_button(sheet, "halt.sheet"));
+                    head.append(&line);
+                }
+                None => head.append(&name),
+            }
             head.append(&text(&l.headline, 26, 700, &["tafs-ink"]));
             head.append(&text(&l.explanation, 15, 400, &["tafs-soft"]));
             body.append(&head);
@@ -286,6 +297,11 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
                 // approves it, then the halt and Home are read again (`refresh()`); without one,
                 // its tap says this computer can't approve, under it, and nothing is sent.
                 Action::Resume { button, .. } => {
+                    // What runs first once it's resumed, in tafs cloud's words, when anything
+                    // waits: the doors' mail and app events kept meanwhile.
+                    if let Some(held) = h.held_line.as_ref().filter(|_| whose.id.is_none()) {
+                        body.append(&text(held, 14, 400, &["tafs-soft"]));
+                    }
                     let b = outline(button);
                     b.set_widget_name("halt.resume");
                     let slot = crate::approval::refusal_slot();
@@ -327,6 +343,8 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
                 }
                 Action::None => {}
             }
+            // A screenshot's ⓘ (`--page halt-all:halt.sheet`), once it shows.
+            crate::doors::press_for_screenshot(body.upcast_ref());
         })
     };
     *draw.borrow_mut() = Some(redraw.clone());

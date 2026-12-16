@@ -1477,15 +1477,18 @@ impl Dial {
 
 thread_local! {
     /// A screenshot's button pressed once the door is drawn (`--page doors:<taf>:<door>:<name>`):
-    /// `door.api.new_key`, `door.api.instructions`.
+    /// `door.api.new_key`, `door.api.instructions`, a sheet's ⓘ; or once Starts when is
+    /// (`--page starts:<taf>:<name>`): `setup.sheet.pause`; or once Halt all is
+    /// (`--page halt-all:<name>`): `halt.sheet`.
     pub static PRESS: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// The screenshot's button, pressed once it's drawn: found by its name under `under`.
-fn press_for_screenshot(under: &gtk::Widget) {
+pub(crate) fn press_for_screenshot(under: &gtk::Widget) {
     let Some(name) = PRESS.with(|p| p.borrow().clone()) else {
         return;
     };
+
     fn find(w: &gtk::Widget, name: &str) -> Option<gtk::Button> {
         if w.widget_name() == name {
             if let Ok(b) = w.clone().downcast::<gtk::Button>() {
@@ -1507,7 +1510,15 @@ fn press_for_screenshot(under: &gtk::Widget) {
         // on the first one that does.
         if b.is_mapped() {
             PRESS.with(|p| *p.borrow_mut() = None);
-            glib::idle_add_local_once(move || b.emit_clicked());
+            // A screen drawn again meanwhile (Starts when, once its dial is read again) puts a new
+            // button in this one's place: the one there at the press is pressed.
+            let under = under.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                find(&under, &name)
+                    .filter(|b| b.is_mapped())
+                    .unwrap_or(b)
+                    .emit_clicked()
+            });
         } else {
             b.connect_map(move |b| {
                 if PRESS.with(|p| p.borrow_mut().take()).is_some() {
