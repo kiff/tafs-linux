@@ -239,12 +239,21 @@ means "Nothing is waiting." doesn't show.
 - **The card:** every word tafs cloud's: the taf, the title, the line (a "Your turn" step's is the taf's ask,
   quoted), and until when it waits. A held send and a step have **Not now** and **Open**; a send that couldn't be
   shown has **OK** alone.
-- **Open, Not now and OK** are asks this device signs at planque (`…/grants/{grant}/hands/{hand}/view` and
-  `…/decline`, each with `{}`). This computer has no web view to hold planque's view, and its device signs only its
-  safe routes (`planque.rs`, `Safe`), so each says this computer can't, with "Approve on your phone instead", as
-  Sign in again does. Nothing is sent to planque for a hand.
-- **What tafs-core reads already** (`hands.rs`), for the day this computer can: the paths, the bodies (`{}`, and
-  `{digest, nonce}` for Send it), a view opened only on planque's own `/browser/view/`, and planque's answer to Send
+- **Open** asks planque for its live view (`…/grants/{grant}/hands/{hand}/view`). This computer has no web view to
+  hold it, so Open says this computer can't, with "Approve on your phone instead", as Sign in again does.
+- **Not now, and OK on a notice,** are planque's decline of that one hand (`…/hands/{hand}/decline`), signed by this
+  computer's device key with no prompt (`planque.rs`, `Safe::Decline`): it only ends that hand (nothing is sent, kept
+  or widened). Only a hand Home listed for this account is declined (`hands::decline`), with its connection and hand
+  as Home gave them; the signature covers this account, that connection and that hand, so it can't be taken for any
+  other. It goes to planque alone, never with the session, with the empty body it was signed over.
+  - 2xx, or 410 (it no longer waits): the card goes, and Home is read again.
+  - 401 (KIFF doesn't vouch for this computer), or 403 `window_required`: "Approve on your phone instead", the card
+    staying. planque files the decline as a routine route, so it takes a computer's device key with no approval
+    window only until planque asks a computer for one; this computer can't open one.
+  - Anything else: the card stays, with planque's words when it sends them, else the plain line.
+  - A computer without its key, or that KIFF doesn't name, says "Approve on your phone instead" and sends nothing.
+- **What tafs-core reads already** (`hands.rs`), for the day this computer has a view: the paths, the bodies (`{}`,
+  and `{digest, nonce}` for Send it), a view opened only on planque's own `/browser/view/`, and planque's answer to Send
   it: only `sent: true` is sent; a 409 with `sent: false` is not sent, final; any other 409 is not yet; 410 is gone;
   anything else is unknown. A masked value is never kept.
 - The `needs-you-hands` screenshot shows a held send, a send that couldn't be shown and a "Your turn" step.

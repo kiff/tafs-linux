@@ -5,7 +5,9 @@
 //! - its read of the account's grants (`grantsReadProof`), which tafs cloud forwards as the
 //!   device's proof (`Planque-Device-Signature`), so Coach's cards say what a sign-in can't be
 //!   narrowed to (`wider`);
-//! - the Chromes paired to the account (Account › Chrome), and unpairing one.
+//! - the Chromes paired to the account (Account › Chrome), and unpairing one;
+//! - Not now on a step a taf handed the person in planque's hosted browser, or OK on a send it
+//!   held that couldn't be shown (`…/hands/{hand}/decline`): it only ends that one hand.
 //!
 //! Pairing a Chrome, approving or confirming anything stays the phone's.
 
@@ -123,6 +125,13 @@ pub enum Safe<'a> {
     /// `GET …/export`: the account's part, signed only for someone KIFF gives `account.export`;
     /// planque checks that right itself. Never fetched from this computer either.
     ExportAccount,
+    /// `POST …/grants/{grant}/hands/{hand}/decline`, with no body: Not now on a hand-over, or OK
+    /// on a held send that couldn't be shown (`hands::decline`). It only ends that one hand:
+    /// nothing is sent, nothing is kept, nothing is widened. planque files it as a routine route,
+    /// so it takes this computer's device key only while planque doesn't ask a computer for an
+    /// approval window; once it does, it answers `window_required`, said here as "Approve on your
+    /// phone instead".
+    Decline(&'a str, &'a str),
 }
 
 impl Safe<'_> {
@@ -136,6 +145,7 @@ impl Safe<'_> {
             | Safe::ExportMine
             | Safe::ExportAccount => "GET",
             Safe::Unpair(_) | Safe::Disconnect(_) => "DELETE",
+            Safe::Decline(..) => "POST",
         }
     }
 
@@ -166,6 +176,12 @@ impl Safe<'_> {
             Safe::Channels(grant) => format!("{}/{}/channels", grants_path(tenant), segment(grant)),
             Safe::ExportMine => format!("/v1/accounts/{}/export/mine", segment(tenant)),
             Safe::ExportAccount => format!("/v1/accounts/{}/export", segment(tenant)),
+            Safe::Decline(grant, hand) => format!(
+                "{}/{}/hands/{}/decline",
+                grants_path(tenant),
+                segment(grant),
+                segment(hand)
+            ),
         }
     }
 }
@@ -282,11 +298,19 @@ mod tests {
         assert_eq!(code.matches("message(base, tenant, ").count(), 1);
         assert!(code
             .contains(r#"message(base, tenant, route.method(), &route.path(tenant), b"", &at)"#));
-        for route in [
-            "approve", "confirm", "pairings", "POST", "PUT", "PATCH", "w=",
-        ] {
+        for route in ["approve", "confirm", "pairings", "PUT", "PATCH", "w="] {
             assert!(!code.contains(&format!("\"{route}")), "{route}");
         }
+        // POST only for a hand's decline, which only ends that one hand: never its view or its send.
+        assert_eq!(code.matches("\"POST\"").count(), 1);
+        assert!(code.contains(r#"Safe::Decline(..) => "POST""#));
+        for ask in ["/view", "/send", "/sign-in"] {
+            assert!(!code.contains(&format!("{ask}\"")), "{ask}");
+        }
+        assert_eq!(
+            Safe::Decline("g/1", "h 1").path("t 1"),
+            "/v1/accounts/t%201/grants/g%2F1/hands/h%201/decline"
+        );
         // DELETE only for what takes access away: unpairing a Chrome, and ending a connection.
         assert_eq!(code.matches("\"DELETE\"").count(), 1);
         assert!(code.contains(r#"Safe::Unpair(_) | Safe::Disconnect(_) => "DELETE""#));
@@ -406,6 +430,57 @@ mod tests {
         assert!(public
             .verify(&message(PLANQUE, "t 1", "GET", "/v1/other", b"", at), &sig)
             .is_err());
+    }
+
+    /// A hand's decline is signed for that one hand of this account: the same signature over
+    /// another hand, another connection or another account doesn't verify, so planque can't take
+    /// it for any hand but the one this computer named.
+    #[test]
+    fn a_decline_is_signed_for_one_hand_of_this_account_only() {
+        let key = DeviceKey::generate();
+        let route = Safe::Decline("grt_1", "hnd_1");
+        assert_eq!(route.method(), "POST");
+        let proof = safe_proof(&key, "dev_1", "t_1", PLANQUE, route);
+        let parts: Vec<&str> = proof.split(',').collect();
+        let at = parts[0].strip_prefix("t=").unwrap();
+        let der = STANDARD
+            .decode(parts[1].strip_prefix("v1=").unwrap())
+            .unwrap();
+        let sig = DerSignature::try_from(der.as_slice()).unwrap();
+        let public = VerifyingKey::from_public_key_der(&key.public_spki_der()).unwrap();
+        let path = |t: &str, g: &str, h: &str| Safe::Decline(g, h).path(t);
+        // Its own hand, with no body, as sent.
+        public
+            .verify(
+                &message(
+                    PLANQUE,
+                    "t_1",
+                    "POST",
+                    &path("t_1", "grt_1", "hnd_1"),
+                    b"",
+                    at,
+                ),
+                &sig,
+            )
+            .unwrap();
+        for (tenant, uri, body) in [
+            ("t_1", path("t_1", "grt_1", "hnd_2"), &b""[..]),
+            ("t_1", path("t_1", "grt_2", "hnd_1"), b""),
+            ("t_2", path("t_2", "grt_1", "hnd_1"), b""),
+            (
+                "t_1",
+                path("t_1", "grt_1", "hnd_1").replace("/decline", "/send"),
+                b"",
+            ),
+            ("t_1", path("t_1", "grt_1", "hnd_1"), b"{}"),
+        ] {
+            assert!(
+                public
+                    .verify(&message(PLANQUE, tenant, "POST", &uri, body, at), &sig)
+                    .is_err(),
+                "{tenant} {uri}"
+            );
+        }
     }
 
     #[test]

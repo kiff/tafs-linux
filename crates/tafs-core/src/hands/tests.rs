@@ -199,6 +199,42 @@ fn each_ask_goes_to_its_hand_on_its_grant() {
     }
 }
 
+/// Not now and OK sign planque's decline for the one hand they're on, as Home listed it for this
+/// account, and nothing for a hand Home doesn't list: another account's, another connection's,
+/// or one already gone.
+#[test]
+fn not_now_and_ok_decline_only_a_hand_home_lists_for_this_account() {
+    let home = json!({"your_turns": [turn("2026-12-16T09:00:00Z")], "held_sends": [notice()]});
+    let (turns, sends) = (your_turns(&home), held_sends(&home));
+    assert_eq!(
+        decline(&turns, &sends, "grt_1", "hh_1"),
+        Some(crate::planque::Safe::Decline("grt_1", "hh_1"))
+    );
+    assert_eq!(
+        decline(&turns, &sends, "grt_2", "hh_2"),
+        Some(crate::planque::Safe::Decline("grt_2", "hh_2"))
+    );
+    assert_eq!(
+        decline(&turns, &sends, "grt_1", "hh_1")
+            .unwrap()
+            .path("t_1"),
+        decline_path("t_1", "grt_1", "hh_1").unwrap()
+    );
+    for (g, h) in [
+        ("grt_1", "hh_2"),
+        ("grt_2", "hh_1"),
+        ("grt_9", "hh_9"),
+        ("", ""),
+    ] {
+        assert_eq!(decline(&turns, &sends, g, h), None, "{g}/{h}");
+    }
+    assert_eq!(decline(&[], &[], "grt_1", "hh_1"), None);
+    // A hand whose ids can't be a path isn't signed for, even if one were listed.
+    let mut odd = turns[0].clone();
+    odd.hand = "..".into();
+    assert_eq!(decline(&[odd], &[], "grt_1", ".."), None);
+}
+
 #[test]
 fn open_and_not_now_sign_an_empty_object_and_send_it_signs_the_digest_its_view_showed() {
     assert_eq!(EMPTY, b"{}");
@@ -563,4 +599,44 @@ fn a_row_stays_while_the_send_may_still_wait_and_is_sent_again_only_when_nothing
             "{status}"
         );
     }
+}
+
+/// A decline that planque took, or for a hand that no longer waits, ends the card; one this
+/// computer's key isn't enough for says "Approve on your phone instead"; anything else keeps the
+/// card and says why.
+#[test]
+fn a_declines_answer_ends_the_card_or_says_why_it_stays() {
+    let w = en();
+    for status in [200, 204, 410] {
+        assert_eq!(
+            read_decline(&w, status, b"{\"ok\":true}"),
+            Declined::Ended,
+            "{status}"
+        );
+    }
+    assert_eq!(
+        read_decline(
+            &w,
+            403,
+            br#"{"error":"this needs the phone's approval key","code":"window_required"}"#
+        ),
+        Declined::OnPhone
+    );
+    assert_eq!(
+        read_decline(&w, 401, br#"{"error":"KIFF doesn't know the device"}"#),
+        Declined::OnPhone
+    );
+    // Another 403 (another account's hand, a person who can't connect tools) isn't the phone's.
+    let Declined::Refused(why) = read_decline(&w, 403, br#"{"error":"not a member"}"#) else {
+        panic!("a 403 without window_required is refused");
+    };
+    assert!(!why.is_empty() && !why.contains("not a member"));
+    assert_eq!(
+        read_decline(&w, 404, br#"{"words":"That step isn't there any more."}"#),
+        Declined::Refused("That step isn't there any more.".into())
+    );
+    let Declined::Refused(why) = read_decline(&w, 502, b"") else {
+        panic!("planque down keeps the card");
+    };
+    assert!(!why.is_empty());
 }

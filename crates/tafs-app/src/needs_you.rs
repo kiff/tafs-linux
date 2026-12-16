@@ -78,11 +78,12 @@ pub fn page(
         column.append(&sign_in_card(&w, need, aside.clone()));
     }
     // What a taf handed the person in planque's hosted browser: held sends, then "Your turn" steps.
+    let hands = Rc::new((n.your_turns.clone(), n.held_sends.clone()));
     for send in &n.held_sends {
-        column.append(&held_send_card(&w, send));
+        column.append(&held_send_card(&w, send, &hands, aside.clone()));
     }
     for turn in &n.your_turns {
-        column.append(&your_turn_card(&w, turn));
+        column.append(&your_turn_card(&w, turn, &hands, aside.clone()));
     }
     // A fill and click refused because it's closed on its Card, after the sign-ins, as the phones'.
     for refusal in &n.refusals {
@@ -470,12 +471,23 @@ fn refusal_card(needs_you: &str, refusal: &tafs_core::refusals::Refusal) -> gtk:
     p
 }
 
+/// The hands Home listed for this account, Not now and OK decline only one of these.
+type Hands = Rc<(
+    Vec<tafs_core::hands::YourTurn>,
+    Vec<tafs_core::hands::HeldSend>,
+)>;
+
 /// A held send, or a send that couldn't be shown, as the held-send design draws it in Needs you,
 /// every word tafs cloud's: the taf, the title, the line and until when it waits. Open shows
-/// planque's view on the phone and the Mac, and Not now and OK are signed at planque as the
-/// device: this computer does neither, so each says this computer can't, with "Approve on your
-/// phone instead", as Sign in again does.
-fn held_send_card(w: &Rc<WordBook>, send: &tafs_core::hands::HeldSend) -> gtk::Box {
+/// planque's view on the phone and the Mac: this computer has no web view to hold it, so it says
+/// this computer can't, with "Approve on your phone instead", as Sign in again does. Not now, and
+/// OK on a notice, are planque's decline of this one hand, signed by this computer (`decline`).
+fn held_send_card(
+    w: &Rc<WordBook>,
+    send: &tafs_core::hands::HeldSend,
+    hands: &Hands,
+    aside: Option<Rc<SetAsideSource>>,
+) -> gtk::Box {
     let words = &send.words;
     let id = if send.can_send() {
         "needs-you.held-send"
@@ -492,6 +504,7 @@ fn held_send_card(w: &Rc<WordBook>, send: &tafs_core::hands::HeldSend) -> gtk::B
     hand_card(
         w,
         id,
+        (&send.grant, &send.hand, hands, aside),
         &send.taf_name,
         &words.title,
         &words.line,
@@ -501,12 +514,19 @@ fn held_send_card(w: &Rc<WordBook>, send: &tafs_core::hands::HeldSend) -> gtk::B
 }
 
 /// A "Your turn" step in planque's hosted browser: the taf, the title, the taf's ask quoted and
-/// until when it waits, with Not now and Open, which this computer can't do (`held_send_card`).
-fn your_turn_card(w: &Rc<WordBook>, turn: &tafs_core::hands::YourTurn) -> gtk::Box {
+/// until when it waits, with Not now, declined from here, and Open, which this computer can't do
+/// (`held_send_card`).
+fn your_turn_card(
+    w: &Rc<WordBook>,
+    turn: &tafs_core::hands::YourTurn,
+    hands: &Hands,
+    aside: Option<Rc<SetAsideSource>>,
+) -> gtk::Box {
     let words = &turn.words;
     hand_card(
         w,
         "needs-you.your-turn",
+        (&turn.grant, &turn.hand, hands, aside),
         &turn.taf_name,
         &words.title,
         &words.ask,
@@ -515,9 +535,11 @@ fn your_turn_card(w: &Rc<WordBook>, turn: &tafs_core::hands::YourTurn) -> gtk::B
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hand_card(
     w: &Rc<WordBook>,
     id: &str,
+    (grant, hand, hands, aside): (&str, &str, &Hands, Option<Rc<SetAsideSource>>),
     taf: &str,
     title: &str,
     line: &str,
@@ -549,12 +571,83 @@ fn hand_card(
         };
         b.set_widget_name(&format!("{id}.{name}"));
         let (w, refused) = (w.clone(), refused.clone());
-        b.connect_clicked(move |_| this_computer_cant(&w, &refused));
+        // Open needs a web view this computer hasn't got; Not now and OK end this hand alone.
+        let decline = (*name != "open")
+            .then(|| aside.clone())
+            .flatten()
+            .map(|source| (source, hands.clone(), grant.to_string(), hand.to_string()));
+        let (card, row_) = (p.clone(), row.clone());
+        b.connect_clicked(move |_| match &decline {
+            None => this_computer_cant(&w, &refused),
+            Some((source, hands, grant, hand)) => {
+                row_.set_sensitive(false);
+                let (w2, refused, card, row_) =
+                    (w.clone(), refused.clone(), card.clone(), row_.clone());
+                decline_hand(&w, source, hands, grant, hand, move |d| {
+                    row_.set_sensitive(true);
+                    match d {
+                        tafs_core::hands::Declined::Ended => card.set_visible(false),
+                        tafs_core::hands::Declined::OnPhone => this_computer_cant(&w2, &refused),
+                        tafs_core::hands::Declined::Refused(why) => said(&refused, &why),
+                    }
+                });
+            }
+        });
         row.append(&b);
     }
     p.append(&row);
     p.append(&refused);
     p
+}
+
+/// Why a hand's card stays, in place of what was said before.
+fn said(refused: &gtk::Box, why: &str) {
+    while let Some(c) = refused.first_child() {
+        refused.remove(&c);
+    }
+    refused.append(&text(why, 14, 400, &["tafs-soft"]));
+    refused.set_visible(true);
+}
+
+/// Not now, or OK on a notice: planque's decline of this one hand (`hands::decline`), signed by this
+/// computer's device key and sent to planque alone, never with the session. Only a hand Home listed
+/// for this account is declined; anything else is said as "Approve on your phone instead", as is a
+/// computer without its key or its id in KIFF. `done` has what planque's answer means; Home is read
+/// again once the hand ended.
+fn decline_hand(
+    w: &Rc<WordBook>,
+    source: &Rc<SetAsideSource>,
+    hands: &Hands,
+    grant: &str,
+    hand: &str,
+    done: impl FnOnce(tafs_core::hands::Declined) + 'static,
+) {
+    use tafs_core::hands::Declined;
+    let (words, source) = ((**w).clone(), source.clone());
+    let (kept, languages) = (source.kept.clone(), source.languages.clone());
+    let (grant, hand) = (grant.to_string(), hand.to_string());
+    let lists = (hands.0.clone(), hands.1.clone());
+    glib::spawn_future_local(async move {
+        let answer = gio::spawn_blocking(move || -> Declined {
+            let Some(route) = tafs_core::hands::decline(&lists.0, &lists.1, &grant, &hand) else {
+                return Declined::OnPhone;
+            };
+            let Some(device) = crate::coach::this_device(&kept, &languages) else {
+                return Declined::OnPhone;
+            };
+            match crate::kiff::planque_safe(&kept, &device, &languages, route) {
+                Ok(a) => tafs_core::hands::read_decline(&words, a.status, &a.body),
+                Err(e) => Declined::Refused(e.words(&words).unwrap_or_default()),
+            }
+        })
+        .await
+        .unwrap_or(Declined::Refused(String::new()));
+        let ended = answer == Declined::Ended;
+        done(answer);
+        if ended {
+            (source.refresh)();
+        }
+    });
 }
 
 /// What this computer can't do here, said as Sign in again says it: not on this computer, and
@@ -1384,6 +1477,33 @@ fn tap_for_screenshot(which: &'static str, b: &gtk::Button) {
 mod tests {
     use super::*;
     use tafs_core::signin::KiffError;
+
+    /// Not now and OK decline the one hand their card is on, through `hands::decline`, which signs
+    /// only for a hand Home listed for this account; Open never declines, and nothing here builds
+    /// planque's decline itself or signs a hand's view or its send.
+    #[test]
+    fn not_now_and_ok_decline_only_their_own_hand_and_open_never_does() {
+        let this = include_str!("needs_you.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        assert!(!this.contains("Safe::Decline("));
+        assert!(!this.contains("view_path(") && !this.contains("send_path("));
+        assert_eq!(this.matches("planque_safe(").count(), 1);
+        assert_eq!(this.matches("tafs_core::hands::decline(").count(), 1);
+        let send = &this[this.find("fn decline_hand(").unwrap()..];
+        let send = &send[..send.find("\n}\n").unwrap()];
+        let guard = send.find("tafs_core::hands::decline(").unwrap();
+        assert!(
+            guard < send.find("planque_safe(").unwrap(),
+            "the guard before the send"
+        );
+        let card = &this[this.find("fn hand_card(").unwrap()..];
+        let card = &card[..card.find("\n}\n").unwrap()];
+        assert!(card.contains(r#"let decline = (*name != "open")"#));
+        assert!(card.contains("None => this_computer_cant(&w, &refused)"));
+        // Each card passes its own hand, as Home listed it.
+        assert!(this.contains("(&send.grant, &send.hand, hands, aside)"));
+        assert!(this.contains("(&turn.grant, &turn.hand, hands, aside)"));
+    }
 
     /// A step's host line is one left-to-right isolated run, wrapped and never cut: in Arabic,
     /// Hebrew and Urdu the isolate keeps the punycode in brackets after its letters, and its end,

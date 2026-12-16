@@ -276,6 +276,25 @@ pub fn decline_path(tenant: &str, grant: &str, hand: &str) -> Option<String> {
     hand_path(tenant, grant, hand, "decline")
 }
 
+/// Not now, or OK on a notice, for one hand Home lists for this account: planque's decline of that
+/// hand alone (`planque::Safe::Decline`), with the connection and the hand as Home gave them. None
+/// for a hand Home doesn't list, or one whose ids can't be a path: nothing is signed for it.
+pub fn decline<'a>(
+    turns: &'a [YourTurn],
+    sends: &'a [HeldSend],
+    grant: &str,
+    hand: &str,
+) -> Option<crate::planque::Safe<'a>> {
+    let listed = turns
+        .iter()
+        .map(|t| (t.grant.as_str(), t.hand.as_str()))
+        .chain(sends.iter().map(|s| (s.grant.as_str(), s.hand.as_str())))
+        .find(|(g, h)| *g == grant && *h == hand)?;
+    path_part(listed.0)?;
+    path_part(listed.1)?;
+    Some(crate::planque::Safe::Decline(listed.0, listed.1))
+}
+
 /// Send it's body, exactly: the digest the view showed, and a nonce so the signed request is never
 /// the same twice.
 pub fn send_body(digest: &str, nonce: &str) -> Vec<u8> {
@@ -539,6 +558,31 @@ pub fn read_send(w: &WordBook, status: u16, body: &[u8]) -> HeldSendAnswer {
             None,
             Some(words().unwrap_or_else(|| plain(w, status))),
         ),
+    }
+}
+
+/// What planque's answer to a decline means for its card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Declined {
+    /// Taken (2xx), or the hand no longer waits (410): the card goes and Home is read again.
+    Ended,
+    /// This computer's device key isn't enough for it: planque asks for an approval window
+    /// (`window_required`), or KIFF doesn't vouch for this device (401). Said as "Approve on your
+    /// phone instead", the card staying.
+    OnPhone,
+    /// Anything else: the card stays, with planque's words when it sends them, else the plain line.
+    Refused(String),
+}
+
+/// planque's answer to Not now, or OK on a notice (`Safe::Decline`).
+pub fn read_decline(w: &WordBook, status: u16, body: &[u8]) -> Declined {
+    let j = json(body);
+    let code = j.as_ref().and_then(|j| text(j, "code"));
+    match status {
+        200..=299 | 410 => Declined::Ended,
+        401 => Declined::OnPhone,
+        403 if code == Some("window_required") => Declined::OnPhone,
+        _ => Declined::Refused(planque_words(j.as_ref()).unwrap_or_else(|| plain(w, status))),
     }
 }
 
