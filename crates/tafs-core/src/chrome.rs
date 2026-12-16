@@ -132,7 +132,11 @@ pub fn lines(w: &WordBook) -> Result<Lines, WordsError> {
         pair: w.line("chrome.pair")?,
         profile_note: w.line("chrome.profile_note")?,
         remove: w.line("chrome.remove")?,
-        pair_on_phone: None,
+        pair_on_phone: w
+            .raw("chrome.pair_on_phone")
+            .is_some()
+            .then(|| w.line("chrome.pair_on_phone"))
+            .transpose()?,
     })
 }
 

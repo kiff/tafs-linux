@@ -183,9 +183,16 @@ pub fn page(w: Rc<WordBook>, source: ChromeSource) -> gtk::Widget {
     column.append(&refused);
     {
         let (w, refused) = (w.clone(), refused.clone());
+        let pair_on_phone = lines.pair_on_phone.clone();
         pair.connect_clicked(move |_| {
             while let Some(c) = refused.first_child() {
                 refused.remove(&c);
+            }
+            // Where to pair it: tafs on the phone. Before those words are shared, that this computer can't.
+            if let Some(said) = &pair_on_phone {
+                refused.append(&text(said, 13, 400, &["tafs-amber"]));
+                refused.set_visible(true);
+                return;
             }
             if let Ok(n) =
                 tafs_core::approval::not_ready(&w, tafs_core::approval::THIS_COMPUTER, None)
