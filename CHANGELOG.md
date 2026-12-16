@@ -3,6 +3,16 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.15
+
+**What a taf is handling, in one line and a list**
+- A line above a tafs cloud taf's thread says, in tafs cloud's words, what it's handling and how many need the
+  person, with an amber mark only while something does. A count that can't be true draws nothing.
+- A click opens the whole list in the thread's place, in tafs cloud's groups, 20 at a time. A case opens its thread,
+  and a run waiting on the person opens Needs you. A page that can't be read says why, with Try again.
+- Activity's Cases and Unknown senders sections are read and drawn only once tafs cloud serves them; until then
+  nothing changes there.
+
 ## v1.2.14
 
 **The ask's lines name "your phone" when the phone has no name**
