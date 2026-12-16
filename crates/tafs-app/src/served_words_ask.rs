@@ -35,7 +35,7 @@ pub fn ask_if_due(lang: &str) {
 /// cap is read.
 fn ask(lang: &str) {
     let folder = folder();
-    let agent = crate::app_build::builder()
+    let agent = crate::app_build::builder_to_our_hosts()
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(20))
         .redirects(0)
