@@ -229,6 +229,26 @@ doesn't draw, without its connection, site or taf, or without every word it need
 - **Sign in again** opens planque's live view on the phone and the Mac. This computer has no web view to hold it,
   so it says this computer can't, with "Approve on your phone instead".
 
+## What a taf handed the person in planque's hosted browser
+
+Home's `held_sends` and `your_turns` (tafs cloud's `heldSendsOf` and `handsOf`), after the sign-ins
+(`tafs_core::hands`, `needs_you.rs` › `held_send_card`, `your_turn_card`): held sends first, then "Your turn"
+steps, each oldest first, at most 20 of each. Each is read on its own, and one that doesn't read (an id or host
+that isn't one, no taf, or without the words its kind is drawn with) is left out, never Home. Either one waiting
+means "Nothing is waiting." doesn't show.
+- **The card:** every word tafs cloud's: the taf, the title, the line (a "Your turn" step's is the taf's ask,
+  quoted), and until when it waits. A held send and a step have **Not now** and **Open**; a send that couldn't be
+  shown has **OK** alone.
+- **Open, Not now and OK** are asks this device signs at planque (`…/grants/{grant}/hands/{hand}/view` and
+  `…/decline`, each with `{}`). This computer has no web view to hold planque's view, and its device signs only its
+  safe routes (`planque.rs`, `Safe`), so each says this computer can't, with "Approve on your phone instead", as
+  Sign in again does. Nothing is sent to planque for a hand.
+- **What tafs-core reads already** (`hands.rs`), for the day this computer can: the paths, the bodies (`{}`, and
+  `{digest, nonce}` for Send it), a view opened only on planque's own `/browser/view/`, and planque's answer to Send
+  it: only `sent: true` is sent; a 409 with `sent: false` is not sent, final; any other 409 is not yet; 410 is gone;
+  anything else is unknown. A masked value is never kept.
+- The `needs-you-hands` screenshot shows a held send, a send that couldn't be shown and a "Your turn" step.
+
 ## Did this happen?
 
 A money call whose outcome KIFF can't prove (`DidThisHappenCard`): its answer was lost, the tool
