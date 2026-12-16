@@ -82,6 +82,8 @@ pub struct TafPage {
     /// Where its doors are read and its knocks answered (`TafKnocksPanel`), where tafs cloud
     /// offers doors.
     pub doors: crate::knocks::DoorsSource,
+    /// Where Activity's record sections are read (for whoever manages the taf).
+    pub sections: crate::activity_sections::SectionsSource,
     /// Its Card unit requests as Home sent them, drawn until its Activity's own are read, and
     /// whether this person may use Coach (their Coach button, dimmed).
     pub card_units: Vec<tafs_core::waits::CardUnitException>,
@@ -309,21 +311,11 @@ pub fn page(
     body.set_margin_bottom(12);
     // Activity as the record: its Cases and Unknown senders sections, as tafs cloud serves them,
     // for whoever manages the taf; each row opens a case's thread here, or a door's page over it.
-    if let (
-        false,
-        true,
-        Some(id),
-        crate::taf_chat::ChatSource::Cloud {
-            token,
-            languages,
-            signed_out,
-        },
-        false,
-    ) = (
+    if let (false, true, Some(id), false, false) = (
         t.sample,
         t.manages,
         &t.cloud_id,
-        &t.chat,
+        matches!(t.sections, crate::activity_sections::SectionsSource::None),
         matches!(t.doors, crate::knocks::DoorsSource::None),
     ) {
         let model = crate::doors::shared(w.clone(), id.clone(), t.doors.clone());
@@ -350,15 +342,19 @@ pub fn page(
                     crate::doors::sheet(model.clone(), doors_taf.clone(), opens, from);
                 })
             },
+            served: {
+                let model = model.clone();
+                Rc::new(move || {
+                    if !std::mem::replace(&mut model.state.borrow_mut().record_served, true) {
+                        model.changed();
+                    }
+                })
+            },
         };
         body.append(&crate::activity_sections::panel_for(
             w.clone(),
             id.clone(),
-            crate::activity_sections::SectionsSource {
-                token: token.clone(),
-                languages: languages.clone(),
-                signed_out: signed_out.clone(),
-            },
+            t.sections.clone(),
             opens,
         ));
     }

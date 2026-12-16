@@ -211,6 +211,7 @@ struct Options {
     /// With `--home`: a taf's doors as tafs cloud answers `GET /v1/tafs/{id}/doors`; its knocks'
     /// answers send nothing.
     doors: Option<String>,
+    sections: Option<String>,
     /// With `--home`: a taf's knob as tafs cloud answers `GET /v1/tafs/{id}/knob` (Starts when,
     /// Results go to, the dial); its changes send nothing.
     knob: Option<String>,
@@ -322,6 +323,7 @@ fn options() -> Result<Options, String> {
             "--work" => o.work = Some(value()?),
             "--items" => o.items = Some(value()?),
             "--doors" => o.doors = Some(value()?),
+            "--sections" => o.sections = Some(value()?),
             "--knob" => o.knob = Some(value()?),
             "--setup" => o.setup = Some(value()?),
             "--taf-activity" => o.taf_activity = Some(value()?),
@@ -760,6 +762,7 @@ fn activate(app: &adw::Application, o: &Options) {
         work_file: o.work.as_ref().map(std::path::PathBuf::from),
         items_file: o.items.as_ref().map(std::path::PathBuf::from),
         doors_file: o.doors.as_ref().map(std::path::PathBuf::from),
+        sections_file: o.sections.as_ref().map(std::path::PathBuf::from),
         knob_file: o.knob.as_ref().map(std::path::PathBuf::from),
         setup_file: o.setup.as_ref().map(std::path::PathBuf::from),
         taf_activity_file: o.taf_activity.as_ref().map(std::path::PathBuf::from),
@@ -1315,6 +1318,8 @@ struct App {
     items_file: Option<std::path::PathBuf>,
     /// `--doors`: a taf's doors as tafs cloud answers them, for its knocks' screenshot.
     doors_file: Option<std::path::PathBuf>,
+    /// `--sections`: Activity's record sections as tafs cloud answers them (`{cases, unknown}`).
+    sections_file: Option<std::path::PathBuf>,
     /// `--knob`'s dial: Setup's screens read it, and their changes send nothing.
     knob_file: Option<std::path::PathBuf>,
     /// `--setup`'s Setup read, in the contract's place beside `--home`.
@@ -1897,9 +1902,20 @@ impl App {
             (Mode::Kiff, Some(kept), None) => taf_chat::ChatSource::Cloud {
                 token: kept.token.clone(),
                 languages: self.languages.clone(),
-                signed_out,
+                signed_out: signed_out.clone(),
             },
             _ => taf_chat::ChatSource::None,
+        };
+        // Where Activity's record sections are read: tafs cloud as the session; a screenshot's
+        // from `--sections`.
+        let sections = match (self.kept.borrow().as_ref(), &self.sections_file) {
+            (_, Some(file)) => activity_sections::SectionsSource::File(file.clone()),
+            (Some(kept), None) => activity_sections::SectionsSource::Cloud {
+                token: kept.token.clone(),
+                languages: self.languages.clone(),
+                signed_out,
+            },
+            _ => activity_sections::SectionsSource::None,
         };
         // `issuer(of:)`: who manages a taf isn't read yet, so a KIFF taf's Cards are the account's.
         let issuer = cloud
@@ -1966,6 +1982,7 @@ impl App {
                         job: String::new(),
                         setup: setup_pane::SetupSource::None,
                         doors: knocks::DoorsSource::None,
+                        sections: activity_sections::SectionsSource::None,
                         card_units: vec![],
                         steps: vec![],
                         may_use_coach: false,
@@ -2059,6 +2076,7 @@ impl App {
                         } else {
                             knocks::DoorsSource::None
                         },
+                        sections: sections.clone(),
                         // `model.cardUnitExceptions.filter { $0.taf == cloud id }`.
                         card_units: c
                             .home

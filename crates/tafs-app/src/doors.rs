@@ -89,6 +89,9 @@ pub struct DoorsState {
     pub open_case: Option<CaseView>,
     /// The 20 messages before the open case's are being read (`older`).
     pub earlier_reading: bool,
+    /// Activity's record sections are served and drawn: the cases and knocks are listed there,
+    /// so the doors' panel only draws an open thread.
+    pub record_served: bool,
     /// The last cases read failed: the last list stays, and Activity says it wasn't read, since
     /// a knock its threads cover is left out of the knocks and would otherwise vanish unsaid.
     pub cases_not_read: bool,

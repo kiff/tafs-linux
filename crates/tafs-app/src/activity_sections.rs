@@ -17,22 +17,29 @@ use tafs_core::words::WordBook;
 use crate::widgets::{eyebrow, panel, text};
 
 /// Where the sections are read: tafs cloud, as the session, and what a session tafs cloud says
-/// is over does.
+/// is over does; or a screenshot's file (`--sections`: `{cases, unknown}`, each as tafs cloud
+/// answers it), whose rows open nothing.
 #[derive(Clone)]
-pub struct SectionsSource {
-    pub token: String,
-    pub languages: Vec<&'static str>,
-    pub signed_out: Rc<dyn Fn()>,
+pub enum SectionsSource {
+    Cloud {
+        token: String,
+        languages: Vec<&'static str>,
+        signed_out: Rc<dyn Fn()>,
+    },
+    File(std::path::PathBuf),
+    None,
 }
 
 /// Opens a door's page (its id) over the widget pressed.
 pub type OpenDoor = Rc<dyn Fn(&str, &gtk::Widget)>;
 
-/// What a row opens: a case's thread on Activity, or a door's page over it.
+/// What a row opens: a case's thread on Activity, or a door's page over it; and what's told
+/// once a section is served with rows, so nothing else lists them too.
 #[derive(Clone)]
 pub struct SectionOpens {
     pub case: Rc<dyn Fn(&str)>,
     pub door: OpenDoor,
+    pub served: Rc<dyn Fn()>,
 }
 
 #[derive(Default)]
@@ -115,9 +122,25 @@ impl Part {
         if self.state.borrow().reading {
             return;
         }
+        let (token, languages) = match &self.source {
+            SectionsSource::Cloud {
+                token, languages, ..
+            } => (token.clone(), languages.clone()),
+            // A screenshot's: its first page, whole.
+            SectionsSource::File(file) => {
+                let page = std::fs::read(file)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                    .and_then(|v| v.get(self.kind.key()).map(|s| s.to_string()))
+                    .and_then(|s| Section::read(self.kind, s.as_bytes()));
+                self.state.borrow_mut().section = page.map(|p| Section { next: None, ..p });
+                self.draw();
+                return;
+            }
+            SectionsSource::None => return,
+        };
         self.state.borrow_mut().reading = true;
         self.draw();
-        let (token, languages) = (self.source.token.clone(), self.source.languages.clone());
         let path = record_sections::path(&self.taf, self.kind, cursor.as_deref());
         let (words, kind) = ((*self.w).clone(), self.kind);
         let me = self.clone();
@@ -147,7 +170,9 @@ impl Part {
                 match read {
                     Err(None) => {
                         drop(s);
-                        (me.source.signed_out)();
+                        if let SectionsSource::Cloud { signed_out, .. } = &me.source {
+                            signed_out();
+                        }
                         return;
                     }
                     Ok(None) => (s.section, s.why) = (None, None),
@@ -222,6 +247,9 @@ impl Part {
             root.remove(&c);
         }
         let s = self.state.borrow();
+        if s.section.as_ref().is_some_and(|x| !x.entries.is_empty()) {
+            (self.opens.served)();
+        }
         let Some(section) = s.section.as_ref().filter(|x| !x.entries.is_empty()) else {
             // Nothing shown yet: a failed first read says why, with Try again.
             if let Some(why) = &s.why {

@@ -500,6 +500,11 @@ pub fn panel_for(
                 root.set_visible(true);
                 return;
             }
+            // Activity's record sections list the cases and the unknown senders: nothing twice.
+            if s.record_served {
+                root.set_visible(false);
+                return;
+            }
             // The door's mail threads first, as tafs cloud lists them (waiting on the owner first).
             // tafs cloud marks a knock a case covers with that case, and one on a thread drawn
             // here is left out of the knocks below, so nothing shows twice.
