@@ -129,6 +129,10 @@ pub struct CardException {
     /// this computer never asks the phone to approve it once (KIFF refuses that, `not_askable`).
     #[serde(default)]
     pub purchase: Value,
+    /// What a held money call moves, as KIFF read it (`moves`, cloud#736): read apart
+    /// (`held_moves::read`), so a shape that doesn't read is no `moves`, never a failed hold.
+    #[serde(default)]
+    pub moves: Value,
 }
 
 /// KIFF's held calls as read (`heldRead`): those that read, and how many didn't.
@@ -240,6 +244,9 @@ pub struct HeldCall {
     pub purchase: bool,
     /// KIFF says the phone may be asked to approve it once (`CardException::askable`).
     pub askable: bool,
+    /// What a money call moves, as KIFF read it: its amount is then KIFF's own text, or that KIFF
+    /// couldn't read it, never a figure worked out here. None as before.
+    pub moves: Option<crate::held_moves::HeldMoves>,
 }
 
 impl HeldCall {
@@ -346,6 +353,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         mail: crate::held_mail::HeldMail::of(&e.mail),
         purchase: !e.purchase.is_null(),
         askable: e.askable == Some(true),
+        moves: crate::held_moves::read(&e.moves),
     })
 }
 

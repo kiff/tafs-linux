@@ -50,6 +50,7 @@ pub mod handling;
 pub mod hands;
 pub mod held;
 pub mod held_mail;
+pub mod held_moves;
 pub mod hold_alert;
 pub mod home;
 pub mod jcs;

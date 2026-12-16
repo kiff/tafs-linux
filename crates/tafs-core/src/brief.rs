@@ -181,9 +181,35 @@ pub struct Decision {
     /// A line under the answers.
     pub note: Option<String>,
     pub r#ref: Ref,
+    /// On a held money call's decision, what it moves as KIFF served it (`moves`, read apart:
+    /// a shape that doesn't read is none, never a failed decision); none for every other one.
+    pub moves: Option<crate::held_moves::HeldMoves>,
 }
 
 impl Decision {
+    /// One decision as tafs cloud serves it.
+    #[cfg(test)]
+    pub(crate) fn read_one(v: &Value) -> Decision {
+        Decision::read(v)
+    }
+
+    /// A held money call's amount under its question, KIFF's own (as Android's and the
+    /// iPhone's): "Amount: …" when KIFF read it, that it couldn't when it couldn't (true: drawn
+    /// in amber); none with no `moves`.
+    pub fn amount_line(&self, w: &WordBook) -> Result<Option<(String, bool)>, WordsError> {
+        Ok(match &self.moves {
+            Some(m) if m.read => Some((
+                w.get(
+                    "needs_you.moves",
+                    &[("amount", m.text.as_deref().unwrap_or_default())],
+                )?,
+                false,
+            )),
+            Some(_) => Some((w.line("needs_you.moves_unread")?, true)),
+            None => None,
+        })
+    }
+
     fn read(v: &Value) -> Decision {
         let Some(c) = v.as_object() else {
             return Decision::default();
@@ -204,6 +230,7 @@ impl Decision {
             cant_wait: text(c, "cant_wait").or_else(|| text(c, "now_why")),
             note: text(c, "note"),
             r#ref: Ref::read(c.get("ref")),
+            moves: c.get("moves").and_then(crate::held_moves::read),
         }
     }
 
