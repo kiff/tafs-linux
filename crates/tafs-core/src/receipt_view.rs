@@ -219,7 +219,7 @@ pub fn state_label(w: &WordBook, e: &Entry) -> Result<String, WordsError> {
         Kind::Done => "receipt.label.done",
         Kind::Approved => "receipt.label.approved",
         Kind::Refused => "record.filter.refused",
-        Kind::Held => "receipt.label.held",
+        Kind::Held | Kind::Handed => "receipt.label.held",
         Kind::Unknown => "receipt.label.unknown",
         Kind::NotDone => "receipt.label.not_done",
         Kind::Sending => "receipt.label.sending",
@@ -245,6 +245,7 @@ pub fn outcome(w: &WordBook, e: &Entry) -> Result<String, WordsError> {
             _ => w.line("receipt.outcome.card_refused"),
         },
         Kind::Held => w.line("receipt.outcome.waiting"),
+        // KIFF's own line: handed to the person, waiting for them to send it, or not.
         _ => Ok(e.detail.clone()),
     }
 }

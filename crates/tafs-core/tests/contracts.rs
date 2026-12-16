@@ -504,6 +504,8 @@ fn home_with_steps_and_coachs_waits() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        held_sends: vec![],
+        your_turns: vec![],
         refusals: vec![],
         happened: vec![],
         card_units: vec![],
@@ -523,6 +525,77 @@ fn home_with_steps_and_coachs_waits() {
 }
 
 #[test]
+fn home_with_hand_overs_in_planques_hosted_browser() {
+    use tafs_core::needs_you::{with_waits, NeedsYouLines};
+    let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    let words = serde_json::json!({"title": "Send this to shop.example?", "line": "Nothing has left yet.",
+        "until": "Waiting until 14:32", "open": "Open", "not_now": "Not now"});
+    answer["held_sends"] = serde_json::json!([
+        {"kind": "send", "grant": "grt_1", "hand": "hh_1", "to": "shop.example", "since": "2026-12-16T13:22:00Z",
+         "expires": "2026-12-16T13:32:00Z", "taf": {"id": "taf_1", "name": "Address updates"}, "words": words},
+        {"kind": "send", "grant": "grt_1", "hand": "hh_2", "to": "https://shop.example/x", "since": "s",
+         "expires": "e", "taf": {"id": "taf_1"}, "words": words},
+        "not even an object"
+    ]);
+    answer["your_turns"] = serde_json::json!([
+        {"grant": "grt_2", "hand": "hh_3", "site": "mail.example", "since": "2026-12-16T13:20:00Z",
+         "taf": {"id": "taf_2", "name": "Inbox summaries"},
+         "words": {"title": "Your turn on mail.example", "ask": "Accept the cookie choice", "open": "Open", "not_now": "Not now"}}
+    ]);
+    let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
+    assert_eq!(
+        home.held_sends.len(),
+        1,
+        "one that doesn't read is left out, never Home"
+    );
+    assert_eq!(home.your_turns.len(), 1);
+    let empty = NeedsYouLines {
+        title: String::new(),
+        cards: vec![],
+        steps: vec![],
+        coach: vec![],
+        set_all_aside: None,
+        opens_coach: false,
+        sign_ins: vec![],
+        held_sends: vec![],
+        your_turns: vec![],
+        refusals: vec![],
+        happened: vec![],
+        card_units: vec![],
+        knocks: vec![],
+        held_unread: None,
+        empty: Some(("Nothing is waiting.".into(), String::new())),
+    };
+    let lines = with_waits(empty.clone(), &home, false, &|_| false);
+    assert_eq!(lines.held_sends[0].hand, "hh_1");
+    assert_eq!(lines.your_turns[0].hand, "hh_3");
+    assert_eq!(
+        lines.empty, None,
+        "a hand-over waiting is never \"Nothing is waiting\""
+    );
+    // A held send alone, or a turn alone, is still something waiting.
+    for key in ["held_sends", "your_turns"] {
+        let mut one = answer.clone();
+        one[if key == "held_sends" {
+            "your_turns"
+        } else {
+            "held_sends"
+        }] = serde_json::json!([]);
+        let home = Home::read(&serde_json::to_vec(&one).unwrap()).unwrap();
+        assert_eq!(
+            with_waits(empty.clone(), &home, false, &|_| false).empty,
+            None,
+            "{key}"
+        );
+    }
+    // Neither: as before.
+    answer["held_sends"] = Value::Null;
+    answer["your_turns"] = serde_json::json!("nope");
+    let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
+    assert!(home.held_sends.is_empty() && home.your_turns.is_empty());
+}
+
+#[test]
 fn did_this_happen_beside_the_rest() {
     use tafs_core::needs_you::{with_unproven, NeedsYouLines};
     use tafs_core::unproven::read_unproven;
@@ -535,6 +608,8 @@ fn did_this_happen_beside_the_rest() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        held_sends: vec![],
+        your_turns: vec![],
         refusals: vec![],
         happened: vec![],
         card_units: vec![],
@@ -575,6 +650,8 @@ fn card_unit_requests_from_home() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        held_sends: vec![],
+        your_turns: vec![],
         refusals: vec![],
         happened: vec![],
         card_units: vec![],
@@ -654,6 +731,8 @@ fn knocks_at_a_tafs_doors() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        held_sends: vec![],
+        your_turns: vec![],
         refusals: vec![],
         happened: vec![],
         card_units: vec![],
@@ -1902,6 +1981,8 @@ fn needs_you_draws_refusals_for_someone_who_may_use_coach() {
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        held_sends: vec![],
+        your_turns: vec![],
         refusals: vec![],
         happened: vec![],
         card_units: vec![],
