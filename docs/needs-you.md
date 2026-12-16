@@ -314,7 +314,9 @@ KIFF's held calls (`GET /v1/me/card-exceptions?status=held`) about once a minute
 (tafs-windows#69):
 
 - **What's notified:** each call held since the last read, as a desktop notification
-  (`gio::Notification`). Its title is "Rae needs you", Coach's own agent reads "Coach needs
+  (`gio::Notification`), unless its time to answer has ended (`expires_at` at or before now;
+  none says, its hold time plus 10 minutes): as on the phones, a call that can't be approved any
+  more gets no notification, though KIFF may still list it (`hold_alert::fresh`). Its title is "Rae needs you", Coach's own agent reads "Coach needs
   you", and an agent no taf has reads "A taf needs you". Its body is what the call does and its
   amount, why it's held, and when to answer by, in the account's zone with the zone's short name
   when this computer's clock differs, then "Nothing is sent until you approve.".

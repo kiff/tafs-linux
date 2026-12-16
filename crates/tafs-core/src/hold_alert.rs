@@ -80,16 +80,28 @@ pub fn notifies(capabilities: Option<&[String]>) -> bool {
 }
 
 /// The calls held since the last read: their ids weren't seen. A session's first read (nothing
-/// seen yet) notifies nothing, so opening tafs doesn't announce what already waits in Needs you.
+/// seen yet) notifies nothing, so opening tafs doesn't announce what already waits in Needs you. A
+/// hold at or past its time to answer is never fresh, as on the phones: it can't be approved any
+/// more, though KIFF may still list it.
 pub fn fresh<'a>(
     seen: Option<&BTreeSet<String>>,
     holds: &'a [CardException],
-    _now: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<&'a CardException> {
     match seen {
         None => vec![],
-        Some(seen) => holds.iter().filter(|h| !seen.contains(&h.id)).collect(),
+        Some(seen) => holds
+            .iter()
+            .filter(|h| !seen.contains(&h.id) && ends(h) > now)
+            .collect(),
     }
+}
+
+/// When a hold's time to answer ends: its `expires_at`, else its hold time plus 10 minutes, as
+/// Needs you draws it (`held::calls`).
+fn ends(h: &CardException) -> chrono::DateTime<chrono::Utc> {
+    h.expires_at
+        .unwrap_or(h.created_at + chrono::Duration::minutes(10))
 }
 
 /// The holds whose notifications go (`removeAlerts(forHold:)`): seen before and no longer held,
