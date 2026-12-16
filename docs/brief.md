@@ -49,7 +49,8 @@ read is left out, never the brief with it.
   the end the red Urgent badge with its bolt, or the deadline (12 monospaced, amber); the
   question (17 semibold); on a held money call's decision, its amount under the question
   (15 semibold), KIFF's own: "Amount: €20.00", or "KIFF couldn't read the amount." in the amber
-  as text (`moves`, read as Needs you reads it; none on any other decision); Coach's pick and its why on Coach's wash; "Meanwhile:" in bold, then
+  as text (`moves`, read as Needs you reads it; none on any other decision); Coach's pick and
+  its why on Coach's wash; "Meanwhile:" in bold, then
   what happens; why it can't wait, in red on red at 8%; its answers; its note (12 dim). An urgent
   decision has a red edge and never a Later, whatever was sent. Under the decisions, "1 more
   decision" (13 soft) when tafs cloud counts more than it lists.
