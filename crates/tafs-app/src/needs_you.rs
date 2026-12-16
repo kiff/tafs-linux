@@ -77,6 +77,13 @@ pub fn page(
     for need in &n.sign_ins {
         column.append(&sign_in_card(&w, need, aside.clone()));
     }
+    // What a taf handed the person in planque's hosted browser: held sends, then "Your turn" steps.
+    for send in &n.held_sends {
+        column.append(&held_send_card(&w, send));
+    }
+    for turn in &n.your_turns {
+        column.append(&your_turn_card(&w, turn));
+    }
     // A fill and click refused because it's closed on its Card, after the sign-ins, as the phones'.
     for refusal in &n.refusals {
         column.append(&refusal_card(&n.title, refusal));
@@ -461,6 +468,114 @@ fn refusal_card(needs_you: &str, refusal: &tafs_core::refusals::Refusal) -> gtk:
     });
     p.append(&add);
     p
+}
+
+/// A held send, or a send that couldn't be shown, as the held-send design draws it in Needs you,
+/// every word tafs cloud's: the taf, the title, the line and until when it waits. Open shows
+/// planque's view on the phone and the Mac, and Not now and OK are signed at planque as the
+/// device: this computer does neither, so each says this computer can't, with "Approve on your
+/// phone instead", as Sign in again does.
+fn held_send_card(w: &Rc<WordBook>, send: &tafs_core::hands::HeldSend) -> gtk::Box {
+    let words = &send.words;
+    let id = if send.can_send() {
+        "needs-you.held-send"
+    } else {
+        "needs-you.held-send-not-shown"
+    };
+    let buttons: Vec<(&str, &str)> = if send.can_send() {
+        let not_now = words.not_now.as_deref().unwrap_or_default();
+        let open = words.open.as_deref().unwrap_or_default();
+        vec![(not_now, "not-now"), (open, "open")]
+    } else {
+        vec![(words.ok.as_deref().unwrap_or_default(), "ok")]
+    };
+    hand_card(
+        w,
+        id,
+        &send.taf_name,
+        &words.title,
+        &words.line,
+        words.until.as_deref().unwrap_or_default(),
+        &buttons,
+    )
+}
+
+/// A "Your turn" step in planque's hosted browser: the taf, the title, the taf's ask quoted and
+/// until when it waits, with Not now and Open, which this computer can't do (`held_send_card`).
+fn your_turn_card(w: &Rc<WordBook>, turn: &tafs_core::hands::YourTurn) -> gtk::Box {
+    let words = &turn.words;
+    hand_card(
+        w,
+        "needs-you.your-turn",
+        &turn.taf_name,
+        &words.title,
+        &words.ask,
+        &words.until,
+        &[(&words.not_now, "not-now"), (&words.open, "open")],
+    )
+}
+
+fn hand_card(
+    w: &Rc<WordBook>,
+    id: &str,
+    taf: &str,
+    title: &str,
+    line: &str,
+    until: &str,
+    buttons: &[(&str, &str)],
+) -> gtk::Box {
+    let p = panel(false);
+    p.add_css_class("amber-edge");
+    p.set_widget_name(id);
+    if !taf.is_empty() {
+        p.append(&crate::widgets::eyebrow(taf, false));
+    }
+    p.append(&text(title, 15, 600, &["tafs-ink"]));
+    if !line.is_empty() {
+        p.append(&text(line, 14, 400, &["tafs-soft"]));
+    }
+    if !until.is_empty() {
+        p.append(&text(until, 13, 400, &["tafs-dim"]));
+    }
+    let refused = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    refused.set_visible(false);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row.set_homogeneous(true);
+    for (label, name) in buttons {
+        let b = if *name == "open" {
+            crate::widgets::primary(label)
+        } else {
+            outline(label)
+        };
+        b.set_widget_name(&format!("{id}.{name}"));
+        let (w, refused) = (w.clone(), refused.clone());
+        b.connect_clicked(move |_| this_computer_cant(&w, &refused));
+        row.append(&b);
+    }
+    p.append(&row);
+    p.append(&refused);
+    p
+}
+
+/// What this computer can't do here, said as Sign in again says it: not on this computer, and
+/// "Approve on your phone instead", which closes the note.
+fn this_computer_cant(w: &WordBook, refused: &gtk::Box) {
+    while let Some(c) = refused.first_child() {
+        refused.remove(&c);
+    }
+    if let Ok(n) = tafs_core::approval::not_ready(w, tafs_core::approval::THIS_COMPUTER, None) {
+        refused.append(&crate::approval::not_ready(&n));
+    }
+    if let Ok(label) = tafs_core::security_key::words::on_phone(w) {
+        let b = outline(&label);
+        b.set_hexpand(false);
+        b.set_halign(gtk::Align::Start);
+        b.set_widget_name("approval.on-phone");
+        let r = refused.clone();
+        b.connect_clicked(move |_| r.set_visible(false));
+        refused.append(&b);
+    }
+    refused.set_visible(true);
 }
 
 /// `SignInNeedCard`: a saved sign-in a taf needs the person for, every word tafs cloud's, on a panel

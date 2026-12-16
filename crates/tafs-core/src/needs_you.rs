@@ -244,6 +244,10 @@ pub struct NeedsYouLines {
     pub opens_coach: bool,
     /// Saved sign-ins a taf needs the person for, after Coach's waits (`signInNeeds`).
     pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
+    /// Held sends and their notices, after the sign-ins (`held_sends`).
+    pub held_sends: Vec<crate::hands::HeldSend>,
+    /// "Your turn" steps in planque's hosted browser, after the held sends (`your_turns`).
+    pub your_turns: Vec<crate::hands::YourTurn>,
     /// A taf's fill and click refused because it's closed on its Card, after the sign-ins, only
     /// for someone who may use Coach (`refusals`): each names its taf for Coach when Home does.
     pub refusals: Vec<crate::refusals::Refusal>,
@@ -395,6 +399,8 @@ pub fn lines(
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        held_sends: vec![],
+        your_turns: vec![],
         refusals: vec![],
         happened: vec![],
         card_units: vec![],
@@ -443,6 +449,8 @@ pub fn with_waits(
         .map(|ask| card_unit_lines(ask, may_use_coach && manages(&ask.taf)))
         .collect();
     lines.sign_ins = home.sign_ins.clone();
+    lines.held_sends = home.held_sends.clone();
+    lines.your_turns = home.your_turns.clone();
     // Never a button that does nothing: its button opens Coach, so only for who may use it. The
     // taf's name, when tafs cloud's item doesn't give it, is Home's for that taf.
     lines.refusals = if may_use_coach {
@@ -466,6 +474,8 @@ pub fn with_waits(
     if !lines.steps.is_empty()
         || !lines.coach.is_empty()
         || !lines.sign_ins.is_empty()
+        || !lines.held_sends.is_empty()
+        || !lines.your_turns.is_empty()
         || !lines.refusals.is_empty()
         || !lines.card_units.is_empty()
     {

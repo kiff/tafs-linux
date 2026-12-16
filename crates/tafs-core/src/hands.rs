@@ -140,7 +140,15 @@ fn list<'a>(home: &'a Value, key: &str) -> &'a [Value] {
 /// alone, and one with no grant or hand that reads as an id, no taf, or no title, Open or Not now
 /// to draw is left out.
 pub fn your_turns(home: &Value) -> Vec<YourTurn> {
-    let mut turns: Vec<YourTurn> = list(home, "your_turns")
+    your_turns_list(home.get("your_turns").unwrap_or(&Value::Null))
+}
+
+/// `your_turns` itself: none when it isn't a list.
+pub fn your_turns_list(items: &Value) -> Vec<YourTurn> {
+    let mut turns: Vec<YourTurn> = items
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
         .iter()
         .take(MAX)
         .filter_map(your_turn)
@@ -178,7 +186,15 @@ fn your_turn(t: &Value) -> Option<YourTurn> {
 /// host that doesn't read as one, no taf, or missing the words its kind is drawn with (a send's
 /// title, line, Open and Not now; a notice's title, line and OK).
 pub fn held_sends(home: &Value) -> Vec<HeldSend> {
-    let mut sends: Vec<HeldSend> = list(home, "held_sends")
+    held_sends_list(home.get("held_sends").unwrap_or(&Value::Null))
+}
+
+/// `held_sends` itself: none when it isn't a list.
+pub fn held_sends_list(items: &Value) -> Vec<HeldSend> {
+    let mut sends: Vec<HeldSend> = items
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
         .iter()
         .take(MAX)
         .filter_map(held_send)
