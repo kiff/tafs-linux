@@ -517,3 +517,50 @@ fn a_409_that_doesnt_say_sent_false_is_not_yet_and_the_send_still_waits() {
         );
     }
 }
+
+#[test]
+fn a_row_stays_while_the_send_may_still_wait_and_is_sent_again_only_when_nothing_went() {
+    let w = en();
+    let cases: Vec<(u16, Vec<u8>, HeldSendEnd, bool, bool)> = vec![
+        (
+            200,
+            body(&json!({"sent": true, "title": "Sent"})),
+            HeldSendEnd::Sent,
+            false,
+            false,
+        ),
+        (
+            409,
+            body(&json!({"sent": false, "code": "held_moved"})),
+            HeldSendEnd::NotSent,
+            false,
+            false,
+        ),
+        (
+            410,
+            body(&json!({"error": "this send is already answered"})),
+            HeldSendEnd::Gone,
+            false,
+            false,
+        ),
+        (
+            409,
+            body(
+                &json!({"error": "the page couldn't be checked, so nothing was sent; try again in a moment"}),
+            ),
+            HeldSendEnd::NotYet,
+            true,
+            true,
+        ),
+        (0, Vec::new(), HeldSendEnd::Unknown, true, false),
+        (502, Vec::new(), HeldSendEnd::Unknown, true, false),
+    ];
+    for (status, said, end, stays, again) in cases {
+        let a = read_send(&w, status, &said);
+        assert_eq!(
+            (a.end, a.stays(), a.can_send_again()),
+            (end, stays, again),
+            "{status}"
+        );
+    }
+}

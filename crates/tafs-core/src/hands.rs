@@ -475,6 +475,22 @@ pub struct HeldSendAnswer {
     pub words: Option<String>,
 }
 
+impl HeldSendAnswer {
+    /// Whether the row stays in Needs you: it does while the send still waits (not yet) or may
+    /// still wait (unknown, until the next read of Home says), and leaves once planque says it
+    /// went, didn't, or no longer waits.
+    pub fn stays(&self) -> bool {
+        matches!(self.end, HeldSendEnd::NotYet | HeldSendEnd::Unknown)
+    }
+
+    /// Whether Send it can be pressed again on the row: only on not yet, where planque said nothing
+    /// went. On unknown it may have gone, so it waits for the next read of Home rather than ask
+    /// twice.
+    pub fn can_send_again(&self) -> bool {
+        self.end == HeldSendEnd::NotYet
+    }
+}
+
 /// planque's answer to Send it.
 ///
 /// - Only `sent: true` is sent.
