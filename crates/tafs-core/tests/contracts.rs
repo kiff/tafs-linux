@@ -33,7 +33,7 @@ fn home_reads_as_the_ipad_reads_it() {
     let rae = home::taf(&w, &h.tafs[0]).unwrap();
     assert_eq!(rae.name, "Rae");
     // tafs cloud's words for its next run, where it would say Running.
-    assert_eq!(rae.now, "Next run Fri 12:30");
+    assert_eq!(rae.now, "Next run Fri 16 Oct 12:30");
     // tafs cloud flags what went wrong: the sidebar says it, in red, since its health is failing.
     assert_eq!(
         rae.health_now.as_deref(),
@@ -50,7 +50,7 @@ fn home_reads_as_the_ipad_reads_it() {
     assert_eq!(line.as_deref(), Some("€800 left today of €1,000"));
     // The Overview keeps what it's doing; its last result is when it last ran, else nothing yet.
     let o = overview::lines(&w, &[home::overview_taf(w.language(), &rae)], &[], 0, "").unwrap();
-    assert_eq!(o.rows[0].now, "Next run Fri 12:30");
+    assert_eq!(o.rows[0].now, "Next run Fri 16 Oct 12:30");
     assert_eq!(o.rows[0].last_result, "Nothing yet");
     // tafs cloud says it isn't relevant now (`relevant_now: false`): not in Your tafs, whatever
     // this computer's clock says, since the apps never work the rule out themselves.
