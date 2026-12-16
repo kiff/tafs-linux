@@ -936,7 +936,8 @@ fn get_with(
 }
 
 /// One of planque's safe routes (`planque::Safe`) at planque itself, signed by this computer's
-/// device key with no prompt: the Chromes paired to the account, or one unpaired. Only to
+/// device key with no prompt: the Chromes paired to the account, one unpaired, or a hand-over
+/// declined. Only to
 /// planque's exact host, over HTTPS; **no session token goes**, only the device's signature and
 /// its id in KIFF, which planque asks KIFF about.
 pub fn planque_safe(
@@ -966,15 +967,18 @@ pub fn planque_safe(
     }
     let proof = tafs_core::planque::safe_proof(&key, device, tenant, base, route);
     let zone = tafs_core::account_time::local_identifier();
-    Kiff::read(
-        agent()
-            .request(route.method(), &url)
-            .set("Accept", "application/json")
-            .set("Accept-Language", &accept_language(languages))
-            .set("X-Time-Zone", &zone)
-            .set(tafs_core::planque::HEADER, &proof)
-            .call(),
-    )
+    let request = agent()
+        .request(route.method(), &url)
+        .set("Accept", "application/json")
+        .set("Accept-Language", &accept_language(languages))
+        .set("X-Time-Zone", &zone)
+        .set(tafs_core::planque::HEADER, &proof);
+    // A decline's POST goes with the empty body it was signed over, said as such.
+    Kiff::read(if route.method() == "POST" {
+        request.send_bytes(b"")
+    } else {
+        request.call()
+    })
 }
 
 /// `GET /v1/me/did-this-happen` at KIFF as the session (`didThisHappen`): the money calls KIFF

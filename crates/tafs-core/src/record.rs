@@ -186,6 +186,9 @@ pub enum Kind {
     Started,
     NotDone,
     Sending,
+    /// The connection held its send and handed it to the person (`held_for_person`): nothing is
+    /// sent yet, and the person sends it as held, or not. Allowed within its Card, never held by it.
+    Handed,
     InTafs,
 }
 
@@ -202,7 +205,7 @@ impl Kind {
     pub fn tone(self) -> Tone {
         match self {
             Kind::Done | Kind::Approved | Kind::Started => Tone::Ok,
-            Kind::Held | Kind::Unknown | Kind::Sending => Tone::Amber,
+            Kind::Held | Kind::Unknown | Kind::Sending | Kind::Handed => Tone::Amber,
             Kind::Refused | Kind::Revoked | Kind::NotDone => Tone::No,
             Kind::InTafs => Tone::Dim,
         }
@@ -361,6 +364,9 @@ pub fn executed(
             Kind::Unknown,
             w.get("record.answer_lost", &[("allowed", &allowed)])?,
         ),
+        // The connection held its send and handed it to the person, who sends it as held, or
+        // not: it waits for them. Allowed within its Card, never held by it.
+        Some("held_for_person") => (Kind::Handed, w.line("record.waiting_for_you")?),
         // not_recorded, none, or one this app doesn't know yet.
         _ => (
             Kind::Unknown,
@@ -417,6 +423,12 @@ pub fn record(
                 Some(d) => d.clone(),
                 None => w.line("record.connection_refused_before_sending")?,
             };
+        }
+        // KIFF's own words for a send handed to the person, when it has them.
+        if c.outcome == "allowed" && tool.is_some_and(|t| t.status == "held_for_person") {
+            if let Some(d) = c.detail.as_ref().filter(|d| !d.trim().is_empty()) {
+                detail = d.clone();
+            }
         }
         out.push(Entry {
             id: record_id(&c.proposal_id),
@@ -485,7 +497,12 @@ impl Filter {
                 e.amount.is_some() && matches!(e.kind, Kind::Done | Kind::Approved)
             }
             Filter::Stopped => matches!(e.kind, Kind::Refused | Kind::NotDone | Kind::Revoked),
-            Filter::Waiting => matches!(e.kind, Kind::Held | Kind::Sending | Kind::Unknown),
+            Filter::Waiting => {
+                matches!(
+                    e.kind,
+                    Kind::Held | Kind::Sending | Kind::Handed | Kind::Unknown
+                )
+            }
         }
     }
 }
@@ -599,7 +616,7 @@ impl Entry {
             Kind::Done | Kind::Approved => "record.result.done",
             Kind::Refused | Kind::Revoked => "record.nothing_sent",
             Kind::NotDone => "record.result.not_done",
-            Kind::Held => "record.result.nothing_sent_yet",
+            Kind::Held | Kind::Handed => "record.result.nothing_sent_yet",
             Kind::Sending => "record.result.no_answer_yet",
             Kind::Unknown => "record.result.unknown",
             _ => "record.result.started",
@@ -894,6 +911,62 @@ mod tests {
             (e[3].refused_by_tool, e[3].refused_by.as_deref()),
             (false, None)
         );
+    }
+
+    /// A send the connection held and handed to the person (`held_for_person`) waits for them: it
+    /// isn't "not recorded", and it isn't held by the Card. It reads in KIFF's own words, among
+    /// what waits, allowed within its Card; a status this app doesn't know still reads as not
+    /// recorded.
+    #[test]
+    fn a_send_handed_to_the_person_waits_for_them_in_kiffs_words() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let body = br#"{"calls":[
+          {"proposal_id":"p1","action_name":"send","actor_id":"rae","outcome":"allowed","created_at":"2026-11-15T10:00:00Z","held":false,
+           "tool_outcome":{"status":"held_for_person","refused_by":"connection","code":"held_send"},
+           "detail":"Allowed by its Card, and handed to you: its send waits for you to send it from its view, or not"},
+          {"proposal_id":"p2","action_name":"send","actor_id":"rae","outcome":"allowed","created_at":"2026-11-15T10:01:00Z","held":false,
+           "tool_outcome":{"status":"held_for_person"}},
+          {"proposal_id":"p3","action_name":"send","actor_id":"rae","outcome":"allowed","created_at":"2026-11-15T10:02:00Z","held":false,
+           "tool_outcome":{"status":"something_new"}}
+        ]}"#;
+        let calls = read_activity(body).unwrap();
+        let e = record(&w, &calls, &|_| Some("rae".into()), &Default::default()).unwrap();
+        assert_eq!(e[0].kind, Kind::Handed);
+        assert_eq!(
+            e[0].detail,
+            "Allowed by its Card, and handed to you: its send waits for you to send it from its view, or not"
+        );
+        assert!(!e[0].refused_by_tool && e[0].refused_by.is_none());
+        assert!(Filter::Waiting.keeps(&e[0]));
+        assert_eq!(
+            e[0].decided_line(&w).unwrap(),
+            w.line("record.decided.within_card").unwrap()
+        );
+        // Never "sent": nothing is sent yet, it's held for the person, in KIFF's line.
+        assert_eq!(
+            e[0].result_line(&w).unwrap(),
+            w.line("record.result.nothing_sent_yet").unwrap()
+        );
+        assert_eq!(e[0].kind.tone(), Tone::Amber);
+        assert_eq!(
+            crate::receipt_view::state_label(&w, &e[0]).unwrap(),
+            w.line("receipt.label.held").unwrap()
+        );
+        assert_eq!(
+            crate::receipt_view::outcome(&w, &e[0]).unwrap(),
+            e[0].detail
+        );
+        let chat = crate::taf_chat::outcome_line(&w, &e[0]).unwrap();
+        assert!(chat.text.ends_with(&e[0].detail), "{}", chat.text);
+        assert!(!chat.text.contains("sent, waiting"), "{}", chat.text);
+        // Without KIFF's line, it still waits for the person.
+        assert_eq!(e[1].kind, Kind::Handed);
+        assert_eq!(e[1].detail, w.line("record.waiting_for_you").unwrap());
+        // A status this app doesn't know is still not recorded.
+        assert_eq!(e[2].kind, Kind::Unknown);
+        assert!(e[2]
+            .detail
+            .contains(&w.line("record.allowed_by_card").unwrap()));
     }
 
     #[test]

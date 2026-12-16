@@ -12,7 +12,7 @@ first. What it says is `tafs-core/src/record.rs`, tested there; the page is
   (the sample's as it made them, else tafs cloud's). The chosen chip inverts: the ink's fill, the
   background's colour for its words.
 - **The filters:** All, Money moved (an amount, done or approved), Stopped (refused, not done,
-  revoked), Waiting (held, sending, unknown).
+  revoked), Waiting (held, sending, handed to you, unknown).
 - **Each day**, newest first: its heading ("TODAY · NOV 15", "YESTERDAY · NOV 14", else
   "FRIDAY · NOV 13"), monospaced 11 in capitals, with the money that moved that day ("€640
   spent", a sum for each currency). The day and month are the app's language's own
@@ -39,6 +39,13 @@ was made as) is one line (`KIFFMapping.record`):
   done; refused by the app, saying it still counts against today's total (money, an amount, or
   why); not sent, nothing reached the app; sent, waiting for its answer; the answer lost; or not
   recorded. A connection that refused it before sending says so.
+- **Handed to you** (`held_for_person`): the connection held the call's send and handed it to the
+  person, who sends it from planque's view exactly as held, or not. It reads in KIFF's own line
+  ("Allowed by its Card, and handed to you: its send waits for you to send it from its view, or
+  not"), else "Waiting for you", in amber among Waiting. Nothing is sent yet, so it never says
+  "sent": its result is "nothing sent yet", its receipt's label "Held for you" with KIFF's line as
+  the outcome, and its chat line the title and KIFF's line. It's allowed within its Card, never
+  held by it. A status this app doesn't know still reads as not recorded.
 - **Who refused it at the tool** (`vendors`, `toolVendors`): the vendor of the connected tool the
   call went through, by its name in KIFF ("Stripe refused it, and it still counts…"), from the
   account's connected connections; "The connection" for one the connection refused before
