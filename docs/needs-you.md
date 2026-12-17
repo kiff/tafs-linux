@@ -37,7 +37,13 @@ An amber-edged panel (`Panel(stroke: amber 40%)`):
 
 - **The taf:** its avatar (32) and name (14 semibold), else "A taf"; at the end, the time left,
   counted down every second ("9:37 left", monospaced 12, in the amber as text), then "expired".
-- **The amount**, when the call has one, at 44 bold: in its own currency, or saying it has none.
+- **The amount**, when the call has one, at 44 bold: on a money call, KIFF's own text for it
+  (`moves.text`, "€20.00"), never a figure worked out here; when KIFF couldn't read it in a
+  currency (`moves.read` false), "KIFF couldn't read the amount." in its place (16 semibold, in
+  the amber as text), and no figure; the same when KIFF sent a `moves` that doesn't read (fails
+  closed). Only with no `moves`, or a null one (an older KIFF), as before: in its own currency, or
+  saying it has none. A screen reader says it as drawn: "Amount: €20.00", or
+  that KIFF couldn't read it.
 - **What it asks** (16 semibold), and what it's for (14, soft) when the sample says.
 - **Why it's held**, as an amber chip (12 medium on the amber at 14%).
 - A screen reader reads the face as one sentence: "Rae asks: Refund a payment, €150. €150 is over
@@ -149,6 +155,11 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
   one-call limit and a total, and not approvable once, the total is the one named.
 - **Its amount:** a parameter KIFF declares a unit for, in that unit; else the parameter a breach
   sums, as a bare number.
+- **What it moves** (`moves`): KIFF's own read of a money call's amount, read apart, never a
+  failed hold (`held_moves::of`). It reads only as `read` false, or `read` true with `minor` and
+  `scale` whole numbers from 0, `currency` three capital letters and `text` that isn't blank once
+  its direction characters are gone (`held_moves::read`). It fails closed: any other shape KIFF
+  sends is unread, so the parameters' figure never comes back that way. Absent or null is none.
 - **When it lapses:** KIFF's time, else 10 minutes after it was held.
 - **Its taf:** the one Home lists for the KIFF agent it's held for, else "A taf".
 - Each held call is read on its own, as strictly as the iPad's decoder (`heldRead`,

@@ -371,6 +371,16 @@ impl Page {
             p.append(&head);
         }
         p.append(&text(&d.question, 17, 600, &["tafs-ink"]));
+        // A held money call's amount, KIFF's own: "Amount: …" when it read it, said in amber
+        // when it couldn't (as Android's and the iPhone's).
+        if let Ok(Some((line, unread))) = d.amount_line(&self.w) {
+            let color = if unread {
+                "tafs-amber-text"
+            } else {
+                "tafs-ink"
+            };
+            p.append(&text(&line, 15, 600, &[color]));
+        }
         if let (Some(pick), Some(why)) = (d.recommended(), &d.why) {
             let r = gtk::Box::new(gtk::Orientation::Vertical, 4);
             r.add_css_class("tafs-recommends");

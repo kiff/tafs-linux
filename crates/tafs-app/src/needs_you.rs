@@ -998,8 +998,12 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
         });
     }
     face.append(&head);
+    // A money call's amount is KIFF's own (`CardLines::amount`); when KIFF couldn't read it,
+    // that's said in its place, in amber, and no figure is drawn.
     if let Some(amount) = &c.amount {
         face.append(&text(amount, 44, 700, &["tafs-ink"]));
+    } else if let Some(unread) = &c.amount_unread {
+        face.append(&text(unread, 16, 600, &["tafs-amber-text"]));
     }
     face.append(&text(&c.summary, 16, 600, &["tafs-ink"]));
     if !c.context.is_empty() {

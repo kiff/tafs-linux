@@ -57,7 +57,11 @@ pub struct CardLines {
     /// When it was held: where its card goes in its taf's chat (`heldAt`).
     pub held_at: DateTime<Local>,
     pub expires_at: DateTime<Local>,
+    /// The amount: KIFF's own text for a money call it read (`moves`), else the figure as before.
     pub amount: Option<String>,
+    /// "KIFF couldn't read the amount." in the amount's place, for a money call KIFF couldn't
+    /// read in a currency (`moves.read` false): no figure is drawn then.
+    pub amount_unread: Option<String>,
     pub summary: String,
     pub context: String,
     pub reason: String,
@@ -287,9 +291,27 @@ pub fn lines(
             Some(t) => t.name.to_string(),
             None => w.line("needs_you.a_taf")?,
         };
-        let amount = match &call.amount {
-            Some(a) => Some(a.formatted(w)?),
-            None => None,
+        // A money call's amount is KIFF's own (`moves`, as Android's and the iPhone's): its text
+        // when KIFF read it in a currency, that it couldn't when it couldn't, never a figure
+        // worked out here; with no `moves`, the figure as before. A screen reader says it as
+        // the card draws it: "Amount: …", or that KIFF couldn't read it.
+        let (amount, amount_unread, spoken) = match &call.moves {
+            Some(m) if m.read => {
+                let text = m.text.clone().unwrap_or_default();
+                let said = w.get("needs_you.moves", &[("amount", &text)])?;
+                (Some(text), None, Some(said))
+            }
+            Some(_) => {
+                let unread = w.line("needs_you.moves_unread")?;
+                (None, Some(unread.clone()), Some(unread))
+            }
+            None => {
+                let figure = match &call.amount {
+                    Some(a) => Some(a.formatted(w)?),
+                    None => None,
+                };
+                (figure.clone(), None, figure)
+            }
         };
         let nothing_sent = w.line("needs_you.nothing_sent")?;
         let answers = if now >= call.expires_at {
@@ -324,7 +346,7 @@ pub fn lines(
             .into_iter()
             .flatten()
             .collect();
-        let what = [Some(call.summary.clone()), amount.clone()]
+        let what = [Some(call.summary.clone()), spoken]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -380,6 +402,7 @@ pub fn lines(
             )?,
             holder,
             amount,
+            amount_unread,
             summary: call.summary.clone(),
             context: call.context.clone(),
             reason: call.reason.clone(),
