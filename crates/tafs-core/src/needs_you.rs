@@ -254,6 +254,9 @@ pub struct NeedsYouLines {
     /// A taf's fill and click refused because it's closed on its Card, after the sign-ins, only
     /// for someone who may use Coach (`refusals`): each names its taf for Coach when Home does.
     pub refusals: Vec<crate::refusals::Refusal>,
+    /// Runs waiting on their taf's question, after the refusals (`replies_waiting`): only those
+    /// whose taf this computer lists, each with its row's key, since Open goes to its page.
+    pub questions: Vec<crate::replies_waiting::ReplyWaiting>,
     /// "Did this happen?": money calls KIFF can't prove, after Coach's waits (`unproven`).
     pub happened: Vec<crate::unproven::HappenedLines>,
     /// Card unit requests, after "Did this happen?" (`cardUnitExceptions`).
@@ -425,6 +428,7 @@ pub fn lines(
         held_sends: vec![],
         your_turns: vec![],
         refusals: vec![],
+        questions: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -494,8 +498,24 @@ pub fn with_waits(
     } else {
         vec![]
     };
+    // Open goes to the taf's page on Chat, so only a question whose taf is listed here.
+    lines.questions = home
+        .replies_waiting
+        .iter()
+        .filter_map(|q| {
+            let taf = home
+                .tafs
+                .iter()
+                .find(|t| t.id.as_deref() == Some(q.taf.as_str()))?;
+            Some(crate::replies_waiting::ReplyWaiting {
+                key: Some(taf.key()),
+                ..q.clone()
+            })
+        })
+        .collect();
     if !lines.steps.is_empty()
         || !lines.coach.is_empty()
+        || !lines.questions.is_empty()
         || !lines.sign_ins.is_empty()
         || !lines.held_sends.is_empty()
         || !lines.your_turns.is_empty()

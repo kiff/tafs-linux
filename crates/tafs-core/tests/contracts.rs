@@ -507,6 +507,7 @@ fn home_with_steps_and_coachs_waits() {
         held_sends: vec![],
         your_turns: vec![],
         refusals: vec![],
+        questions: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -560,6 +561,7 @@ fn home_with_hand_overs_in_planques_hosted_browser() {
         held_sends: vec![],
         your_turns: vec![],
         refusals: vec![],
+        questions: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -611,6 +613,7 @@ fn did_this_happen_beside_the_rest() {
         held_sends: vec![],
         your_turns: vec![],
         refusals: vec![],
+        questions: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -653,6 +656,7 @@ fn card_unit_requests_from_home() {
         held_sends: vec![],
         your_turns: vec![],
         refusals: vec![],
+        questions: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -734,6 +738,7 @@ fn knocks_at_a_tafs_doors() {
         held_sends: vec![],
         your_turns: vec![],
         refusals: vec![],
+        questions: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -1984,6 +1989,7 @@ fn needs_you_draws_refusals_for_someone_who_may_use_coach() {
         held_sends: vec![],
         your_turns: vec![],
         refusals: vec![],
+        questions: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -2184,4 +2190,56 @@ fn a_held_call_s_answer_by_time_is_in_the_language_s_own_digits() {
     .unwrap();
     let by = &o.held[0].answer_by;
     assert!(by.contains(&theirs) && !by.contains(&latin), "{by}");
+}
+
+/// A run waiting on its taf's question (`replies_waiting`, tafs docs/api.md "A taf's question"): in
+/// Needs you with its taf's row key, since Open goes to its page on Chat; one whose taf this
+/// computer doesn't list isn't drawn; and one alone is still something waiting.
+#[test]
+fn a_taf_s_question_waits_in_needs_you_with_its_taf_s_row() {
+    use tafs_core::home::Home;
+    use tafs_core::needs_you::{with_waits, NeedsYouLines};
+    // tafs cloud's Home contract, with its first taf's id the question's.
+    let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    answer["tafs"][0]["id"] = serde_json::json!("taf-aaaa");
+    answer["replies_waiting"] = serde_json::json!([
+            {"taf": {"id": "taf-aaaa", "name": "Refunds"}, "run": "run_1", "session": "sess_1", "card": "q1",
+             "question": "Which shop?", "choices": ["Decathlon"], "words": {"line": "Refunds asks: Which shop?", "open": "Open"}},
+            {"taf": {"id": "taf-gone", "name": "Old"}, "run": "run_2", "session": "sess_2", "card": "q2",
+             "question": "Which?", "words": {"line": "Old asks: Which?", "open": "Open"}}
+    ]);
+    let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
+    assert_eq!(home.replies_waiting.len(), 2);
+    let empty = NeedsYouLines {
+        title: "Needs you".into(),
+        cards: vec![],
+        steps: vec![],
+        coach: vec![],
+        set_all_aside: None,
+        opens_coach: false,
+        sign_ins: vec![],
+        held_sends: vec![],
+        your_turns: vec![],
+        refusals: vec![],
+        questions: vec![],
+        happened: vec![],
+        card_units: vec![],
+        knocks: vec![],
+        held_unread: None,
+        empty: Some(("Nothing is waiting.".into(), String::new())),
+    };
+    let lines = with_waits(empty, &home, false, &|_| false);
+    assert_eq!(lines.questions.len(), 1);
+    let q = &lines.questions[0];
+    assert_eq!(q.run, "run_1");
+    let listed = home
+        .tafs
+        .iter()
+        .find(|t| t.id.as_deref() == Some("taf-aaaa"))
+        .unwrap();
+    assert_eq!(q.key, Some(listed.key()));
+    assert_eq!(
+        lines.empty, None,
+        "a question waiting is never \"Nothing is waiting\""
+    );
 }

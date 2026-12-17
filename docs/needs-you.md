@@ -268,6 +268,17 @@ means "Nothing is waiting." doesn't show.
   Send it here: it's on planque's own view, so this computer never asks planque to send a held request.
 - The `needs-you-hands` screenshot shows a held send, a send that couldn't be shown and a "Your turn" step.
 
+## A taf's question
+
+Home's `replies_waiting` (tafs `docs/api.md`, "A taf's question"): a run of the person's own paused
+on its taf's question, oldest first, one per run, after the refusals (`replies_waiting.rs`, as
+Android's `ReplyWaitingPanel`). Every word but the eyebrow is tafs cloud's: Needs you in amber,
+`words.line`, and `words.open`. Open opens the taf's page, on Chat, where the question is and a
+reply goes to it ([chat.md](chat.md)). A row with no taf, run, chat or either of its words is left
+out, never Home, and a second for the same run too; only a question whose taf this computer lists
+is drawn, since Open goes to its page. A question still waits on the person, so "Nothing is
+waiting." isn't said while one is here.
+
 ## Did this happen?
 
 A money call whose outcome KIFF can't prove (`DidThisHappenCard`): its answer was lost, the tool

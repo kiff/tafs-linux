@@ -156,6 +156,79 @@ impl LoopCard {
     }
 }
 
+/// A taf's own question for the person its run acts for (kiff/agents' `ask_owner`, kiff/tafs
+/// `docs/chat.md` "A taf's question"), as Android's `AskOwnerCard`: its words and its choices are
+/// the taf's. A choice answers it on the taf's card route with the question's own chat; with
+/// choices or none, a message typed in that chat answers it too, and the run goes on where it
+/// stopped. It's words, never an approval: nothing here signs, and answering it widens nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TafQuestion {
+    pub id: String,
+    pub at: DateTime<Utc>,
+    /// The chat it waits in: kiff/agents takes a choice only from there.
+    pub session: String,
+    pub title: String,
+    pub text: String,
+    /// One button each, in the taf's own labels; none for a question answered in words.
+    pub options: Vec<crate::coach::Choice>,
+    /// kiff/agents' words for how it was answered, once it was (blank when it sends none); none
+    /// while it waits.
+    pub answered: Option<String>,
+}
+
+impl TafQuestion {
+    /// An `ask_owner` with its id and time; a choice with no label or no value is no button. One
+    /// the app can't read is none, never the thread with it.
+    fn read(v: &Value) -> Option<TafQuestion> {
+        let shown = object(v).ok()?;
+        let at = date(shown, "at").ok()?;
+        let session = text_if(shown, "session").ok()?;
+        let c = object(field(shown, "component")?).ok()?;
+        if text(c, "type").ok()? != "ask_owner" {
+            return None;
+        }
+        let id = text(c, "id").ok().filter(|id| !id.is_empty())?;
+        let words = |k: &str| {
+            c.get(k)
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        };
+        let options = c
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|o| {
+                        let label = o.get("label")?.as_str()?.trim();
+                        let value = o.get("value")?.as_str()?;
+                        (!label.is_empty() && !value.is_empty()).then(|| crate::coach::Choice {
+                            value: value.to_string(),
+                            label: label.to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let answered = shown.get("answer").filter(|a| a.is_object()).map(|a| {
+            a.get("words")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        });
+        Some(TafQuestion {
+            id,
+            at,
+            session: session.unwrap_or_default(),
+            title: words("title"),
+            text: words("text"),
+            options,
+            answered,
+        })
+    }
+}
+
 /// A taf's thread, oldest first (`TafsCloud.Thread`), and the session it's at work in now.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TafThread {
@@ -171,6 +244,8 @@ pub struct TafThread {
     pub ask_coach: Vec<AskCoachCard>,
     /// The loop cards a run waits on in this chat ("Still reading"), as the thread has them.
     pub loop_cards: Vec<LoopCard>,
+    /// The taf's own questions for the person (`ask_owner`), as the thread has them.
+    pub questions: Vec<TafQuestion>,
     /// Each run's result card no person's chat started (`results`), oldest first, one per run.
     pub results: Vec<crate::taf_result::RunResult>,
     /// Whether Talk can be drawn on this chat (`voice`), as tafs cloud says. None where it says
@@ -304,6 +379,7 @@ impl TafThread {
         let components = array_if(r, "components", |c| Ok(c.clone()))?.unwrap_or_default();
         let ask_coach = components.iter().filter_map(AskCoachCard::read).collect();
         let loop_cards = components.iter().filter_map(LoopCard::read).collect();
+        let questions = components.iter().filter_map(TafQuestion::read).collect();
         // Each leniently: one the app can't read is none, never the thread with it.
         let results = crate::taf_result::RunResult::unique(
             array_if(r, "results", |x| Ok(x.clone()))
@@ -322,6 +398,7 @@ impl TafThread {
             capped: cap("stopped").or_else(|| cap("capped")),
             ask_coach,
             loop_cards,
+            questions,
             results,
             voice: field(r, "voice").and_then(Voice::read),
             ended: RunEnded::read(r),
@@ -802,6 +879,33 @@ impl TafChat {
         Some((id.to_string(), body, what))
     }
 
+    /// A choice on the taf's question, as Android's `answerCard`, if it can go: the question waits,
+    /// the value is one of its choices, it has its own chat to send it with (kiff/agents takes it
+    /// only from there), and it wasn't answered here already. Then as a loop card's answer
+    /// (`loop_answered`, `loop_not_taken`). The component's id, the body, and its words for an error.
+    pub fn answer_question(&mut self, id: &str, value: &str) -> Option<(String, Vec<u8>, String)> {
+        let q = self.thread.questions.iter().find(|q| q.id == id)?;
+        if q.answered.is_some()
+            || q.session.is_empty()
+            || !q.options.iter().any(|o| o.value == value)
+            || self.loop_taken.contains(id)
+        {
+            return None;
+        }
+        let body = crate::coach_send::answer_body(
+            &crate::coach_send::AnswerValue::Text(value.to_string()),
+            Some(q.session.as_str()),
+        );
+        let what = if q.text.is_empty() {
+            q.title.clone()
+        } else {
+            q.text.clone()
+        };
+        self.loop_taken.insert(id.to_string());
+        self.error = None;
+        Some((id.to_string(), body, what))
+    }
+
     /// tafs cloud took the loop card's answer: the taf is at work again, read as thinking until
     /// its run is followed, and that run is followed again even if it was before the pause.
     pub fn loop_answered(&mut self, run: &str, now: DateTime<Utc>) {
@@ -1253,6 +1357,8 @@ pub enum Item<'a> {
     AskCoach(&'a AskCoachCard),
     /// A run asking whether to read on (the loop card), at its time.
     Loop(&'a LoopCard),
+    /// The taf's own question for the person (`ask_owner`), where it was asked.
+    Question(&'a TafQuestion),
     /// What a run no person's chat started found (its result card), at the run's start, in place
     /// by its id as the run goes on.
     Result(&'a crate::taf_result::RunResult),
@@ -1278,6 +1384,7 @@ impl Item<'_> {
             Item::Held { key, .. } => format!("k|{key}"),
             Item::AskCoach(c) => format!("a|{}", c.id),
             Item::Loop(c) => format!("l|{}", c.id),
+            Item::Question(q) => format!("q|{}", q.id),
             Item::Result(r) => format!("r|{}", r.id),
             Item::Outcome(e) => format!("k|{}", e.id),
             Item::Knock(k) => format!("d|{}", k.id),
@@ -1291,6 +1398,7 @@ impl Item<'_> {
             Item::Held { at, .. } => *at,
             Item::AskCoach(c) => c.at,
             Item::Loop(c) => c.at,
+            Item::Question(q) => q.at,
             Item::Result(r) => r.at,
             // When the owner answered it: after the taf's "waiting for your approval" and before
             // what it did next. Without the answer's time, where its card was: when it was made.
@@ -1368,6 +1476,7 @@ pub fn items_with<'a>(
     all.extend(held.iter().map(|(key, at)| Item::Held { key, at: *at }));
     all.extend(thread.ask_coach.iter().map(Item::AskCoach));
     all.extend(thread.loop_cards.iter().map(Item::Loop));
+    all.extend(thread.questions.iter().map(Item::Question));
     all.extend(thread.results.iter().map(Item::Result));
     // A stable sort: by time, then the order they came in.
     all.sort_by_key(|i| i.at());
@@ -1407,6 +1516,7 @@ pub fn items_of<'a>(
     all.extend(c.knocks.iter().map(Item::Knock));
     all.extend(c.thread.ask_coach.iter().map(Item::AskCoach));
     all.extend(c.thread.loop_cards.iter().map(Item::Loop));
+    all.extend(c.thread.questions.iter().map(Item::Question));
     all.extend(c.thread.results.iter().map(Item::Result));
     // What became of its calls, done or not (kiff/tafs#115); those of the answer streaming now
     // are placed in it.
@@ -1647,6 +1757,18 @@ pub enum Line {
     /// The loop card ("Still reading"), in tafs cloud's words: its answers while it waits, else
     /// how it was answered. `taken`: answered here, so its answers are off until the thread says.
     Loop {
+        id: String,
+        title: String,
+        text: String,
+        options: Vec<crate::coach::Choice>,
+        answered: Option<String>,
+        taken: bool,
+    },
+    /// The taf's own question (`AskOwnerCard`): its title and words, one outlined button per
+    /// choice while it waits, else how it was answered. With no choices, the question alone: a
+    /// message typed in the chat answers it. `taken`: a choice went here, so the choices are off
+    /// until the thread says.
+    Question {
         id: String,
         title: String,
         text: String,
@@ -1977,6 +2099,14 @@ pub fn lines(
                 options: card.options.clone(),
                 answered: card.answered.clone(),
                 taken: c.loop_taken.contains(&card.id),
+            },
+            Item::Question(q) => Line::Question {
+                id: q.id.clone(),
+                title: q.title.clone(),
+                text: q.text.clone(),
+                options: q.options.clone(),
+                answered: q.answered.clone(),
+                taken: c.loop_taken.contains(&q.id),
             },
             Item::AskCoach(card) => Line::AskCoach {
                 text: card.text.clone(),

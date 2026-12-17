@@ -2307,6 +2307,60 @@ impl Page {
         p.upcast()
     }
 
+    /// The taf's own question (`AskOwnerCard`), on the panel with an amber edge: its title and
+    /// words, then one outlined button per choice in the taf's own labels while it waits, else how
+    /// it was answered. With no choices it's the question alone: a message typed in this chat
+    /// answers it. It's words, never an approval: nothing is signed.
+    fn question_card(
+        self: &Rc<Self>,
+        id: &str,
+        title: &str,
+        words: &str,
+        options: &[tafs_core::coach::Choice],
+        answered: Option<&str>,
+        taken: bool,
+    ) -> gtk::Widget {
+        let p = panel(false);
+        p.add_css_class("amber-edge");
+        p.set_widget_name(&format!("taf-chat.question.{id}"));
+        if !title.is_empty() {
+            p.append(&text(title, 15, 600, &["tafs-ink"]));
+        }
+        if !words.is_empty() {
+            p.append(&text(words, 14, 400, &["tafs-ink"]));
+        }
+        match answered {
+            Some(how) => {
+                if !how.is_empty() {
+                    p.append(&text(how, 13, 400, &["tafs-dim"]));
+                }
+            }
+            None => {
+                for o in options {
+                    let b = outline(&o.label);
+                    b.set_widget_name(&format!("taf-chat.question.{id}.{}", o.value));
+                    b.set_sensitive(!taken);
+                    let (me, id, value) = (self.clone(), id.to_string(), o.value.clone());
+                    b.connect_clicked(move |_| me.answer_question(&id, &value));
+                    p.append(&b);
+                }
+            }
+        }
+        p.upcast()
+    }
+
+    /// A choice on the taf's question (Android's `answerCard`): its value to the taf's own route
+    /// with the question's own chat, then as a loop card's answer.
+    fn answer_question(self: &Rc<Self>, id: &str, value: &str) {
+        if !matches!(self.source, ChatSource::Cloud { .. }) {
+            return;
+        }
+        let Some(sent) = self.chat.borrow_mut().answer_question(id, value) else {
+            return;
+        };
+        self.send_answer(sent);
+    }
+
     /// `answerLoopCard`: the answer goes to the taf's own route with the card's chat
     /// (`POST /v1/tafs/{id}/components/{component}/answer`), unsigned as the session. Taken, the
     /// thread is read again and the run that waited is followed to its end. A card that no
@@ -2315,9 +2369,15 @@ impl Page {
         if !matches!(self.source, ChatSource::Cloud { .. }) {
             return;
         }
-        let Some((component, body, what)) = self.chat.borrow_mut().answer_loop(id, value) else {
+        let Some(sent) = self.chat.borrow_mut().answer_loop(id, value) else {
             return;
         };
+        self.send_answer(sent);
+    }
+
+    /// A card's answer taken off here (a loop card's or a question's): sent, then as
+    /// `answer_loop` says.
+    fn send_answer(self: &Rc<Self>, (component, body, what): (String, Vec<u8>, String)) {
         self.draw();
         let p = self.clone();
         glib::spawn_future_local(async move {
@@ -2803,6 +2863,14 @@ impl Page {
                     answered,
                     taken,
                 } => self.loop_card(id, title, words, options, answered.as_deref(), *taken),
+                Line::Question {
+                    id,
+                    title,
+                    text: words,
+                    options,
+                    answered,
+                    taken,
+                } => self.question_card(id, title, words, options, answered.as_deref(), *taken),
                 Line::AskCoach { text: words, ask } => {
                     let p = panel(false);
                     let l = text(words, 15, 400, &["tafs-ink"]);
