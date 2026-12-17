@@ -1,0 +1,80 @@
+{
+  "drf_refunds": {
+    "status": 200,
+    "answer": {
+      "id": "drf_refunds",
+      "agent_id": "refunds-acme",
+      "status": "draft",
+      "version": "v1",
+      "label": "Refunds",
+      "cards": [
+        {
+          "grants": [
+            {
+              "action": "stripe__create_refund",
+              "title": "Refund a payment",
+              "per_action_max": [
+                {
+                  "quantity": "sum(amount)",
+                  "max": 5000,
+                  "unit": "EUR",
+                  "scale": 2
+                }
+              ]
+            },
+            {
+              "action": "stripe__list_charges",
+              "title": "Read payments"
+            }
+          ],
+          "aggregates": [
+            {
+              "quantity": "sum(amount)",
+              "limit": 50000,
+              "window": "calendar_day",
+              "unit": "EUR",
+              "scale": 2
+            },
+            {
+              "quantity": "count",
+              "limit": 20,
+              "window": "calendar_day"
+            }
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "group": "goes_ahead",
+          "category": "read",
+          "words": "Looks up the payments the job needs"
+        },
+        {
+          "group": "goes_ahead",
+          "category": "search",
+          "words": "Searches your payments by customer or order"
+        },
+        {
+          "group": "asks_first",
+          "category": "money",
+          "words": "Refunds a payment, up to €50 each and €500 a day; any refund asks you first"
+        },
+        {
+          "group": "asks_first",
+          "category": "unclear",
+          "words": "Anything it can't read clearly asks you first"
+        },
+        {
+          "group": "hands_to_you",
+          "category": "send",
+          "words": "Writing to the customer is yours: it drafts the reply for you"
+        },
+        {
+          "group": "cant",
+          "category": "data_out",
+          "words": "Can't send your payments' data anywhere else"
+        }
+      ]
+    }
+  }
+}

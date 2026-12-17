@@ -221,8 +221,18 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   line when the connection is already done, else Coach's title and words for it, since this
   computer reads no grant from planque), the taf's Card as KIFF drafted it (its title, or tafs
   cloud's words when it's the one approved next, then its lines in monospace: KIFF's own, else
-  `DraftCard.lines` in the app's words, two grants that read alike each adding their action),
-  or, while it isn't read, "Reading KIFF's words…", or KIFF's reason with Try again, which reads
+  `DraftCard.lines` in the app's words, two grants that read alike each adding their action;
+  when the draft as shown carries KIFF's `lines` by category (`drafts::may_do_lines`, read
+  whole or not at all: one line with a group KIFF doesn't name, no category or no words and none
+  is kept, so no permission is left unread), those in their place,
+  as design/card-lines-apple-mockup's frames draw them: "What this taf may do", then each of the
+  four groups that has a line (Goes ahead, Asks you first, Hands to you, Can't), its dot and title
+  in its tone, each line in KIFF's words with its category's name as a chip (`card.category.<id>`;
+  an id KIFF adds later has none), and `may_do.one_approval` right above where the buttons go.
+  With the person's picks, once KIFF's preview for them is read, the lines are the preview's own
+  (a preview with none is drawn from its Cards); until it's read, they're the draft's as drafted,
+  as its Cards' lines are. This computer approves no Card, so the approval
+  still goes to the phone), or, while it isn't read, "Reading KIFF's words…", or KIFF's reason with Try again, which reads
   it again; tafs cloud's line for a Card approved next on a card with no draft, then
   **tafs cloud's `wider.words`** in the amber (14 medium, as `WiderLine`), above where the buttons
   go, then why this computer can't approve (`ApprovalGate`'s line) in the buttons' place.

@@ -562,8 +562,12 @@ pub fn reason_breach(e: &CardException) -> Option<&Breach> {
 }
 
 /// `moneyReason`: "€150 is over the €100 limit for one call", when KIFF declares the limit's
-/// unit and it's the amount's.
+/// unit and it's the amount's. None once KIFF sends `moves` (read, unread or a shape that doesn't
+/// read): the amount is then KIFF's own, so no figure is built here from the parameters.
 pub fn money_reason(w: &WordBook, e: &CardException) -> Result<Option<String>, WordsError> {
+    if crate::held_moves::of(&e.moves).is_some() {
+        return Ok(None);
+    }
     let Some(b) = reason_breach(e) else {
         return Ok(None);
     };

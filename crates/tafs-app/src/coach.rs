@@ -3695,6 +3695,7 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             lines,
             kinds,
             draft,
+            may_do,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
             v.add_css_class("tafs-card-words");
@@ -3711,11 +3712,31 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             } else {
                 "tafs-ink"
             };
-            for line in lines {
-                v.append(&text(line, 12, 400, &[tone, "tafs-mono"]));
+            // KIFF's lines by category when the draft as shown carries them (with picks, the
+            // preview's own), else its Cards' lines.
+            if let Some(m) = may_do {
+                let section = may_do_section(m);
+                if next_words.is_some() {
+                    section.set_opacity(0.6);
+                }
+                v.append(&section);
+            } else {
+                for line in lines {
+                    v.append(&text(line, 12, 400, &[tone, "tafs-mono"]));
+                }
             }
             if let Some(k) = kinds {
                 v.append(&kinds_section(page, draft, k));
+            }
+            // Right above Approve: the one approval is the agreement.
+            if let Some(m) = may_do {
+                let l = text(&m.one_approval, 13, 400, &["tafs-soft"]);
+                l.set_widget_name("may-do.one-approval");
+                l.set_margin_top(10);
+                if next_words.is_some() {
+                    l.set_opacity(0.6);
+                }
+                v.append(&l);
             }
             v.upcast()
         }
@@ -3743,6 +3764,52 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
         }
         DraftShown::Reading(words) => text(words, 13, 400, &["tafs-dim"]).upcast(),
     }
+}
+
+/// What this taf may do for this job, as KIFF serves it on the draft (`lines`,
+/// design/card-lines.md), drawn by design/card-lines-apple-mockup's frames: the groups in order,
+/// each only with a line, its dot and title in its tone; each line in KIFF's words with its
+/// category's name as a chip. Every word is KIFF's or the shared words.
+fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Widget {
+    use tafs_core::drafts::MayDoGroup;
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    v.set_widget_name("approval.may-do");
+    let heading = text(&m.heading, 17, 600, &["tafs-ink"]);
+    heading.set_accessible_role(gtk::AccessibleRole::Heading);
+    v.append(&heading);
+    for g in &m.groups {
+        let (dot, tone) = match g.group {
+            MayDoGroup::GoesAhead => ("ok", "tafs-ok"),
+            MayDoGroup::AsksFirst => ("amber", "tafs-amber-text"),
+            MayDoGroup::HandsToYou => ("blue", "tafs-blue"),
+            MayDoGroup::Cant => ("no", "tafs-no"),
+        };
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        head.set_margin_top(8);
+        let d = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        d.add_css_class("tafs-may-do-dot");
+        d.add_css_class(dot);
+        d.set_valign(gtk::Align::Center);
+        d.set_accessible_role(gtk::AccessibleRole::Presentation);
+        head.append(&d);
+        let title = text(&g.title.to_uppercase(), 11, 600, &[tone]);
+        title.set_accessible_role(gtk::AccessibleRole::Heading);
+        head.append(&title);
+        v.append(&head);
+        for line in &g.lines {
+            let row = gtk::Box::new(gtk::Orientation::Vertical, 5);
+            row.add_css_class("tafs-may-do-line");
+            row.set_widget_name(&format!("may-do.{}.{}", g.group.id(), line.category));
+            row.append(&text(&line.words, 14, 400, &["tafs-ink"]));
+            if let Some(name) = &line.category_name {
+                let chip = text(name, 11, 400, &["tafs-soft", "tafs-may-do-chip"]);
+                chip.set_halign(gtk::Align::Start);
+                row.append(&chip);
+            }
+            v.append(&row);
+        }
+    }
+    v.upcast()
 }
 
 /// What this taf may do, by kind, under the Card being approved (`ToolKindsSection`): each kind

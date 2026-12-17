@@ -27,9 +27,16 @@ pub struct Lines {
 /// the zone's short name when this computer's clock differs then).
 pub fn lines(w: &WordBook, hold: &CardException, taf: Option<&str>) -> Result<Lines, WordsError> {
     let call = held::held(w, hold, "")?;
-    let amount = match &call.amount {
-        Some(m) => Some(m.formatted(w)?),
-        None => None,
+    // As the Needs you card: a money call's amount is KIFF's own (`moves`), its text when KIFF
+    // read it and that it couldn't when it couldn't, never a figure worked out here; with no
+    // `moves`, the figure as before.
+    let amount = match &call.moves {
+        Some(m) if m.read => m.text.clone(),
+        Some(_) => Some(w.line("needs_you.moves_unread")?),
+        None => match &call.amount {
+            Some(m) => Some(m.formatted(w)?),
+            None => None,
+        },
     };
     let what = [Some(call.summary.clone()), amount]
         .into_iter()

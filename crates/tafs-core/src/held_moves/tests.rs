@@ -183,3 +183,55 @@ fn a_brief_decision_says_kiffs_amount_and_any_other_decision_none() {
     );
     assert_eq!(plain.amount_line(&w).unwrap(), None);
 }
+
+/// The same refund, with a breach that declares its unit, so the app's own money line can be
+/// built from the parameters ("€9,999.00 is over the €40.00 limit for one call").
+fn exception_with_unit(moves: Option<Value>) -> CardException {
+    let mut e = exception(moves);
+    e.breaches[0].unit = Some("EUR".into());
+    e.breaches[0].scale = Some(2);
+    e
+}
+
+/// When KIFF's `reason_text` is empty, the reason line once came from the parameters. Once KIFF
+/// sends `moves`, in any shape, no figure is built here: not in the reason, nor in the notification.
+#[test]
+fn the_reason_line_builds_no_figure_once_kiff_sends_its_moves() {
+    let w = en();
+    let older = held(&w, &exception_with_unit(None), "refunds").unwrap();
+    assert!(
+        older.reason.contains("9,999") && older.reason.contains("40"),
+        "an older KIFF, with no moves: the line as before: {}",
+        older.reason
+    );
+    for moves in [kiff_read(), json!({"read": false}), json!("€20")] {
+        let call = held(&w, &exception_with_unit(Some(moves.clone())), "refunds").unwrap();
+        assert!(!call.reason.contains("9,999"), "{moves}: {}", call.reason);
+        assert!(!call.reason.is_empty(), "{moves}: a reason is still said");
+        let alert =
+            crate::hold_alert::lines(&w, &exception_with_unit(Some(moves.clone())), None).unwrap();
+        assert!(!alert.body.contains("9,999"), "{moves}: {}", alert.body);
+    }
+    let read = crate::hold_alert::lines(&w, &exception_with_unit(Some(kiff_read())), None).unwrap();
+    assert!(
+        read.body.contains("€20.00"),
+        "KIFF's own amount: {}",
+        read.body
+    );
+    let unread =
+        crate::hold_alert::lines(&w, &exception_with_unit(Some(json!({"read": false}))), None)
+            .unwrap();
+    assert!(
+        unread.body.contains("KIFF couldn't read the amount."),
+        "{}",
+        unread.body
+    );
+    let null = held(&w, &exception_with_unit(Some(Value::Null)), "refunds").unwrap();
+    assert!(null.reason.contains("9,999"), "a null moves: as before");
+    let before = crate::hold_alert::lines(&w, &exception_with_unit(None), None).unwrap();
+    assert!(
+        before.body.contains("9,999"),
+        "an older KIFF: {}",
+        before.body
+    );
+}

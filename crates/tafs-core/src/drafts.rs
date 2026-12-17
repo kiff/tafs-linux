@@ -236,6 +236,86 @@ pub struct AgentDraft {
     pub from_hold: Option<String>,
     /// A Card it retires whose terms only KIFF's lines can word was sent without them (`words_missing`).
     pub retires_unworded: bool,
+    /// What its owner reads, by category (KIFF's `lines` on the draft, design/card-lines.md): each
+    /// line's group, category and served words. Empty from a draft with none, or none that reads:
+    /// it's then drawn from its Cards as before.
+    pub may_do: Vec<MayDoLine>,
+}
+
+/// One of the four groups a draft's lines go in, in the order the approval draws them
+/// (design/card-lines-apple-mockup): Goes ahead, Asks you first, Hands to you, Can't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MayDoGroup {
+    GoesAhead,
+    AsksFirst,
+    HandsToYou,
+    Cant,
+}
+
+impl MayDoGroup {
+    /// The approval's order.
+    pub const ORDER: [MayDoGroup; 4] = [
+        MayDoGroup::GoesAhead,
+        MayDoGroup::AsksFirst,
+        MayDoGroup::HandsToYou,
+        MayDoGroup::Cant,
+    ];
+
+    /// KIFF's id for it, as served; none for any other.
+    pub fn of(id: &str) -> Option<MayDoGroup> {
+        Some(match id {
+            "goes_ahead" => MayDoGroup::GoesAhead,
+            "asks_first" => MayDoGroup::AsksFirst,
+            "hands_to_you" => MayDoGroup::HandsToYou,
+            "cant" => MayDoGroup::Cant,
+            _ => return None,
+        })
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            MayDoGroup::GoesAhead => "goes_ahead",
+            MayDoGroup::AsksFirst => "asks_first",
+            MayDoGroup::HandsToYou => "hands_to_you",
+            MayDoGroup::Cant => "cant",
+        }
+    }
+}
+
+/// A draft's line: its group, KIFF's category id, and KIFF's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MayDoLine {
+    pub group: MayDoGroup,
+    pub category: String,
+    pub words: String,
+}
+
+/// A draft's `lines`, read whole or not at all: if one line has a group KIFF doesn't name, no
+/// category or no words, none is kept, and the approval draws the Cards' lines instead, so no
+/// permission is ever left unread (as on the phones). The draft still reads; anything that isn't a
+/// list is none. KIFF's words lose their direction characters and are drawn as plain text.
+pub fn may_do_lines(v: Option<&Value>) -> Vec<MayDoLine> {
+    let Some(list) = v.and_then(Value::as_array) else {
+        return vec![];
+    };
+    let read = |l: &Value| {
+        let o = l.as_object()?;
+        let group = MayDoGroup::of(o.get("group")?.as_str()?)?;
+        let category = o.get("category")?.as_str()?.trim().to_string();
+        let words = crate::held::visible(o.get("words")?.as_str()?)
+            .trim()
+            .to_string();
+        (!category.is_empty() && !words.is_empty()).then_some(MayDoLine {
+            group,
+            category,
+            words,
+        })
+    };
+    // One line that doesn't read and none are kept: never a list with a permission missing.
+    list.iter()
+        .map(read)
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 impl DraftCard {
@@ -449,6 +529,7 @@ impl AgentDraft {
             cards: array_if(o, "cards", draft_card)?,
             no_tools: bool_if(o, "no_tools")?,
             label: text_if(o, "label")?,
+            may_do: may_do_lines(o.get("lines")),
         })
     }
 

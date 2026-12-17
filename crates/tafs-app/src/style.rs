@@ -291,6 +291,15 @@ entry.tafs-record-search { background-color: @tafs_panel; border: 1px solid @taf
 .tafs-kind-dot.ok { background-color: @tafs_ok; }
 .tafs-kind-dot.amber { background-color: @tafs_amber; }
 .tafs-kind-dot.no { background-color: @tafs_no; }
+/* The Card's lines by category (design/card-lines-apple-mockup): a 7-point dot in the group's
+   tone, each line on the panel, its category's name a chip on the raised. */
+.tafs-may-do-dot { border-radius: 4px; min-width: 7px; min-height: 7px; }
+.tafs-may-do-dot.ok { background-color: @tafs_ok; }
+.tafs-may-do-dot.amber { background-color: @tafs_amber; }
+.tafs-may-do-dot.blue { background-color: @tafs_blue; }
+.tafs-may-do-dot.no { background-color: @tafs_no; }
+.tafs-may-do-line { background-color: @tafs_panel; border-radius: 12px; padding: 9px 12px; }
+.tafs-may-do-chip { background-color: @tafs_raised; border-radius: 999px; padding: 2px 7px; }
 .tafs-kind-dot.dim { background-color: @tafs_dim; }
 .tafs-time { font-size: 12px; }
 button.tafs-reads { background: none; box-shadow: none; border: none; color: @tafs_ok; font-size: 13px; font-weight: 400; padding: 0 4px; min-height: 0; }
