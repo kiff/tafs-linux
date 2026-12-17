@@ -973,11 +973,14 @@ pub fn planque_safe(
         .set("Accept-Language", &accept_language(languages))
         .set("X-Time-Zone", &zone)
         .set(tafs_core::planque::HEADER, &proof);
-    // A decline's POST goes with the empty body it was signed over, said as such.
-    Kiff::read(if route.method() == "POST" {
-        request.send_bytes(b"")
-    } else {
-        request.call()
+    // A decline's POST goes with the empty body it was signed over, said as such; a pictures off's
+    // PUT with the fixed body it was signed over (`Safe::body`).
+    Kiff::read(match route.method() {
+        "POST" => request.send_bytes(b""),
+        "PUT" => request
+            .set("Content-Type", "application/json")
+            .send_bytes(route.body()),
+        _ => request.call(),
     })
 }
 

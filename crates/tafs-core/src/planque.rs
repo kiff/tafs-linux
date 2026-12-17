@@ -132,6 +132,15 @@ pub enum Safe<'a> {
     /// for one. Should it ever answer `window_required`, that's said as "Approve on your phone
     /// instead".
     Decline(&'a str, &'a str),
+    /// `PUT …/chromes/{chrome}/pictures` with `{"keep":false}`: the person who paired that Chrome
+    /// stops it keeping pictures of its steps, and planque deletes the ones kept. It only takes
+    /// away; turning them back on is signed from the phone, never here. planque refuses anyone but
+    /// the pairer.
+    PicturesOff(&'a str),
+    /// `PUT …/chromes/pictures` with `{"off":true}`: an Admin (`account.settings`) stops kept
+    /// pictures for every Chrome on the account, and planque deletes them. Only off: back on is the
+    /// phone's.
+    PicturesOffAll,
 }
 
 impl Safe<'_> {
@@ -146,6 +155,17 @@ impl Safe<'_> {
             | Safe::ExportAccount => "GET",
             Safe::Unpair(_) | Safe::Disconnect(_) => "DELETE",
             Safe::Decline(..) => "POST",
+            Safe::PicturesOff(_) | Safe::PicturesOffAll => "PUT",
+        }
+    }
+
+    /// The body as sent and signed: fixed for each route, so this computer can only ever send the
+    /// off direction.
+    pub fn body(self) -> &'static [u8] {
+        match self {
+            Safe::PicturesOff(_) => br#"{"keep":false}"#,
+            Safe::PicturesOffAll => br#"{"off":true}"#,
+            _ => b"",
         }
     }
 
@@ -182,6 +202,12 @@ impl Safe<'_> {
                 segment(grant),
                 segment(hand)
             ),
+            Safe::PicturesOff(chrome) => format!(
+                "/v1/accounts/{}/chromes/{}/pictures",
+                segment(tenant),
+                segment(chrome)
+            ),
+            Safe::PicturesOffAll => format!("/v1/accounts/{}/chromes/pictures", segment(tenant)),
         }
     }
 }
@@ -191,7 +217,8 @@ impl Safe<'_> {
 /// device's id in KIFF, which planque asks KIFF about.
 pub fn safe_proof(key: &DeviceKey, device: &str, tenant: &str, base: &str, route: Safe) -> String {
     let at = signing_time();
-    let bytes = message(base, tenant, route.method(), &route.path(tenant), b"", &at);
+    let body = route.body();
+    let bytes = message(base, tenant, route.method(), &route.path(tenant), body, &at);
     format!("t={at},v1={},d={device}", key.sign_b64(&bytes))
 }
 
@@ -293,12 +320,13 @@ mod tests {
         let root = env!("CARGO_MANIFEST_DIR");
         let source = std::fs::read_to_string(format!("{root}/src/planque.rs")).unwrap();
         let code = &source[..source.find("#[cfg(test)]").unwrap()];
-        // One signature, in `safe_proof`, over a `Safe` route with no body, and nothing else.
+        // One signature, in `safe_proof`, over a `Safe` route and its fixed body, and nothing else.
         assert_eq!(code.matches("sign_b64(").count(), 1);
         assert_eq!(code.matches("message(base, tenant, ").count(), 1);
+        assert!(code.contains(r#"let body = route.body();"#));
         assert!(code
-            .contains(r#"message(base, tenant, route.method(), &route.path(tenant), b"", &at)"#));
-        for route in ["approve", "confirm", "pairings", "PUT", "PATCH", "w="] {
+            .contains(r#"message(base, tenant, route.method(), &route.path(tenant), body, &at)"#));
+        for route in ["approve", "confirm", "pairings", "PATCH", "w="] {
             assert!(!code.contains(&format!("\"{route}")), "{route}");
         }
         // POST only for a hand's decline, which only ends that one hand: never its view or its send.
@@ -311,6 +339,12 @@ mod tests {
             Safe::Decline("g/1", "h 1").path("t 1"),
             "/v1/accounts/t%201/grants/g%2F1/hands/h%201/decline"
         );
+        // PUT only for a pictures off, with its fixed off body: never a body that turns pictures on.
+        assert_eq!(code.matches("\"PUT\"").count(), 1);
+        assert!(code.contains(r#"Safe::PicturesOff(_) | Safe::PicturesOffAll => "PUT""#));
+        assert_eq!(code.matches(r##"=> br#"##).count(), 2);
+        assert!(code.contains(r##"Safe::PicturesOff(_) => br#"{"keep":false}"#"##));
+        assert!(code.contains(r##"Safe::PicturesOffAll => br#"{"off":true}"#"##));
         // DELETE only for what takes access away: unpairing a Chrome, and ending a connection.
         assert_eq!(code.matches("\"DELETE\"").count(), 1);
         assert!(code.contains(r#"Safe::Unpair(_) | Safe::Disconnect(_) => "DELETE""#));
@@ -535,5 +569,45 @@ mod tests {
             "/v1/accounts/t1/grants/b%2F1/channels"
         );
         assert_eq!(Safe::Channels("b1").method(), "GET");
+    }
+    /// The pictures sends only ever go off: each route's body is fixed, signed and sent as is, and
+    /// no route of this computer's carries `"keep":true` or `"off":false`. Planted: an on send added.
+    #[test]
+    fn the_pictures_routes_only_send_off() {
+        let off = Safe::PicturesOff("chr 1");
+        assert_eq!(off.method(), "PUT");
+        assert_eq!(
+            off.path("t 1"),
+            "/v1/accounts/t%201/chromes/chr%201/pictures"
+        );
+        assert_eq!(off.body(), br#"{"keep":false}"#);
+        let all = Safe::PicturesOffAll;
+        assert_eq!(all.method(), "PUT");
+        assert_eq!(all.path("t 1"), "/v1/accounts/t%201/chromes/pictures");
+        assert_eq!(all.body(), br#"{"off":true}"#);
+        for route in [
+            Safe::Grants,
+            Safe::Chromes,
+            Safe::Unpair("c"),
+            Safe::Disconnect("g"),
+            Safe::Shots("o"),
+            Safe::Shot("s"),
+            Safe::Channels("g"),
+            Safe::ExportMine,
+            Safe::ExportAccount,
+            Safe::Decline("g", "h"),
+            off,
+            all,
+        ] {
+            let body = String::from_utf8_lossy(route.body()).replace(' ', "");
+            assert!(
+                !body.contains(r#""keep":true"#) && !body.contains(r#""off":false"#),
+                "{route:?} widens: {body}"
+            );
+            assert!(
+                route.method() != "PUT" || !route.body().is_empty(),
+                "{route:?}"
+            );
+        }
     }
 }

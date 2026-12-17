@@ -61,6 +61,27 @@ fn read(w: &WordBook, source: &ChromeSource) -> Result<Listed, String> {
     }
 }
 
+/// A pictures off (`Safe::PicturesOff` for one Chrome, `Safe::PicturesOffAll` for every Chrome):
+/// planque's answer body once it took it, or None.
+fn pictures_off(source: &ChromeSource, route: Safe) -> Option<Vec<u8>> {
+    let ChromeSource::Cloud { kept, languages } = source else {
+        return None;
+    };
+    let device = crate::coach::this_device(kept, languages)?;
+    match crate::kiff::planque_safe(kept, &device, languages, route) {
+        Ok(a) if (200..300).contains(&a.status) => Some(a.body),
+        _ => None,
+    }
+}
+
+/// Reads the list again, once planque changed it.
+fn reload() {
+    let load = RELOAD.with(|r| r.borrow().as_ref().and_then(|w| w.upgrade()));
+    if let Some(load) = load {
+        load();
+    }
+}
+
 /// Unpair (`removeChrome`): true once planque took it away.
 fn unpair(source: &ChromeSource, id: &str) -> bool {
     let ChromeSource::Cloud { kept, languages } = source else {
@@ -127,7 +148,7 @@ pub fn tool_titles(source: &ChromeSource) -> std::collections::HashMap<String, S
 /// Whether planque offers Chrome to this person: its list read (How tafs works' Chrome section,
 /// the iPad's `model.chromes != nil`). A failed read is no.
 pub fn offered(w: &WordBook, source: &ChromeSource) -> bool {
-    matches!(read(w, source), Ok(Listed::Chromes(_)))
+    matches!(read(w, source), Ok(Listed::Chromes(..)))
 }
 
 /// Connect apps' "Pair a Chrome", as Account's Chrome row: hidden until planque lists Chromes for
@@ -138,7 +159,7 @@ pub fn show_when_offered(w: Rc<WordBook>, source: ChromeSource, widget: &gtk::Wi
     glib::spawn_future_local(async move {
         let words = (*w).clone();
         let read = gio::spawn_blocking(move || read(&words, &source)).await;
-        if let (Ok(Ok(Listed::Chromes(_))), Some(widget)) = (read, widget.upgrade()) {
+        if let (Ok(Ok(Listed::Chromes(..))), Some(widget)) = (read, widget.upgrade()) {
             widget.set_visible(true);
         }
     });
@@ -151,14 +172,18 @@ pub fn show_row_when_offered(w: Rc<WordBook>, source: ChromeSource, row: &gtk::L
     glib::spawn_future_local(async move {
         let words = (*w).clone();
         let read = gio::spawn_blocking(move || read(&words, &source)).await;
-        if let (Ok(Ok(Listed::Chromes(_))), Some(row)) = (read, row.upgrade()) {
+        if let (Ok(Ok(Listed::Chromes(..))), Some(row)) = (read, row.upgrade()) {
             row.set_visible(true);
         }
     });
 }
 
 /// `ChromesView`: the Chromes, each with Unpair behind its question; Pair a Chrome; the footers.
-pub fn page(w: Rc<WordBook>, source: ChromeSource) -> gtk::Widget {
+pub fn page(
+    w: Rc<WordBook>,
+    source: ChromeSource,
+    capabilities: Option<Vec<String>>,
+) -> gtk::Widget {
     let Ok(lines) = chrome::lines(&w) else {
         return gtk::Box::new(gtk::Orientation::Vertical, 0).upcast();
     };
@@ -222,10 +247,12 @@ pub fn page(w: Rc<WordBook>, source: ChromeSource) -> gtk::Widget {
     )));
     crate::widgets::ground(&scroller);
 
+    let capabilities = Rc::new(capabilities);
     let load: Rc<dyn Fn()> = {
         let (w, source, list) = (w.clone(), source.clone(), list.clone());
         Rc::new(move || {
             let (w, source, list) = (w.clone(), source.clone(), list.clone());
+            let capabilities = capabilities.clone();
             glib::spawn_future_local(async move {
                 let (words, s2) = ((*w).clone(), source.clone());
                 let read = gio::spawn_blocking(move || read(&words, &s2))
@@ -237,7 +264,9 @@ pub fn page(w: Rc<WordBook>, source: ChromeSource) -> gtk::Widget {
                 match read {
                     Err(why) => list.append(&text(&why, 14, 400, &["tafs-no"])),
                     Ok(Listed::Hidden) => {}
-                    Ok(Listed::Chromes(chromes)) => {
+                    Ok(Listed::Chromes(chromes, off)) => {
+                        let pictures = chrome::picture_lines(&w).ok().flatten();
+                        let section = chrome::draws_section(&chromes, pictures.as_ref());
                         let p = panel(false);
                         if chromes.is_empty() {
                             p.append(&text(
@@ -249,13 +278,30 @@ pub fn page(w: Rc<WordBook>, source: ChromeSource) -> gtk::Widget {
                         }
                         let mut first: Option<gtk::Button> = None;
                         for c in chromes {
-                            let row = chrome_row(w.clone(), source.clone(), c, &list);
+                            let switch = section.then(|| chrome::switch(&c, off)).flatten();
+                            let row = chrome_row(
+                                w.clone(),
+                                source.clone(),
+                                c,
+                                &list,
+                                switch.zip(pictures.clone()),
+                                off,
+                            );
                             if first.is_none() {
                                 first = row.last_child().and_downcast::<gtk::Button>();
                             }
                             p.append(&row);
                         }
                         list.append(&p);
+                        if let (true, Some(l)) = (section, &pictures) {
+                            list.append(&pictures_section(
+                                &w,
+                                &source,
+                                l,
+                                off,
+                                chrome::offers_off_all((*capabilities).as_deref(), off),
+                            ));
+                        }
                         // `--page chrome-unpair`: the first Chrome's Unpair question, for its screenshot.
                         if OPEN_UNPAIR.with(|o| o.replace(false)) {
                             if let Some(b) = first {
@@ -289,8 +335,79 @@ fn keep_alive(page: &gtk::ScrolledWindow, load: Rc<dyn Fn()>) {
     });
 }
 
-/// One Chrome: its name, "{browser} on {system}" when planque knows both, and Unpair in red behind its question.
-fn chrome_row(w: Rc<WordBook>, source: ChromeSource, c: Chrome, over: &gtk::Box) -> gtk::Box {
+/// The account's "Pictures of pages" lines under the list: off for every Chrome, when an Admin
+/// turned it off; for an Admin, "Turn off for every Chrome" behind its question; and, while planque
+/// still deletes kept pictures, that it's deleting them.
+fn pictures_section(
+    w: &Rc<WordBook>,
+    source: &ChromeSource,
+    l: &chrome::PictureLines,
+    off: bool,
+    offers_off_all: bool,
+) -> gtk::Box {
+    let s = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    s.set_widget_name("chrome.pictures");
+    s.set_margin_top(12);
+    if off {
+        if let Ok(said) = w.line("chrome.pictures_off") {
+            s.append(&text(&said, 14, 600, &["tafs-ink"]));
+        }
+    }
+    let deleting = text(&l.deleting, 13, 400, &["tafs-amber"]);
+    deleting.set_widget_name("chrome.pictures.deleting");
+    deleting.set_visible(false);
+    if offers_off_all {
+        let b = outline(&l.off_all);
+        b.set_hexpand(false);
+        b.set_halign(gtk::Align::Start);
+        b.set_widget_name("chrome.pictures.off-all");
+        let (w, source, l2, deleting2) = (w.clone(), source.clone(), l.clone(), deleting.clone());
+        b.connect_clicked(move |b| {
+            let ask = adw::AlertDialog::new(Some(&l2.off_all), Some(&l2.off_all_note));
+            ask.add_response("cancel", &w.line("common.cancel").unwrap_or_default());
+            ask.add_response("off", &l2.off_all);
+            ask.set_response_appearance("off", adw::ResponseAppearance::Destructive);
+            ask.set_default_response(Some("cancel"));
+            ask.set_close_response("cancel");
+            let (source, deleting) = (source.clone(), deleting2.clone());
+            ask.connect_response(None, move |_, answer| {
+                if answer != "off" {
+                    return;
+                }
+                let (source, deleting) = (source.clone(), deleting.clone());
+                glib::spawn_future_local(async move {
+                    let body =
+                        gio::spawn_blocking(move || pictures_off(&source, Safe::PicturesOffAll))
+                            .await
+                            .ok()
+                            .flatten();
+                    // Some left for planque's sweep: say they're being deleted, never that they're gone.
+                    if body.as_deref().is_some_and(chrome::deleting) {
+                        deleting.set_visible(true);
+                    } else {
+                        reload();
+                    }
+                });
+            });
+            ask.present(Some(b));
+        });
+        s.append(&b);
+        s.append(&text(&l.off_all_note, 12, 400, &["tafs-dim"]));
+    }
+    s.append(&deleting);
+    s
+}
+
+/// One Chrome: its name, "{browser} on {system}" when planque knows both, its pictures switch when
+/// the signed-in person paired it, and Unpair in red behind its question.
+fn chrome_row(
+    w: Rc<WordBook>,
+    source: ChromeSource,
+    c: Chrome,
+    over: &gtk::Box,
+    pictures: Option<(chrome::Switch, chrome::PictureLines)>,
+    all_off: bool,
+) -> gtk::Box {
     let r = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     r.set_margin_top(6);
     r.set_margin_bottom(6);
@@ -303,6 +420,41 @@ fn chrome_row(w: Rc<WordBook>, source: ChromeSource, c: Chrome, over: &gtk::Box)
     // What it's used for ("Your Chrome" 4): the sites of the connections planque lists on it.
     if let Ok(Some(used)) = chrome::used_for(&w, &c) {
         v.append(&crate::widgets::text(&used, 13, 400, &["tafs-soft"]));
+    }
+    // Its pictures switch, the pairer's alone (`yours`, planque's): shown off and greyed once off,
+    // since turning it on is signed from the phone.
+    if let Some((sw, l)) = pictures {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        line.append(&one_line(&l.this_chrome, 13, 600, &["tafs-ink"]));
+        let toggle = gtk::Switch::new();
+        toggle.set_active(sw.on);
+        toggle.set_sensitive(sw.may_turn_off);
+        toggle.set_valign(gtk::Align::Center);
+        toggle.set_widget_name(&format!("chrome.pictures.{}", c.id));
+        {
+            let (source, id) = (source.clone(), c.id.clone());
+            toggle.connect_state_set(move |t, on| {
+                if on {
+                    // Never on from here: the switch only goes off.
+                    return glib::Propagation::Stop;
+                }
+                t.set_sensitive(false);
+                let (source, id) = (source.clone(), id.clone());
+                glib::spawn_future_local(async move {
+                    let _ =
+                        gio::spawn_blocking(move || pictures_off(&source, Safe::PicturesOff(&id)))
+                            .await;
+                    reload();
+                });
+                glib::Propagation::Proceed
+            });
+        }
+        line.append(&toggle);
+        v.append(&line);
+        v.append(&text(&l.this_chrome_note, 12, 400, &["tafs-dim"]));
+        if let Some(why) = chrome::greyed_reason(&sw, all_off, &l) {
+            v.append(&text(why, 12, 400, &["tafs-dim"]));
+        }
     }
     r.append(&v);
     let remove = gtk::Button::with_label(&w.line("chrome.remove").unwrap_or_default());
@@ -334,10 +486,7 @@ fn chrome_row(w: Rc<WordBook>, source: ChromeSource, c: Chrome, over: &gtk::Box)
                 glib::spawn_future_local(async move {
                     let _ = gio::spawn_blocking(move || unpair(&source, &id)).await;
                     // Read again either way: the list says what planque keeps now.
-                    let load = RELOAD.with(|r| r.borrow().as_ref().and_then(|w| w.upgrade()));
-                    if let Some(load) = load {
-                        load();
-                    }
+                    reload();
                 });
             });
             ask.present(Some(&over));

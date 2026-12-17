@@ -33,6 +33,15 @@ the person's own first, in tafs cloud's order and words. The lines are
   instead: tafs on the phone, Account › Chrome › Pair a Chrome (`chrome.pair_on_phone`, `chrome::Lines::pair_on_phone`),
   since the extension trusts only the phone's approval key. A language without those words says this computer
   can't approve, with "Approve on your phone instead", as before.
+  Account › Chrome also draws **Pictures of pages** once its words are pinned (`chrome::picture_lines`: all six of
+  `chrome.pictures_*`, never half a section) and a Chrome is paired (`chrome::draws_section`). On the person's own
+  Chrome (`yours`), its switch (`keep_pictures`) only goes off here: `{"keep":false}` to `…/chromes/{chrome}/pictures`
+  (`chrome::switch`). An off switch is greyed, with why (`chrome::greyed_reason`): an admin's off for every Chrome,
+  else where it turns on again (`chrome.pictures_on_from_phone`, once shared). An admin (`account.settings`) gets
+  **Turn off for every Chrome**, asked first, which sends `{"off":true}` to `…/chromes/pictures`
+  (`chrome::offers_off_all`). While planque still deletes kept pictures (`deleting`), it says so. Turning pictures on
+  is the phone's. Both offs are planque's safe routes (planque#915), signed by this computer's device key over their
+  fixed bodies, with no window (`planque::Safe::{PicturesOff, PicturesOffAll}`, `chrome.rs`, `tafs-core/chrome.rs`).
   **Watch the run**, before it, as the Mac's (`watch_run.open`), says the same: planque starts a watch
   (`POST …/grants/{id}/watch`) only on a routine signature, and this computer signs only planque's
   safe routes, so nothing goes to planque and no frame is asked for (`this_computer_cant`).

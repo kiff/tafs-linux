@@ -23,6 +23,11 @@ pub struct Chrome {
     /// planque decides which are live (asked for or approved, not ended or failed), never this app.
     /// None from a planque that doesn't list them.
     pub sites: Vec<String>,
+    /// Whether the person who paired it chose to keep pictures of its steps (`keep_pictures`).
+    pub keep_pictures: bool,
+    /// Whether the signed-in person paired it (`yours`): planque works it out as the pairer's subject
+    /// equal to the signer's, never a name compared here. Only then is its pictures switch drawn.
+    pub yours: bool,
 }
 
 /// A connection a Chrome runs, as planque lists it (`connections`).
@@ -44,13 +49,18 @@ struct Read {
     paired_at: Option<String>,
     #[serde(default)]
     connections: Option<Vec<Connection>>,
+    #[serde(default)]
+    keep_pictures: bool,
+    #[serde(default)]
+    yours: bool,
 }
 
 /// What planque's list answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listed {
-    /// The Chromes, maybe none.
-    Chromes(Vec<Chrome>),
+    /// The Chromes, maybe none, and whether an Admin turned kept pictures off for every Chrome on the
+    /// account (`pictures_off`).
+    Chromes(Vec<Chrome>, bool),
     /// planque doesn't offer Chromes (404), or this person may only view (403): Account › Chrome isn't drawn.
     Hidden,
 }
@@ -63,6 +73,8 @@ pub fn listed(status: u16, body: &[u8]) -> Option<Listed> {
             #[derive(Deserialize)]
             struct List {
                 chromes: Vec<Read>,
+                #[serde(default)]
+                pictures_off: bool,
             }
             let list: List = serde_json::from_slice(body).ok()?;
             Some(Listed::Chromes(
@@ -91,8 +103,11 @@ pub fn listed(status: u16, body: &[u8]) -> Option<Listed> {
                             }
                             seen
                         },
+                        keep_pictures: r.keep_pictures,
+                        yours: r.yours,
                     })
                     .collect(),
+                list.pictures_off,
             ))
         }
         403 | 404 => Some(Listed::Hidden),
@@ -170,13 +185,110 @@ pub fn not_loaded(w: &WordBook, why: &str) -> Result<String, WordsError> {
     w.get("chrome.not_loaded", &[("why", why)])
 }
 
+/// The "Pictures of pages" section's words (its six keys). None in a pin or a language
+/// without them: the section isn't drawn, as Pair a Chrome's phone line isn't.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureLines {
+    pub this_chrome: String,
+    pub this_chrome_note: String,
+    pub off_all: String,
+    pub off_all_note: String,
+    pub deleting: String,
+    /// Under a switch greyed out because an Admin turned pictures off for every Chrome.
+    pub admin_off: String,
+    /// Under the pairer's switch while it's off: on again is the phone's. None until the words ship,
+    /// which waits for a phone that draws the switch's on direction.
+    pub on_from_phone: Option<String>,
+}
+
+pub fn picture_lines(w: &WordBook) -> Result<Option<PictureLines>, WordsError> {
+    const KEYS: [&str; 6] = [
+        "chrome.pictures_this_chrome",
+        "chrome.pictures_this_chrome_note",
+        "chrome.pictures_off_all",
+        "chrome.pictures_off_all_note",
+        "chrome.pictures_deleting",
+        "chrome.pictures_admin_off",
+    ];
+    if KEYS.iter().any(|k| w.raw(k).is_none()) {
+        return Ok(None);
+    }
+    Ok(Some(PictureLines {
+        this_chrome: w.line(KEYS[0])?,
+        this_chrome_note: w.line(KEYS[1])?,
+        off_all: w.line(KEYS[2])?,
+        off_all_note: w.line(KEYS[3])?,
+        deleting: w.line(KEYS[4])?,
+        admin_off: w.line(KEYS[5])?,
+        on_from_phone: w
+            .raw("chrome.pictures_on_from_phone")
+            .is_some()
+            .then(|| w.line("chrome.pictures_on_from_phone"))
+            .transpose()?,
+    }))
+}
+
+/// KIFF's capability for an Admin (`account.settings`, d-2026-12-14-pm-chrome-admin): only they turn
+/// pictures off for every Chrome.
+pub const ADMIN: &str = "account.settings";
+
+/// One Chrome's pictures switch, drawn only on a Chrome the signed-in person paired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Switch {
+    /// Shown on: the pairer keeps pictures and no Admin turned them off.
+    pub on: bool,
+    /// This computer may turn it off. Turning on is signed from the phone, never here.
+    pub may_turn_off: bool,
+}
+
+/// Why a switch is greyed out, when it is: an Admin's off for every Chrome, or, on this computer,
+/// that on again is the phone's (when those words ship).
+pub fn greyed_reason<'a>(sw: &Switch, pictures_off: bool, l: &'a PictureLines) -> Option<&'a str> {
+    match (sw.may_turn_off, pictures_off) {
+        (true, _) => None,
+        (false, true) => Some(&l.admin_off),
+        (false, false) => l.on_from_phone.as_deref(),
+    }
+}
+
+/// What the section draws for one Chrome: its switch, only when `yours`.
+pub fn switch(c: &Chrome, pictures_off: bool) -> Option<Switch> {
+    c.yours.then(|| {
+        let on = c.keep_pictures && !pictures_off;
+        Switch {
+            on,
+            may_turn_off: on,
+        }
+    })
+}
+
+/// Whether the Admin's "Turn off for every Chrome" is drawn: for `account.settings` alone, while
+/// pictures aren't already off. Back on is the phone's.
+pub fn offers_off_all(capabilities: Option<&[String]>, pictures_off: bool) -> bool {
+    !pictures_off && capabilities.is_some_and(|c| c.iter().any(|c| c == ADMIN))
+}
+
+/// Whether a section is drawn at all: a paired Chrome, and the words for it.
+pub fn draws_section(chromes: &[Chrome], lines: Option<&PictureLines>) -> bool {
+    !chromes.is_empty() && lines.is_some()
+}
+
+/// planque's answer to an off: whether some kept pictures are left for its hourly sweep
+/// (`"deleting": true`); then the section says they're being deleted, never that they're gone.
+pub fn deleting(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("deleting").and_then(|d| d.as_bool()))
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn each_chrome_says_what_it_is_used_for_and_what_unpair_ends() {
-        let Some(Listed::Chromes(c)) = listed(
+        let Some(Listed::Chromes(c, _)) = listed(
             200,
             br#"{"chromes":[{"chrome_id":"chr_1","name":"Work","connections":[{"grant":"g1","name":"Rae","sites":["wikipedia.org","shop.example"]},{"grant":"g2","name":"Bo","sites":["wikipedia.org"]},{"grant":"g3","name":"Al","sites":null}]},{"chrome_id":"chr_2","name":"Home","connections":[]},{"chrome_id":"chr_3","name":"Old"}]}"#,
         ) else {
@@ -203,7 +315,7 @@ mod tests {
 
     #[test]
     fn the_list_reads_and_a_403_or_404_hides_it() {
-        let Some(Listed::Chromes(c)) = listed(
+        let Some(Listed::Chromes(c, _)) = listed(
             200,
             br#"{"chromes":[{"chrome_id":"chr_1","name":"Work laptop","browser":"Chrome 157","os":"Windows","paired_at":"2026-11-22T16:30:00Z"},{"chrome_id":"chr_2","name":"Home","browser":"","os":"macOS"}]}"#,
         ) else {
@@ -224,6 +336,157 @@ mod tests {
         );
         assert_eq!(browser_on(&w, &c[1]).unwrap(), None);
         assert_eq!(remove_question(&w, &c[0]).unwrap(), "Unpair Work laptop");
+    }
+
+    fn mine(yours: bool, keep: bool) -> Chrome {
+        Chrome {
+            id: "chr_1".into(),
+            name: "Work".into(),
+            browser: None,
+            os: None,
+            paired_at: None,
+            sites: vec![],
+            keep_pictures: keep,
+            yours,
+        }
+    }
+
+    /// The switch is the pairer's alone, from planque's `yours`: two Chromes paired by different
+    /// people, and only the signed-in person's draws one. Planted: reading `yours` as always true.
+    #[test]
+    fn only_the_pairers_chrome_draws_its_pictures_switch() {
+        let Some(Listed::Chromes(c, off)) = listed(
+            200,
+            br#"{"chromes":[{"chrome_id":"chr_1","name":"Mine","keep_pictures":true,"yours":true},{"chrome_id":"chr_2","name":"Theirs","keep_pictures":true,"yours":false},{"chrome_id":"chr_3","name":"Old"}],"pictures_off":false}"#,
+        ) else {
+            panic!("a list");
+        };
+        assert!(!off);
+        assert_eq!(
+            switch(&c[0], off),
+            Some(Switch {
+                on: true,
+                may_turn_off: true
+            })
+        );
+        assert_eq!(switch(&c[1], off), None, "another person's Chrome");
+        assert_eq!(switch(&c[2], off), None, "a planque that doesn't say yours");
+    }
+
+    /// Once off, by the pairer or an Admin, the switch shows off and can't be turned on here.
+    #[test]
+    fn an_off_switch_is_never_turned_on_from_this_computer() {
+        assert_eq!(
+            switch(&mine(true, false), false),
+            Some(Switch {
+                on: false,
+                may_turn_off: false
+            })
+        );
+        assert_eq!(
+            switch(&mine(true, true), true),
+            Some(Switch {
+                on: false,
+                may_turn_off: false
+            })
+        );
+        let Some(Listed::Chromes(_, off)) = listed(200, br#"{"chromes":[],"pictures_off":true}"#)
+        else {
+            panic!("a list");
+        };
+        assert!(off);
+    }
+
+    /// "Turn off for every Chrome" is an Admin's (`account.settings`), and only while pictures
+    /// aren't off already. Planted: dropping the capability check.
+    #[test]
+    fn only_an_admin_turns_pictures_off_for_every_chrome() {
+        let admin = vec!["cards.manage".to_string(), ADMIN.to_string()];
+        let member = vec!["holds.answer".to_string(), "account.export".to_string()];
+        assert!(offers_off_all(Some(&admin), false));
+        assert!(!offers_off_all(Some(&admin), true), "already off");
+        assert!(!offers_off_all(Some(&member), false));
+        assert!(!offers_off_all(None, false));
+    }
+
+    #[test]
+    fn a_deleting_answer_says_deleting_and_nothing_else_does() {
+        assert!(deleting(br#"{"pictures_off":true,"deleting":true}"#));
+        assert!(!deleting(br#"{"pictures_off":true,"deleting":false}"#));
+        assert!(!deleting(br#"{"chrome_id":"chr_1","keep_pictures":false}"#));
+        assert!(!deleting(b"not json"));
+    }
+
+    /// The section needs a paired Chrome and its six words; a pin without them draws no
+    /// section, and the same words with the five added draw it in full.
+    #[test]
+    fn the_section_is_drawn_only_with_its_words_and_a_chrome() {
+        let root = std::env::temp_dir().join(format!("tafs-pictures-words-{}", std::process::id()));
+        let dir = root.join("en");
+        std::fs::create_dir_all(&dir).unwrap();
+        let six = [
+            ("chrome.pictures_this_chrome", "Pictures from this Chrome"),
+            (
+                "chrome.pictures_this_chrome_note",
+                "Turning this off also deletes the pictures this Chrome kept.",
+            ),
+            ("chrome.pictures_off_all", "Turn off for every Chrome"),
+            (
+                "chrome.pictures_off_all_note",
+                "Pictures of pages stop for every Chrome on this account, and the pictures kept are deleted.",
+            ),
+            ("chrome.pictures_deleting", "Deleting the pictures kept…"),
+            (
+                "chrome.pictures_admin_off",
+                "An admin turned off pictures of pages for every Chrome on this account.",
+            ),
+        ];
+        for f in std::fs::read_dir(WordBook::default_root().join("en")).unwrap() {
+            let f = f.unwrap().path();
+            let mut v: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+            if f.file_name().is_some_and(|n| n == "chrome.json") {
+                if let Some(o) = v.as_object_mut() {
+                    for (k, t) in six {
+                        o.insert(k.into(), t.into());
+                    }
+                }
+            }
+            std::fs::write(dir.join(f.file_name().unwrap()), v.to_string()).unwrap();
+        }
+        let with = WordBook::load(&root, "en").unwrap();
+        let l = picture_lines(&with).unwrap().expect("the six words");
+        assert_eq!(l.off_all, "Turn off for every Chrome");
+        // Greyed by an Admin: says so. Off by its pairer, with no phone line yet: no reason drawn.
+        let greyed = Switch {
+            on: false,
+            may_turn_off: false,
+        };
+        assert_eq!(greyed_reason(&greyed, true, &l), Some(l.admin_off.as_str()));
+        assert_eq!(greyed_reason(&greyed, false, &l), None);
+        let phone = PictureLines {
+            on_from_phone: Some("Turn this on again from your phone.".into()),
+            ..l.clone()
+        };
+        assert_eq!(
+            greyed_reason(&greyed, false, &phone),
+            Some("Turn this on again from your phone.")
+        );
+        let on = Switch {
+            on: true,
+            may_turn_off: true,
+        };
+        assert_eq!(greyed_reason(&on, false, &phone), None);
+        assert!(draws_section(&[mine(true, true)], Some(&l)));
+        assert!(!draws_section(&[], Some(&l)), "no Chrome paired");
+        let _ = std::fs::remove_dir_all(&root);
+
+        // A pin whose words lack any of the five: no section.
+        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        if en.raw("chrome.pictures_off_all").is_none() {
+            assert_eq!(picture_lines(&en).unwrap(), None);
+            assert!(!draws_section(&[mine(true, true)], None));
+        }
     }
 
     #[test]
