@@ -63,7 +63,8 @@ const fn route(service: Service, method: &'static str, path: &'static str) -> Ro
     }
 }
 
-/// KIFF's `asks.Askable`: the act routes a computer may ask its phone for.
+/// The act routes a computer may ask its phone for: KIFF's `asks.Askable`, less going back from a
+/// version, which no phone draws.
 pub const ASKABLE: [Route; 7] = [
     route(Service::Kiff, "POST", "/v1/me/agent-drafts/{id}/confirm"),
     route(Service::Kiff, "POST", "/v1/me/mandates"),

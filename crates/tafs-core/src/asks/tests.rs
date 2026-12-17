@@ -169,7 +169,7 @@ fn only_kiffs_askable_routes_are_asked() {
         ("POST", "/v1/account/delete"),
         ("POST", "/v1/me/asks"),
         ("POST", "/v1/me/asks/a1/decline"),
-        // Going back from a version: KIFF no longer takes it as an ask.
+        // Going back from a version: no phone draws it, so it is never asked.
         ("POST", "/v1/tafs/t1/versions/2/go-back"),
         // An act this computer signs that isn't askable.
         ("POST", "/v1/me/card-exceptions/c1/change-card"),
