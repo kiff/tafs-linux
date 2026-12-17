@@ -13,8 +13,7 @@
 //! computer has acts for four of KIFF's six: a draft confirmed (`ConfirmDraft`,
 //! `AllowFromNowOn`), a version switched to (`MakeLive`), made live (`InstallVersion`) and a
 //! trial installed (`InstallTrial`). It draws no Card issue or extra room as an act yet. Going
-//! back from a version is no ask: no phone draws it, and KIFF's `asks.Askable` drops it too, so
-//! a phone never signs it for a computer.
+//! back from a version is no ask: no phone draws it, so it's refused here.
 
 use serde::Serialize;
 use serde_json::Value;
