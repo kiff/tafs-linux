@@ -213,6 +213,9 @@ pub enum DraftShown {
         kinds: Option<crate::tool_kinds::KindLines>,
         /// KIFF's id for the draft, whose picks "It only reads" changes.
         draft: String,
+        /// What the taf may do for this job, by category, when KIFF serves the draft's lines
+        /// (design/card-lines.md): drawn in place of `lines`. None from a draft with none.
+        may_do: Option<MayDoShown>,
     },
     /// KIFF wouldn't give it: its reason, and Try again, which reads draft `id` again.
     NotRead {
@@ -222,6 +225,77 @@ pub enum DraftShown {
     },
     /// Not read yet.
     Reading(String),
+}
+
+/// What a taf may do for this job (`MayDoLinesView`, design/card-lines-apple-mockup): the heading,
+/// the groups that have a line in the approval's order, each line in KIFF's words with its
+/// category's name, and the line that the approval is the agreement, right above Approve. Every
+/// word is KIFF's or the shared words: none is this app's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MayDoShown {
+    pub heading: String,
+    pub groups: Vec<MayDoGroupShown>,
+    pub one_approval: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MayDoGroupShown {
+    pub group: crate::drafts::MayDoGroup,
+    pub title: String,
+    pub lines: Vec<MayDoLineShown>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MayDoLineShown {
+    pub words: String,
+    /// KIFF's category id, for the line's name in the accessibility tree.
+    pub category: String,
+    /// The category's name by its id (`card.category.<id>`), with no mapping: an id KIFF adds
+    /// later has no chip.
+    pub category_name: Option<String>,
+}
+
+/// The categories KIFF names (tafs#3559's nine), each with its name in the shared words.
+const MAY_DO_CATEGORIES: [&str; 9] = [
+    "read", "search", "change", "send", "identity", "data_out", "money", "closed", "unclear",
+];
+
+/// A draft's lines as the approval draws them; none when it has none.
+pub fn may_do_shown(
+    w: &WordBook,
+    lines: &[crate::drafts::MayDoLine],
+) -> Result<Option<MayDoShown>, WordsError> {
+    use crate::drafts::MayDoGroup;
+    if lines.is_empty() {
+        return Ok(None);
+    }
+    let mut groups = vec![];
+    for g in MayDoGroup::ORDER {
+        let mut shown = vec![];
+        for l in lines.iter().filter(|l| l.group == g) {
+            shown.push(MayDoLineShown {
+                words: l.words.clone(),
+                category: l.category.clone(),
+                category_name: if MAY_DO_CATEGORIES.contains(&l.category.as_str()) {
+                    Some(w.line(&format!("card.category.{}", l.category))?)
+                } else {
+                    None
+                },
+            });
+        }
+        if !shown.is_empty() {
+            groups.push(MayDoGroupShown {
+                group: g,
+                title: w.line(&format!("may_do.{}", g.id()))?,
+                lines: shown,
+            });
+        }
+    }
+    Ok(Some(MayDoShown {
+        heading: w.line("may_do.heading")?,
+        groups,
+        one_approval: w.line("may_do.one_approval")?,
+    }))
 }
 
 /// KIFF's drafts as this computer read them, and why one wasn't (`setupDrafts`,
@@ -1260,6 +1334,9 @@ fn approval_lines(
                 },
                 next_words: if next { next_words } else { None },
                 lines: shown.lines(w)?,
+                // The draft as shown (with the person's picks, KIFF's preview), never the unpicked
+                // draft's lines in its place: a preview with none is drawn from its Cards.
+                may_do: may_do_shown(w, &shown.may_do)?,
             })
         }
         (None, Some(id)) if !replaced => Some(match drafts.errors.get(id) {
@@ -2987,6 +3064,7 @@ mod tests {
                 lines: vec!["Refund a payment: up to €5 each".into()],
                 kinds: None,
                 draft: "drf_s1".into(),
+                may_do: None,
             })
         );
         assert!(a.gate.is_some(), "Approve stays the phone's");
@@ -3057,6 +3135,133 @@ mod tests {
             .as_bytes(),
         )
         .unwrap()
+    }
+
+    /// The Refunds draft of design/card-lines.md, with KIFF's lines by category, as served.
+    fn with_lines(lines: serde_json::Value) -> AgentDraft {
+        let mut d = json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1",
+                   "label": "Refunds", "cards": [{"id": "crd_1", "lines": ["Refund a payment: up to €5 each"],
+                   "grants": [
+                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": true, "gate": "asks"},
+                       {"action": "refund", "title": "Refund a payment", "tool_class": "money", "gate": "asks"}]}]});
+        if !lines.is_null() {
+            d["lines"] = lines;
+        }
+        AgentDraft::read(d.to_string().as_bytes()).unwrap()
+    }
+
+    fn refunds_lines() -> serde_json::Value {
+        // Served out of the approval's order, with a line of a category KIFF adds later, one with
+        // a group KIFF doesn't name, and one with no words: the order is the approval's, the
+        // unknown category has no chip, and the two that don't read are left out.
+        json!([
+            {"group": "cant", "category": "send", "words": "Can't write to anyone: it has no tool for it"},
+            {"group": "asks_first", "category": "unclear", "words": "Anything it can't read clearly asks you first"},
+            {"group": "goes_ahead", "category": "money", "words": "\u{202e}Refunds a payment, up to €40 each"},
+            {"group": "goes_ahead", "category": "read", "words": "Looks up the payments the job needs"},
+            {"group": "asks_first", "category": "teleport", "words": "Moves things it hasn't named"},
+            {"group": "maybe", "category": "read", "words": "Not a group"},
+            {"group": "cant", "category": "send", "words": "  "}
+        ])
+    }
+
+    #[test]
+    fn the_card_being_approved_says_what_it_may_do_by_category_in_kiffs_words() {
+        let mut c = approval_thread(None);
+        c.took_draft("drf_s1", Ok(with_lines(refunds_lines())));
+        let Some(DraftShown::Card {
+            may_do: Some(m),
+            lines,
+            ..
+        }) = approval_of(&c).draft
+        else {
+            panic!("KIFF's lines are drawn on the Card being approved");
+        };
+        assert_eq!(
+            lines,
+            ["Refund a payment: up to €5 each"],
+            "its Cards, still read"
+        );
+        assert_eq!(m.heading, "What this taf may do");
+        let titles: Vec<_> = m.groups.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["Goes ahead", "Asks you first", "Can't"]);
+        let goes = &m.groups[0].lines;
+        assert_eq!(
+            goes[0].words, "Refunds a payment, up to €40 each",
+            "no direction characters"
+        );
+        assert_eq!(goes[0].category_name.as_deref(), Some("Money"));
+        assert_eq!(
+            goes[1].category_name.as_deref(),
+            Some("Read or navigate, results pages included")
+        );
+        let asks = &m.groups[1].lines;
+        assert_eq!(asks.len(), 2);
+        assert_eq!(asks[1].category, "teleport");
+        assert_eq!(
+            asks[1].category_name, None,
+            "a category KIFF adds later has no chip"
+        );
+        assert_eq!(
+            m.groups[2].lines.len(),
+            1,
+            "a line with no words is left out"
+        );
+        assert!(!m.one_approval.is_empty());
+        // A draft with no lines, or none that read: drawn from its Cards as before.
+        for none in [
+            serde_json::Value::Null,
+            json!([]),
+            json!("Goes ahead"),
+            json!([{"group": "maybe", "category": "read", "words": "x"}]),
+        ] {
+            c.took_draft("drf_s1", Ok(with_lines(none.clone())));
+            assert!(
+                matches!(
+                    approval_of(&c).draft,
+                    Some(DraftShown::Card { may_do: None, .. })
+                ),
+                "{none}"
+            );
+        }
+    }
+
+    /// With the person's picks, KIFF's preview is what's drawn and signed: its lines, never the
+    /// unpicked draft's in their place.
+    #[test]
+    fn with_picks_the_lines_drawn_are_the_previews_own() {
+        let mut c = approval_thread(None);
+        let d = with_lines(refunds_lines());
+        c.took_draft("drf_s1", Ok(d.clone()));
+        assert!(c.say_reads(&d, "api_details"));
+        let key = crate::tool_kinds::pick_key(&d);
+        let may_do = |c: &crate::coach_send::Conversation| match approval_of(c).draft {
+            Some(DraftShown::Card { may_do, .. }) => may_do,
+            other => panic!("{other:?}"),
+        };
+        // KIFF's preview for these picks, with no lines: drawn from its Cards.
+        c.took_preview(
+            &key,
+            c.kind_picks[&key].clone(),
+            c.kind_pick_seq,
+            Ok(with_lines(serde_json::Value::Null)),
+            "changed",
+        );
+        assert!(c.preview_of(&d).is_some());
+        assert_eq!(may_do(&c), None, "never the unpicked draft's lines");
+        // A preview with its own lines: those.
+        c.took_preview(
+            &key,
+            c.kind_picks[&key].clone(),
+            c.kind_pick_seq,
+            Ok(with_lines(json!([
+                {"group": "goes_ahead", "category": "read", "words": "Reads the API details"}
+            ]))),
+            "changed",
+        );
+        let m = may_do(&c).expect("the preview's lines");
+        assert_eq!(m.groups.len(), 1);
+        assert_eq!(m.groups[0].lines[0].words, "Reads the API details");
     }
 
     #[test]
@@ -3296,6 +3501,7 @@ mod tests {
                 lines: vec!["Refund a payment: up to €5 each".into()],
                 kinds: None,
                 draft: "drf_s1".into(),
+                may_do: None,
             })
         );
         // Marked next with no words, it isn't drawn.
