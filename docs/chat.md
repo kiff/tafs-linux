@@ -199,6 +199,16 @@ In the iPad's order, in a column at most 720 wide:
     before the pause. A card that no longer waits (409) is read again; anything else says "Still
     reading didn't go through." with why above the box, and the answers come back. Once the
     thread says it was answered, it shows tafs cloud's words for how, and no answers.
+  - **the taf's own question** (`AskOwnerCard`, kiff/agents' `ask_owner`, tafs `docs/chat.md` "A
+    taf's question"), at its time, on the panel with an amber edge: its title and words, then one
+    outlined button per choice in the taf's own labels (a choice with no label or no value is no
+    button). A choice sends its value once to the taf's own route with the question's own chat,
+    which kiff/agents takes it only from: with no chat, nothing goes (`answer_question`). Then as
+    the loop card: the choices go off at once; taken, the run is followed again; a 409 reads the
+    thread again; anything else says why above the box. With no choices it's the question alone: a
+    message typed in this chat answers it. Answered, it shows kiff/agents' words for the answer and
+    no buttons. It's words, never an approval: nothing is signed. tafs cloud turns it on with
+    `TAFS_ASK_OWNER`, once every app draws it and Needs you's row ([needs-you.md](needs-you.md#a-tafs-question)).
 - Then the messages not sent, the dots while the taf works, what was written to its run and not
   read yet, why the latest run stopped at a cap ("Rae stopped: this task would cost more than its
   limit…", on the amber at 10%, `capWords`: `cost_cap`, `turn_cap`, `max_token`, `refused`) once

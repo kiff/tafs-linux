@@ -84,6 +84,7 @@ pub mod record_search;
 pub mod record_sections;
 pub mod refusals;
 pub mod removal;
+pub mod replies_waiting;
 pub mod report;
 pub mod rim;
 pub mod runs;

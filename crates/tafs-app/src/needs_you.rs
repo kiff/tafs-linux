@@ -89,6 +89,10 @@ pub fn page(
     for refusal in &n.refusals {
         column.append(&refusal_card(&n.title, refusal));
     }
+    // A run waiting on its taf's question, after the refusals, as Android's `ReplyWaitingPanel`.
+    for question in &n.questions {
+        column.append(&question_card(&n.title, question, open.clone()));
+    }
     // Money calls KIFF can't prove: the person says on the phone whether they happened.
     for happened in &n.happened {
         column.append(&happened_card(happened));
@@ -468,6 +472,32 @@ fn refusal_card(needs_you: &str, refusal: &tafs_core::refusals::Refusal) -> gtk:
         None => crate::coach_start::hand(&say),
     });
     p.append(&add);
+    p
+}
+
+/// `ReplyWaitingPanel`: a run of the person's own waiting on its taf's question, every word but the
+/// eyebrow tafs cloud's, on the panel with an amber edge: Needs you in amber, tafs cloud's line (15
+/// semibold), and its Open, which opens the taf on Chat, where the question is and a reply goes to
+/// it. Nothing is sent from the card.
+fn question_card(
+    needs_you: &str,
+    q: &tafs_core::replies_waiting::ReplyWaiting,
+    open: Rc<dyn Fn(tafs_core::sidebar::Selection)>,
+) -> gtk::Box {
+    let p = panel(false);
+    p.add_css_class("amber-edge");
+    p.set_widget_name(&format!("needs-you.question.{}", q.run));
+    p.append(&crate::widgets::eyebrow(needs_you, true));
+    p.append(&text(&q.words.line, 15, 600, &["tafs-ink"]));
+    let b = primary(&q.words.open);
+    b.set_widget_name("needs-you.question.open");
+    match q.key.clone() {
+        Some(key) => {
+            b.connect_clicked(move |_| open(tafs_core::sidebar::Selection::Taf(key.clone())));
+        }
+        None => b.set_sensitive(false),
+    }
+    p.append(&b);
     p
 }
 
