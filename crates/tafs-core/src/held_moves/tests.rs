@@ -183,3 +183,32 @@ fn a_brief_decision_says_kiffs_amount_and_any_other_decision_none() {
     );
     assert_eq!(plain.amount_line(&w).unwrap(), None);
 }
+
+/// A breach in the amount's unit, so the reason line could be worked out here from the parameters.
+fn exception_with_unit(moves: Option<Value>) -> CardException {
+    let mut e = json!({
+        "id": "ce_8", "proposal_id": "p8", "subject": "refunds", "action": "stripe.refund",
+        "entity_id": "call_8", "title": "Refund a payment", "status": "held",
+        "breaches": [{"mandate_id": "m1", "outcome": "per_action_exceeded", "quantity": "amount", "limit": 4000, "unit": "EUR", "scale": 2}],
+        "parameters": {"amount": 999900}, "parameter_units": {"amount": {"unit": "EUR", "scale": 2}},
+        "created_at": "2026-12-16T18:00:00Z", "expires_at": "2099-12-16T18:10:00Z", "accounting_version": 1
+    });
+    if let Some(m) = moves {
+        e["moves"] = m;
+    }
+    serde_json::from_value(e).expect("a held call that reads")
+}
+
+/// Once KIFF sends `moves`, the reason line never says a figure worked out from the parameters,
+/// read or unread: the card says "KIFF couldn't read the amount." and a "€9,999 is over" under
+/// it would contradict it. With no `moves`, the reason line is as before.
+#[test]
+fn with_moves_the_reason_never_says_the_parameters_figure() {
+    let before = held(&en(), &exception_with_unit(None), "refunds").unwrap();
+    assert!(before.reason.contains("9,999"), "with no moves, as before: {}", before.reason);
+    for moves in [json!({"read": false}), kiff_read(), json!("not a shape")] {
+        let call = held(&en(), &exception_with_unit(Some(moves.clone())), "refunds").unwrap();
+        assert!(!call.reason.contains("9,999"), "{moves}: {}", call.reason);
+        assert!(!call.reason.contains("€40"), "{moves}: {}", call.reason);
+    }
+}
