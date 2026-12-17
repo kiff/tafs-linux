@@ -417,7 +417,14 @@ pub fn build(
                     )
                 }
                 Selection::Files(taf) => crate::files::page(w.clone(), files.clone(), taf.clone()),
-                Selection::Chrome => crate::chrome::page(w.clone(), chrome.clone()),
+                Selection::Chrome => crate::chrome::page(
+                    w.clone(),
+                    chrome.clone(),
+                    people_known
+                        .account
+                        .as_ref()
+                        .and_then(|a| a.capabilities.clone()),
+                ),
                 Selection::People => {
                     let open = open.clone();
                     crate::people::page(
