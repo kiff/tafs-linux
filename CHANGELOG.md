@@ -3,6 +3,12 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.17
+
+**The amount on a held money call is KIFF's own** (`held_moves`): the card and the Brief show KIFF's `moves` text. A
+`moves` that is present but doesn't read (any shape other than KIFF's own, or `read` false) shows no figure and says
+KIFF couldn't read the amount; with no `moves`, the card is as before.
+
 ## v1.2.16
 
 **An email door's two answer settings, and the switches' ⓘ sheets**
