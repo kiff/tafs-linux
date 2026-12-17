@@ -131,7 +131,6 @@ fn only_kiffs_askable_routes_are_asked() {
         ("POST", "/v1/me/mandates", Service::Kiff),
         ("POST", "/v1/me/mandates/m1/extra-room", Service::Kiff),
         ("POST", "/v1/tafs/t1/versions/2/switch", Service::Tafs),
-        ("POST", "/v1/tafs/t1/versions/2/go-back", Service::Tafs),
         ("POST", "/v1/tafs/t1/versions/2/live", Service::Tafs),
         ("POST", "/v1/tafs/t1/trial/install", Service::Tafs),
         (
@@ -170,6 +169,8 @@ fn only_kiffs_askable_routes_are_asked() {
         ("POST", "/v1/account/delete"),
         ("POST", "/v1/me/asks"),
         ("POST", "/v1/me/asks/a1/decline"),
+        // Going back from a version: KIFF no longer takes it as an ask.
+        ("POST", "/v1/tafs/t1/versions/2/go-back"),
         // An act this computer signs that isn't askable.
         ("POST", "/v1/me/card-exceptions/c1/change-card"),
         ("DELETE", "/v1/tafs/t1"),

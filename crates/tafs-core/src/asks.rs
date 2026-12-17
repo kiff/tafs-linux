@@ -6,13 +6,14 @@
 //! talks-first draft (`talks_first`).
 //!
 //! Only an act KIFF lists as askable is ever asked ([`ASKABLE`]: confirming a draft, issuing or
-//! widening a Card, and tafs cloud's switch, go-back, live and trial install). [`Ask`] is made
+//! widening a Card, and tafs cloud's switch, live and trial install). [`Ask`] is made
 //! only from such an act's own request ([`Ask::of_act`]), so nothing else can be asked from here:
 //! no device, key, passkey, member, sign-in, data export, deletion or ask is ever in the list, and
 //! those KIFF refuses whatever this computer sends ([`NEVER_ASKABLE`] is checked too). This
-//! computer has acts for four of KIFF's seven: a draft confirmed (`ConfirmDraft`,
+//! computer has acts for four of KIFF's six: a draft confirmed (`ConfirmDraft`,
 //! `AllowFromNowOn`), a version switched to (`MakeLive`), made live (`InstallVersion`) and a
-//! trial installed (`InstallTrial`). It draws no go-back, Card issue or extra room as an act yet.
+//! trial installed (`InstallTrial`). It draws no Card issue or extra room as an act yet. Going
+//! back from a version is no ask: KIFF doesn't list it, so a phone never signs it for a computer.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -63,13 +64,12 @@ const fn route(service: Service, method: &'static str, path: &'static str) -> Ro
 }
 
 /// KIFF's `asks.Askable`: the act routes a computer may ask its phone for.
-pub const ASKABLE: [Route; 8] = [
+pub const ASKABLE: [Route; 7] = [
     route(Service::Kiff, "POST", "/v1/me/agent-drafts/{id}/confirm"),
     route(Service::Kiff, "POST", "/v1/me/mandates"),
     route(Service::Kiff, "POST", "/v1/me/mandates/{id}/extra-room"),
     route(Service::Kiff, "POST", APPROVE_ONCE),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/switch"),
-    route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/go-back"),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/live"),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/trial/install"),
 ];
