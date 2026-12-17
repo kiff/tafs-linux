@@ -1334,8 +1334,8 @@ fn approval_lines(
                 },
                 next_words: if next { next_words } else { None },
                 lines: shown.lines(w)?,
-                // The draft as shown (with the person's picks, KIFF's preview), never the unpicked
-                // draft's lines in its place: a preview with none is drawn from its Cards.
+                // The draft as shown: with the person's picks, KIFF's preview once it's read (a
+                // preview with none is drawn from its Cards), else the draft as drafted.
                 may_do: may_do_shown(w, &shown.may_do)?,
             })
         }
@@ -3229,8 +3229,8 @@ mod tests {
         }
     }
 
-    /// With the person's picks, KIFF's preview is what's drawn and signed: its lines, never the
-    /// unpicked draft's in their place.
+    /// With the person's picks and KIFF's preview for them read, the preview is what's drawn and
+    /// signed: its lines, never the unpicked draft's in their place.
     #[test]
     fn with_picks_the_lines_drawn_are_the_previews_own() {
         let mut c = approval_thread(None);
@@ -3242,6 +3242,10 @@ mod tests {
             Some(DraftShown::Card { may_do, .. }) => may_do,
             other => panic!("{other:?}"),
         };
+        // Picks made and KIFF's preview for them not read yet: the draft as drafted, as its
+        // Cards' lines are.
+        assert_eq!(c.preview_of(&d), None);
+        assert_eq!(may_do(&c).map(|m| m.groups.len()), Some(3));
         // KIFF's preview for these picks, with no lines: drawn from its Cards.
         c.took_preview(
             &key,

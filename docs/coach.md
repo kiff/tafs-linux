@@ -229,8 +229,9 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   four groups that has a line (Goes ahead, Asks you first, Hands to you, Can't), its dot and title
   in its tone, each line in KIFF's words with its category's name as a chip (`card.category.<id>`;
   an id KIFF adds later has none), and `may_do.one_approval` right above where the buttons go.
-  With the person's picks, the lines are KIFF's preview's own, never the unpicked draft's: a
-  preview with none is drawn from its Cards. This computer approves no Card, so the approval
+  With the person's picks, once KIFF's preview for them is read, the lines are the preview's own
+  (a preview with none is drawn from its Cards); until it's read, they're the draft's as drafted,
+  as its Cards' lines are. This computer approves no Card, so the approval
   still goes to the phone), or, while it isn't read, "Reading KIFF's words…", or KIFF's reason with Try again, which reads
   it again; tafs cloud's line for a Card approved next on a card with no draft, then
   **tafs cloud's `wider.words`** in the amber (14 medium, as `WiderLine`), above where the buttons
