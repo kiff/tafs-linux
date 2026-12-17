@@ -3580,6 +3580,17 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             p.append(&text(t, 15, 600, &["tafs-ink"]));
             p.upcast()
         }
+        // A card of a kind this app can't draw (Android's `UnknownCard`): that it's there, and
+        // when it stops waiting.
+        Card::Unknown { text: t, by } => {
+            let p = card_panel(Tone::Amber);
+            p.set_widget_name("coach-unknown-card");
+            p.append(&text(t, 14, 400, &["tafs-soft"]));
+            if let Some(b) = by {
+                p.append(&text(b, 14, 600, &["tafs-amber-text"]));
+            }
+            p.upcast()
+        }
         Card::Knob(k) => knob_card(page, k),
         Card::AppEvent(e) => app_event_card(page, e),
     }

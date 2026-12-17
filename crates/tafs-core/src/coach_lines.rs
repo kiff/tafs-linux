@@ -422,6 +422,13 @@ pub enum Card {
     AppEvent(AppEventLines),
     /// A dial card: its title alone, until it's ported.
     Title(String),
+    /// A card of a kind this app can't draw, while it waits (Android's `UnknownCard`): that it's
+    /// there, to open on another device or after an update, and "answer by" its time when it
+    /// carries one.
+    Unknown {
+        text: String,
+        by: Option<String>,
+    },
 }
 
 /// One line of the thread. Built once a read, so a card isn't boxed.
@@ -1887,6 +1894,26 @@ fn card(
                 None => return Ok(None),
             },
         },
+        // Never nothing while it waits, since it may wait on the person; once answered, it's
+        // left out.
+        Kind::Other => {
+            if shown.answer.is_some() || thread.answer_to(&c.id).is_some() {
+                return Ok(None);
+            }
+            Card::Unknown {
+                text: w.line("coach.card_other_device")?,
+                by: match &c.expires {
+                    Some(at) => Some(w.get(
+                        "needs_you.answer_by",
+                        &[(
+                            "time",
+                            &crate::account_time::zoned_short_time(w.language(), at),
+                        )],
+                    )?),
+                    None => None,
+                },
+            }
+        }
     }))
 }
 
@@ -2875,6 +2902,92 @@ mod tests {
 
     fn book() -> WordBook {
         WordBook::load(&WordBook::default_root(), "en").unwrap()
+    }
+
+    /// A card of a kind this app can't draw (Android's `UnknownCard`, tafs#3607): kept and said
+    /// while it waits, with its answer-by when it carries `expires`; left out once answered; and a
+    /// card whose type is empty still doesn't read.
+    #[test]
+    fn a_card_of_a_kind_this_app_cant_draw_says_so_while_it_waits() {
+        let shown = |component: Value, answer: Option<Value>| {
+            let mut s = json!({"at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2",
+                               "component": component, "key": "sess1#x"});
+            if let Some(a) = answer {
+                s["answer"] = a;
+            }
+            s
+        };
+        let cards = |items: Vec<Value>| {
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(read(&json!({"messages": [], "components": items})), now());
+            conversation_lines(&book(), &c, &[], Mode::Kiff, now())
+                .unwrap()
+                .lines
+                .into_iter()
+                .filter_map(|l| match l {
+                    Line::Card { card, .. } => Some(card),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let other_device = book().line("coach.card_other_device").unwrap();
+        assert!(other_device.contains("newer tafs"));
+
+        // Waiting, with no expires: the line alone.
+        assert_eq!(
+            cards(vec![shown(
+                json!({"type": "install_from_mars", "id": "x"}),
+                None
+            )]),
+            [Card::Unknown {
+                text: other_device.clone(),
+                by: None
+            }]
+        );
+        // With expires: "answer by" its time; a time that doesn't read is none, and the card still reads.
+        let at = DateTime::parse_from_rfc3339("2026-10-16T13:10:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let by = book()
+            .get(
+                "needs_you.answer_by",
+                &[("time", &crate::account_time::zoned_short_time("en", &at))],
+            )
+            .unwrap();
+        assert_eq!(
+            cards(vec![shown(
+                json!({"type": "install_from_mars", "id": "x", "expires": "2026-10-16T13:10:00Z"}),
+                None
+            )]),
+            [Card::Unknown {
+                text: other_device.clone(),
+                by: Some(by)
+            }]
+        );
+        assert_eq!(
+            cards(vec![shown(
+                json!({"type": "install_from_mars", "id": "x", "expires": "soon"}),
+                None
+            )]),
+            [Card::Unknown {
+                text: other_device.clone(),
+                by: None
+            }]
+        );
+        // Answered: left out.
+        assert!(cards(vec![shown(
+            json!({"type": "install_from_mars", "id": "x"}),
+            Some(json!({"state": "answered", "words": "Approved"}))
+        )])
+        .is_empty());
+        // An empty type, or no id: the card doesn't read, and the thread still does.
+        assert!(cards(vec![
+            shown(json!({"type": "", "id": "x"}), None),
+            shown(json!({"type": "install_from_mars"}), None)
+        ])
+        .is_empty());
+        // A kind this app knows that draws nothing on purpose stays silent.
+        assert!(cards(vec![shown(json!({"type": "steps", "id": "plan"}), None)]).is_empty());
     }
 
     #[test]
