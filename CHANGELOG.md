@@ -3,6 +3,18 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.18
+
+**What a taf may do, on the approval in Coach** (`may_do`): when KIFF's draft carries `lines`, the approval's
+card draws them in KIFF's words by group (Goes ahead, Asks you first, Hands to you, Can't), each with its
+category's name, and `may_do.one_approval` above where the buttons go, as design/card-lines-apple-mockup's
+frame 6 (no key: the approval goes to the phone). The lines are read whole or not at all; with the person's
+picks, the preview's own once it's read.
+
+**A held money call's alert shows KIFF's amount** (`hold_alert`): the notification follows KIFF's `moves`
+(its text, or `needs_you.moves_unread` when it doesn't read), and the reason line builds no figure from the
+call's parameters once `moves` is there.
+
 ## v1.2.17
 
 **The amount on a held money call is KIFF's own** (`held_moves`): the card and the Brief show KIFF's `moves` text. A
