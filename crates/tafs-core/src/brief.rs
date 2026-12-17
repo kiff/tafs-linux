@@ -230,7 +230,7 @@ impl Decision {
             cant_wait: text(c, "cant_wait").or_else(|| text(c, "now_why")),
             note: text(c, "note"),
             r#ref: Ref::read(c.get("ref")),
-            moves: c.get("moves").and_then(crate::held_moves::read),
+            moves: c.get("moves").and_then(crate::held_moves::of),
         }
     }
 

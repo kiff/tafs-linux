@@ -53,8 +53,10 @@ fn a_money_call_kiff_couldnt_read_says_so() {
     );
 }
 
+/// Fails closed (the Money ruling 7789898845): once KIFF sends `moves`, the parameters' figure
+/// never comes back by way of a shape the app can't read.
 #[test]
-fn moves_of_another_shape_is_none_and_the_hold_still_reads() {
+fn moves_present_that_doesnt_read_is_unread_and_the_hold_still_reads() {
     for bad in [
         json!("€20"),
         json!({"read": "true", "minor": 2000, "currency": "EUR", "scale": 2, "text": "€20.00"}),
@@ -66,11 +68,23 @@ fn moves_of_another_shape_is_none_and_the_hold_still_reads() {
         json!({"read": true, "minor": 2000, "currency": "EURO", "scale": 2, "text": "€20.00"}),
     ] {
         assert_eq!(read(&bad), None, "{bad}");
+        assert_eq!(of(&bad), Some(HeldMoves::unread()), "{bad}");
         let call = held(&en(), &exception(Some(bad.clone())), "refunds").unwrap();
-        assert_eq!(call.moves, None, "{bad}");
+        assert_eq!(call.moves, Some(HeldMoves::unread()), "{bad}");
+        let c = card(Some(bad.clone()));
+        assert_eq!(c.amount, None, "{bad}: no figure");
+        assert_eq!(
+            c.amount_unread.as_deref(),
+            Some("KIFF couldn't read the amount."),
+            "{bad}"
+        );
+        assert!(!c.sentence.contains("9,999"), "{bad}: {}", c.sentence);
     }
     let older = held(&en(), &exception(None), "refunds").unwrap();
     assert_eq!(older.moves, None, "an older KIFF: as before");
+    let null = held(&en(), &exception(Some(Value::Null)), "refunds").unwrap();
+    assert_eq!(null.moves, None, "a null moves: as before");
+    assert!(card(Some(Value::Null)).amount.is_some());
 }
 
 #[test]
@@ -153,12 +167,17 @@ fn a_brief_decision_says_kiffs_amount_and_any_other_decision_none() {
         decision(json!({"read": false})).amount_line(&w).unwrap(),
         Some(("KIFF couldn't read the amount.".to_string(), true))
     );
-    let none = decision(json!("€20"));
-    assert_eq!(none.amount_line(&w).unwrap(), None);
+    let bad = decision(json!("€20"));
     assert_eq!(
-        none.question, "Refund €20?",
+        bad.amount_line(&w).unwrap(),
+        Some(("KIFF couldn't read the amount.".to_string(), true)),
+        "fails closed"
+    );
+    assert_eq!(
+        bad.question, "Refund €20?",
         "a moves that doesn't read never fails the decision"
     );
+    assert_eq!(decision(Value::Null).amount_line(&w).unwrap(), None);
     let plain = crate::brief::Decision::read_one(
         &json!({"id": "d2", "question": "Pause it?", "answers": [{"id": "yes", "words": "Pause"}]}),
     );

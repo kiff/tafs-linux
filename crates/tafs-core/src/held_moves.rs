@@ -1,7 +1,10 @@
 //! What a held money call moves, as KIFF read it (`moves`, cloud#736), as Android's `HeldMoves`
 //! and the iPhone's: `read` with KIFF's own `text` ("€20.00"), or not read, when KIFF couldn't
-//! read an amount in a currency. Read only in KIFF's shape: anything else is none, and the card
-//! is as before. A held call's amount is then KIFF's own, never a figure worked out here.
+//! read an amount in a currency. Fails closed (the Money ruling 7789898845): a `moves` KIFF sent
+//! that doesn't read in its shape is not read too, so the parameters' figure never comes back by
+//! way of a shape the app can't read. Only no `moves`, or a JSON null, is none, for an older KIFF,
+//! and the card is then as before. A held call's amount is otherwise KIFF's own, never a figure
+//! worked out here.
 
 use serde_json::Value;
 
@@ -13,7 +16,26 @@ pub struct HeldMoves {
     pub text: Option<String>,
 }
 
-/// KIFF's `moves` object, or none for any other shape: `read` a boolean; when true, `minor` and
+impl HeldMoves {
+    /// A `moves` that says, or by its shape shows, that KIFF's amount can't be read.
+    pub fn unread() -> Self {
+        HeldMoves {
+            read: false,
+            text: None,
+        }
+    }
+}
+
+/// The `moves` on a hold or a brief decision, read apart, never a failed hold: none when there's
+/// none or it is null; else KIFF's own, and not read for any shape [`read`] doesn't read.
+pub fn of(v: &Value) -> Option<HeldMoves> {
+    if v.is_null() {
+        return None;
+    }
+    Some(read(v).unwrap_or_else(HeldMoves::unread))
+}
+
+/// KIFF's `moves` object in its shape, or none for any other: `read` a boolean; when true, `minor` and
 /// `scale` whole numbers from 0, `currency` three capital letters, and `text` that isn't blank.
 pub fn read(v: &Value) -> Option<HeldMoves> {
     let o = v.as_object()?;

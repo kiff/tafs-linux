@@ -130,7 +130,7 @@ pub struct CardException {
     #[serde(default)]
     pub purchase: Value,
     /// What a held money call moves, as KIFF read it (`moves`, cloud#736): read apart
-    /// (`held_moves::read`), so a shape that doesn't read is no `moves`, never a failed hold.
+    /// (`held_moves::of`), never a failed hold; a shape that doesn't read is unread (fails closed).
     #[serde(default)]
     pub moves: Value,
 }
@@ -353,7 +353,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         mail: crate::held_mail::HeldMail::of(&e.mail),
         purchase: !e.purchase.is_null(),
         askable: e.askable == Some(true),
-        moves: crate::held_moves::read(&e.moves),
+        moves: crate::held_moves::of(&e.moves),
     })
 }
 
