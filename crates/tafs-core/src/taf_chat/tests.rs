@@ -2651,3 +2651,115 @@ fn no_handling_count_or_no_line_draws_none() {
         assert!(!t.messages.is_empty(), "{none:?}");
     }
 }
+
+fn question(id: &str, at_: &str, session: &str, options: &str, answer: &str) -> String {
+    format!(
+        r#"{{"at":"{at_}","session":"{session}","run":"run1","component":{{"type":"ask_owner","id":"{id}","text":"Which shop?"{options}}}{answer}}}"#
+    )
+}
+
+const SHOPS: &str = r#","options":[{"label":"Decathlon","value":"decathlon"},{"label":"Fnac","value":"fnac"},{"label":" ","value":"x"},{"label":"Amazon","value":""}]"#;
+
+/// A taf's own question (`ask_owner`, docs/chat.md "A taf's question"), as Android's
+/// TafQuestionCardTest: at its time among the words, its choices in the taf's labels, a choice sent
+/// once with the question's own chat, and nothing to send once it's answered.
+#[test]
+fn a_taf_s_question_sits_at_its_time_and_a_choice_is_sent_once_with_its_chat() {
+    let w = en();
+    let m = taf("Which shop should I use?", "2026-12-09T09:00:00Z", "s1");
+    let later = taf("Thanks.", "2026-12-09T09:05:00Z", "s1");
+    let mut c = TafChat::new("taf-1");
+    c.took(
+        &w,
+        thread(&format!(
+            r#"{{"messages":[{m},{later}],"components":[{}]}}"#,
+            question("q1", "2026-12-09T09:00:05Z", "s1", SHOPS, "")
+        ))
+        .unwrap(),
+        at("2026-12-09T09:06:00Z"),
+    );
+    let whose = Whose {
+        name: Some("Rae"),
+        ask_coach: false,
+    };
+    let drawn = |c: &TafChat| {
+        lines(&w, c, &whose, &[], at("2026-12-09T09:06:00Z"))
+            .unwrap()
+            .lines
+            .into_iter()
+            .filter(|l| !matches!(l, Line::Day(_)))
+            .collect::<Vec<_>>()
+    };
+    // Between the words before it and after it, with the choices that have a label and a value.
+    match &drawn(&c)[1] {
+        Line::Question {
+            id,
+            text,
+            options,
+            answered: None,
+            taken: false,
+            ..
+        } => {
+            assert_eq!(id, "q1");
+            assert_eq!(text, "Which shop?");
+            let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+            assert_eq!(labels, vec!["Decathlon", "Fnac"]);
+        }
+        other => panic!("not the question: {other:?}"),
+    }
+    // A value it doesn't offer, or a question it doesn't have: nothing goes.
+    assert!(c.answer_question("q1", "amazon").is_none());
+    assert!(c.answer_question("q1", "x").is_none());
+    assert!(c.answer_question("q9", "fnac").is_none());
+    let (id, body, what) = c.answer_question("q1", "fnac").unwrap();
+    assert_eq!((id.as_str(), what.as_str()), ("q1", "Which shop?"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        serde_json::json!({"answer": "fnac", "session": "s1"})
+    );
+    // Taken: its choices are off, and a second tap sends nothing.
+    assert!(matches!(&drawn(&c)[1], Line::Question { taken: true, .. }));
+    assert!(c.answer_question("q1", "decathlon").is_none());
+    // It didn't go: the choices are back, with why.
+    c.loop_not_taken("q1", Some("Couldn't send".into()));
+    assert!(matches!(&drawn(&c)[1], Line::Question { taken: false, .. }));
+    assert_eq!(c.error.as_deref(), Some("Couldn't send"));
+}
+
+#[test]
+fn a_taf_s_question_answered_or_with_no_chat_sends_nothing_and_one_with_no_choices_is_words() {
+    let w = en();
+    let m = taf("Hmm.", "2026-12-09T09:00:00Z", "s1");
+    let mut c = TafChat::new("taf-1");
+    c.took(
+        &w,
+        thread(&format!(
+            r#"{{"messages":[{m}],"components":[{},{},{},{}]}}"#,
+            question(
+                "q1",
+                "2026-12-09T09:00:05Z",
+                "s1",
+                SHOPS,
+                r#","answer":{"state":"answered","words":" Fnac "}"#
+            ),
+            question("q2", "2026-12-09T09:00:06Z", "", SHOPS, ""),
+            question("q3", "2026-12-09T09:00:07Z", "s1", "", ""),
+            // Another card's kind is no question.
+            r#"{"at":"2026-12-09T09:00:08Z","session":"s1","component":{"type":"confirm","id":"c1","options":[{"label":"Yes","value":"yes"}]}}"#
+        ))
+        .unwrap(),
+        at("2026-12-09T09:06:00Z"),
+    );
+    let t = c.thread.questions.clone();
+    assert_eq!(
+        t.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
+        vec!["q1", "q2", "q3"]
+    );
+    assert_eq!(t[0].answered.as_deref(), Some("Fnac"));
+    assert!(c.answer_question("q1", "fnac").is_none());
+    // kiff/agents takes a choice only from the question's own chat: with none, nothing goes.
+    assert!(c.answer_question("q2", "fnac").is_none());
+    // A question answered in words has no button.
+    assert!(t[2].options.is_empty());
+    assert!(c.answer_question("q3", "fnac").is_none());
+}

@@ -46,6 +46,14 @@ fn refusals<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::refusals::Refu
     Ok(crate::refusals::read_list(&Value::deserialize(d)?))
 }
 
+/// Home's `replies_waiting`, each read on its own: any shape, and one that doesn't read is left
+/// out, never Home.
+fn replies_waiting<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::replies_waiting::ReplyWaiting>, D::Error> {
+    Ok(crate::replies_waiting::read_list(&Value::deserialize(d)?))
+}
+
 /// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
 /// fails the read, as the iPad's date decoding does.
 fn time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
@@ -657,6 +665,10 @@ pub struct Home {
     /// its own: one that doesn't read is left out, never Home.
     #[serde(default, deserialize_with = "refusals")]
     pub refusals: Vec<crate::refusals::Refusal>,
+    /// Runs of the person's own paused on their taf's question (`replies_waiting`), oldest first,
+    /// each read on its own: one that doesn't read is left out, never Home.
+    #[serde(default, deserialize_with = "replies_waiting")]
+    pub replies_waiting: Vec<crate::replies_waiting::ReplyWaiting>,
     /// The account's labels, in the order to show them (docs/labels.md); absent with no labelled
     /// taf, and no chips are drawn. Read leniently (`LabelList`): never fails Home.
     #[serde(default)]
