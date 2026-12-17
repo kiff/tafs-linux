@@ -3,6 +3,17 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.19
+
+**Pictures of pages, in Account › Chrome** (`chrome`): the person who paired a Chrome can turn off pictures
+from that Chrome there, and an admin can turn them off for every Chrome on the account; turning them off
+also deletes the pictures kept (tafs-linux#313).
+
+**A Coach card this app can't draw says so** (`coach`): a card of a kind outside the ones this app knows is
+kept, not dropped. While it waits for an answer, Coach's chat shows `coach.card_other_device`, and
+`needs_you.answer_by` when the card has an `expires`. Once it's answered, it's left out; a card with no
+type still doesn't read, and such a card never counts toward what needs you.
+
 ## v1.2.18
 
 **What a taf may do, on the approval in Coach** (`may_do`): when KIFF's draft carries `lines`, the approval's

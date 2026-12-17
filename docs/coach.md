@@ -505,6 +505,18 @@ or nothing, never a word of the app's. With no version, another live version, no
 list, it says a newer dial replaced it; until Home's list is read, it's still reading. Answered,
 one line: Approved or Declined; other words as tafs cloud kept them.
 
+## A card this app can't draw
+
+As Android's `UnknownCard` (tafs#3607) and the Mac's: a card of a kind this app doesn't know
+(`Kind::Other`, any `type` outside the kinds above, such as `door`, `ask_owner` or `phone_line`) is
+kept in the thread, never left out, since it may wait on the person. While it's unanswered (no
+answer of its own and none in the thread), it's drawn as an amber panel: "This needs a newer tafs.
+Open it on another device, or update the app." (`coach.card_other_device`), and, when the card
+carries `expires`, "answer by" its time (`needs_you.answer_by`), as a held call's row words it. A
+time that doesn't read is none, and the card still reads. Once answered, it's left out. A card
+whose `type` is empty, or that has no id, doesn't read and is left out, and the thread still
+reads. It never drives the needs-you bar: only the kinds that ask (`setup_shape::needs_owner`) do.
+
 ## Not yet
 
 - No mic: a Linux desktop has no on-device speech recognition, as in a taf's chat.

@@ -519,6 +519,9 @@ pub enum Kind {
     Drive,
     /// An app event a live version still waits on (approvals in Coach), drawn from the taf's dial.
     AppEvent,
+    /// A kind this app doesn't know: kept, never left out, since it may wait on the person, and
+    /// drawn as "this needs a newer tafs" while unanswered (Android's `UnknownCard`, tafs#3607).
+    Other,
 }
 
 impl Kind {
@@ -538,6 +541,12 @@ impl Kind {
         })
     }
 
+    /// A card's kind as the conversation sends it: one this app doesn't know is `Other`, never
+    /// none, so the card stays in the thread.
+    pub fn read(s: &str) -> Kind {
+        Kind::from_raw(s).unwrap_or(Kind::Other)
+    }
+
     pub fn raw(self) -> &'static str {
         match self {
             Kind::Steps => "steps",
@@ -550,6 +559,7 @@ impl Kind {
             Kind::Knob => "knob",
             Kind::Drive => "drive",
             Kind::AppEvent => "app_event",
+            Kind::Other => "other",
         }
     }
 }
@@ -676,6 +686,9 @@ pub struct Component {
     /// An app-event card's stop on the live dial (`trg_event_N`, as the dial names it): the card
     /// is drawn from that stop, read from the taf's dial, and carries no words of Coach's.
     pub trigger: Option<String>,
+    /// When the card stops waiting (an ISO time), as tafs cloud sends it: said on a card of a kind
+    /// this app can't draw, so its answer-by is known. Read leniently: a time that doesn't read is none.
+    pub expires: Option<DateTime<Utc>>,
 }
 
 /// A blank line of words is none (`Signs`, `Wider`).
@@ -688,7 +701,12 @@ impl Component {
     /// `wider` as their own lenient decoders.
     pub(crate) fn read(v: &Value) -> Read<Component> {
         let c = object(v)?;
-        let kind = Kind::from_raw(&text(c, "type")?).ok_or(())?;
+        let raw = text(c, "type")?;
+        // An empty type isn't a kind this app doesn't know: a card that doesn't read stays out.
+        if raw.trim().is_empty() {
+            return Err(());
+        }
+        let kind = Kind::read(&raw);
         let id = text(c, "id")?;
         let steps = array_if(c, "steps", |s| {
             let s = object(s)?;
@@ -792,6 +810,7 @@ impl Component {
             agrees: text_if(c, "agrees")?,
             rules: field(c, "rules").and_then(Value::as_array).map(Vec::len),
             trigger: text_if(c, "trigger")?,
+            expires: field(c, "expires").and_then(|e| date_of(e).ok()),
         })
     }
 
@@ -1771,8 +1790,14 @@ mod tests {
 
     #[test]
     fn a_card_the_app_cant_read_is_left_out_never_the_thread() {
+        // A kind this app doesn't know is kept, as `Other` (said "needs a newer tafs" while it
+        // waits): only a card that doesn't read is left out.
+        let mut kept = contract("coach-conversation.json");
+        kept["components"][0]["component"]["type"] = json!("hologram");
+        let k = thread(&kept).unwrap();
+        assert_eq!(k.components[0].component.kind, Kind::Other);
         let mut v = contract("coach-conversation.json");
-        v["components"][0]["component"]["type"] = json!("hologram");
+        v["components"][0]["component"]["type"] = json!("");
         v["components"][1]["component"]["connection"] = json!({"done": "yes"});
         v["components"][2]["answer"] = json!({"state": 5});
         v["coach_lines"] = json!([{"at": "never", "taf": "Rae", "said": "x"}, {"at": "2026-10-16T12:01:10Z", "taf": "Rae", "said": "y"}]);
