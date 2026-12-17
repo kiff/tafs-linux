@@ -72,8 +72,8 @@ A `phone` session approves nothing here, but it may ask the phone that paired it
 (KIFF's `POST /v1/me/asks`). Not wired to a screen yet: the core only.
 
 - **Only KIFF's askable acts** (`asks::ASKABLE`): confirming a draft, issuing or widening a Card,
-  and tafs cloud's switch, go back, live and trial install. This computer has acts for four of
-  them: a draft confirmed, a version switched to, made live, and a trial installed. Every route KIFF never lets an ask
+  and tafs cloud's switch, live and trial install. Going back from a version is no ask: KIFF doesn't
+  list it, and it's refused here too. This computer has acts for four of them: a draft confirmed, a version switched to, made live, and a trial installed. Every route KIFF never lets an ask
   name (`asks::NEVER_ASKABLE`: devices, keys, passkeys, members, sign-in, data export, deletion,
   the asks themselves) is refused here too, as is any path with an escape, a query, a fragment, an
   empty, `.` or `..` segment. An ask is only what the phone draws (`vectors/asks-act.json`): each
