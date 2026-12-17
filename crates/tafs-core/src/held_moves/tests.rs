@@ -53,7 +53,7 @@ fn a_money_call_kiff_couldnt_read_says_so() {
     );
 }
 
-/// Fails closed (the Money ruling 7789898845): once KIFF sends `moves`, the parameters' figure
+/// Fails closed: once KIFF sends `moves`, the parameters' figure
 /// never comes back by way of a shape the app can't read.
 #[test]
 fn moves_present_that_doesnt_read_is_unread_and_the_hold_still_reads() {
