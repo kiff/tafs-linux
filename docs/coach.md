@@ -223,7 +223,8 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   cloud's words when it's the one approved next, then its lines in monospace: KIFF's own, else
   `DraftCard.lines` in the app's words, two grants that read alike each adding their action;
   when the draft as shown carries KIFF's `lines` by category (`drafts::may_do_lines`, read
-  leniently: a line with a group KIFF doesn't name or no words is left out), those in their place,
+  whole or not at all: one line with a group KIFF doesn't name, no category or no words and none
+  is kept, so no permission is left unread), those in their place,
   as design/card-lines-apple-mockup's frames draw them: "What this taf may do", then each of the
   four groups that has a line (Goes ahead, Asks you first, Hands to you, Can't), its dot and title
   in its tone, each line in KIFF's words with its category's name as a chip (`card.category.<id>`;

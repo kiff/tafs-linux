@@ -290,28 +290,32 @@ pub struct MayDoLine {
     pub words: String,
 }
 
-/// A draft's `lines`, read leniently: a line with a group KIFF doesn't name, no category or no
-/// words is left out, never the draft; anything that isn't a list is none. KIFF's words lose
-/// their direction characters and are drawn as plain text.
+/// A draft's `lines`, read whole or not at all: if one line has a group KIFF doesn't name, no
+/// category or no words, none is kept, and the approval draws the Cards' lines instead, so no
+/// permission is ever left unread (as on the phones). The draft still reads; anything that isn't a
+/// list is none. KIFF's words lose their direction characters and are drawn as plain text.
 pub fn may_do_lines(v: Option<&Value>) -> Vec<MayDoLine> {
     let Some(list) = v.and_then(Value::as_array) else {
         return vec![];
     };
-    list.iter()
-        .filter_map(|l| {
-            let o = l.as_object()?;
-            let group = MayDoGroup::of(o.get("group")?.as_str()?)?;
-            let category = o.get("category")?.as_str()?.trim().to_string();
-            let words = crate::held::visible(o.get("words")?.as_str()?)
-                .trim()
-                .to_string();
-            (!category.is_empty() && !words.is_empty()).then_some(MayDoLine {
-                group,
-                category,
-                words,
-            })
+    let read = |l: &Value| {
+        let o = l.as_object()?;
+        let group = MayDoGroup::of(o.get("group")?.as_str()?)?;
+        let category = o.get("category")?.as_str()?.trim().to_string();
+        let words = crate::held::visible(o.get("words")?.as_str()?)
+            .trim()
+            .to_string();
+        (!category.is_empty() && !words.is_empty()).then_some(MayDoLine {
+            group,
+            category,
+            words,
         })
-        .collect()
+    };
+    // One line that doesn't read and none are kept: never a list with a permission missing.
+    list.iter()
+        .map(read)
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 impl DraftCard {

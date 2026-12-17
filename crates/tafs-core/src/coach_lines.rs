@@ -3151,17 +3151,14 @@ mod tests {
     }
 
     fn refunds_lines() -> serde_json::Value {
-        // Served out of the approval's order, with a line of a category KIFF adds later, one with
-        // a group KIFF doesn't name, and one with no words: the order is the approval's, the
-        // unknown category has no chip, and the two that don't read are left out.
+        // Served out of the approval's order, with a line of a category KIFF adds later: the order
+        // is the approval's, and the unknown category has no chip.
         json!([
             {"group": "cant", "category": "send", "words": "Can't write to anyone: it has no tool for it"},
             {"group": "asks_first", "category": "unclear", "words": "Anything it can't read clearly asks you first"},
             {"group": "goes_ahead", "category": "money", "words": "\u{202e}Refunds a payment, up to €40 each"},
             {"group": "goes_ahead", "category": "read", "words": "Looks up the payments the job needs"},
-            {"group": "asks_first", "category": "teleport", "words": "Moves things it hasn't named"},
-            {"group": "maybe", "category": "read", "words": "Not a group"},
-            {"group": "cant", "category": "send", "words": "  "}
+            {"group": "asks_first", "category": "teleport", "words": "Moves things it hasn't named"}
         ])
     }
 
@@ -3202,19 +3199,25 @@ mod tests {
             asks[1].category_name, None,
             "a category KIFF adds later has no chip"
         );
-        assert_eq!(
-            m.groups[2].lines.len(),
-            1,
-            "a line with no words is left out"
-        );
+        assert_eq!(m.groups[2].lines.len(), 1);
         assert!(!m.one_approval.is_empty());
-        // A draft with no lines, or none that read: drawn from its Cards as before.
-        for none in [
-            serde_json::Value::Null,
-            json!([]),
-            json!("Goes ahead"),
-            json!([{"group": "maybe", "category": "read", "words": "x"}]),
+        // A draft with no lines, or one line among them that doesn't read (a group KIFF doesn't
+        // name, no category, no words, only direction characters, not an object): none is kept,
+        // never a list with a permission missing, and the Card is drawn from its Cards as before.
+        let mut bad = vec![serde_json::Value::Null, json!([]), json!("Goes ahead")];
+        for line in [
+            json!({"group": "maybe", "category": "read", "words": "Not a group"}),
+            json!({"group": "cant", "category": "send", "words": "  "}),
+            json!({"group": "cant", "category": " ", "words": "No category"}),
+            json!({"group": "cant", "words": "No category"}),
+            json!({"group": "cant", "category": "send", "words": "\u{202e}\u{2066}"}),
+            json!("Can't send"),
         ] {
+            let mut all = refunds_lines();
+            all.as_array_mut().unwrap().push(line);
+            bad.push(all);
+        }
+        for none in bad {
             c.took_draft("drf_s1", Ok(with_lines(none.clone())));
             assert!(
                 matches!(
