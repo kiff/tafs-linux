@@ -185,7 +185,7 @@ pub fn not_loaded(w: &WordBook, why: &str) -> Result<String, WordsError> {
     w.get("chrome.not_loaded", &[("why", why)])
 }
 
-/// The "Pictures of pages" section's words (legal-i18n's five keys). None in a pin or a language
+/// The "Pictures of pages" section's words (its six keys). None in a pin or a language
 /// without them: the section isn't drawn, as Pair a Chrome's phone line isn't.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PictureLines {
@@ -417,7 +417,7 @@ mod tests {
         assert!(!deleting(b"not json"));
     }
 
-    /// The section needs a paired Chrome and legal-i18n's five words; a pin without them draws no
+    /// The section needs a paired Chrome and its six words; a pin without them draws no
     /// section, and the same words with the five added draw it in full.
     #[test]
     fn the_section_is_drawn_only_with_its_words_and_a_chrome() {
