@@ -1,8 +1,8 @@
 //! What a taf may do, by kind (design `coach-tool-kinds`, §2), under Coach's drafted Card: each
 //! tool of KIFF's drafted grants by the kind it signs, how sure KIFF is of it, and the kinds the
-//! person may pick, from KIFF's `kind_floor` up. As Android's and the iPhone's `ToolKinds`. Never
-//! worked out from a tool's name here: KIFF serves the class and the floor, and checks them again
-//! at issue and on every call. Nothing here changes the Card: a kind is changed only on the sheet
+//! person may pick, as KIFF serves them (`kind_choices`). As Android's and the iPhone's
+//! `ToolKinds`. Never worked out here, from a tool's name or from the class and the floor: KIFF
+//! serves all three, and checks the kind again at issue and on every call. Nothing here changes the Card: a kind is changed only on the sheet
 //! that signs it.
 
 use std::collections::{BTreeMap, HashSet};
@@ -181,7 +181,7 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
             kind,
             tool_class: class,
             sureness,
-            choices: choices(floor, class),
+            choices: choices(g.kind_choices.as_deref()),
             // A gate_why this app doesn't read says the gate covers only some calls, in a way not
             // drawn here: not known.
             gate: if g.gate_why.is_none() || access {
@@ -204,25 +204,21 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
     rows
 }
 
-/// From the floor up to delete; money stays money. A read floor (a tool KIFF doesn't know that
-/// its app marks read-only) offers "it only reads" or the tool's own class and stricter, never a
-/// change in between: KIFF refuses `write` there (`kindBelowFloor`).
-pub fn choices(floor: ToolKind, class: ToolKind) -> Vec<ToolKind> {
-    if class == ToolKind::Money || floor == ToolKind::Money {
-        return vec![ToolKind::Money];
+/// The kinds a row offers: KIFF's `kind_choices` as served, in its order, each once. A name this
+/// app doesn't know is dropped, and a grant KIFF serves none for offers none, so nothing is ever
+/// offered that KIFF didn't list.
+pub fn choices(served: Option<&[String]>) -> Vec<ToolKind> {
+    let mut out = Vec::new();
+    for k in served
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|s| ToolKind::of(Some(s)))
+    {
+        if !out.contains(&k) {
+            out.push(k);
+        }
     }
-    let up_to_delete = |from: ToolKind| {
-        ToolKind::ALL
-            .into_iter()
-            .filter(move |k| *k >= from && *k <= ToolKind::Delete)
-    };
-    if floor == ToolKind::Read && class > ToolKind::Read {
-        std::iter::once(ToolKind::Read)
-            .chain(up_to_delete(class))
-            .collect()
-    } else {
-        up_to_delete(floor).collect()
-    }
+    out
 }
 
 /// The person's picks after picking `kind` for `action`: only a kind the row offers; picking the

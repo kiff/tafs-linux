@@ -393,9 +393,11 @@ with how its calls run as KIFF serves it, then its tools.
   it, unknown that KIFF can't yet say whether a call hands out access, and no gate that it isn't
   known. A tool signed a read and counted (`limits`, `open`) has the mark and no why. A floor at
   the class is unmarked.
-- **The kinds the person may pick** (for the change sheet that signs them): from `kind_floor` up to
-  Deletes, never into Money, and money stays money. On a `read` floor, "it only reads" or the
-  tool's class and stricter, never Changes (KIFF refuses `write` there).
+- **The kinds the person may pick** (for the change sheet that signs them): KIFF's `kind_choices` on
+  the grant, as served, in its order (kiff/cloud `kindChoices`; `tool_kinds::choices`), never worked
+  out here from the floor and the class. KIFF's list runs from the floor up to Deletes, money stays
+  money, and on a `read` floor it's "it only reads" then the class and stricter, never Changes. A
+  name this app doesn't know is dropped, and a grant KIFF serves none for offers none.
 - **"It only reads"** is offered on one row only: a tool KIFF doesn't know (`kind_unknown`) on a
   `read` floor above its class (`ToolKindRow::says_reads`), never on one whose Card already signs
   it a read, where saying it again would change nothing. Pressed, KIFF's words for it

@@ -139,6 +139,10 @@ pub struct Grant {
     pub kind_floor: Option<String>,
     pub kind_known: bool,
     pub kind_unknown: bool,
+    /// The kinds the person may sign the grant as, in KIFF's order (`kind_choices`, kiff/cloud
+    /// `kindChoices`): served beside the class and the floor, never worked out here from them.
+    /// Text items only; none when KIFF serves none or another shape.
+    pub kind_choices: Option<Vec<String>>,
     /// What KIFF does with the grant's calls on this Card (`gate`, kiff/cloud
     /// `handlers/card_gate.go`): `none`, `closed`, `asks`, `limits`, `open` or `unknown`; KIFF's
     /// own words for the values an opening holds for (`gate_when`); `access` when only the calls
@@ -410,6 +414,12 @@ fn grant(v: &Value) -> Read<Grant> {
         kind_floor: lenient_text(o, "kind_floor"),
         kind_known: field(o, "kind_known") == Some(&Value::Bool(true)),
         kind_unknown: field(o, "kind_unknown") == Some(&Value::Bool(true)),
+        kind_choices: field(o, "kind_choices").and_then(Value::as_array).map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .collect()
+        }),
         gate: lenient_text(o, "gate"),
         gate_when: lenient_text(o, "gate_when"),
         gate_why: lenient_text(o, "gate_why"),
@@ -712,7 +722,7 @@ mod tests {
 
     #[test]
     fn setups_read_card_is_read_from_kiffs_preview_only_as_that_grants() {
-        let one = r#"{"id":"setup-reads-g1","grants":[{"action":"stripe_get_balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true}],"lines":["Setup may read Stripe"]}"#;
+        let one = r#"{"id":"setup-reads-g1","grants":[{"action":"stripe_get_balance","tool_class":"irreversible","kind_floor":"read","kind_choices":["read","irreversible","delete"],"kind_unknown":true}],"lines":["Setup may read Stripe"]}"#;
         let c = setup_reads_card(one.as_bytes(), "g1").unwrap();
         assert_eq!(c.card_id.as_deref(), Some("setup-reads-g1"));
         assert_eq!(c.grants.as_ref().unwrap().len(), 1);

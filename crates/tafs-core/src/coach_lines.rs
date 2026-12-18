@@ -3199,9 +3199,9 @@ mod tests {
             json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1",
                    "label": "Refunds", "cards": [{"lines": ["Refund a payment: up to €5 each"],
                    "grants": [
-                       {"action": "list_charges", "title": "Look up payments", "tool_class": "read", "kind_known": true, "gate": "none"},
-                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": true, "gate": "asks"},
-                       {"action": "refund", "title": "Refund a payment", "tool_class": "money", "gate": "asks"}]}]})
+                       {"action": "list_charges", "title": "Look up payments", "tool_class": "read", "kind_choices": ["read", "irreversible", "delete"], "kind_known": true, "gate": "none"},
+                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_choices": ["read", "irreversible", "delete"], "kind_unknown": true, "gate": "asks"},
+                       {"action": "refund", "title": "Refund a payment", "tool_class": "money", "kind_choices": ["money"], "gate": "asks"}]}]})
             .to_string()
             .as_bytes(),
         )
@@ -3232,8 +3232,8 @@ mod tests {
     fn classed(version: &str, said: Option<&str>) -> AgentDraft {
         let mut card = json!({"id": "crd_1", "lines": ["Refund a payment: up to €5 each"],
             "grants": [
-                {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": true, "gate": "asks"},
-                {"action": "refund", "title": "Refund a payment", "tool_class": "money", "gate": "asks"}]});
+                {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_choices": ["read", "irreversible", "delete"], "kind_unknown": true, "gate": "asks"},
+                {"action": "refund", "title": "Refund a payment", "tool_class": "money", "kind_choices": ["money"], "gate": "asks"}]});
         if let Some(said) = said {
             card["kinds_said"] = json!(said);
             card["lines"] = json!([
@@ -3255,8 +3255,8 @@ mod tests {
         let mut d = json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1",
                    "label": "Refunds", "cards": [{"id": "crd_1", "lines": ["Refund a payment: up to €5 each"],
                    "grants": [
-                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": true, "gate": "asks"},
-                       {"action": "refund", "title": "Refund a payment", "tool_class": "money", "gate": "asks"}]}]});
+                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_choices": ["read", "irreversible", "delete"], "kind_unknown": true, "gate": "asks"},
+                       {"action": "refund", "title": "Refund a payment", "tool_class": "money", "kind_choices": ["money"], "gate": "asks"}]}]});
         if !lines.is_null() {
             d["category_lines"] = lines;
         }
@@ -3478,9 +3478,9 @@ mod tests {
                    "label": "Refunds", "cards": [{"id": "crd_1", "kinds_said": "ks_1",
                    "lines": ["Refund a payment: up to €5 each", "You said API details only reads"],
                    "grants": [
-                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read",
+                       {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_choices": ["read", "irreversible", "delete"],
                         "kind": "read", "kind_from": "person", "gate": "limits", "gate_from": "person_read"},
-                       {"action": "refund", "title": "Refund a payment", "tool_class": "money", "gate": "asks"}]}]})
+                       {"action": "refund", "title": "Refund a payment", "tool_class": "money", "kind_choices": ["money"], "gate": "asks"}]}]})
             .to_string()
             .as_bytes(),
         )
@@ -4329,8 +4329,8 @@ mod tests {
     /// KIFF's preview of Setup's read Card for g1's re-ask: the balance read KIFF doesn't know, on
     /// a read floor above its class, and a lookup whose class is already a read.
     const SETUP_READS_PREVIEW: &str = r#"{"id":"setup-reads-g1","subject":"setup","grants":[
-        {"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true,"gate":"asks"},
-        {"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_unknown":true,"gate":"asks"}],
+        {"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_choices":["read","irreversible","delete"],"kind_unknown":true,"gate":"asks"},
+        {"action":"stripe_lookup","title":"Look up a payment","tool_class":"read","kind_floor":"read","kind_choices":["read","irreversible","delete"],"kind_unknown":true,"gate":"asks"}],
         "lines":["Setup may read Stripe: up to 50 reads a day"]}"#;
 
     #[test]
@@ -4557,10 +4557,10 @@ mod tests {
             "/v1/me/setup-reads/preview?grant=g1&tool=shopify_list_orders&tool=shopify_get_inventory_level&tool=shopify_search_customers&tool=shopify_order_risk"
         );
         let answer = r#"{"cards":[{"id":"setup-reads-g2","grants":[]},{"id":"setup-reads-g1","subject":"setup","grants":[
-            {"action":"shopify_list_orders","title":"List orders","tool_class":"read","kind":"read","kind_known":true,"gate":"none"},
-            {"action":"shopify_get_inventory_level","title":"Read a stock level","tool_class":"write","kind_floor":"read","kind_unknown":true,"gate":"asks"},
-            {"action":"shopify_search_customers","title":"Search customers","tool_class":"read","kind_floor":"read","kind_unknown":true,"gate":"asks"},
-            {"action":"shopify_order_risk","title":"Check an order's fraud risk","tool_class":"write","kind_floor":"write","kind_unknown":true,"gate":"asks"}],
+            {"action":"shopify_list_orders","title":"List orders","tool_class":"read","kind_choices":["read","irreversible","delete"],"kind":"read","kind_known":true,"gate":"none"},
+            {"action":"shopify_get_inventory_level","title":"Read a stock level","tool_class":"write","kind_floor":"read","kind_choices":["read","irreversible","delete"],"kind_unknown":true,"gate":"asks"},
+            {"action":"shopify_search_customers","title":"Search customers","tool_class":"read","kind_floor":"read","kind_choices":["read","irreversible","delete"],"kind_unknown":true,"gate":"asks"},
+            {"action":"shopify_order_risk","title":"Check an order's fraud risk","tool_class":"write","kind_floor":"write","kind_choices":["write","irreversible","delete"],"kind_unknown":true,"gate":"asks"}],
             "lines":["Setup may read Shopify: up to 50 reads a day"]}]}"#;
         let card = crate::drafts::setup_reads_card(answer.as_bytes(), "g1").expect("g1's Card");
         let mut c = grant_thread(None);

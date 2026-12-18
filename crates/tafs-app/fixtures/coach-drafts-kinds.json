@@ -22,6 +22,7 @@
                 }
               ],
               "tool_class": "irreversible",
+              "kind_choices": ["irreversible", "delete"],
               "gate": "asks",
               "gate_why": "access",
               "gate_else": "limits"
@@ -32,6 +33,7 @@
               "tool_class": "irreversible",
               "kind": "write",
               "kind_floor": "read",
+              "kind_choices": ["read", "irreversible", "delete"],
               "kind_unknown": true,
               "gate": "limits"
             },
@@ -41,6 +43,7 @@
               "tool_class": "irreversible",
               "kind": "read",
               "kind_floor": "read",
+              "kind_choices": ["read", "irreversible", "delete"],
               "kind_unknown": true,
               "gate": "limits",
               "gate_from": "person_read"
