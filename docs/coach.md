@@ -220,8 +220,8 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
 - **Approvals and sign-ins:** the eyebrow in the card's state, the card's words (tafs cloud's
   line when the connection is already done, else Coach's title and words for it, since this
   computer reads no grant from planque), the taf's Card as KIFF drafted it (its title, or tafs
-  cloud's words when it's the one approved next, then its lines in monospace: KIFF's own, else
-  `DraftCard.lines` in the app's words, two grants that read alike each adding their action;
+  cloud's words when it's the one approved next, then its lines in monospace: KIFF's own; a Card with
+  terms and no KIFF lines is refused before it's drawn ("KIFF's words for this Card are missing");
   when the draft as shown carries KIFF's `category_lines` (`drafts::may_do_lines`; a top-level `lines` is no longer read; read
   whole or not at all: one line with a group KIFF doesn't name, no category or no words and none
   is kept, so no permission is left unread), those in their place,

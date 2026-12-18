@@ -148,11 +148,9 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
 
 - **Its name** (`says`): its tool's title, with the action in words unless the title names it;
   a grant's own prefix and suffix never shown (`toolWords`).
-- **Why** (in this order): KIFF's own words (`reason_text`); else the money over a limit, written
-  as money everywhere else ("€150 is over the €100 limit for one call", "… would go over the €1,000
-  total"); else a count ("20 calls a day: this would be the 21st", "Each call asks you first"),
-  ordinals in the app's language; else KIFF's reason; else its outcome in words. Over both a
-  one-call limit and a total, and not approvable once, the total is the one named.
+- **Why** (in this order): KIFF's own words (`reason_text`), in the reader's language; else its
+  outcome in words ("Over the Card's limit for one action"), never KIFF's reason code as sent. This
+  app words no Card's limit itself.
 - **Its amount:** a parameter KIFF declares a unit for, in that unit; else the parameter a breach
   sums, as a bare number.
 - **What it moves** (`moves`): KIFF's own read of a money call's amount, read apart, never a

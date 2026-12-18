@@ -194,8 +194,19 @@ fn a_held_call_from_kiff_reads_as_the_ipad_shows_it() {
     let call = held(&w, &calls[0], "taf-rae").unwrap();
     assert_eq!(call.summary, "Refund a payment");
     assert_eq!(call.amount.as_ref().unwrap().formatted(&w).unwrap(), "€150");
-    // Why it's held is KIFF's own words: here the breach's reason, as sent.
-    assert_eq!(call.reason, "over");
+    // Why it's held is KIFF's own words: with no `reason_text`, the breach's outcome in words, never
+    // its reason code as sent ("over").
+    assert_eq!(call.reason, "Over the Card's limit for one action");
+    // KIFF's `reason_text`, when it's there, as served.
+    let served = String::from_utf8(body.to_vec()).unwrap().replace(
+        r#""reason":null"#,
+        r#""reason":null,"reason_text":"€150 is over the €100 limit for one call""#,
+    );
+    let with_text = read_held(served.as_bytes()).unwrap();
+    assert_eq!(
+        held(&w, &with_text[0], "taf-rae").unwrap().reason,
+        "€150 is over the €100 limit for one call"
+    );
     assert_eq!(call.details, ["payment_intent: pi_123"]);
     assert_eq!(call.taf_reason.as_deref(), Some("Box arrived crushed"));
     let rae = [Holder {
@@ -363,7 +374,7 @@ fn a_scale_past_eighteen_is_unreadable_on_home_and_held_calls() {
         let calls = read_held(body.as_bytes()).unwrap();
         let call = held(&w, &calls[0], "rae").unwrap();
         assert_eq!(call.amount, None);
-        assert_eq!(call.reason, "over");
+        assert_eq!(call.reason, "Over the Card's limit for one action");
     }
 }
 

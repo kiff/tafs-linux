@@ -1,8 +1,8 @@
 //! KIFF's draft of a taf's Card (`KIFFClient.AgentDraft`, `DraftCard`), as an approval card in
 //! Coach names it (`component.draft`): read as the session with `GET /v1/me/agent-drafts/{id}`
 //! (`draft(id:)`), never confirmed here (confirming is signed, on the phone). Each Card's lines
-//! are KIFF's own when it sends them, else the app's words for its grants and totals
-//! (`DraftCard.lines(alike:)`). Decoded as strictly as Swift's synthesized `Decodable`: a field of
+//! are KIFF's own; a Card with terms and none of KIFF's lines is refused before it's drawn ("KIFF's
+//! words for this Card are missing"), never worded here. Decoded as strictly as Swift's synthesized `Decodable`: a field of
 //! another shape fails the read, one that's missing or null is none.
 
 use serde_json::{Map, Value};

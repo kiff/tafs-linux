@@ -1,6 +1,5 @@
 //! Held calls: KIFF's (`GET /v1/me/card-exceptions?status=held`, `KIFFClient.CardException`),
-//! as the iPad shows them (`KIFFMapping.held`, `says`, `toolWords`, `moneyReason`,
-//! `countReason`, `reasonBreach`, `details`, `amount`, `tafWords`, `outcomeText`).
+//! as the iPad shows them (`KIFFMapping.held`, `says`, `toolWords`, `reasonBreach`, `details`, `amount`, `tafWords`, `outcomeText`).
 
 use std::collections::BTreeMap;
 
@@ -300,17 +299,11 @@ const KIFF_OWN_ARGUMENTS: [&str; 3] = ["kiff_operation_id", "kiff_about", "kiff_
 /// `KIFFMapping.held`.
 pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, WordsError> {
     // Why it's held, in KIFF's own words for people (its `reason_text`, in the reader's language);
-    // else the breach's or the hold's reason; else what the outcome means. This app words no Card's
-    // limit itself, a count's or an amount's.
-    let reason = match e.reason_text.as_deref().filter(|r| !r.is_empty()) {
+    // else what the outcome means, in words. Never KIFF's reason code as sent ("over"), which is
+    // for machines. This app words no Card's limit itself, a count's or an amount's.
+    let reason = match e.reason_text.as_deref().filter(|r| !r.trim().is_empty()) {
         Some(r) => r.to_string(),
-        None => match reason_breach(e)
-            .and_then(|b| b.reason.clone())
-            .or_else(|| e.reason.clone())
-        {
-            Some(r) => r,
-            None => outcome_text(w, reason_breach(e).map(|b| b.outcome.as_str()))?,
-        },
+        None => outcome_text(w, reason_breach(e).map(|b| b.outcome.as_str()))?,
     };
     let name = says(&e.action, e.title.as_deref());
     let partly_read = noted_partly_read(&e.id, crate::held_mail::partly_read(e));
