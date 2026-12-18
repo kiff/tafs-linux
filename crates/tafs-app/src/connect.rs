@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use adw::prelude::*;
 use tafs_core::connect::{
-    called, connect_for, connectable_for, path, says_make_a_taf, split, App, ConnectApps,
-    ConnectFor, Connectable, Row,
+    ask_coach_first_message, called, connect_for, connectable_for, path, says_make_a_taf,
+    says_why_through_coach, split, App, ConnectApps, ConnectFor, Connectable, Row,
 };
 use tafs_core::connections::{connections_of, opens_connections, Grant};
 use tafs_core::session::KeptSession;
@@ -523,12 +523,21 @@ pub fn page(
         })
     };
     // Connect: the taf first, the person's pick (`ConnectRow.connectFor`); Ask Coach where no
-    // taf needs it.
+    // taf needs it, in a new conversation with its first message for the app in the box, not
+    // sent (`askCoachFirstMessage`).
     let connect: Rc<dyn Fn(App, gtk::Widget)> = {
-        let (ctx, which_taf, open_coach) = (ctx.clone(), which_taf.clone(), open_coach.clone());
+        let (w, ctx, which_taf, open_coach) = (
+            w.clone(),
+            ctx.clone(),
+            which_taf.clone(),
+            open_coach.clone(),
+        );
         Rc::new(move |app: App, over: gtk::Widget| match route(&ctx, &app) {
             ConnectFor::Taf(_) | ConnectFor::Ask => which_taf(app, over),
-            ConnectFor::AskCoach => open_coach(),
+            ConnectFor::AskCoach => match ask_coach_first_message(&w, &app) {
+                Ok(first) if crate::coach_start::opens() => crate::coach_start::hand(&first),
+                _ => open_coach(),
+            },
             ConnectFor::NoTaf => {}
         })
     };
@@ -719,6 +728,14 @@ pub fn page(
                 list.append(&section_header(&l("connect.apps.discover")));
                 let group = group();
                 let mut first = true;
+                // Why apps connect through Coach: said once over the apps to connect.
+                if says_why_through_coach(discover.len(), false, &s.query) {
+                    let why = text(&l("connect.apps.why_through_coach"), 13, 400, &["tafs-dim"]);
+                    why.set_margin_top(14);
+                    why.set_margin_bottom(14);
+                    group.append(&why);
+                    first = false;
+                }
                 // Connecting needs a taf: said over the apps to connect, never over Yours.
                 if says_make_a_taf(discover.len(), false, ctx.source.connectable().len()) {
                     let note = text(
