@@ -197,8 +197,8 @@ pub fn askable(method: &str, path: &str) -> Option<Service> {
 }
 
 /// KIFF's `asks.BatchAskable`: a tools batch is asked only as the control server's own tools,
-/// every connection `"control": true` (the JSON value, never a string), at least one, every key
-/// plain and none written twice anywhere and nothing after it. KIFF's gateway then connects only the platform's
+/// every connection `"control": true` (the JSON value, never a string), at least one, with no key
+/// written twice anywhere and nothing after it. KIFF's gateway then connects only the platform's
 /// own control servers.
 pub fn batch_askable(body: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(body) else {
@@ -219,9 +219,9 @@ pub fn batch_askable(body: &[u8]) -> bool {
             .all(|c| c.get("control") == Some(&Value::Bool(true)))
 }
 
-/// One JSON value whose every object key is plain and written once, at any depth: read as KIFF's
-/// `plainKeys` reads a batch, where a reader keeping the last of two `control`s, or matching
-/// names without case, would see another batch than this one.
+/// One JSON value with no object key written twice, at any depth: read as KIFF's
+/// `noRepeatedKeys` reads a batch, where a reader keeping the last of two `control`s would see
+/// another batch than one keeping the first.
 struct OnceEach;
 
 impl<'de> serde::Deserialize<'de> for OnceEach {
@@ -263,9 +263,6 @@ impl<'de> serde::de::Visitor<'de> for OnceEachVisitor {
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<OnceEach, A::Error> {
         let mut seen = std::collections::HashSet::new();
         while let Some(key) = map.next_key::<String>()? {
-            if !plain_key(&key) {
-                return Err(serde::de::Error::custom("a key that isn't plain"));
-            }
             if !seen.insert(key) {
                 return Err(serde::de::Error::custom("a key written twice"));
             }
@@ -273,14 +270,6 @@ impl<'de> serde::de::Visitor<'de> for OnceEachVisitor {
         }
         Ok(OnceEach)
     }
-}
-
-/// KIFF's `asks.plainKey`: a key of a-z, 0-9 and `_` only, never empty.
-fn plain_key(key: &str) -> bool {
-    !key.is_empty()
-        && key
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
 }
 
 /// Whether `method` and `path` are an askable route asked only with no body ([`NO_BODY`]).

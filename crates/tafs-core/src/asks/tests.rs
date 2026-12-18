@@ -1220,13 +1220,6 @@ fn coachs_tools_step_is_asked_at_the_gateway_only_as_the_control_servers_tools()
         r#"{"connections":[{"name":"a","control":"true"}]}"#,
         r#"{"connections":[{"name":"b"}],"connections":[{"name":"a","control":true}]}"#,
         r#"{"connections":[{"name":"a","control":false,"control":true}]}"#,
-        // Keys are plain (a-z, 0-9, _): a reader matching names without case would read another
-        // field, as Go's does.
-        r#"{"connections":[{"name":"a","control":false,"Control":true}]}"#,
-        r#"{"connections":[{"url":"A","URL":"B","control":true}]}"#,
-        r#"{"Connections":[{"name":"b"}],"connections":[{"name":"a","control":true}]}"#,
-        r#"{"connections":[{"name":"a","control":true}],"CONNECTIONS":[]}"#,
-        "{\"connections\":[{\"name\":\"a\",\"control\":true,\"\u{212A}ind\":1,\"kind\":2}]}",
         r#"{"connections":[{"name":"a","control":true}]} {}"#,
     ] {
         assert!(
