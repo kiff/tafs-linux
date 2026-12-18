@@ -194,7 +194,8 @@ fn a_held_call_from_kiff_reads_as_the_ipad_shows_it() {
     let call = held(&w, &calls[0], "taf-rae").unwrap();
     assert_eq!(call.summary, "Refund a payment");
     assert_eq!(call.amount.as_ref().unwrap().formatted(&w).unwrap(), "€150");
-    assert_eq!(call.reason, "€150 is over the €100 limit for one call");
+    // Why it's held is KIFF's own words: here the breach's reason, as sent.
+    assert_eq!(call.reason, "over");
     assert_eq!(call.details, ["payment_intent: pi_123"]);
     assert_eq!(call.taf_reason.as_deref(), Some("Box arrived crushed"));
     let rae = [Holder {
@@ -306,7 +307,7 @@ fn one_held_call_that_doesnt_read_leaves_the_others_in_needs_you() {
 }
 
 #[test]
-fn a_count_over_its_limit_names_which_call_this_would_be() {
+fn a_count_over_its_limit_reads_in_kiffs_words() {
     use tafs_core::held::{held, read_held};
     let w = en();
     let body = br#"{"exceptions":[{"id":"exc_2","subject":"rae","action":"send_email","entity_id":"e1","status":"held",
@@ -315,7 +316,8 @@ fn a_count_over_its_limit_names_which_call_this_would_be() {
         "created_at":"2026-11-15T12:00:00Z","expires_at":null,"accounting_version":null}]}"#;
     let calls = read_held(body).unwrap();
     let call = held(&w, &calls[0], "taf-rae").unwrap();
-    assert_eq!(call.reason, "20 calls a day: this would be the 21st");
+    // No words of KIFF's for it: what the outcome means, never a count worded here.
+    assert_eq!(call.reason, "Over the Card's total");
     assert_eq!(call.summary, "send email e1");
     assert_eq!(
         call.expires_at,

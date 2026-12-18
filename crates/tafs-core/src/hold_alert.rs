@@ -211,9 +211,8 @@ mod tests {
             l.body
         );
         assert!(
-            l.body.starts_with(
-                "Refund a payment, €150 · €150 is over the €100 limit for one call. Answer by "
-            ),
+            l.body
+                .starts_with("Refund a payment, €150 · over. Answer by "),
             "{}",
             l.body
         );

@@ -606,7 +606,7 @@ fn a_two_word_vendor_shows_once_and_whole_in_the_phone_line_of_every_language() 
 // (on a read floor, class irreversible), knows the charge list as a read, doesn't know a lookup whose class is a read, doesn't
 // know a customer update on a write floor, and a refund is money.
 const REFUNDS_DESK: &str = concat!(
-    r#"{"id":"drf_refunds","agent_id":"agt_desk","status":"draft","version":"v7","cards":[{"id":"crd_refunds","grants":["#,
+    r#"{"id":"drf_refunds","agent_id":"agt_desk","status":"draft","version":"v7","cards":[{"id":"crd_refunds","lines":["Refunds a charge: asks you first"],"grants":["#,
     r#"{"action":"stripe_get_balance","title":"Read the balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true,"gate":"asks"},"#,
     r#"{"action":"stripe_list_charges","title":"List charges","tool_class":"read","kind_floor":"read","gate":"none"},"#,
     r#"{"action":"stripe_create_refund","title":"Refund a charge","tool_class":"money","gate":"asks"},"#,
