@@ -2,8 +2,8 @@
 //! (design/2026-12-15-computer-asks-phone.md, the computer's screen): the ask names the hold with
 //! no body, signed by the device key with nothing asked of the person, since it grants nothing. The
 //! phone reads the hold itself and signs its own answer. The card shows who it went to and the time
-//! left, with Cancel; once it ends, how (`asks::shown`), with Ask again after a decline or no
-//! answer.
+//! left, with Cancel; once it ends, how (`asks::shown`), with Ask again after a decline, no answer
+//! or a change while it waited (`asks::offers_again`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -59,14 +59,36 @@ pub fn tools_box(
     b
 }
 
-/// What this computer asks its phone for: a held call's Approve once, or Coach's tools batch
-/// (`CoachTools::phone_batch`), with the step's Give and what's done once the phone approved it.
+/// A connection's Coach card asked of the phone (3.1, the Mac's and Windows' grant ask): where
+/// this computer doesn't approve, its Approve sends KIFF planque's approve of the card's grant
+/// (`GrantAsk`, from `coach_lines`), signed by the device key with nothing asked of the person,
+/// since the ask grants nothing. The phone reads the grant itself and signs only the same bytes.
+/// Approved, `done` runs: Coach's thread is read again, so the card's answer is the thread's.
+pub fn grant_box(
+    w: &Rc<WordBook>,
+    ask: tafs_core::coach_lines::GrantAsk,
+    done: Rc<dyn Fn()>,
+    languages: Vec<String>,
+) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.set_widget_name("approval.phone-ask");
+    draw(&b, w, &What::Grant { ask, done }, &languages);
+    b
+}
+
+/// What this computer asks its phone for: a held call's Approve once, Coach's tools batch
+/// (`CoachTools::phone_batch`), with the step's Give and what's done once the phone approved it,
+/// or a connection's approve.
 #[derive(Clone)]
 pub enum What {
     Held(PhoneAsk),
     Tools {
         batch: String,
         give: String,
+        done: Rc<dyn Fn()>,
+    },
+    Grant {
+        ask: tafs_core::coach_lines::GrantAsk,
         done: Rc<dyn Fn()>,
     },
 }
@@ -77,14 +99,20 @@ impl What {
         match self {
             What::Held(_) => w.line("needs_you.approve_once").unwrap_or_default(),
             What::Tools { give, .. } => give.clone(),
+            What::Grant { .. } => w.line("approval.approve").unwrap_or_default(),
         }
     }
 
-    /// A widget's name: the held call's, or the tools step's.
-    fn name(&self, held: &'static str, tools: &'static str) -> &'static str {
+    /// A widget's name: the held call's, the tools step's, or, for a connection's card, the
+    /// held call's with `approval.phone-` for `held.` (`held.ask-line` → `approval.phone-ask-line`).
+    fn name(&self, held: &'static str, tools: &'static str) -> String {
         match self {
-            What::Held(_) => held,
-            What::Tools { .. } => tools,
+            What::Held(_) => held.to_string(),
+            What::Tools { .. } => tools.to_string(),
+            What::Grant { .. } => match held.strip_prefix("held.") {
+                Some(rest) => format!("approval.phone-{rest}"),
+                None => format!("approval.phone-{}", held.replace('.', "-")),
+            },
         }
     }
 }
@@ -96,7 +124,28 @@ fn call_of(act: &What) -> String {
             _ => String::new(),
         },
         What::Tools { batch, .. } => tools_key(kept().as_ref(), batch),
+        What::Grant { ask, .. } => grant_key(kept().as_ref(), ask),
     }
+}
+
+/// Where a connection's ask is kept while it's open: for the signed-in account, the grant and the
+/// body it asked, so it never outlives a sign-out or shows for another account, and a grant whose
+/// digest changed starts with nothing asked.
+fn grant_key(kept: Option<&KeptSession>, ask: &tafs_core::coach_lines::GrantAsk) -> String {
+    let who = kept
+        .map(|k| {
+            format!(
+                "{}/{}",
+                k.tenant.as_deref().unwrap_or(""),
+                k.subject.as_deref().unwrap_or("")
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "grant:{who}:{}:{}",
+        ask.grant,
+        tafs_core::attach::sha256(&ask.body)
+    )
 }
 
 /// Where the tools step's ask is kept while it's open: for the signed-in account and the batch it
@@ -143,15 +192,19 @@ fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         What::Tools { give, .. } => {
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), Some(give))
         }
+        What::Grant { .. } => {
+            let approve = w.line("approval.approve").ok();
+            asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), approve.as_deref())
+        }
     };
     if let Some(line) = &shown.line {
         let l = crate::widgets::text(line, 13, if shown.cancel { 600 } else { 400 }, &[]);
-        l.set_widget_name(act.name("held.ask-line", "coach-tools.ask-line"));
+        l.set_widget_name(&act.name("held.ask-line", "coach-tools.ask-line"));
         b.append(&l);
     }
     if let (Some(wait), Some(HeldAsk::Asked(asked))) = (&shown.wait, &ask) {
         let l = crate::widgets::text(wait, 13, 400, &["tafs-soft"]);
-        l.set_widget_name(act.name("held.ask-wait-left", "coach-tools.ask-wait-left"));
+        l.set_widget_name(&act.name("held.ask-wait-left", "coach-tools.ask-wait-left"));
         b.append(&l);
         // Each second, while the card is shown: the time left from the ask's end.
         let (weak, w2, asked) = (l.downgrade(), w.clone(), asked.clone());
@@ -171,7 +224,7 @@ fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
     }
     if shown.cancel {
         let c = crate::widgets::outline(&w.line("common.cancel").unwrap_or_default());
-        c.set_widget_name(act.name("held.ask-cancel", "coach-tools.ask-cancel"));
+        c.set_widget_name(&act.name("held.ask-cancel", "coach-tools.ask-cancel"));
         let (weak, w2, act2, langs) = (b.downgrade(), w.clone(), act.clone(), languages.to_vec());
         c.connect_clicked(move |c| {
             c.set_sensitive(false);
@@ -187,7 +240,7 @@ fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
             act.asks_words(w)
         };
         let a = crate::widgets::outline(&label);
-        a.set_widget_name(if shown.ask_again {
+        a.set_widget_name(&if shown.ask_again {
             act.name("held.ask-again", "coach-tools.ask-again")
         } else {
             act.name("approval.on-phone", "coach-tools.give")
@@ -243,10 +296,12 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<S
     set(&call, Some(HeldAsk::Sending));
     redraw(&b, &w, &act, &languages);
     let (words, langs) = ((*w).clone(), languages.clone());
-    // The ask's request, owned for the blocking call: a held call's act, or the tools batch.
-    let (act2, batch) = match &act {
-        What::Held(held) => (Some(held.clone()), None),
-        What::Tools { batch, .. } => (None, Some(batch.clone())),
+    // The ask's request, owned for the blocking call: a held call's act, the tools batch, or a
+    // grant's approve on the session's own account.
+    let (act2, batch, grant) = match &act {
+        What::Held(held) => (Some(held.clone()), None, None),
+        What::Tools { batch, .. } => (None, Some(batch.clone()), None),
+        What::Grant { ask, .. } => (None, None, Some(ask.clone())),
     };
     glib::spawn_future_local(async move {
         let sent = gio::spawn_blocking(move || {
@@ -256,10 +311,19 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<S
                 languages: &languages,
                 w: &words,
             };
-            match (act2, batch) {
-                (Some(act2), _) => asks::ask(&words, &kept, act2.act(), &mut calls),
-                (None, Some(batch)) => asks::ask_batch(&words, &kept, batch.as_bytes(), &mut calls),
-                (None, None) => Sent::NotAsked,
+            match (act2, batch, grant) {
+                (Some(act2), _, _) => asks::ask(&words, &kept, act2.act(), &mut calls),
+                (None, Some(batch), _) => {
+                    asks::ask_batch(&words, &kept, batch.as_bytes(), &mut calls)
+                }
+                (None, None, Some(grant)) => {
+                    let path = asks::grant_approve_path(
+                        kept.tenant.as_deref().unwrap_or(""),
+                        &grant.grant,
+                    );
+                    asks::ask_grant(&words, &kept, &path, &grant.body, &mut calls)
+                }
+                (None, None, None) => Sent::NotAsked,
             }
         })
         .await
@@ -332,8 +396,11 @@ async fn wait(
                 asked = with_phone(fresh, &asked);
                 ended(&call, &asked);
                 redraw(&b, &w, &act, &languages);
-                // The phone approved Coach's tools step: it's done here.
-                if let (Status::Done, What::Tools { done, .. }) = (asked.status, &act) {
+                // The phone approved Coach's tools step, or a connection's approve: it's done here,
+                // and what's read again says so (never the ask's word alone).
+                if let (Status::Done, What::Tools { done, .. } | What::Grant { done, .. }) =
+                    (asked.status, &act)
+                {
                     set(&call, None);
                     done();
                     return;
@@ -449,6 +516,42 @@ mod tools_key_tests {
         assert_ne!(
             tools_key(Some(&a), batch),
             tools_key(Some(&a), r#"{"connections":[{}]}"#)
+        );
+    }
+
+    #[test]
+    fn a_grant_ask_is_kept_per_account_grant_and_body() {
+        use tafs_core::coach_lines::GrantAsk;
+        let a = session("t1", "alice");
+        let ask = |grant: &str, body: &str| GrantAsk {
+            grant: grant.into(),
+            body: body.as_bytes().to_vec(),
+        };
+        let one = ask("grt_AAAAAAAAAAAAAAAA", r#"{"digest":"a"}"#);
+        assert_eq!(grant_key(Some(&a), &one), grant_key(Some(&a), &one));
+        // Another account, or none signed in, never sees it.
+        assert_ne!(
+            grant_key(Some(&a), &one),
+            grant_key(Some(&session("t2", "bob")), &one)
+        );
+        assert_ne!(grant_key(Some(&a), &one), grant_key(None, &one));
+        // Another grant, or the same grant with another digest, starts with nothing asked.
+        assert_ne!(
+            grant_key(Some(&a), &one),
+            grant_key(Some(&a), &ask("grt_BBBBBBBBBBBBBBBB", r#"{"digest":"a"}"#))
+        );
+        assert_ne!(
+            grant_key(Some(&a), &one),
+            grant_key(Some(&a), &ask("grt_AAAAAAAAAAAAAAAA", r#"{"digest":"b"}"#))
+        );
+        // Its widgets are named apart from a held call's.
+        let what = What::Grant {
+            ask: one,
+            done: Rc::new(|| {}),
+        };
+        assert_eq!(
+            what.name("held.ask-line", "coach-tools.ask-line"),
+            "approval.phone-ask-line"
         );
     }
 }

@@ -357,9 +357,29 @@ panel beside any conversation tafs cloud has for it.
 
 A sign-in's button and a drive's Approve are the phone's, and so is an approval's Approve, except
 for its Card step (below). An approval's connection step grants access (planque's approve, which
-takes the phone's approval key only), which a computer never does. Signing in at a vendor grants
-access, and a drive runs on the phone for KIFF's critical key. Those cards keep the can't-approve
-line where those buttons go.
+takes the phone's approval key only), which a computer never does itself: it can only ask the phone
+for it (below). Signing in at a vendor grants access, and a drive runs on the phone for KIFF's
+critical key. Those cards keep the can't-approve line where those buttons go, and so does a
+connection's card that isn't asked.
+
+**The phone asked for a connection's approve** (3.1, as the Mac's and Windows'): where this computer
+can't approve a connection's card, a session that may ask its phone (`asks::may_ask`: paired, with
+a tenant and a device key) gets Approve (`approval.approve`) in the can't-approve line's place
+(`ask_phone::grant_box`). It sends KIFF planque's approve of the card's grant as an ask
+(`POST /v1/me/asks`), signed by the device key with nothing asked of the person, since the ask
+grants nothing: the phone reads the grant itself, shows it and signs only the same bytes. The body
+is the digest this computer rebuilt and, for a grant with a profile, the profile's own hash
+(`jcs::digest`), in JCS bytes (`asks::grant_approve_body`); every ask holds a grant's approve to the
+session's own account before anything is signed (`asks::ask_for`). Only a card waiting on the
+person, not replaced, with no taf's Card (the phone's approve connects the app only), whose grant
+planque lists with the digest this computer rebuilt, still waiting on its approve
+(`Grant::pending_request`: pending, holding no sign-in), with no browser or planque's hosted one
+(the owner's own Chrome is paired on this computer, and a browser it can't read is never asked:
+`connections::Browser`, from `request.browser`'s `driver` alone), and not a re-ask of Setup's reads
+(`coach_lines::GrantAsk`). While it waits, the card says who it went to and the time left, with
+Cancel; once it's over, how it ended, with Ask again after a decline, no answer or a change while
+it waited. Approved,
+the thread is read again, so the card's answer is the thread's, never the ask's word alone.
 
 ### What the Card may do, by kind
 
