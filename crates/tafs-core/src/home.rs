@@ -1027,8 +1027,9 @@ pub fn overview_taf(language: &str, t: &Taf) -> OverviewTaf {
         initial: initial(&t.name),
         color_index: t.color_index,
         // The Overview keeps what it's doing, unless tafs cloud flags what went wrong
-        // (`work.attention`): then its line is the taf's status, as in the sidebar.
-        now: if t.attention {
+        // (`work.attention`) on a working or idle taf: then its line is the taf's status, as in
+        // the sidebar. Waiting, paused, halted and stopped keep their own words.
+        now: if !crate::taf_page::shows_chip(t.state, t.attention) {
             t.health_now.clone().unwrap_or_else(|| t.now.clone())
         } else {
             t.now.clone()

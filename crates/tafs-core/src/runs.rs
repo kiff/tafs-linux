@@ -220,7 +220,9 @@ pub fn next_line(w: &WordBook, h: &HomeTaf) -> Result<(String, bool), WordsError
     if h.unscheduled == Some(true) {
         return Ok((w.line("taf.works_from_chat")?, false));
     }
+    // tafs cloud's flagged line stands in for the next run only on a working or idle taf.
     let flagged = crate::home::Work::read(&h.work)
+        .filter(|_| matches!(h.state.as_str(), "working" | "idle"))
         .filter(|work| work.attention && !work.line.trim().is_empty())
         .map(|work| work.line);
     let line = if h.state == "paused" {

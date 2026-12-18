@@ -2075,10 +2075,13 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
     // Flagged (`work.attention`): a working or idle taf has no state face of its own, and its
     // line is what went wrong; waiting keeps its own.
     answer["tafs"][0]["work"]["attention"] = true.into();
-    for (state, face) in [
-        ("working", State::Idle),
-        ("idle", State::Idle),
-        ("waiting", State::NeedsYou),
+    let flagged_line = "Its last 2 checks found work too big for one run, so nothing ran";
+    for (state, face, gives_way) in [
+        ("working", State::Idle, true),
+        ("idle", State::Idle, true),
+        ("waiting", State::NeedsYou, false),
+        ("paused", State::Idle, false),
+        ("halted", State::Idle, false),
     ] {
         answer["tafs"][0]["state"] = state.into();
         let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
@@ -2086,9 +2089,18 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
         assert_eq!(home::row(&t).face, face, "flagged {state}");
         let o = overview::lines(&w, &[home::overview_taf(w.language(), &t)], &[], 0, "").unwrap();
         assert_eq!(o.rows[0].face, face, "flagged {state}");
+        // Only working and idle give way to the line; the others keep their own words.
         assert_eq!(
-            o.rows[0].now, "Its last 2 checks found work too big for one run, so nothing ran",
-            "flagged {state}"
+            o.rows[0].now == flagged_line,
+            gives_way,
+            "flagged {state}: {}",
+            o.rows[0].now
+        );
+        let runs = tafs_core::runs::next_line(&w, &h.tafs[0]).unwrap().0;
+        assert_eq!(
+            runs == flagged_line,
+            gives_way,
+            "flagged {state}'s runs line: {runs}"
         );
     }
 }
