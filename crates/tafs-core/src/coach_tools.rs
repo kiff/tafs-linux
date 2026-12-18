@@ -71,10 +71,10 @@ pub struct CoachTools {
     pub approves_here: bool,
     /// The batch this computer asks its phone for while the tools are another device's to give
     /// (KIFF's ask for `POST /v1/connections/batch` at its gateway), its bytes exactly as tafs
-    /// cloud served them: the pair's own `connect`, which the phone matches to its own together
-    /// start and signs with its own draft, or a lone batch with Cards already in force. None for
-    /// Cards alone (a draft is the phone's own, never asked), for tools given here, or for a batch
-    /// KIFF wouldn't take as an ask.
+    /// cloud served them: only the pair's own `connect`, which the phone matches to its own
+    /// together start and signs with its own draft. A phone shows Coach's tools in KIFF's words
+    /// for their Cards, so a lone batch is never asked, nor are Cards alone, tools given here, or a
+    /// batch KIFF wouldn't take as an ask.
     pub phone_batch: Option<String>,
 }
 
@@ -88,8 +88,6 @@ struct RawSetup<'a> {
 
 #[derive(serde::Deserialize)]
 struct RawTools<'a> {
-    #[serde(borrow)]
-    connect: Option<RawRequest<'a>>,
     #[serde(borrow, default)]
     requests: Vec<RawRequest<'a>>,
 }
@@ -264,7 +262,6 @@ impl CoachTools {
                     .map(str::to_string),
                 cards: card_words(c.get("cards")),
             });
-        let lone_card = card.is_some();
         let pair = if card.is_none() {
             card = pair_card(t, &state);
             card.is_some()
@@ -276,17 +273,12 @@ impl CoachTools {
             .then(|| serde_json::from_slice::<RawSetup>(body).ok())
             .flatten()
             .and_then(|r| r.tools)
+            .filter(|_| pair)
             .and_then(|r| {
-                if pair {
-                    r.requests
-                        .iter()
-                        .find(|q| q.id.as_deref() == Some("connect"))
-                        .and_then(RawRequest::batch)
-                } else if lone_card {
-                    None
-                } else {
-                    r.connect.as_ref().and_then(RawRequest::batch)
-                }
+                r.requests
+                    .iter()
+                    .find(|q| q.id.as_deref() == Some("connect"))
+                    .and_then(RawRequest::batch)
             })
             .filter(|b| {
                 crate::asks::Ask::of("POST", "/v1/connections/batch", b.as_bytes()).is_some()
@@ -657,8 +649,13 @@ mod tests {
             r#"{{"tools": {{"state": "to_give", "approves_here": false,
             "connect": {{"method": "POST", "path": "/v1/connections/batch", "gateway": true, "body": {batch}, "lines": ["Run tafs"]}}}}}}"#
         );
+        // A lone batch, Cards in force: no phone shows it in KIFF's words, so it's never asked.
         let t = CoachTools::read(lone.as_bytes()).unwrap();
-        assert_eq!(t.phone_batch.as_deref(), Some(batch));
+        assert_eq!(t.phone_batch, None);
+        assert_eq!(
+            elsewhere_line(&w, Some(&t), true).unwrap(),
+            Some(line.clone())
+        );
         // Cards alone: the phone's own draft, never asked from here.
         let cards = r#"{"tools": {"state": "to_give", "approves_here": false,
             "card": {"method": "POST", "path": "/v1/me/agent-drafts", "body": {}, "cards": []}}}"#;
