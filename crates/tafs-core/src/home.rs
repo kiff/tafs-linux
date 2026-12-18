@@ -310,7 +310,7 @@ pub struct Work {
 }
 
 impl Work {
-    fn read(v: &Value) -> Option<Work> {
+    pub(crate) fn read(v: &Value) -> Option<Work> {
         if v.is_null() {
             return None;
         }
@@ -781,7 +781,10 @@ pub fn taf(w: &WordBook, h: &HomeTaf) -> Result<Taf, WordsError> {
     let health = Health::read(&h.health);
     let work = Work::read(&h.work);
     // What went wrong last: tafs cloud flags it, and an idle taf that isn't healthy says it too.
-    let health_now = work.as_ref().and_then(|work| {
+    // Only on a working or idle taf: a waiting, paused, halted or stopped one keeps its own words
+    // wherever it's drawn, the sidebar's row included.
+    let gives_way = matches!(h.state.as_str(), "working" | "idle");
+    let health_now = work.as_ref().filter(|_| gives_way).and_then(|work| {
         let says = work.attention
             || (work.status == "idle" && health.as_ref().is_some_and(Health::needs_attention));
         (says && !work.line.trim().is_empty()).then(|| work.line.clone())
@@ -929,6 +932,15 @@ pub fn ends_words(w: &WordBook, t: DateTime<Utc>) -> String {
     }
 }
 
+/// A taf's face on its rows: its state's, except where tafs cloud flags what went wrong
+/// (`work.attention`) on a working or idle taf, whose line is then its status with no state of
+/// its own (`shows_chip`).
+fn face(t: &Taf) -> crate::mascot_motion::State {
+    crate::mascot_motion::talk_face(
+        crate::taf_page::shows_chip(t.state, t.attention).then_some(t.state),
+    )
+}
+
 /// The sidebar's row for a taf (`tafRow`): what went wrong in place of what it's doing.
 pub fn row(t: &Taf) -> TafRow {
     TafRow {
@@ -939,7 +951,7 @@ pub fn row(t: &Taf) -> TafRow {
         now: t.health_now.clone().unwrap_or_else(|| t.now.clone()),
         badge: None,
         rim: t.rim,
-        face: crate::mascot_motion::talk_face(Some(t.state)),
+        face: face(t),
         trial: None,
         tone: match (&t.health_now, t.failing) {
             (None, _) => Tone::Dim,
@@ -1017,8 +1029,14 @@ pub fn overview_taf(language: &str, t: &Taf) -> OverviewTaf {
         name: t.name.clone(),
         initial: initial(&t.name),
         color_index: t.color_index,
-        // The Overview keeps what it's doing; the sidebar says what went wrong.
-        now: t.now.clone(),
+        // The Overview keeps what it's doing, unless tafs cloud flags what went wrong
+        // (`work.attention`) on a working or idle taf: then its line is the taf's status, as in
+        // the sidebar. Waiting, paused, halted and stopped keep their own words.
+        now: if !crate::taf_page::shows_chip(t.state, t.attention) {
+            t.health_now.clone().unwrap_or_else(|| t.now.clone())
+        } else {
+            t.now.clone()
+        },
         card: t
             .card
             .clone()
@@ -1032,7 +1050,7 @@ pub fn overview_taf(language: &str, t: &Taf) -> OverviewTaf {
         }),
         used_by: String::new(),
         labels: t.labels.clone(),
-        face: crate::mascot_motion::talk_face(Some(t.state)),
+        face: face(t),
     }
 }
 
