@@ -576,12 +576,20 @@ pub enum Sent {
 /// the device key with nothing asked of the person, and sent to KIFF. Nothing is sent for a
 /// session that may not ask, or an act no phone is asked for.
 pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) -> Sent {
-    let (true, Some(tenant), Some(key), Some(ask)) = (
-        may_ask(kept),
-        kept.tenant.as_deref(),
-        kept.key(),
-        Ask::of_act(act),
-    ) else {
+    ask_for(w, kept, Ask::of_act(act), calls)
+}
+
+/// Asks the phone for Coach's tools batch, its bytes exactly as tafs cloud served them
+/// (`CoachTools::phone_batch`): the phone sends it itself, with its own draft for a pair.
+/// Nothing is sent for a session that may not ask, or a batch KIFF wouldn't take as an ask.
+pub fn ask_batch(w: &WordBook, kept: &KeptSession, batch: &[u8], calls: &mut impl Calls) -> Sent {
+    ask_for(w, kept, Ask::of("POST", BATCH, batch), calls)
+}
+
+fn ask_for(w: &WordBook, kept: &KeptSession, ask: Option<Ask>, calls: &mut impl Calls) -> Sent {
+    let (true, Some(tenant), Some(key), Some(ask)) =
+        (may_ask(kept), kept.tenant.as_deref(), kept.key(), ask)
+    else {
         return Sent::NotAsked;
     };
     let Some(signed) = ask.sign(tenant, &key, &calls.signed_at()) else {
@@ -780,6 +788,17 @@ pub struct Shown {
 /// KIFF refused, or an ask that didn't get there, says it didn't go through, and the button asks
 /// again.
 pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::Utc>) -> Shown {
+    shown_for(w, ask, now, None)
+}
+
+/// [`shown`] for a button that asks with other words than "Approve once" (`what`, Coach's tools
+/// step's Give): the line when it didn't go through names it.
+pub fn shown_for(
+    w: &WordBook,
+    ask: Option<&HeldAsk>,
+    now: chrono::DateTime<chrono::Utc>,
+    what: Option<&str>,
+) -> Shown {
     let asks = Shown {
         asks: true,
         ..Shown::default()
@@ -823,20 +842,23 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
                 ..Shown::default()
             },
             None => Shown {
-                line: didnt_go(w, ""),
+                line: didnt_go(w, "", what),
                 ..asks
             },
         },
         Some(HeldAsk::Failed(why)) => Shown {
-            line: didnt_go(w, why),
+            line: didnt_go(w, why, what),
             ..asks
         },
     }
 }
 
 /// "“Approve once” didn't go through. {why}", trimmed when there's no why.
-fn didnt_go(w: &WordBook, why: &str) -> Option<String> {
-    let what = w.line("needs_you.approve_once").ok()?;
+fn didnt_go(w: &WordBook, why: &str, what: Option<&str>) -> Option<String> {
+    let what = match what {
+        Some(what) => what.to_string(),
+        None => w.line("needs_you.approve_once").ok()?,
+    };
     w.get("common.didnt_go_through", &[("what", &what), ("why", why)])
         .ok()
         .map(|l| l.trim_end().to_string())
