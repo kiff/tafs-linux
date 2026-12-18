@@ -1281,6 +1281,37 @@ fn every_ai_consent_answer_reads_as_the_ipad_reads_it() {
 }
 
 #[test]
+fn tafs_earlier_yes_is_read_as_given_with_its_upgrade() {
+    use tafs_core::ai_consent::read_consent;
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shared/contracts/ai-consent.json");
+    let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let case = file["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "an earlier yes, with what's new")
+        .expect("tafs's upgrade case");
+    let c = read_consent(&serde_json::to_vec(&case["body"]).unwrap()).unwrap();
+    assert!(c.given);
+    let served = &case["body"]["consent"]["upgrade"];
+    let whats_new = served["whats_new"].as_str().unwrap();
+    let lines: Vec<&str> = served["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    // Put up once: not given, what's new first, then the current lines, and no upgrade of its own.
+    let screen = c.upgrade_screen().expect("an upgrade to put up");
+    assert!(!screen.given);
+    assert!(screen.upgrade.is_none());
+    let mut want = vec![whats_new];
+    want.extend(lines);
+    assert_eq!(screen.words.lines, want);
+}
+
+#[test]
 fn the_setup_tab_reads_as_the_ipad_reads_it() {
     use tafs_core::setup::read;
     for name in [
