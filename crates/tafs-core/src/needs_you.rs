@@ -608,6 +608,7 @@ mod tests {
                 "id": "exc_1", "subject": "agt_shop", "action": "order", "entity_id": "ch_1",
                 "status": "held", "created_at": "2026-12-15T10:00:00Z", "expires_at": null,
                 "accounting_version": 7, "summary": "Place an order", "details": [],
+                "reason_text": "Held for you",
                 "arguments": {"item": "Paper"},
                 "breaches": [{"mandate_id": "m1", "outcome": "limit_reached"}],
                 "askable": true,

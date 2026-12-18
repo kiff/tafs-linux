@@ -210,6 +210,33 @@ fn a_held_call_read_only_in_part_is_listed_with_refuse_only() {
     assert_eq!(calls[3].reason, "Over 10 sends a day");
 }
 
+/// A hold whose why the owner can't read is Refuse only, as on the iPhone (`kiffReason == nil`):
+/// no `reason_text`, or a null or blank one, with only the breach's machine `reason` beside it.
+/// One that isn't text doesn't decode at all: counted, never the list.
+#[test]
+fn a_hold_whose_why_can_t_be_read_is_refuse_only() {
+    for (id, why) in [
+        ("ce_why_none", ""),
+        ("ce_why_null", r#""reason_text":null,"#),
+        ("ce_why_blank", r#""reason_text":"  ","#),
+    ] {
+        let json = call(id, &format!("{LINES}{ARGUMENTS}{MAIL}"))
+            .replace(r#""reason_text":"Over 10 sends a day","#, why)
+            .replace(r#""limit":10"#, r#""limit":10,"reason":"count_exceeded""#);
+        assert!(!json.contains("Over 10 sends a day") && json.contains("count_exceeded"));
+        let c = shown(&[json]).remove(0);
+        assert!(c.partly_read && !c.approvable_once, "{id}");
+        assert!(crate::held::read_in_part(id), "{id}");
+    }
+    let json = call("ce_why_number", &format!("{LINES}{ARGUMENTS}{MAIL}")).replace(
+        r#""reason_text":"Over 10 sends a day","#,
+        r#""reason_text":7,"#,
+    );
+    let read = read_held_each(format!(r#"{{"exceptions":[{json}]}}"#).as_bytes()).unwrap();
+    assert!(read.calls.is_empty());
+    assert_eq!(read.unread, 1);
+}
+
 /// No allowing answer is signed for a call read only in part, whatever draws the button; Refuse
 /// is never a signed answer here.
 #[test]

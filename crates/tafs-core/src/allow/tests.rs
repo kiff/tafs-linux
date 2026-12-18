@@ -6,6 +6,7 @@ fn call(outcomes: &[&str]) -> HeldCall {
     let e: crate::held::CardException = serde_json::from_value(json!({
         "id": "exc_1", "subject": "agt_refunds", "action": "refund", "entity_id": "ch_1",
         "status": "held", "created_at": "2026-11-23T10:00:00Z", "expires_at": null, "accounting_version": 7,
+        "reason_text": "Held for you",
         "breaches": outcomes.iter().map(|o| json!({"mandate_id": "m1", "outcome": o})).collect::<Vec<_>>(),
     }))
     .unwrap();
