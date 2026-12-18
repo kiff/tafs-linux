@@ -369,6 +369,7 @@ fn kiffs_answers_read_as_said() {
         ("expired", Status::Expired),
         ("ended", Status::Ended),
         ("cancelled", Status::Cancelled),
+        ("stale", Status::Stale),
     ] {
         let body = json!({"id": "ask_1", "status": word, "created_at": "x", "expires_at": "2026-12-15T01:10:00Z", "ended_at": "z"});
         let read = Asked::read(&serde_json::to_vec(&body).unwrap()).unwrap();
@@ -415,6 +416,8 @@ fn kiffs_refusals_read_by_status_and_word() {
     assert_eq!(r(403, "view_only"), Refused::ViewOnly);
     assert_eq!(r(403, "no_phone_to_ask"), Refused::NoPhone);
     assert_eq!(r(400, "not_askable"), Refused::NotAskable);
+    assert_eq!(r(429, "asks_stale"), Refused::StaleCapped);
+    assert_eq!(r(429, "too_many"), Refused::Other);
     assert_eq!(r(503, "ask_unavailable"), Refused::Unavailable);
     assert_eq!(Refused::read(503, b""), Refused::Unavailable);
     assert_eq!(r(400, "invalid_request"), Refused::Other);
@@ -856,12 +859,14 @@ fn each_end_and_refusal_says_what_happened_in_one_line() {
         end_key(Status::Ended),
         Some("approval.device_can_not_approve_approve")
     );
+    assert_eq!(end_key(Status::Stale), Some("approval.ask_stale"));
     for status in [Status::Open, Status::Cancelled, Status::NotKnown] {
         assert_eq!(end_key(status), None, "{status:?}");
     }
     for (status, again) in [
         (Status::Declined, true),
         (Status::Expired, true),
+        (Status::Stale, true),
         (Status::Done, false),
         (Status::Ended, false),
         (Status::Cancelled, false),
@@ -1245,4 +1250,184 @@ fn a_drafts_submit_is_never_asked_since_this_computer_submits_it_itself() {
         askable("POST", "/v1/me/agent-drafts/drf_1/confirm"),
         Some(Service::Kiff)
     );
+}
+
+const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const PROFILE: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const WORDS: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const GRANT: &str = "/v1/accounts/t1/grants/grt_AbCd-_0123456789/approve";
+
+/// A Coach connection's approval at planque, asked of the phone (KIFF's `GrantApproveAskable`):
+/// on planque's host, one of the account's grants by planque's id shape, its body the approve this
+/// computer showed in its JCS bytes, hashes only.
+#[test]
+fn a_grants_approve_is_asked_at_planque_as_its_jcs_bytes() {
+    let plain = grant_approve_body(DIGEST, None).unwrap();
+    assert_eq!(plain, format!(r#"{{"digest":"{DIGEST}"}}"#).into_bytes());
+    // A profile is asked by its own hash alone: its words' hash is in the phone's language, the
+    // phone's to add when it signs.
+    let profiled = grant_approve_body(DIGEST, Some(PROFILE)).unwrap();
+    assert_eq!(
+        profiled,
+        format!(r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}"}}}}"#)
+            .into_bytes()
+    );
+    for body in [&plain, &profiled] {
+        assert!(grant_approve_askable(GRANT, "t1", body));
+        let ask = Ask::of("POST", GRANT, body).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
+        assert_eq!(v["url"], format!("https://planque.kiff.dev{GRANT}"));
+        assert_eq!(v["body"], std::str::from_utf8(body).unwrap());
+    }
+    assert_eq!(askable("POST", GRANT), Some(Service::Planque));
+}
+
+#[test]
+fn a_grants_approve_in_any_other_form_or_for_another_grant_is_never_asked() {
+    let bad = [
+        String::new(),
+        "{}".into(),
+        "null".into(),
+        "[]".into(),
+        format!(r#"{{ "digest":"{DIGEST}"}}"#),
+        format!(r#"{{"digest":"{}"}}"#, DIGEST.to_uppercase()),
+        format!(r#"{{"digest":"{}"}}"#, &DIGEST[..63]),
+        format!(r#"{{"digest":"{DIGEST}","scope":"all"}}"#),
+        format!(r#"{{"digest":"{DIGEST}","digest":"{DIGEST}"}}"#),
+        format!(r#"{{"digest":"{DIGEST}"}} {{}}"#),
+        // The same values, not in JCS order: the bytes KIFF closes on would differ.
+        format!(r#"{{"kiff_profile":{{"profile_sha256":"{PROFILE}"}},"digest":"{DIGEST}"}}"#),
+        // A words hash or language: the phone's to add, never this computer's.
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_sha256":"{WORDS}"}}}}"#
+        ),
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_lang":"fr"}}}}"#
+        ),
+        format!(r#"{{"digest":"{DIGEST}","kiff_profile":{{}}}}"#),
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{}"}}}}"#,
+            "A".repeat(64)
+        ),
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_sha256":"{WORDS}","words_lang":"fr"}}}}"#
+        ),
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_lang":"","words_sha256":"{WORDS}"}}}}"#
+        ),
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"lines":[],"profile_sha256":"{PROFILE}","words_sha256":"{WORDS}"}}}}"#
+        ),
+    ];
+    for b in &bad {
+        assert!(!grant_approve_askable(GRANT, "t1", b.as_bytes()), "{b}");
+        assert!(Ask::of("POST", GRANT, b.as_bytes()).is_none(), "{b}");
+    }
+    let body = grant_approve_body(DIGEST, None).unwrap();
+    // Another account's grant, or an id that isn't planque's shape, is never asked.
+    assert!(!grant_approve_askable(GRANT, "t2", &body));
+    assert!(!grant_approve_askable(GRANT, "", &body));
+    for id in [
+        "grt_short",
+        "grt_AbCd-_01234567890",
+        "gr_AbCd-_0123456789x",
+        "grt_AbCd-_012345678.",
+        "grt_AbCd-_012345678~",
+    ] {
+        let path = format!("/v1/accounts/t1/grants/{id}/approve");
+        assert!(!grant_approve_askable(&path, "t1", &body), "{id}");
+        assert!(Ask::of("POST", &path, &body).is_none(), "{id}");
+    }
+    // planque's other grant routes are never asked: the phone's own approve covers a site change,
+    // scope or Setup's kinds.
+    for route in [
+        "connect-fresh",
+        "confirm",
+        "picking",
+        "picked",
+        "watch",
+        "revoke",
+    ] {
+        let path = format!("/v1/accounts/t1/grants/grt_AbCd-_0123456789/{route}");
+        assert!(Ask::of("POST", &path, &body).is_none(), "{route}");
+    }
+    assert!(grant_approve_body(&DIGEST.to_uppercase(), None).is_none());
+    assert!(grant_approve_body(DIGEST, Some(&PROFILE[..63])).is_none());
+}
+
+#[test]
+fn a_grants_approve_is_asked_only_for_the_sessions_own_account() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Phone, Some("t1"), &key.to_kept());
+    let body = grant_approve_body(DIGEST, None).unwrap();
+    let mut other = Fake::answering(vec![]);
+    let path = "/v1/accounts/t2/grants/grt_AbCd-_0123456789/approve";
+    assert_eq!(
+        ask_grant(&w, &kept, path, &body, &mut other),
+        Sent::NotAsked
+    );
+    assert!(other.sent.is_empty());
+    let mut kiff = Fake::answering(vec![Ok((201, open()))]);
+    assert!(matches!(
+        ask_grant(&w, &kept, GRANT, &body, &mut kiff),
+        Sent::Asked(_)
+    ));
+    assert_eq!(kiff.sent.len(), 1);
+    let v: serde_json::Value = serde_json::from_slice(kiff.sent[0].body()).unwrap();
+    assert_eq!(v["url"], format!("https://planque.kiff.dev{GRANT}"));
+}
+
+#[test]
+fn five_stale_asks_this_hour_are_kiffs_own_refusal() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Phone, Some("t1"), &key.to_kept());
+    let body = grant_approve_body(DIGEST, None).unwrap();
+    let mut kiff = Fake::answering(vec![Ok((
+        429,
+        json!({"error": "asks_stale", "detail": "x"}),
+    ))]);
+    assert_eq!(
+        ask_grant(&w, &kept, GRANT, &body, &mut kiff),
+        Sent::Refused(Refused::StaleCapped, String::new())
+    );
+}
+
+#[test]
+fn a_grants_approve_path_names_the_account_and_the_grant() {
+    assert_eq!(grant_approve_path("t1", "grt_AbCd-_0123456789"), GRANT);
+    let body = grant_approve_body(DIGEST, Some(PROFILE)).unwrap();
+    assert!(grant_approve_askable(
+        &grant_approve_path("t1", "grt_AbCd-_0123456789"),
+        "t1",
+        &body
+    ));
+    // Another account's path is never the session's, whoever built it.
+    assert!(!grant_approve_askable(
+        &grant_approve_path("t2", "grt_AbCd-_0123456789"),
+        "t1",
+        &body
+    ));
+}
+
+#[test]
+fn every_ask_holds_a_grants_approve_to_the_sessions_own_account() {
+    // ask_grant, the only caller that names a grant, and the one send path under every ask: a path
+    // that isn't a grant's approve is no grant ask, and another account's is refused unsigned.
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Phone, Some("t1"), &key.to_kept());
+    let body = grant_approve_body(DIGEST, None).unwrap();
+    let mut kiff = Fake::answering(vec![]);
+    assert_eq!(
+        ask_grant(&w, &kept, "/v1/connections/batch", &body, &mut kiff),
+        Sent::NotAsked
+    );
+    let other = session(ApprovalMode::Phone, Some("t2"), &key.to_kept());
+    assert_eq!(
+        ask_grant(&w, &other, GRANT, &body, &mut kiff),
+        Sent::NotAsked
+    );
+    assert!(kiff.sent.is_empty());
 }
