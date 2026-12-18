@@ -2,6 +2,10 @@
 # Each screen built so far in en, fr, ar (right to left) and ja, light and dark (TAFS_LANGS to change them), at 1280×800 (saved at 2×), into
 # screenshots/. Fails if any is missing: a crash at launch, or a word missing at the pin, stops
 # the app before it saves. Needs a display: run it under xvfb-run on a headless machine.
+# With Xvfb at hand, the launches run side by side, TAFS_SHOT_JOBS at once (the machine's cores
+# by default): each worker has a display of its own (TAFS_SHOT_SCREEN), so every window is alone
+# and in focus as it would be on its own, and each launch has its own settings, data and cache
+# folders, so none reads what another wrote. Without Xvfb they run one by one on $DISPLAY.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 app=${TAFS_APP:-target/release/tafs}
@@ -13,6 +17,42 @@ export XDG_CONFIG_HOME=$(mktemp -d)
 mkdir -p "$XDG_CONFIG_HOME/gtk-4.0"
 printf '[Settings]\ngtk-font-name=Inter 11\ngtk-hint-font-metrics=1\n' > "$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
 missing=0
+expected=()
+joblist=$(mktemp)
+shot_jobs=${TAFS_SHOT_JOBS:-$(nproc)}
+# At least one worker: a count that isn't a whole number above 0 is one.
+[[ "$shot_jobs" =~ ^[0-9]+$ ]] && [ "$shot_jobs" -ge 1 ] || shot_jobs=1
+command -v Xvfb >/dev/null || shot_jobs=1
+# One launch, saving $1, in folders of its own: the settings copied from the shared ones above.
+shot() {
+  local out=$1 home
+  shift
+  home=$(mktemp -d)
+  cp -r "$XDG_CONFIG_HOME" "$home/config"
+  XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
+    "$app" "$@" --screenshot "$out" >/dev/null 2>&1
+  rm -rf "$home"
+}
+# Worker $1 takes every shot_jobs-th launch of the list, on a display of its own when Xvfb is
+# at hand (one past those xvfb-run picks).
+worker() {
+  local i=$1 n=0 line xvfb=""
+  if command -v Xvfb >/dev/null; then
+    local display=$((200 + i))
+    Xvfb ":$display" -screen 0 "${TAFS_SHOT_SCREEN:-1400x1500x24}" -nolisten tcp >/dev/null 2>&1 &
+    xvfb=$!
+    for _ in $(seq 50); do [ -e "/tmp/.X11-unix/X$display" ] && break; sleep 0.1; done
+    # A display that didn't come up is said here; its launches then save nothing, and the count below fails the run.
+    [ -e "/tmp/.X11-unix/X$display" ] || echo "worker $i: display :$display didn't start" >&2
+    export DISPLAY=":$display"
+  fi
+  while IFS= read -r line; do
+    if ((n++ % shot_jobs == i)); then
+      eval "shot $line"
+    fi
+  done < "$joblist"
+  [ -n "$xvfb" ] && kill "$xvfb"
+}
 # Home with tafs cloud's refusals (contracts/home-refusals.json; a copy in tests/fixtures/refusals/
 # until the pin holds it): Needs you's refusal card, design/refusal-actions-mockup frame 4.
 home_refusal=$(mktemp)
@@ -398,10 +438,16 @@ for screen in welcome welcome-ticked welcome-terms-changed cards-1 cards-2 cards
     for theme in light dark; do
       out="screenshots/$screen-$lang-$theme.png"
       rm -f "$out"
-      "$app" "${opts[@]}" --lang "$lang" --theme "$theme" --screenshot "$out" >/dev/null 2>&1
-      if [ ! -s "$out" ]; then echo "missing: $out"; missing=$((missing + 1)); fi
+      expected+=("$out")
+      printf '%q ' "$out" "${opts[@]}" --lang "$lang" --theme "$theme" >> "$joblist"
+      echo >> "$joblist"
     done
   done
+done
+for ((i = 0; i < shot_jobs; i++)); do worker "$i" & done
+wait
+for out in "${expected[@]}"; do
+  if [ ! -s "$out" ]; then echo "missing: $out"; missing=$((missing + 1)); fi
 done
 echo "$(ls screenshots/*.png | wc -l) screenshots, $missing missing"
 [ "$missing" -eq 0 ]

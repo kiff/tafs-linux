@@ -3281,7 +3281,7 @@ mod tests {
                        {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": true, "gate": "asks"},
                        {"action": "refund", "title": "Refund a payment", "tool_class": "money", "gate": "asks"}]}]});
         if !lines.is_null() {
-            d["lines"] = lines;
+            d["category_lines"] = lines;
         }
         AgentDraft::read(d.to_string().as_bytes()).unwrap()
     }
