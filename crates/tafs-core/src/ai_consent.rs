@@ -76,7 +76,9 @@ impl AIConsent {
         screen.given = false;
         screen.at = None;
         screen.upgrade = None;
-        screen.words.lines = std::iter::once(whats_new.to_string()).chain(lines).collect();
+        screen.words.lines = std::iter::once(whats_new.to_string())
+            .chain(lines)
+            .collect();
         Some(screen).filter(AIConsent::drawable)
     }
 
@@ -216,16 +218,40 @@ mod tests {
         // Nothing to ask: the current version given, a consent not given (its own screen asks),
         // or nothing new to show.
         for body in [
-            format!(r#"{{"consent":{{"given":true,"version":"5",{}}}}}"#, words()),
-            format!(r#"{{"consent":{{"given":false,"version":"5",{},"upgrade":{{"whats_new":"n","lines":["l"]}}}}}}"#, words()),
-            format!(r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"whats_new":" ","lines":["l"]}}}}}}"#, words()),
-            format!(r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"whats_new":"n","lines":[" "]}}}}}}"#, words()),
+            format!(
+                r#"{{"consent":{{"given":true,"version":"5",{}}}}}"#,
+                words()
+            ),
+            format!(
+                r#"{{"consent":{{"given":false,"version":"5",{},"upgrade":{{"whats_new":"n","lines":["l"]}}}}}}"#,
+                words()
+            ),
+            format!(
+                r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"whats_new":" ","lines":["l"]}}}}}}"#,
+                words()
+            ),
+            format!(
+                r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"whats_new":"n","lines":[" "]}}}}}}"#,
+                words()
+            ),
         ] {
-            assert!(read_consent(body.as_bytes()).unwrap().upgrade_screen().is_none(), "{body}");
+            assert!(
+                read_consent(body.as_bytes())
+                    .unwrap()
+                    .upgrade_screen()
+                    .is_none(),
+                "{body}"
+            );
         }
         // An upgrade with a field missing still reads the consent.
-        let odd = format!(r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"lines":["l"]}}}}}}"#, words());
-        assert!(read_consent(odd.as_bytes()).unwrap().upgrade_screen().is_none());
+        let odd = format!(
+            r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"lines":["l"]}}}}}}"#,
+            words()
+        );
+        assert!(read_consent(odd.as_bytes())
+            .unwrap()
+            .upgrade_screen()
+            .is_none());
     }
 
     #[test]
