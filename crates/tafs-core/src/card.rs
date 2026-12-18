@@ -63,6 +63,8 @@ pub struct MoneyTotal {
     pub extra: Option<Money>,
     pub base: Option<Money>,
     pub room_ends: Option<String>,
+    /// What's left, as KIFF says it (`remaining`): never worked out here from limit and use.
+    pub remaining: Option<Money>,
 }
 
 impl MoneyTotal {
@@ -74,6 +76,7 @@ impl MoneyTotal {
             extra: None,
             base: None,
             room_ends: None,
+            remaining: None,
         }
     }
 }
@@ -83,6 +86,8 @@ impl MoneyTotal {
 pub struct CallsTotal {
     pub limit: i64,
     pub used: Option<i64>,
+    /// How many are left, as KIFF says it (`remaining`): never worked out here.
+    pub remaining: Option<i64>,
     pub window: Window,
 }
 
@@ -113,11 +118,11 @@ impl Card {
             } else {
                 String::new()
             };
-            if let Some(used) = t.used.as_ref().filter(|u| u.same_kind(&t.limit)) {
-                let left = Money {
-                    minor: (t.limit.minor - used.minor).max(0),
-                    ..t.limit.clone()
-                };
+            // What's left as KIFF says it, beside a use it read, in the limit's own unit and scale.
+            if let (Some(_), Some(left)) = (
+                t.used.as_ref().filter(|u| u.same_kind(&t.limit)),
+                t.remaining.as_ref().filter(|r| r.same_kind(&t.limit)),
+            ) {
                 // The Card's own total and the extra room apart, as KIFF says them.
                 if let (Some(extra), Some(own)) = (&t.extra, &t.base) {
                     let until = match &t.room_ends {
@@ -125,7 +130,7 @@ impl Card {
                         None => String::new(),
                     };
                     return Ok(Some((
-                        shown(&left)?,
+                        shown(left)?,
                         w.get(
                             "card.left_extra_room",
                             &[
@@ -139,7 +144,7 @@ impl Card {
                     )));
                 }
                 return Ok(Some((
-                    shown(&left)?,
+                    shown(left)?,
                     w.get(
                         "card.hero.left_of_note",
                         &[
@@ -159,7 +164,7 @@ impl Card {
             )));
         }
         if let Some(c) = &self.calls {
-            return Ok(Some(match c.used {
+            return Ok(Some(match c.used.and(c.remaining) {
                 None => (
                     w.number(c.limit),
                     w.get(
@@ -167,17 +172,14 @@ impl Card {
                         &[("window", &c.window.label)],
                     )?,
                 ),
-                Some(used) => {
-                    let left = (c.limit - used).max(0);
-                    (
-                        w.number(left),
-                        w.count(
-                            "card.hero.calls_left_of",
-                            left,
-                            &[("window", &c.window.current), ("limit", &w.number(c.limit))],
-                        )?,
-                    )
-                }
+                Some(left) => (
+                    w.number(left),
+                    w.count(
+                        "card.hero.calls_left_of",
+                        left,
+                        &[("window", &c.window.current), ("limit", &w.number(c.limit))],
+                    )?,
+                ),
             }));
         }
         Ok(None)
@@ -188,10 +190,10 @@ impl Card {
     /// calls left today of 10", "오늘 10회 중 9회 남음"), else the figure, then its words.
     pub fn line(&self, w: &WordBook) -> Result<Option<String>, WordsError> {
         if let (None, Some(c)) = (&self.total, &self.calls) {
-            if let Some(used) = c.used {
+            if let Some(left) = c.used.and(c.remaining) {
                 return Ok(Some(w.count(
                     "card.calls_left_line",
-                    (c.limit - used).max(0),
+                    left,
                     &[
                         ("window", &c.window.current),
                         ("limit", &crate::locale::number(c.limit, 0, w.language())),
@@ -215,6 +217,8 @@ mod tests {
             calls: Some(CallsTotal {
                 limit,
                 used,
+                // As KIFF serves it beside a use it read.
+                remaining: used.map(|u| (limit - u).max(0)),
                 window: Window {
                     raw: "day".into(),
                     label: "a day".into(),
@@ -222,6 +226,55 @@ mod tests {
                 },
             }),
         }
+    }
+
+    /// What's left is KIFF's (`remaining`), never the limit minus the use worked out here: past a
+    /// refused call's pending use that reads below what the Card lets through. None served, the
+    /// limit alone, its use unavailable.
+    #[test]
+    fn what_s_left_is_kiffs_served_remaining() {
+        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let day = Window {
+            raw: "day".into(),
+            label: "a day".into(),
+            current: "today".into(),
+        };
+        let eur = |minor: i64| Money {
+            minor,
+            unit: Some("EUR".into()),
+            scale: 2,
+        };
+        let mut total = MoneyTotal::new(eur(200_000), Some(eur(48_000)), day.clone());
+        total.remaining = Some(eur(30_000));
+        let card = Card {
+            total: Some(total.clone()),
+            calls: None,
+        };
+        let (figure, _) = card.hero(&en).unwrap().unwrap();
+        assert!(
+            figure.contains("300"),
+            "KIFF's 300 left, not 1,520: {figure}"
+        );
+        total.remaining = None;
+        let (figure, words) = Card {
+            total: Some(total),
+            calls: None,
+        }
+        .hero(&en)
+        .unwrap()
+        .unwrap();
+        assert!(
+            figure.contains("2,000") && words.contains("use unavailable"),
+            "{figure} {words}"
+        );
+        let mut c = calls(40, Some(12), "today");
+        c.calls.as_mut().unwrap().remaining = Some(5);
+        assert_eq!(
+            c.line(&en).unwrap().as_deref(),
+            Some("5 calls left today of 40")
+        );
+        c.calls.as_mut().unwrap().remaining = None;
+        assert!(c.line(&en).unwrap().unwrap().contains("use unavailable"));
     }
 
     #[test]

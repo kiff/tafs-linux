@@ -126,6 +126,13 @@ pub struct Total<V> {
     pub base_limit: Option<V>,
     #[serde(default, deserialize_with = "time")]
     pub room_window_end: Option<DateTime<Utc>>,
+    /// What's left of the limit in this window, as KIFF says it (`remaining`, beside a use KIFF
+    /// read): never below zero, and never worked out here from the limit and the use.
+    #[serde(default)]
+    pub remaining: Option<V>,
+    /// When a calendar day's total starts again (`window_end`); none for a rolling or lifetime one.
+    #[serde(default, deserialize_with = "time")]
+    pub window_end: Option<DateTime<Utc>>,
     /// What of its use is from calls the tool refused, in KIFF's words.
     #[serde(default)]
     pub pending_text: Option<String>,
@@ -861,6 +868,7 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
                 m.extra = t.extra_room.as_ref().and_then(Amount::money);
                 m.base = t.base_limit.as_ref().and_then(Amount::money);
                 m.room_ends = t.room_window_end.map(|t| ends_words(w, t));
+                m.remaining = t.remaining.as_ref().and_then(Amount::money);
                 Some(m)
             }
             None => None,
@@ -869,6 +877,7 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
             Some(t) => Some(CallsTotal {
                 limit: t.limit,
                 used: t.used,
+                remaining: t.remaining,
                 window: window(w, &t.window, t.window_words.as_ref())?,
             }),
             None => None,
@@ -910,6 +919,8 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
             total: None,
             calls: Some(CallsTotal {
                 limit: rule.count_per_window.unwrap(),
+                // An older tafs cloud sends no Cards, so no remaining: the limit shows alone.
+                remaining: None,
                 used,
                 window,
             }),
