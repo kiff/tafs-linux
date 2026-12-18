@@ -3,6 +3,26 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.20
+
+**Ask Coach on an app starts a new conversation** (`connect`): Connected apps' Ask Coach opens Coach in a new
+conversation with `connect.apps.ask_coach_first_message` for that app in the box, not sent, and
+`connect.apps.why_through_coach` says once, over Discover, why apps connect through Coach (tafs-linux#318).
+
+**Coach's tools step asks the phone** (`asks`): Coach's tools batch (`POST /v1/connections/batch`, every connection
+the control server's) is an ask this computer sends its phone, as KIFF's askable list has it; a draft's submit never
+is (tafs-linux#318).
+
+**What a taf may do, on Coach's approval, again** (`may_do`): a draft's lines are read from KIFF's
+`category_lines`, the name KIFF now serves them under, so the four groups show again (tafs-linux#319).
+
+**A taf's question, in its chat** (`taf_chat`): an `ask_owner` card is drawn in the taf's chat with one button per
+choice, and Home's `replies_waiting` lists it in Needs you; nothing shows until tafs cloud turns it on
+(tafs-linux#315).
+
+**Going back from a version is no ask** (`asks`): the go-back route left this computer's askable list, as the phones
+no longer draw it (tafs-linux#316).
+
 ## v1.2.19
 
 **Pictures of pages, in Account › Chrome** (`chrome`): the person who paired a Chrome can turn off pictures
