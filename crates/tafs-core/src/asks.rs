@@ -34,12 +34,17 @@ pub const MAX_ASK: usize = MAX_BODY + 4 * 1024;
 /// KIFF's gateway, where Coach's tools batch goes (KIFF's `asks.Hosts.Gateway`).
 pub const GATEWAY_HOST: &str = "mcp.kiff.dev";
 
+/// planque, where a Coach connection's approve goes.
+pub const PLANQUE_HOST: &str = "planque.kiff.dev";
+
 /// The service a route is at, and so the host its url names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     Kiff,
     Tafs,
     Gateway,
+    /// planque, where a Coach connection is approved (KIFF's `asks.Hosts.Planque`).
+    Planque,
 }
 
 impl Service {
@@ -48,6 +53,7 @@ impl Service {
             Service::Kiff => KIFF_HOST,
             Service::Tafs => TAFS_CLOUD_HOST,
             Service::Gateway => GATEWAY_HOST,
+            Service::Planque => PLANQUE_HOST,
         }
     }
 }
@@ -70,7 +76,7 @@ const fn route(service: Service, method: &'static str, path: &'static str) -> Ro
 
 /// The act routes a computer may ask its phone for: KIFF's `asks.Askable`, less going back from a
 /// version, which no phone draws.
-pub const ASKABLE: [Route; 8] = [
+pub const ASKABLE: [Route; 9] = [
     route(Service::Kiff, "POST", "/v1/me/agent-drafts/{id}/confirm"),
     route(Service::Kiff, "POST", "/v1/me/mandates"),
     route(Service::Kiff, "POST", "/v1/me/mandates/{id}/extra-room"),
@@ -80,7 +86,13 @@ pub const ASKABLE: [Route; 8] = [
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/trial/install"),
     // Coach's tools step: only the control server's tools ([`batch_askable`]).
     route(Service::Gateway, "POST", BATCH),
+    // A Coach connection's approval at planque: one of the account's grants, its body the approve
+    // this computer showed, hashes only ([`grant_approve_askable`]).
+    route(Service::Planque, "POST", GRANT_APPROVE),
 ];
+
+/// planque's approve of a grant.
+const GRANT_APPROVE: &str = "/v1/accounts/{tenant}/grants/{id}/approve";
 
 /// Coach's tools batch at KIFF's gateway.
 const BATCH: &str = "/v1/connections/batch";
@@ -272,6 +284,127 @@ impl<'de> serde::de::Visitor<'de> for OnceEachVisitor {
     }
 }
 
+/// Whether `method` and `path` are planque's approve of a grant, asked only as
+/// [`grant_approve_askable`].
+pub fn is_grant_approve(method: &str, path: &str) -> bool {
+    method == "POST" && matches(GRANT_APPROVE, path)
+}
+
+/// A grant's `kiff_profile` as the approve shows it: the profile's and its words' SHA-256, and the
+/// words' language (empty for none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileHashes {
+    pub profile_sha256: String,
+    pub words_sha256: String,
+    pub words_lang: String,
+}
+
+/// The approve body this computer shows and asks with, in its JCS bytes: `{"digest":…}`, then
+/// `"kiff_profile"` with `profile_sha256`, `words_lang` (left out when empty) and `words_sha256`,
+/// no white space. None when a hash isn't 64 lowercase hex or the language isn't a short tag. Its
+/// values are hex and a tag, so nothing in it is escaped.
+pub fn grant_approve_body(digest: &str, profile: Option<&ProfileHashes>) -> Option<Vec<u8>> {
+    if !hex_sha256(digest)
+        || profile.is_some_and(|p| {
+            !hex_sha256(&p.profile_sha256)
+                || !hex_sha256(&p.words_sha256)
+                || !lang_tag(&p.words_lang)
+        })
+    {
+        return None;
+    }
+    let mut text = format!("{{\"digest\":\"{digest}\"");
+    if let Some(p) = profile {
+        text += &format!(
+            ",\"kiff_profile\":{{\"profile_sha256\":\"{}\"",
+            p.profile_sha256
+        );
+        if !p.words_lang.is_empty() {
+            text += &format!(",\"words_lang\":\"{}\"", p.words_lang);
+        }
+        text += &format!(",\"words_sha256\":\"{}\"}}", p.words_sha256);
+    }
+    text.push('}');
+    Some(text.into_bytes())
+}
+
+/// KIFF's `asks.GrantApproveAskable`: a grant's approve asked of the phone names one of `tenant`'s
+/// grants by planque's id shape (`grt_` and 16 base64url characters), and its body is the approve
+/// this computer showed and nothing else, `{digest, kiff_profile?}`, in its JCS bytes
+/// ([`grant_approve_body`]). Hashes only, so this computer can't show the phone words of its own.
+/// Any other form of the same values KIFF refuses as not askable, since the phone rebuilds these
+/// bytes and signs only when they're the same.
+pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.len() != 7
+        || tenant.is_empty()
+        || parts[3] != tenant
+        || !is_grant_id(parts[5])
+        || !is_grant_approve("POST", path)
+    {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(body) else {
+        return false;
+    };
+    if serde_json::from_str::<OnceEach>(text).is_err() {
+        return false;
+    }
+    let Ok(Value::Object(o)) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    if o.keys().any(|k| k != "digest" && k != "kiff_profile") {
+        return false;
+    }
+    let Some(digest) = o.get("digest").and_then(Value::as_str) else {
+        return false;
+    };
+    let profile = match o.get("kiff_profile") {
+        None => None,
+        Some(Value::Object(p)) => {
+            let field = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_owned);
+            let allowed = ["profile_sha256", "words_sha256", "words_lang"];
+            if p.iter()
+                .any(|(k, v)| !allowed.contains(&k.as_str()) || !v.is_string())
+            {
+                return false;
+            }
+            let (Some(profile_sha256), Some(words_sha256)) =
+                (field("profile_sha256"), field("words_sha256"))
+            else {
+                return false;
+            };
+            Some(ProfileHashes {
+                profile_sha256,
+                words_sha256,
+                words_lang: field("words_lang").unwrap_or_default(),
+            })
+        }
+        Some(_) => return false,
+    };
+    grant_approve_body(digest, profile.as_ref()).is_some_and(|canonical| canonical == body)
+}
+
+/// planque's grant id: `grt_` and 16 base64url characters.
+pub fn is_grant_id(id: &str) -> bool {
+    id.len() == 20
+        && id.strip_prefix("grt_").is_some_and(|rest| {
+            rest.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        })
+}
+
+fn hex_sha256(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// Empty, or a short BCP 47 tag: letters, digits and hyphens, at most 16.
+fn lang_tag(s: &str) -> bool {
+    s.len() <= 16 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
 /// Whether `method` and `path` are an askable route asked only with no body ([`NO_BODY`]).
 pub fn asked_with_no_body(method: &str, path: &str) -> bool {
     NO_BODY
@@ -349,6 +482,13 @@ impl Ask {
         if method == "POST" && path == BATCH && !batch_askable(body) {
             return None;
         }
+        // A grant's approve names its tenant in the path: [`ask_grant`] holds it to the session's
+        // own.
+        if is_grant_approve(method, path)
+            && !grant_approve_askable(path, path.split('/').nth(3).unwrap_or(""), body)
+        {
+            return None;
+        }
         let text = std::str::from_utf8(body).ok()?;
         let wire = Wire {
             method,
@@ -400,6 +540,9 @@ pub enum Status {
     Ended,
     /// This computer's Cancel.
     Cancelled,
+    /// A Coach connection's ask its phone ended because the grant changed after this computer
+    /// showed it: the owner declined nothing, so it's no miss.
+    Stale,
     /// A word this app doesn't know: shown as not known, never as done, and still waited on until
     /// the ask's end.
     NotKnown,
@@ -414,11 +557,12 @@ impl Status {
             "expired" => Status::Expired,
             "ended" => Status::Ended,
             "cancelled" => Status::Cancelled,
+            "stale" => Status::Stale,
             _ => Status::NotKnown,
         }
     }
 
-    /// Whether the ask is over: done, declined, expired or ended. Open, or a word this app
+    /// Whether the ask is over: done, declined, expired, ended, cancelled or stale. Open, or a word this app
     /// doesn't know, waits on until the ask's end.
     pub fn is_over(self) -> bool {
         !matches!(self, Status::Open | Status::NotKnown)
@@ -508,6 +652,9 @@ pub enum Refused {
     /// `403 no_phone_to_ask`: no phone paired this computer (another computer did, or its phone
     /// is gone).
     NoPhone,
+    /// `429 asks_stale`: five of this computer's asks went stale within the hour (what it asked
+    /// about kept changing). It can ask again an hour after the first of them.
+    StaleCapped,
     /// `503 ask_unavailable`: try again.
     Unavailable,
     /// Anything else.
@@ -525,6 +672,7 @@ impl Refused {
             (403, Some("view_only")) => Refused::ViewOnly,
             (403, Some("no_phone_to_ask")) => Refused::NoPhone,
             (400, Some("not_askable")) => Refused::NotAskable,
+            (429, Some("asks_stale")) => Refused::StaleCapped,
             (503, _) => Refused::Unavailable,
             _ => Refused::Other,
         }
@@ -584,6 +732,23 @@ pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) 
 /// Nothing is sent for a session that may not ask, or a batch KIFF wouldn't take as an ask.
 pub fn ask_batch(w: &WordBook, kept: &KeptSession, batch: &[u8], calls: &mut impl Calls) -> Sent {
     ask_for(w, kept, Ask::of("POST", BATCH, batch), calls)
+}
+
+/// Asks the phone for planque's approve of one of this account's grants (`path`), its body the
+/// approve this computer showed ([`grant_approve_body`]). Nothing is sent for another account's
+/// grant, or a body KIFF wouldn't take ([`grant_approve_askable`]).
+pub fn ask_grant(
+    w: &WordBook,
+    kept: &KeptSession,
+    path: &str,
+    body: &[u8],
+    calls: &mut impl Calls,
+) -> Sent {
+    let tenant = kept.tenant.as_deref().unwrap_or("");
+    if !grant_approve_askable(path, tenant, body) {
+        return Sent::NotAsked;
+    }
+    ask_for(w, kept, Ask::of("POST", path, body), calls)
 }
 
 fn ask_for(w: &WordBook, kept: &KeptSession, ask: Option<Ask>, calls: &mut impl Calls) -> Sent {
@@ -718,7 +883,8 @@ pub fn end_key(status: Status) -> Option<&'static str> {
         Status::Declined => Some("approval.ask_declined_on"),
         Status::Expired => Some("approval.ask_no_answer"),
         Status::Ended => Some(CANT_APPROVE),
-        Status::Open | Status::Cancelled | Status::NotKnown => None,
+        // A stale end's own line ("This request changed while it waited…") comes with its words.
+        Status::Open | Status::Cancelled | Status::Stale | Status::NotKnown => None,
     }
 }
 
