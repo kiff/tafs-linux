@@ -1757,8 +1757,8 @@ fn card(
                 })
             }
             None => {
-                // Nothing is agreed to unseen: Agree only under the rules it names, drawn above it.
-                let unseen = c.offers_agree() && !thread.agreed_notice_shown(shown);
+                // Nothing is agreed to unseen: Agree only where tafs cloud says it takes it.
+                let unseen = !c.agree_taken();
                 Card::Confirm {
                     id: c.id.clone(),
                     text: c.text.clone().unwrap_or_default(),
@@ -4870,29 +4870,29 @@ mod tests {
             .unwrap()
     }
 
-    /// Nothing agreed to unseen: a confirm whose rules aren't drawn above it has no Agree, says
-    /// why, and keeps Change them; under its rules, Agree is there.
+    /// Nothing agreed to unseen: a confirm tafs cloud doesn't say takes its Agree has no Agree, says
+    /// why, and keeps Change them; where it says so, Agree is there.
     #[test]
-    fn a_confirm_offers_agree_only_under_its_rules() {
-        let confirm = json!({"at": "2026-10-16T12:00:30.000Z", "session": "sess1", "run": "run2",
-            "component": {"type": "confirm", "id": "rules", "text": "Use these rules?", "agrees": "rules_list",
-                          "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]}});
-        let notice = |text: &str| {
-            json!({"at": "2026-10-16T12:00:20.000Z", "session": "sess1", "run": "run2",
-            "component": {"type": "notice", "id": "rules_list", "text": text, "rules": [{"tool": "a"}, {"tool": "b"}]}})
+    fn a_confirm_offers_agree_only_where_tafs_cloud_takes_it() {
+        let confirm = |agreeable: Value| {
+            let mut c = json!({"at": "2026-10-16T12:00:30.000Z", "session": "sess1", "run": "run2",
+                "component": {"type": "confirm", "id": "rules", "text": "Use these rules?", "agrees": "rules_list",
+                              "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]}});
+            if !agreeable.is_null() {
+                c["component"]["agreeable"] = agreeable;
+            }
+            c
         };
+        for refused in [json!(false), Value::Null] {
+            let (options, unseen) = confirm_of(json!([confirm(refused)]));
+            assert_eq!(options, [("Change them".to_string(), "change".to_string())]);
+            assert_eq!(
+                unseen.as_deref(),
+                Some(book().line("coach.rules_not_shown").unwrap().as_str())
+            );
+        }
 
-        let (options, unseen) = confirm_of(json!([
-            notice("Read your Outlook mail, and only read it:"),
-            confirm.clone()
-        ]));
-        assert_eq!(options, [("Change them".to_string(), "change".to_string())]);
-        assert_eq!(
-            unseen.as_deref(),
-            Some(book().line("coach.rules_not_shown").unwrap().as_str())
-        );
-
-        let (options, unseen) = confirm_of(json!([notice("Read messages\nRead folders"), confirm]));
+        let (options, unseen) = confirm_of(json!([confirm(json!(true))]));
         assert_eq!(
             options.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(),
             ["agree", "change"]
