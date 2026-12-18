@@ -781,7 +781,10 @@ pub fn taf(w: &WordBook, h: &HomeTaf) -> Result<Taf, WordsError> {
     let health = Health::read(&h.health);
     let work = Work::read(&h.work);
     // What went wrong last: tafs cloud flags it, and an idle taf that isn't healthy says it too.
-    let health_now = work.as_ref().and_then(|work| {
+    // Only on a working or idle taf: a waiting, paused, halted or stopped one keeps its own words
+    // wherever it's drawn, the sidebar's row included.
+    let gives_way = matches!(h.state.as_str(), "working" | "idle");
+    let health_now = work.as_ref().filter(|_| gives_way).and_then(|work| {
         let says = work.attention
             || (work.status == "idle" && health.as_ref().is_some_and(Health::needs_attention));
         (says && !work.line.trim().is_empty()).then(|| work.line.clone())

@@ -2087,6 +2087,19 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
         let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
         let t = home::taf(&w, &h.tafs[0]).unwrap();
         assert_eq!(home::row(&t).face, face, "flagged {state}");
+        // The sidebar's row too: only working and idle say the line in place of their own words.
+        let side = home::row(&t);
+        assert_eq!(
+            side.now == flagged_line,
+            gives_way,
+            "flagged {state}'s sidebar: {}",
+            side.now
+        );
+        assert_eq!(
+            side.now == t.now,
+            !gives_way,
+            "flagged {state}'s sidebar keeps its words"
+        );
         let o = overview::lines(&w, &[home::overview_taf(w.language(), &t)], &[], 0, "").unwrap();
         assert_eq!(o.rows[0].face, face, "flagged {state}");
         // Only working and idle give way to the line; the others keep their own words.
