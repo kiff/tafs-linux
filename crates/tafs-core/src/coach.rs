@@ -684,9 +684,6 @@ pub struct Component {
     /// asks for one from the check its answer meets. None when tafs cloud didn't say (a stream that
     /// couldn't read the chat yet): the thread's next read says.
     pub agreeable: Option<bool>,
-    /// A notice's rules (`rules`), counted: none when it carries no list, read leniently (a card
-    /// of another kind may say otherwise).
-    pub rules: Option<usize>,
     /// An app-event card's stop on the live dial (`trg_event_N`, as the dial names it): the card
     /// is drawn from that stop, read from the taf's dial, and carries no words of Coach's.
     pub trigger: Option<String>,
@@ -813,7 +810,6 @@ impl Component {
             wider,
             agrees: text_if(c, "agrees")?,
             agreeable: bool_if(c, "agreeable")?,
-            rules: field(c, "rules").and_then(Value::as_array).map(Vec::len),
             trigger: text_if(c, "trigger")?,
             expires: field(c, "expires").and_then(|e| date_of(e).ok()),
         })
