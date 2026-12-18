@@ -586,7 +586,7 @@ pub fn ask_coach_first_message(w: &WordBook, app: &App) -> Result<String, WordsE
 /// `ConnectRow.saysWhyThroughCoach`: why apps connect through Coach, said once over Discover
 /// where there are apps to connect and the list wasn't opened from a taf.
 pub fn says_why_through_coach(discover: usize, for_taf: bool) -> bool {
-    discover > 0
+    discover > 0 && !for_taf
 }
 
 /// `ConnectRow.saysMakeATaf`: "Make one first" over Discover only, where there are apps to
