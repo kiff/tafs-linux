@@ -236,7 +236,8 @@ pub struct AgentDraft {
     pub from_hold: Option<String>,
     /// A Card it retires whose terms only KIFF's lines can word was sent without them (`words_missing`).
     pub retires_unworded: bool,
-    /// What its owner reads, by category (KIFF's `lines` on the draft, design/card-lines.md): each
+    /// What its owner reads, by category (KIFF's `category_lines` on the draft, design/card-lines.md;
+    /// a top-level `lines` is no longer read, as KIFF no longer sends it): each
     /// line's group, category and served words. Empty from a draft with none, or none that reads:
     /// it's then drawn from its Cards as before.
     pub may_do: Vec<MayDoLine>,
@@ -290,7 +291,7 @@ pub struct MayDoLine {
     pub words: String,
 }
 
-/// A draft's `lines`, read whole or not at all: if one line has a group KIFF doesn't name, no
+/// A draft's `category_lines`, read whole or not at all: if one line has a group KIFF doesn't name, no
 /// category or no words, none is kept, and the approval draws the Cards' lines instead, so no
 /// permission is ever left unread (as on the phones). The draft still reads; anything that isn't a
 /// list is none. KIFF's words lose their direction characters and are drawn as plain text.
@@ -529,7 +530,7 @@ impl AgentDraft {
             cards: array_if(o, "cards", draft_card)?,
             no_tools: bool_if(o, "no_tools")?,
             label: text_if(o, "label")?,
-            may_do: may_do_lines(o.get("lines")),
+            may_do: may_do_lines(o.get("category_lines")),
         })
     }
 
@@ -672,6 +673,22 @@ impl DraftCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// KIFF serves a draft's lines as `category_lines`; a top-level `lines` is no longer read, as
+    /// KIFF no longer sends it, so it can't stand in for the lines KIFF words.
+    #[test]
+    fn a_drafts_lines_are_read_from_category_lines_only() {
+        let line = r#"[{"group":"goes_ahead","category":"read","words":"Looks up the payments"}]"#;
+        let read = |key: &str| {
+            let body = format!(
+                r#"{{"id":"d","agent_id":"a","status":"draft","version":"v1","{key}":{line}}}"#
+            );
+            AgentDraft::read(body.as_bytes()).unwrap().may_do
+        };
+        assert_eq!(read("category_lines").len(), 1);
+        assert_eq!(read("category_lines")[0].words, "Looks up the payments");
+        assert!(read("lines").is_empty());
+    }
 
     #[test]
     fn setups_read_card_is_previewed_for_every_tool_the_reask_names_with_no_pick() {
