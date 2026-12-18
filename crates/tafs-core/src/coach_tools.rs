@@ -69,54 +69,6 @@ pub struct CoachTools {
     /// JSON `false`, to a session that approves nothing, whose tools and Cards are another
     /// device's (kiff/tafs `docs/coach.md`, "A device that approves nothing starts Coach too").
     pub approves_here: bool,
-    /// The batch this computer asks its phone for while the tools are another device's to give
-    /// (KIFF's ask for `POST /v1/connections/batch` at its gateway), its bytes exactly as tafs
-    /// cloud served them: the pair's own `connect`, which the phone matches to its own together
-    /// start and signs with its own draft, or a lone batch with Cards already in force. None for
-    /// Cards alone (a draft is the phone's own, never asked), for tools given here, or for a batch
-    /// KIFF wouldn't take as an ask.
-    pub phone_batch: Option<String>,
-}
-
-/// The served `connect` request's `body`, as its bytes: the lone one, or the pair's (`requests`'
-/// `connect`), each a `POST` of the batch at the gateway.
-#[derive(serde::Deserialize)]
-struct RawSetup<'a> {
-    #[serde(borrow)]
-    tools: Option<RawTools<'a>>,
-}
-
-#[derive(serde::Deserialize)]
-struct RawTools<'a> {
-    #[serde(borrow)]
-    connect: Option<RawRequest<'a>>,
-    #[serde(borrow, default)]
-    requests: Vec<RawRequest<'a>>,
-}
-
-#[derive(serde::Deserialize)]
-struct RawRequest<'a> {
-    #[serde(default)]
-    id: Option<String>,
-    #[serde(default)]
-    method: Option<String>,
-    #[serde(default)]
-    path: Option<String>,
-    #[serde(default)]
-    gateway: Option<bool>,
-    #[serde(borrow)]
-    body: Option<&'a serde_json::value::RawValue>,
-}
-
-impl RawRequest<'_> {
-    /// The body's bytes, for a `POST` of the batch at the gateway only.
-    fn batch(&self) -> Option<String> {
-        (self.method.as_deref() == Some("POST")
-            && self.path.as_deref() == Some("/v1/connections/batch")
-            && self.gateway == Some(true))
-        .then(|| self.body.map(|b| b.get().to_string()))
-        .flatten()
-    }
 }
 
 /// A line as written, or none where it's missing or isn't text (`Step.text`).
@@ -264,40 +216,15 @@ impl CoachTools {
                     .map(str::to_string),
                 cards: card_words(c.get("cards")),
             });
-        let lone_card = card.is_some();
-        let pair = if card.is_none() {
+        if card.is_none() {
             card = pair_card(t, &state);
-            card.is_some()
-        } else {
-            false
-        };
-        let approves_here = t.get("approves_here") != Some(&Value::Bool(false));
-        let phone_batch = (state == "to_give" && !approves_here)
-            .then(|| serde_json::from_slice::<RawSetup>(body).ok())
-            .flatten()
-            .and_then(|r| r.tools)
-            .and_then(|r| {
-                if pair {
-                    r.requests
-                        .iter()
-                        .find(|q| q.id.as_deref() == Some("connect"))
-                        .and_then(RawRequest::batch)
-                } else if lone_card {
-                    None
-                } else {
-                    r.connect.as_ref().and_then(RawRequest::batch)
-                }
-            })
-            .filter(|b| {
-                crate::asks::Ask::of("POST", "/v1/connections/batch", b.as_bytes()).is_some()
-            });
+        }
         Some(CoachTools {
             taken: t.get("taken").and_then(Value::as_str).map(str::to_string),
             connect,
             card,
             step: t.get("coach_tools_step").and_then(step),
-            approves_here,
-            phone_batch,
+            approves_here: t.get("approves_here") != Some(&Value::Bool(false)),
             state,
         })
     }
@@ -318,18 +245,13 @@ impl CoachTools {
 }
 
 /// The row's line when the tools are given on another device: the app's own "This device can't
-/// approve. Approve on another device…"; none otherwise. A session that may ask its phone
-/// (`may_ask`, [`crate::asks::may_ask`]) asks for the batch instead ([`CoachTools::phone_batch`]),
-/// and draws no line then.
+/// approve. Approve on another device…"; none otherwise.
 pub fn elsewhere_line(
     w: &WordBook,
     tools: Option<&CoachTools>,
-    may_ask: bool,
 ) -> Result<Option<String>, WordsError> {
     match tools {
-        Some(t) if t.elsewhere() && !(may_ask && t.phone_batch.is_some()) => {
-            w.line("approval.device_can_not_approve_approve").map(Some)
-        }
+        Some(t) if t.elsewhere() => w.line("approval.device_can_not_approve_approve").map(Some),
         _ => Ok(None),
     }
 }
@@ -496,10 +418,7 @@ mod tests {
         let line = w.line("approval.device_can_not_approve_approve").unwrap();
         let elsewhere = read(json!({"approves_here": false}));
         assert!(!elsewhere.approves_here && elsewhere.elsewhere());
-        assert_eq!(
-            elsewhere_line(&w, Some(&elsewhere), false).unwrap(),
-            Some(line)
-        );
+        assert_eq!(elsewhere_line(&w, Some(&elsewhere)).unwrap(), Some(line));
         for here in [
             json!({}),
             json!({"approves_here": true}),
@@ -509,13 +428,13 @@ mod tests {
         ] {
             let t = read(here.clone());
             assert!(t.approves_here && !t.elsewhere(), "{here}");
-            assert_eq!(elsewhere_line(&w, Some(&t), false).unwrap(), None, "{here}");
+            assert_eq!(elsewhere_line(&w, Some(&t)).unwrap(), None, "{here}");
         }
         // Once given, there's nothing to give elsewhere.
         let mut given = read(json!({"approves_here": false}));
         given.state = "given".into();
         assert!(!given.elsewhere());
-        assert_eq!(elsewhere_line(&w, None, false).unwrap(), None);
+        assert_eq!(elsewhere_line(&w, None).unwrap(), None);
     }
 
     fn book() -> WordBook {
@@ -628,54 +547,6 @@ mod tests {
             CoachTools::read(odd.to_string().as_bytes()).unwrap().card,
             None
         );
-    }
-
-    /// Coach's tools another device's to give (`approves_here: false`): this computer asks its
-    /// phone for the batch, the pair's own or a lone one with Cards in force, its bytes exactly as
-    /// served, and draws no elsewhere line then. Cards alone, a batch KIFF wouldn't take as an
-    /// ask, or a session that can't ask: the line, and nothing to ask.
-    #[test]
-    fn a_computer_that_approves_nothing_asks_its_phone_for_the_tools_batch() {
-        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
-        let line = w.line("approval.device_can_not_approve_approve").unwrap();
-        let batch = r#"{"connections": [{"name":"taf_run","control":true, "url":"https://t.example/mcp"}]}"#;
-        let pair = format!(
-            r#"{{"tools": {{"state": "to_give", "approves_here": false, "scheme": "kiff.requests.v1", "requests": [
-            {{"id": "connect", "method": "POST", "path": "/v1/connections/batch", "gateway": true, "body": {batch}}},
-            {{"id": "draft", "method": "POST", "path": "/v1/me/agent-drafts", "body": {{}},
-             "card_title": "Coach's Card", "cards": [{{"title": "Watching", "lines": ["500 a day"]}}]}}]}}}}"#
-        );
-        let t = CoachTools::read(pair.as_bytes()).unwrap();
-        // Exactly the served bytes, spaces and order as they came.
-        assert_eq!(t.phone_batch.as_deref(), Some(batch));
-        assert_eq!(elsewhere_line(&w, Some(&t), true).unwrap(), None);
-        assert_eq!(
-            elsewhere_line(&w, Some(&t), false).unwrap(),
-            Some(line.clone())
-        );
-        let lone = format!(
-            r#"{{"tools": {{"state": "to_give", "approves_here": false,
-            "connect": {{"method": "POST", "path": "/v1/connections/batch", "gateway": true, "body": {batch}, "lines": ["Run tafs"]}}}}}}"#
-        );
-        let t = CoachTools::read(lone.as_bytes()).unwrap();
-        assert_eq!(t.phone_batch.as_deref(), Some(batch));
-        // Cards alone: the phone's own draft, never asked from here.
-        let cards = r#"{"tools": {"state": "to_give", "approves_here": false,
-            "card": {"method": "POST", "path": "/v1/me/agent-drafts", "body": {}, "cards": []}}}"#;
-        let t = CoachTools::read(cards.as_bytes()).unwrap();
-        assert_eq!(t.phone_batch, None);
-        assert_eq!(
-            elsewhere_line(&w, Some(&t), true).unwrap(),
-            Some(line.clone())
-        );
-        // A connection that isn't the control server's: KIFF takes no such ask.
-        let vendor = lone.replace(r#""control":true"#, r#""control":false"#);
-        let t = CoachTools::read(vendor.as_bytes()).unwrap();
-        assert_eq!(t.phone_batch, None);
-        assert_eq!(elsewhere_line(&w, Some(&t), true).unwrap(), Some(line));
-        // Given here: nothing to ask.
-        let here = lone.replace(r#""approves_here": false,"#, "");
-        assert_eq!(CoachTools::read(here.as_bytes()).unwrap().phone_batch, None);
     }
 
     #[test]

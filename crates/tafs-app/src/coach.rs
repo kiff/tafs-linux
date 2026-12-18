@@ -2157,22 +2157,15 @@ impl Page {
         );
     }
 
-    /// Whether this session asks its phone (KIFF's `approved_by`) for what it can't approve: Coach's
-    /// tools step too, while they're another device's to give.
-    fn may_ask(&self) -> bool {
-        matches!(&self.source, CoachSource::Cloud { kept, .. } if tafs_core::asks::may_ask(kept))
-    }
-
     /// `CoachToolsRow`: tafs cloud's line, and a chevron, above the conversation while Coach's
     /// tools are still to give; nothing once they're given, or before tafs cloud has said.
     fn draw_tools_row(&self) {
         let shown = self.conv.borrow().setup.is_some();
         let tools = self.coach_tools.borrow();
         // Given on another device: the app's own line, which opens nothing.
-        let elsewhere =
-            tafs_core::coach_tools::elsewhere_line(&self.w, tools.as_ref(), self.may_ask())
-                .ok()
-                .flatten();
+        let elsewhere = tafs_core::coach_tools::elsewhere_line(&self.w, tools.as_ref())
+            .ok()
+            .flatten();
         let words = elsewhere
             .clone()
             .or_else(|| {
@@ -2212,15 +2205,8 @@ impl Page {
     /// iPad, behind `ApprovalGate`, so here the gate's line stands in its place and nothing is
     /// sent. Not now closes it.
     fn open_tools(self: &Rc<Self>) {
-        // Given on another device: nothing opens here, unless this session asks its phone for
-        // the batch.
-        let asks = self.may_ask();
-        let Some(tools) = self
-            .coach_tools
-            .borrow()
-            .clone()
-            .filter(|t| !t.elsewhere() || (asks && t.phone_batch.is_some()))
-        else {
+        // Given on another device: nothing opens here.
+        let Some(tools) = self.coach_tools.borrow().clone().filter(|t| !t.elsewhere()) else {
             return;
         };
         let Ok(l) = tafs_core::coach_tools::sheet(&self.w, &tools) else {
@@ -2278,37 +2264,7 @@ impl Page {
             a.set_margin_top(6);
             column.append(&a);
         }
-        // Closes the step once the phone approved it, and reads Coach's setup again.
-        let close: Rc<RefCell<Option<glib::WeakRef<adw::Dialog>>>> = Rc::default();
-        if let (true, Some(batch)) = (tools.elsewhere(), tools.phone_batch.clone()) {
-            // Another device's to give: asked of the phone, the batch as tafs cloud served it.
-            let give = tools
-                .step
-                .as_ref()
-                .map(|s| s.give.clone())
-                .filter(|g| !g.trim().is_empty())
-                .unwrap_or_else(|| self.w.line("coach.tools.give").unwrap_or_default());
-            let languages = match &self.source {
-                CoachSource::Cloud { languages, .. } => {
-                    languages.iter().map(|l| l.to_string()).collect()
-                }
-                _ => Vec::new(),
-            };
-            let done: Rc<dyn Fn()> = {
-                let (close, p) = (close.clone(), Rc::downgrade(self));
-                Rc::new(move || {
-                    if let Some(d) = close.borrow().as_ref().and_then(|d| d.upgrade()) {
-                        d.close();
-                    }
-                    if let Some(p) = p.upgrade() {
-                        glib::spawn_future_local(async move { p.load_setup().await });
-                    }
-                })
-            };
-            column.append(&crate::ask_phone::tools_box(
-                &self.w, batch, give, done, languages,
-            ));
-        } else if l.gives {
+        if l.gives {
             // The one confirmation, the person's: why this computer can't, in its place.
             let give = primary(
                 &tools
@@ -2338,7 +2294,6 @@ impl Page {
         dialog.set_content_width(520);
         dialog.set_content_height(640);
         dialog.set_child(Some(&toolbar));
-        *close.borrow_mut() = Some(dialog.downgrade());
         {
             let d = dialog.downgrade();
             not_now.connect_clicked(move |_| {

@@ -1583,9 +1583,9 @@ mod tests {
         assert!(this[at..].starts_with("ask_phone::ask_box(w, ask, "));
         let asking = include_str!("ask_phone.rs");
         assert!(asking.contains("pub fn ask_box(w: &Rc<WordBook>, act: PhoneAsk, "));
-        // What's asked is a held call's PhoneAsk or Coach's tools batch, nothing else.
-        assert!(asking.contains("fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, "));
-        assert!(asking.contains("    Held(PhoneAsk),\n    Tools {\n        batch: String,"));
+        assert!(
+            asking.contains("fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: PhoneAsk, ")
+        );
         assert_eq!(asking.matches("asks::ask(").count(), 1);
         assert!(asking.contains("asks::ask(&words, &kept, act2.act(), &mut calls)"));
     }
