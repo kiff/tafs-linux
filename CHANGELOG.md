@@ -6,9 +6,9 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 ## v1.2.21
 
 **Coach's tools step asks the phone** (`coach`, `ask_phone`): while Coach's own tools are another device's to give,
-a session that may ask its phone asks it for the batch exactly as tafs cloud served it (`CoachTools::phone_batch`:
-the pair's connect, or a lone batch with Cards already in force, never Cards alone nor a Card beside a lone batch),
-signed with the device key. The step shows who it was sent to, the time left and Cancel, and reads Coach's setup
+a session that may ask its phone asks it for the pair's batch exactly as tafs cloud served it
+(`CoachTools::phone_batch`), signed with the device key. Only the pair is asked: a phone shows Coach's tools in KIFF's
+words for their Cards, so a lone batch, Cards alone or a Card beside a lone batch is never asked. The step shows who it was sent to, the time left and Cancel, and reads Coach's setup
 again once it's done (tafs-linux#322).
 
 ## v1.2.20
