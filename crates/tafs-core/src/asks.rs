@@ -883,14 +883,16 @@ pub fn end_key(status: Status) -> Option<&'static str> {
         Status::Declined => Some("approval.ask_declined_on"),
         Status::Expired => Some("approval.ask_no_answer"),
         Status::Ended => Some(CANT_APPROVE),
-        // A stale end's own line ("This request changed while it waited…") comes with its words.
-        Status::Open | Status::Cancelled | Status::Stale | Status::NotKnown => None,
+        // The grant changed while it waited: nothing was signed, and Ask again shows the new one.
+        Status::Stale => Some("approval.ask_stale"),
+        Status::Open | Status::Cancelled | Status::NotKnown => None,
     }
 }
 
-/// Whether "Ask again" follows the end: after a decline or no answer only.
+/// Whether "Ask again" follows the end: after a decline, no answer, or a change while it waited
+/// (stale) only.
 pub fn offers_again(status: Status) -> bool {
-    matches!(status, Status::Declined | Status::Expired)
+    matches!(status, Status::Declined | Status::Expired | Status::Stale)
 }
 
 /// The line for an ask KIFF didn't take, where it has its own: a pause, which only the phone
@@ -906,12 +908,13 @@ pub fn refused_key(refused: Refused) -> Option<&'static str> {
 /// The lines that name the phone (`{device}`), each with its own whole line for a phone KIFF sends
 /// no name for (`<key>_unnamed`, "your phone"), since the ask only goes to the phone this computer
 /// pairs with.
-const NAMES_PHONE: [&str; 5] = [
+const NAMES_PHONE: [&str; 6] = [
     "approval.sent_to_device",
     "approval.ask_approved_on",
     "approval.ask_declined_on",
     "approval.ask_no_answer",
     "approval.ask_paused",
+    "approval.ask_stale",
 ];
 
 /// `key`'s line for `phone`: with KIFF's name in it, or, with none, the line's own nameless one.

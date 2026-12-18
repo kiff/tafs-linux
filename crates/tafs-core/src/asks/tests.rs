@@ -859,12 +859,14 @@ fn each_end_and_refusal_says_what_happened_in_one_line() {
         end_key(Status::Ended),
         Some("approval.device_can_not_approve_approve")
     );
+    assert_eq!(end_key(Status::Stale), Some("approval.ask_stale"));
     for status in [Status::Open, Status::Cancelled, Status::NotKnown] {
         assert_eq!(end_key(status), None, "{status:?}");
     }
     for (status, again) in [
         (Status::Declined, true),
         (Status::Expired, true),
+        (Status::Stale, true),
         (Status::Done, false),
         (Status::Ended, false),
         (Status::Cancelled, false),
