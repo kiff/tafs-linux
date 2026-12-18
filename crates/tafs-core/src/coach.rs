@@ -680,6 +680,18 @@ pub struct Component {
     pub wider: Option<Wider>,
     /// A confirm's notice (`agrees`): the id of the rules notice its Agree agrees to.
     pub agrees: Option<String>,
+    /// A rules notice's rows, where tafs cloud serves them (kiff/tafs docs/coach.md, "The notice's
+    /// rows"): KIFF's preview of the Cards its rules build, each with KIFF's lines and the rule it
+    /// sits under. Its `text` is then only the lead-in, and an Agree goes over these rows alone.
+    pub rows: Option<Vec<NoticeRow>>,
+    /// KIFF's title for the rows' Cards (`card_title`).
+    pub card_title: Option<String>,
+    /// The digest of the rows drawn (`rows_digest`): an Agree carries it.
+    pub rows_digest: Option<String>,
+    /// Why a notice served with rows has none (`lines_error`): no rows, and its Agree isn't taken.
+    pub lines_error: Option<String>,
+    /// A rules notice's rules' titles, in order (`rules[].title`): the headings its rows sit under.
+    pub rule_titles: Option<Vec<Option<String>>>,
     /// Whether tafs cloud takes this confirm's Agree (`agreeable`), served on each confirm that
     /// asks for one from the check its answer meets. None when tafs cloud didn't say (a stream that
     /// couldn't read the chat yet): the thread's next read says.
@@ -690,6 +702,39 @@ pub struct Component {
     /// When the card stops waiting (an ISO time), as tafs cloud sends it: said on a card of a kind
     /// this app can't draw, so its answer-by is known. Read leniently: a time that doesn't read is none.
     pub expires: Option<DateTime<Utc>>,
+}
+
+/// One of KIFF's preview Cards on a rules notice: its id, KIFF's lines for it, and the rule it
+/// sits under (none: under no rule).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeRow {
+    pub id: String,
+    pub lines: Vec<String>,
+    pub rule: Option<i64>,
+}
+
+/// A notice's rows, read leniently: a row of another shape is left out, never the card, and a
+/// line that isn't words is no line.
+fn notice_rows(c: &Map<String, Value>) -> Option<Vec<NoticeRow>> {
+    let rows = field(c, "cards")?.as_array()?;
+    Some(
+        rows.iter()
+            .filter_map(Value::as_object)
+            .map(|r| NoticeRow {
+                id: text_lenient(r, "id").unwrap_or_default(),
+                lines: field(r, "lines")
+                    .and_then(Value::as_array)
+                    .map(|ls| {
+                        ls.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                rule: field(r, "rule").and_then(|v| int(v).ok()),
+            })
+            .collect(),
+    )
 }
 
 /// A blank line of words is none (`Signs`, `Wider`).
@@ -809,6 +854,16 @@ impl Component {
             signs,
             wider,
             agrees: text_if(c, "agrees")?,
+            rows: notice_rows(c),
+            card_title: text_lenient(c, "card_title"),
+            rows_digest: text_lenient(c, "rows_digest"),
+            lines_error: text_lenient(c, "lines_error"),
+            rule_titles: field(c, "rules").and_then(Value::as_array).map(|rules| {
+                rules
+                    .iter()
+                    .map(|r| r.as_object().and_then(|r| text_lenient(r, "title")))
+                    .collect()
+            }),
             agreeable: bool_if(c, "agreeable")?,
             trigger: text_if(c, "trigger")?,
             expires: field(c, "expires").and_then(|e| date_of(e).ok()),
@@ -826,6 +881,40 @@ impl Component {
                 .iter()
                 .flatten()
                 .any(|o| o.value == Self::AGREE)
+    }
+
+    /// Whether tafs cloud serves this notice with KIFF's rows, or says why it has none.
+    pub fn serves_rows(&self) -> bool {
+        self.kind == Kind::Notice && (self.rows.is_some() || self.lines_error.is_some())
+    }
+
+    /// The rows as drawn: each rule in the notice's order with the Cards under it (its title, as
+    /// the rule says it), then the Cards under no rule, or under one the notice doesn't carry, with
+    /// no title. Every Card served is drawn once, in KIFF's order within each group, and a rule
+    /// with no Card under it draws nothing. As Android's `rowsByRule`.
+    pub fn rows_by_rule(&self) -> Vec<(Option<String>, Vec<&NoticeRow>)> {
+        let all = self.rows.as_deref().unwrap_or_default();
+        let titles = self.rule_titles.as_deref().unwrap_or_default();
+        let mut groups: Vec<(Option<String>, Vec<&NoticeRow>)> = titles
+            .iter()
+            .enumerate()
+            .filter_map(|(i, title)| {
+                let under: Vec<&NoticeRow> =
+                    all.iter().filter(|r| r.rule == Some(i as i64)).collect();
+                (!under.is_empty()).then(|| (title.clone(), under))
+            })
+            .collect();
+        let loose: Vec<&NoticeRow> = all
+            .iter()
+            .filter(|r| {
+                !r.rule
+                    .is_some_and(|i| i >= 0 && (i as usize) < titles.len())
+            })
+            .collect();
+        if !loose.is_empty() {
+            groups.push((None, loose));
+        }
+        groups
     }
 
     /// Whether a confirm may offer Agree: only where tafs cloud says it takes it (`agreeable`), so
@@ -929,6 +1018,26 @@ pub struct ShownComponent {
     pub component: Component,
     pub answer: Option<CardAnswer>,
     pub key: Option<String>,
+}
+
+/// The digest of the rows an Agree on `confirm` goes over (`rows_digest`): its notice's, where
+/// tafs cloud serves that notice with KIFF's rows (kiff/tafs docs/coach.md, "The notice's rows").
+/// The notice is the newest card with the confirm's `agrees` id in the same conversation, shown at
+/// or before it, as Android's `agreedNotice`. None for a confirm that agrees to nothing, a notice
+/// served without rows, or one with no rows to agree to.
+pub fn rows_digest_for(shown: &[ShownComponent], confirm: &ShownComponent) -> Option<String> {
+    if confirm.component.kind != Kind::Confirm {
+        return None;
+    }
+    let id = confirm.component.agrees.as_deref()?;
+    let notice = shown.iter().rfind(|c| {
+        c.session == confirm.session && c.component.id == id && c.first_at <= confirm.first_at
+    })?;
+    let n = &notice.component;
+    (n.kind == Kind::Notice && n.serves_rows() && n.lines_error.is_none())
+        .then(|| n.rows_digest.clone())
+        .flatten()
+        .filter(|d| !d.is_empty())
 }
 
 impl ShownComponent {
@@ -1955,6 +2064,54 @@ mod tests {
         )
         .unwrap();
         t.components.first().map(|c| c.component.clone())
+    }
+
+    /// A rules notice served with KIFF's rows: each rule with the Cards under it, then the Cards
+    /// under no rule (or a rule the notice doesn't carry), every Card once; a notice served
+    /// without rows, or with none to agree to, draws none. As Android's `rowsByRule`.
+    #[test]
+    fn a_notices_rows_are_drawn_under_their_rules() {
+        let notice = |rows: &str| {
+            let c = format!(
+                r#"{{"type": "notice", "id": "rules_list", "text": "Here are the rules.",
+                    "rules": [{{"tool": "list_charges", "title": "Reading charges"}}, {{"tool": "refund_charge", "title": "Refunds"}}]{rows}}}"#
+            );
+            thread(
+                &serde_json::from_str(&format!(
+                    r#"{{"messages": [], "components": [{{"at": "2026-12-05T14:03:25Z", "session": "s1", "run": "r1", "component": {c}}}]}}"#
+                ))
+                .unwrap(),
+            )
+            .unwrap()
+            .components[0]
+                .component
+                .clone()
+        };
+        let n = notice(
+            r#", "card_title": "Refunds", "rows_digest": "d1", "cards": [{"id": "lookups", "lines": ["Reads charges and refunds"]}, {"id": "refunds", "lines": ["Refunds up to €5 each"], "rule": 1}, {"id": "reads", "lines": ["Reads your charges"], "rule": 0}, {"id": "odd", "lines": ["A rule it doesn't carry"], "rule": 7}, 3]"#,
+        );
+        assert!(n.serves_rows());
+        assert_eq!(n.card_title.as_deref(), Some("Refunds"));
+        let drawn = n.rows_by_rule();
+        let groups: Vec<(Option<&str>, Vec<&str>)> = drawn
+            .iter()
+            .map(|(r, under)| (r.as_deref(), under.iter().map(|c| c.id.as_str()).collect()))
+            .collect();
+        assert_eq!(
+            groups,
+            vec![
+                (Some("Reading charges"), vec!["reads"]),
+                (Some("Refunds"), vec!["refunds"]),
+                (None, vec!["lookups", "odd"]),
+            ]
+        );
+        let plain = notice("");
+        assert!(!plain.serves_rows());
+        assert!(plain.rows_by_rule().is_empty());
+        let none = notice(r#", "lines_error": "no_grants""#);
+        assert!(none.serves_rows());
+        assert_eq!(none.lines_error.as_deref(), Some("no_grants"));
+        assert!(none.rows_by_rule().is_empty());
     }
 
     /// Agree only where tafs cloud says it takes it (`agreeable`): nothing agreed to unseen, and

@@ -31,6 +31,34 @@ pub async fn post(
     .unwrap_or_else(|_| Err(String::new()))
 }
 
+/// [`post`], with a planque read proof made for it on the same blocking thread (`proof`, signed by
+/// this computer's device key with no prompt): an Agree over a notice's rows. With none made, it
+/// goes without, and tafs cloud says there are no rows to agree to.
+pub async fn post_proved(
+    w: &WordBook,
+    token: &str,
+    languages: &[&'static str],
+    path: String,
+    body: Vec<u8>,
+    proof: impl FnOnce() -> Option<String> + Send + 'static,
+) -> Sent {
+    let (words, token, languages) = (w.clone(), token.to_string(), languages.to_vec());
+    gtk::gio::spawn_blocking(move || {
+        let made = proof();
+        crate::kiff::cloud_send_proved(
+            &token,
+            &languages,
+            "POST",
+            &path,
+            Some(&body),
+            made.as_deref(),
+        )
+        .map_err(|e| e.words(&words).unwrap_or_default())
+    })
+    .await
+    .unwrap_or_else(|_| Err(String::new()))
+}
+
 /// A delete at tafs cloud as the session, off the main thread, with no body.
 pub async fn delete(w: &WordBook, token: &str, languages: &[&'static str], path: String) -> Sent {
     let (words, token, languages) = (w.clone(), token.to_string(), languages.to_vec());

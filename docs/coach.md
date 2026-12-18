@@ -203,6 +203,14 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   keeps no copy of that check. Where it's `false`, or not said yet (a stream that couldn't read the chat), the confirm
   has no Agree, says the rules didn't come through (`coach.rules_not_shown`) with Try again, which reads the thread
   again, and keeps its other choices ("Change them"), which agree to nothing.
+- **A rules notice served with KIFF's rows** (kiff/tafs docs/coach.md, "The notice's rows": `cards`, `card_title`,
+  `rows_digest`, or `lines_error`): its words are the lead-in, then KIFF's `card_title`, then each rule's `title` with
+  KIFF's `lines` for the Cards whose `rule` names it, then the Cards under no rule (`Component::rows_by_rule`; every Card
+  served is drawn once). With a `lines_error`, no rows. An Agree over them goes with their `rows_digest`
+  (`coach::rows_digest_for`: the newest card with the confirm's `agrees` id in its conversation, shown at or before it)
+  and a planque read proof made for it on the send's thread, signed by this computer's device key with no prompt
+  (`kiff::cloud_send_proved`): tafs cloud builds the rows again from it, and takes each proof once. A 409 reads the
+  thread again.
 - **Each card by its kind:** a notice in its tone; a confirm's question and choices, answered here; a
   questions card's questions and choices, picked here with "1 of 2 answered", Something else… and
   its own-answer field, Send answers once each has an answer, and Chat about this, which puts the

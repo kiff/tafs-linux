@@ -1046,6 +1046,24 @@ impl Page {
         Some(crate::chat::post(&self.w, &kept.token, languages, path, body).await)
     }
 
+    /// [`Self::post`] with a fresh planque read proof (an Agree over a notice's rows): planque takes
+    /// each proof once, so it's made for this send, never the thread read's. None for a screenshot.
+    async fn post_proved(&self, path: String, body: Vec<u8>) -> Option<Sent> {
+        let CoachSource::Cloud {
+            kept, languages, ..
+        } = &self.source
+        else {
+            return None;
+        };
+        let (k, l) = (kept.clone(), languages.clone());
+        Some(
+            crate::chat::post_proved(&self.w, &kept.token, languages, path, body, move || {
+                crate::home_device(&k, &l).and_then(|device| proof(&k, &device))
+            })
+            .await,
+        )
+    }
+
     /// A delete at tafs cloud as the session, off the main thread. None for a screenshot.
     async fn delete(&self, path: String) -> Option<Sent> {
         let CoachSource::Cloud {
@@ -1769,9 +1787,20 @@ impl Page {
         let p = self.clone();
         glib::spawn_future_local(async move {
             let CardSend {
-                setup, id, body, ..
+                setup,
+                id,
+                body,
+                rows,
+                ..
             } = send.clone();
-            let Some(answer) = p.post(coach_send::answer_path(&setup, &id), body).await else {
+            let path = coach_send::answer_path(&setup, &id);
+            // An Agree over a notice's rows carries a planque proof made now: tafs cloud builds the
+            // rows again from it.
+            let sent = match rows {
+                Some(_) => p.post_proved(path, body).await,
+                None => p.post(path, body).await,
+            };
+            let Some(answer) = sent else {
                 return;
             };
             if p.conv.borrow().generation != generation {
@@ -3486,6 +3515,8 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             title,
             text: words,
             tone,
+            card_title,
+            rows,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
             v.add_css_class("tafs-notice");
@@ -3499,6 +3530,22 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                 v.append(&text(t, 14, 600, &[tone_class(*tone)]));
             }
             v.append(&text(words, 14, 400, &["tafs-ink"]));
+            // KIFF's rows under the rules: what an Agree goes over (the text is their lead-in).
+            if let Some(t) = card_title {
+                let head = text(t, 14, 600, &["tafs-ink"]);
+                head.set_margin_top(6);
+                v.append(&head);
+            }
+            for (rule, lines) in rows {
+                if let Some(r) = rule {
+                    let heading = text(r, 14, 600, &["tafs-ink"]);
+                    heading.set_margin_top(6);
+                    v.append(&heading);
+                }
+                for line in lines {
+                    v.append(&text(line, 14, 400, &["tafs-soft"]));
+                }
+            }
             v.upcast()
         }
         Card::Outcome(o) => outcome(o).upcast(),

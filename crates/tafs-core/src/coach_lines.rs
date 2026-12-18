@@ -375,10 +375,15 @@ pub struct ResultLines {
 pub enum Card {
     /// Coach's dial card (`KnobDraftCard`).
     Knob(KnobLines),
+    /// A notice. A rules notice served with KIFF's rows draws `text` as the lead-in, then KIFF's
+    /// `card_title`, then each rule's heading with KIFF's lines for the Cards under it, and the
+    /// Cards under no rule (a `None` heading) after them; with no rows to agree to, none.
     Notice {
         title: Option<String>,
         text: String,
         tone: Tone,
+        card_title: Option<String>,
+        rows: Vec<(Option<String>, Vec<String>)>,
     },
     Outcome(Outcome),
     /// A confirm's question and its choices, each its label and the value sent. One that agrees
@@ -1736,6 +1741,24 @@ fn card(
                 Some("success") => Tone::Ok,
                 _ => Tone::Soft,
             },
+            // Every word KIFF's or the rule's; with a `lines_error`, no rows and no title.
+            card_title: c
+                .card_title
+                .clone()
+                .filter(|t| c.serves_rows() && c.lines_error.is_none() && !t.trim().is_empty()),
+            rows: c
+                .rows_by_rule()
+                .into_iter()
+                .map(|(rule, under)| {
+                    let lines = under
+                        .iter()
+                        .flat_map(|r| r.lines.iter())
+                        .filter(|l| !l.trim().is_empty())
+                        .cloned()
+                        .collect();
+                    (rule.filter(|r| !r.trim().is_empty()), lines)
+                })
+                .collect(),
         },
         Kind::Confirm => match thread.answer_to(&c.id) {
             Some(a) => {

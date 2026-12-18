@@ -460,10 +460,19 @@ pub fn answer_value(kind: Kind, text: &str) -> Option<AnswerValue> {
 
 /// `answerCard`'s body: the answer, and the chat the card is in when known.
 pub fn answer_body(value: &AnswerValue, session: Option<&str>) -> Vec<u8> {
+    answer_body_over(value, session, None)
+}
+
+/// [`answer_body`], with an Agree's rows (`rows_digest`, [`crate::coach::rows_digest_for`]), so
+/// tafs cloud takes the Agree over exactly the rows drawn.
+pub fn answer_body_over(value: &AnswerValue, session: Option<&str>, rows: Option<&str>) -> Vec<u8> {
     let mut body = Map::new();
     body.insert("answer".into(), value.json());
     if let Some(s) = session {
         body.insert("session".into(), json!(s));
+    }
+    if let Some(d) = rows {
+        body.insert("rows_digest".into(), json!(d));
     }
     Value::Object(body).to_string().into_bytes()
 }
@@ -1720,18 +1729,24 @@ impl Conversation {
         let card_ref = self.card_ref(id);
         self.answered.insert(card_ref.clone());
         self.notes.remove(id);
-        let session = self
+        let shown = self
             .thread
             .components
             .iter()
             .rev()
-            .find(|c| c.card_ref() == card_ref)
-            .map(|c| c.session.clone());
+            .find(|c| c.card_ref() == card_ref);
+        let session = shown.map(|c| c.session.clone());
+        // An Agree over a notice's rows goes with their digest, and is sent with a fresh planque
+        // read proof (`rows`); any other answer as it comes.
+        let rows = shown
+            .filter(|_| kind == Kind::Confirm && text == crate::coach::Component::AGREE)
+            .and_then(|c| crate::coach::rows_digest_for(&self.thread.components, c));
         Some(CardSend {
             setup,
             id: id.into(),
             card_ref,
-            body: answer_body(&value, session.as_deref()),
+            body: answer_body_over(&value, session.as_deref(), rows.as_deref()),
+            rows,
         })
     }
 
@@ -1835,6 +1850,9 @@ pub struct CardSend {
     pub id: String,
     pub card_ref: String,
     pub body: Vec<u8>,
+    /// An Agree's rows digest: then it's sent with a planque read proof made for it, since tafs
+    /// cloud builds the rows again from the grants it reads, and takes each proof once.
+    pub rows: Option<String>,
 }
 
 /// A steered message's key: its run, time and words, hashed.
@@ -2043,6 +2061,68 @@ mod tests {
         assert!(c.answer("a1", Kind::Approval, "approved").is_none());
         assert!(c.answer("s1", Kind::SignIn, "signed in").is_none());
         assert!(c.answer("a1", Kind::Approval, "declined").is_some());
+    }
+
+    /// An Agree over a rules notice served with KIFF's rows goes with their digest, and is marked
+    /// to go with a fresh planque proof (`rows`); Change them, a notice served without rows, or one
+    /// with none to agree to, as before. The notice is the one in the confirm's conversation, shown
+    /// at or before it (kiff/tafs docs/coach.md, "The notice's rows").
+    #[test]
+    fn an_agree_over_a_notices_rows_carries_their_digest() {
+        let rules = r#"[{"tool": "list_charges", "title": "Reading charges"}]"#;
+        let notice = |rows: &str, at: &str, session: &str| {
+            format!(
+                r#"{{"at": "{at}", "session": "{session}", "run": "r1", "component": {{"type": "notice", "id": "rules_list", "text": "Here are the rules.", "rules": {rules}{rows}}}}}"#
+            )
+        };
+        let confirm = r#"{"at": "2026-12-05T14:03:25Z", "session": "s1", "run": "r1", "component": {"type": "confirm", "id": "ok", "agrees": "rules_list", "agreeable": true, "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]}}"#;
+        let served = r#", "rows_digest": "d1", "cards": [{"id": "reads", "lines": ["Reads your charges"], "rule": 0}]"#;
+        let send = |components: &[String], answer: &str| {
+            let thread = SetupThread::read(
+                format!(
+                    r#"{{"messages": [], "components": [{}]}}"#,
+                    components.join(",")
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            let mut c = Conversation {
+                setup: Some("coach".into()),
+                thread,
+                ..Default::default()
+            };
+            c.answer("ok", Kind::Confirm, answer).unwrap()
+        };
+        let body = |s: &CardSend| serde_json::from_slice::<Value>(&s.body).unwrap();
+        let agreed = send(
+            &[notice(served, "2026-12-05T14:03:20Z", "s1"), confirm.into()],
+            "agree",
+        );
+        assert_eq!(agreed.rows.as_deref(), Some("d1"));
+        assert_eq!(
+            body(&agreed),
+            json!({"answer": "agree", "session": "s1", "rows_digest": "d1"})
+        );
+        let changed = send(
+            &[notice(served, "2026-12-05T14:03:20Z", "s1"), confirm.into()],
+            "change",
+        );
+        assert_eq!(changed.rows, None);
+        assert_eq!(body(&changed), json!({"answer": "change", "session": "s1"}));
+        for (rows, at, session) in [
+            ("", "2026-12-05T14:03:20Z", "s1"),
+            (
+                r#", "lines_error": "preview", "rows_digest": "d1""#,
+                "2026-12-05T14:03:20Z",
+                "s1",
+            ),
+            (served, "2026-12-05T14:03:20Z", "s2"),
+            (served, "2026-12-05T14:03:30Z", "s1"),
+        ] {
+            let s = send(&[notice(rows, at, session), confirm.into()], "agree");
+            assert_eq!(s.rows, None, "{rows} {at} {session}");
+            assert_eq!(body(&s).get("rows_digest"), None);
+        }
     }
 
     #[test]

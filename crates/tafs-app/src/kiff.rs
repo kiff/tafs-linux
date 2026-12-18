@@ -204,11 +204,26 @@ pub fn cloud_send(
     path: &str,
     body: Option<&[u8]>,
 ) -> Result<Answer, KiffError> {
-    cloud_send_within(token, languages, method, path, body, None)
+    cloud_send_within(token, languages, method, path, body, None, None)
+}
+
+/// [`cloud_send`], with this device's signed read of its connections (`proof`) as
+/// `Planque-Device-Signature`: an Agree over a rules notice's rows, which tafs cloud builds again
+/// from the grants it reads (kiff/tafs docs/coach.md). Neither the token nor the proof is logged.
+pub fn cloud_send_proved(
+    token: &str,
+    languages: &[&str],
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    proof: Option<&str>,
+) -> Result<Answer, KiffError> {
+    cloud_send_within(token, languages, method, path, body, None, proof)
 }
 
 /// [`cloud_send`], waiting at most `within` for the whole answer where given (a call's start,
-/// `voice::START_WITHIN`); past it, the send reads as offline.
+/// `voice::START_WITHIN`); past it, the send reads as offline. With `proof`, this device's signed
+/// read of its connections goes as `Planque-Device-Signature` ([`cloud_send_proved`]).
 pub fn cloud_send_within(
     token: &str,
     languages: &[&str],
@@ -216,6 +231,7 @@ pub fn cloud_send_within(
     path: &str,
     body: Option<&[u8]>,
     within: Option<Duration>,
+    proof: Option<&str>,
 ) -> Result<Answer, KiffError> {
     let url = format!("{}{path}", tafs_core::home::TAFS_CLOUD);
     // What the device signs at tafs cloud is never sent from here, whatever builds its path.
@@ -235,6 +251,10 @@ pub fn cloud_send_within(
         .set("Authorization", &format!("Bearer {token}"));
     let request = match within {
         Some(w) => request.timeout(w),
+        None => request,
+    };
+    let request = match proof {
+        Some(p) => request.set(tafs_core::planque::HEADER, p),
         None => request,
     };
     Kiff::read(match body {
@@ -1173,7 +1193,7 @@ mod tests {
         let within = &src[src.find("pub fn cloud_send_within(").unwrap()..];
         let within = &within[..within.find("\n}\n").unwrap()];
         assert!(within.contains("Some(w) => request.timeout(w),"));
-        assert!(src.contains("cloud_send_within(token, languages, method, path, body, None)"));
+        assert!(src.contains("cloud_send_within(token, languages, method, path, body, None, None)"));
         assert_eq!(tafs_core::voice::START_WITHIN, Duration::from_secs(15));
     }
 
