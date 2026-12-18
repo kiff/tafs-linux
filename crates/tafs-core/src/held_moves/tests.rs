@@ -193,17 +193,13 @@ fn exception_with_unit(moves: Option<Value>) -> CardException {
     e
 }
 
-/// When KIFF's `reason_text` is empty, the reason line once came from the parameters. Once KIFF
-/// sends `moves`, in any shape, no figure is built here: not in the reason, nor in the notification.
+/// The reason line is KIFF's words: no figure is built here from the parameters, with moves or
+/// without. Once KIFF sends `moves`, in any shape, the notification builds none either.
 #[test]
 fn the_reason_line_builds_no_figure_once_kiff_sends_its_moves() {
     let w = en();
     let older = held(&w, &exception_with_unit(None), "refunds").unwrap();
-    assert!(
-        older.reason.contains("9,999") && older.reason.contains("40"),
-        "an older KIFF, with no moves: the line as before: {}",
-        older.reason
-    );
+    assert!(!older.reason.contains("9,999"), "{}", older.reason);
     for moves in [kiff_read(), json!({"read": false}), json!("€20")] {
         let call = held(&w, &exception_with_unit(Some(moves.clone())), "refunds").unwrap();
         assert!(!call.reason.contains("9,999"), "{moves}: {}", call.reason);
@@ -227,7 +223,10 @@ fn the_reason_line_builds_no_figure_once_kiff_sends_its_moves() {
         unread.body
     );
     let null = held(&w, &exception_with_unit(Some(Value::Null)), "refunds").unwrap();
-    assert!(null.reason.contains("9,999"), "a null moves: as before");
+    assert!(
+        !null.reason.contains("9,999"),
+        "a null moves: KIFF's words, no figure"
+    );
     let before = crate::hold_alert::lines(&w, &exception_with_unit(None), None).unwrap();
     assert!(
         before.body.contains("9,999"),

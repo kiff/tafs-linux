@@ -4275,6 +4275,44 @@ mod tests {
         assert!(approval_of(&answered).approve.is_none());
     }
 
+    /// A Card step whose draft has terms sent without KIFF's lines: no Approve (the gate's line stays), and the draft
+    /// says KIFF's words are missing, with Try again. The same draft with KIFF's lines is drawn and approved here.
+    #[test]
+    fn an_unworded_draft_is_said_missing_and_never_approved() {
+        let read_draft = |cards: Value| {
+            AgentDraft::read(
+                json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1",
+                       "label": "Refunds", "cards": cards})
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let mut c = card_step_thread();
+        c.key_approves = true;
+        c.drafts.insert(
+            "drf_s1".into(),
+            read_draft(json!([{"grants": [{"action": "list"}]}])),
+        );
+        let a = approval_of(&c);
+        assert!(a.approve.is_none());
+        assert_eq!(
+            a.draft,
+            Some(DraftShown::NotRead {
+                id: "drf_s1".into(),
+                why: book().line("approval.card_words_missing").unwrap(),
+                try_again: "Try again".into(),
+            })
+        );
+        c.drafts.insert(
+            "drf_s1".into(),
+            read_draft(json!([{"lines": ["x"], "grants": [{"action": "list"}]}])),
+        );
+        let a = approval_of(&c);
+        assert!(a.approve.is_some());
+        assert!(!matches!(a.draft, Some(DraftShown::NotRead { .. })));
+    }
+
     #[test]
     fn an_approval_shows_planques_grant_once_read() {
         let mut c = grant_thread(None);

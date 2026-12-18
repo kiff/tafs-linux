@@ -1,6 +1,5 @@
 //! Held calls: KIFF's (`GET /v1/me/card-exceptions?status=held`, `KIFFClient.CardException`),
-//! as the iPad shows them (`KIFFMapping.held`, `says`, `toolWords`, `moneyReason`,
-//! `countReason`, `reasonBreach`, `details`, `amount`, `tafWords`, `outcomeText`).
+//! as the iPad shows them (`KIFFMapping.held`, `says`, `toolWords`, `reasonBreach`, `details`, `amount`, `tafWords`, `outcomeText`).
 
 use std::collections::BTreeMap;
 
@@ -8,7 +7,6 @@ use chrono::{DateTime, Duration, Local, Utc};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::card::Window;
 use crate::money::Money;
 use crate::words::{WordBook, WordsError};
 
@@ -300,21 +298,12 @@ const KIFF_OWN_ARGUMENTS: [&str; 3] = ["kiff_operation_id", "kiff_about", "kiff_
 
 /// `KIFFMapping.held`.
 pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, WordsError> {
-    let reason = match e.reason_text.as_deref().filter(|r| !r.is_empty()) {
+    // Why it's held, in KIFF's own words for people (its `reason_text`, in the reader's language);
+    // else what the outcome means, in words. Never KIFF's reason code as sent ("over"), which is
+    // for machines. This app words no Card's limit itself, a count's or an amount's.
+    let reason = match e.reason_text.as_deref().filter(|r| !r.trim().is_empty()) {
         Some(r) => r.to_string(),
-        None => match money_reason(w, e)? {
-            Some(r) => r,
-            None => match count_reason(w, e)? {
-                Some(r) => r,
-                None => match reason_breach(e)
-                    .and_then(|b| b.reason.clone())
-                    .or_else(|| e.reason.clone())
-                {
-                    Some(r) => r,
-                    None => outcome_text(w, reason_breach(e).map(|b| b.outcome.as_str()))?,
-                },
-            },
-        },
+        None => outcome_text(w, reason_breach(e).map(|b| b.outcome.as_str()))?,
     };
     let name = says(&e.action, e.title.as_deref());
     let partly_read = noted_partly_read(&e.id, crate::held_mail::partly_read(e));
@@ -559,186 +548,6 @@ pub fn reason_breach(e: &CardException) -> Option<&Breach> {
         }
     }
     e.breaches.first()
-}
-
-/// `moneyReason`: "€150 is over the €100 limit for one call", when KIFF declares the limit's
-/// unit and it's the amount's. None once KIFF sends `moves` (read, unread or a shape that doesn't
-/// read): the amount is then KIFF's own, so no figure is built here from the parameters.
-pub fn money_reason(w: &WordBook, e: &CardException) -> Result<Option<String>, WordsError> {
-    if crate::held_moves::of(&e.moves).is_some() {
-        return Ok(None);
-    }
-    let Some(b) = reason_breach(e) else {
-        return Ok(None);
-    };
-    let (Some(limit), Some(unit)) = (b.limit, b.unit.as_deref()) else {
-        return Ok(None);
-    };
-    if b.unit_ambiguous == Some(true) {
-        return Ok(None);
-    }
-    let Some(amount) = amount(e) else {
-        return Ok(None);
-    };
-    if amount.unit.as_deref() != Some(unit) {
-        return Ok(None);
-    }
-    let Some(cap) = Money::new(limit, Some(unit), b.scale.unwrap_or(amount.scale)) else {
-        return Ok(None);
-    };
-    let cap = cap.formatted(w)?;
-    let shown = amount.formatted(w)?;
-    Ok(match b.outcome.as_str() {
-        "per_action_exceeded" => Some(w.get(
-            "card.held.over_one_call",
-            &[("amount", &shown), ("cap", &cap)],
-        )?),
-        "limit_reached" => {
-            Some(w.get("card.held.over_total", &[("amount", &shown), ("cap", &cap)])?)
-        }
-        _ => None,
-    })
-}
-
-/// `countReason`: a hold over a count of calls, in the Card's words.
-pub fn count_reason(w: &WordBook, e: &CardException) -> Result<Option<String>, WordsError> {
-    let Some(b) = reason_breach(e) else {
-        return Ok(None);
-    };
-    let Some(limit) = b.limit else {
-        return Ok(None);
-    };
-    if b.outcome != "limit_reached" || b.quantity.as_deref() != Some("count") {
-        return Ok(None);
-    }
-    if limit == 0 {
-        return Ok(Some(w.line("card.held.each_call_asks")?));
-    }
-    let nth = ordinal(w.language(), b.used.unwrap_or(limit) + b.draw.unwrap_or(1));
-    let Some(raw) = &b.window else {
-        return Ok(Some(w.get(
-            "card.over_limit_calls_would",
-            &[("limit", &limit.to_string()), ("nth", &nth)],
-        )?));
-    };
-    let each = match b.per.as_deref().filter(|p| !p.is_empty()) {
-        Some(p) => w.get(
-            "card.held.for_each",
-            &[("name", &p.to_lowercase().replace('_', " "))],
-        )?,
-        None => String::new(),
-    };
-    let item = match (
-        each.is_empty(),
-        b.value.as_deref().filter(|v| !v.is_empty()),
-    ) {
-        (false, Some(v)) => w.get("card.held.for_item", &[("item", v)])?,
-        _ => String::new(),
-    };
-    let window = Window::new(w, raw, None, None)?;
-    Ok(Some(w.count(
-        "card.held.count_in_window",
-        limit,
-        &[
-            ("window", &window.label),
-            ("each", &each),
-            ("nth", &nth),
-            ("item", &item),
-        ],
-    )?))
-}
-
-/// `Words.ordinal`: the language's ordinal for a whole number (its locale's `.ordinal` style,
-/// ICU's digits-ordinal rules), its digits grouped as the language groups them.
-pub fn ordinal(language: &str, n: i64) -> String {
-    let d = crate::locale::number(n, 0, language);
-    match crate::locale::base(language) {
-        "en" => {
-            let suffix = match (n % 10, n % 100) {
-                (_, 11..=13) => "th",
-                (1, _) => "st",
-                (2, _) => "nd",
-                (3, _) => "rd",
-                _ => "th",
-            };
-            format!("{d}{suffix}")
-        }
-        "fr" if n == 1 => "1er".into(),
-        "fr" | "nl" => format!("{d}e"),
-        "es" => format!("{d}.º"),
-        "it" | "pt" => format!("{d}º"),
-        "ja" | "zh" => format!("第{d}"),
-        "ko" => format!("{d}번째"),
-        "id" => format!("ke-{d}"),
-        "vi" => format!("thứ {d}"),
-        "th" => format!("ที่\u{a0}{d}"),
-        "ro" => format!("{d}a"),
-        "bg" => {
-            let suffix = if n % 100 == 0 && n % 1000 != 0 {
-                "тен"
-            } else if (11..=19).contains(&(n % 100)) {
-                "и"
-            } else {
-                match n % 10 {
-                    1 => "ви",
-                    2 => "ри",
-                    3 | 4 => "ти",
-                    _ => "и",
-                }
-            };
-            format!("{d}-{suffix}")
-        }
-        "ca" => {
-            let suffix = match n {
-                1 | 3 => "r",
-                2 => "n",
-                4 => "t",
-                _ if n % 100 == 1 && n > 100 => "r",
-                _ if n % 100 == 2 && n > 100 => "n",
-                _ if n % 10 == 1 && n % 100 != 11 && n > 20 => "r",
-                _ if n % 10 == 2 && n % 100 != 12 && n > 20 => "n",
-                _ => "è",
-            };
-            format!("{d}{suffix}")
-        }
-        // Where ICU falls back to English, each language's own, for the Card's lines, which are
-        // all about a call. Mongolian: -р, the usual written ordinal.
-        "mn" => format!("{d}-р"),
-        // Urdu: کال is feminine, so ویں after a number.
-        "ur" => format!("{d}ویں"),
-        // Turkmen: -njy for CLDR's Turkmen ordinal "few" (n % 10 = 6 or 9, or n = 10), else -nji.
-        "tk" => {
-            let few = matches!(n % 10, 6 | 9) || n == 10;
-            format!("{d}-{}", if few { "njy" } else { "nji" })
-        }
-        // Hindi: कॉल is feminine ("यह 6ठी कॉल होती"), so 1ली, 2री, 3री, 4थी, 6ठी, every other
-        // वीं; 0 has none.
-        "hi" => match n {
-            0 => d,
-            1 => format!("{d}ली"),
-            2 | 3 => format!("{d}री"),
-            4 => format!("{d}थी"),
-            6 => format!("{d}ठी"),
-            _ => format!("{d}वीं"),
-        },
-        "km" => format!("ទី{d}"),
-        "az" => format!("{d}'inci"),
-        // Bengali: its own suffix by CLDR's Bengali ordinal classes, where ICU writes English's:
-        // one (1, 5, 7–10) ম, two (2, 3) য়, few (4) র্থ, many (6) ষ্ঠ, else তম.
-        "bn" => {
-            let suffix = match crate::locale::ordinal_class(language, n) {
-                "one" => "ম",
-                "two" => "য়",
-                "few" => "র্থ",
-                "many" => "ষ্ঠ",
-                _ => "তম",
-            };
-            format!("{d}{suffix}")
-        }
-        "lo" => format!("ที่\u{200b}{d}"),
-        "ar" | "he" => d,
-        _ => format!("{d}."),
-    }
 }
 
 /// `details`: what a gateway call is on, as KIFF keeps its arguments: one line an argument, and a list
@@ -1340,17 +1149,6 @@ mod tests {
     }
 
     #[test]
-    fn ordinals_in_each_language() {
-        assert_eq!(ordinal("en", 1), "1st");
-        assert_eq!(ordinal("en", 2), "2nd");
-        assert_eq!(ordinal("en", 11), "11th");
-        assert_eq!(ordinal("en", 21), "21st");
-        assert_eq!(ordinal("fr", 1), "1er");
-        assert_eq!(ordinal("fr", 2), "2e");
-        assert_eq!(ordinal("de", 3), "3.");
-    }
-
-    #[test]
     fn taf_words_are_one_plain_line() {
         assert_eq!(
             taf_words(Some("Order\n1042\t \u{7}  please"), 120).as_deref(),
@@ -1515,55 +1313,5 @@ mod tests {
             let e = &read_held(held.as_bytes()).unwrap()[0];
             assert_eq!(details(e), case.lines, "{}", case.name);
         }
-    }
-
-    #[test]
-    fn ordinals_as_icu_writes_them() {
-        let all = |l: &str| {
-            [1, 2, 3, 7, 11, 21, 100, 1001]
-                .iter()
-                .map(|n| ordinal(l, *n))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        assert_eq!(all("en"), "1st 2nd 3rd 7th 11th 21st 100th 1,001st");
-        assert_eq!(all("bg"), "1-ви 2-ри 3-ти 7-и 11-и 21-ви 100-тен 1001-ви");
-        assert_eq!(
-            all("ko"),
-            "1번째 2번째 3번째 7번째 11번째 21번째 100번째 1,001번째"
-        );
-        assert_eq!(ordinal("zh-Hant", 3), "第3");
-        assert_eq!(ordinal("pt-BR", 3), "3º");
-        // Turkmen, Hindi and Urdu in their own words, for a call: ICU writes
-        // English's suffixes for Turkmen and Urdu, and Hindi's masculine forms.
-        let some = |l: &str| {
-            [1, 2, 3, 4, 6, 9, 10, 21]
-                .iter()
-                .map(|n| ordinal(l, *n))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        assert_eq!(
-            some("tk"),
-            "1-nji 2-nji 3-nji 4-nji 6-njy 9-njy 10-njy 21-nji"
-        );
-        assert_eq!(some("hi"), "1ली 2री 3री 4थी 6ठी 9वीं 10वीं 21वीं");
-        assert_eq!(some("ur"), "1ویں 2ویں 3ویں 4ویں 6ویں 9ویں 10ویں 21ویں");
-        assert_eq!(some("bn"), "১ম ২য় ৩য় ৪র্থ ৬ষ্ঠ ৯ম ১০ম ২১তম");
-        assert_eq!(some("mn"), "1-р 2-р 3-р 4-р 6-р 9-р 10-р 21-р");
-        assert_eq!(ordinal("hi", 0), "0");
-        assert_eq!(ordinal("th", 3), "ที่\u{a0}3");
-        assert_eq!(ordinal("ro", 3), "3a");
-        assert_eq!(ordinal("ar", 3), "3");
-        assert_eq!(ordinal("cs", 3), "3.");
-        assert_eq!(all("ca"), "1r 2n 3r 7è 11è 21r 100è 1.001r");
-        assert_eq!(ordinal("ca", 4), "4t");
-        assert_eq!(ordinal("ca", 112), "112è");
-        assert_eq!(ordinal("km", 3), "ទី3");
-        assert_eq!(ordinal("mk", 3), "3.");
-        assert_eq!(ordinal("az", 21), "21'inci");
-        assert_eq!(ordinal("sr-Latn", 3), "3.");
-        assert_eq!(ordinal("he", 3), "3");
-        assert_eq!(all("bn"), "১ম ২য় ৩য় ৭ম ১১তম ২১তম ১০০তম ১,০০১তম");
     }
 }

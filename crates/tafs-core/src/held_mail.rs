@@ -208,7 +208,10 @@ pub fn file_lines(w: &WordBook, file: &HeldMailFile) -> Result<(String, String),
 /// (`summary`), the amount and its text, every argument written out (`details`, where a send's
 /// recipient is), the mail, and whether KIFF could read the arguments at all. A field that's absent
 /// or null is no field. KIFF's argument lines with no arguments to match count too; arguments that
-/// aren't an object leave the hold unread already. The taf's own words count neither way.
+/// aren't an object leave the hold unread already. The taf's own words count neither way. KIFF's
+/// words for why it's held (`reason_text`) must be there too: a hold without them, or with only
+/// blank ones, is Refuse only, as on the iPhone (`partlyRead`'s `kiffReason == nil`), since the
+/// owner can't read why.
 pub fn partly_read(e: &CardException) -> bool {
     let unread = |v: &Value, reads: &dyn Fn(&Value) -> bool| !v.is_null() && !reads(v);
     unread(&e.summary, &Value::is_string)
@@ -221,6 +224,7 @@ pub fn partly_read(e: &CardException) -> bool {
         || unread(&e.arguments_unavailable, &Value::is_boolean)
         || e.arguments_unavailable == Value::Bool(true)
         || e.details.as_array().is_some_and(|a| !a.is_empty()) && e.arguments.is_none()
+        || e.reason_text.as_deref().is_none_or(|r| r.trim().is_empty())
 }
 
 /// KIFF's amount as it sends it, as the iPad's `HeldAmount`: the minor units, their unit (none or

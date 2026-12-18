@@ -1,18 +1,13 @@
 //! KIFF's draft of a taf's Card (`KIFFClient.AgentDraft`, `DraftCard`), as an approval card in
 //! Coach names it (`component.draft`): read as the session with `GET /v1/me/agent-drafts/{id}`
 //! (`draft(id:)`), never confirmed here (confirming is signed, on the phone). Each Card's lines
-//! are KIFF's own when it sends them, else the app's words for its grants and totals
-//! (`DraftCard.lines(alike:)`). Decoded as strictly as Swift's synthesized `Decodable`: a field of
+//! are KIFF's own; a Card with terms and none of KIFF's lines is refused before it's drawn ("KIFF's
+//! words for this Card are missing"), never worded here. Decoded as strictly as Swift's synthesized `Decodable`: a field of
 //! another shape fails the read, one that's missing or null is none.
-
-use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
-use crate::card::Window;
 use crate::coach::{array_if, bool_if, field, int_if, object, strings, text, text_if, Read};
-use crate::held::{name as tool_name, tool_words};
-use crate::money::Money;
 use crate::signed::Unsigned;
 use crate::words::{WordBook, WordsError};
 
@@ -320,12 +315,11 @@ pub fn may_do_lines(v: Option<&Value>) -> Vec<MayDoLine> {
 }
 
 impl DraftCard {
-    /// Its terms include one only KIFF's lines can word: a grant that opens a category (`opens`: money, delete…), is
-    /// limited to listed values (`resources`), or carries a purchase rule (`purchase`).
-    pub fn needs_kiff_words(&self) -> bool {
-        self.grants.as_deref().unwrap_or_default().iter().any(|g| {
-            g.opens.as_ref().is_some_and(|o| !o.is_empty()) || g.resources.is_some() || g.purchase
-        })
+    /// It has terms to read: an action or a total. This app words none of them itself, so they read only in KIFF's
+    /// lines.
+    pub fn has_terms(&self) -> bool {
+        !self.grants.as_deref().unwrap_or_default().is_empty()
+            || !self.aggregates.as_deref().unwrap_or_default().is_empty()
     }
 
     /// KIFF sent its own lines for it, at least one with words: lines that are all blank are none.
@@ -336,15 +330,14 @@ impl DraftCard {
     }
 
     fn unworded(&self) -> bool {
-        self.needs_kiff_words() && !self.kiff_worded()
+        self.has_terms() && !self.kiff_worded()
     }
 }
 
 impl AgentDraft {
-    /// `AgentDraft.wordsMissing`, as the Mac's and the iPad's: a Card, the Card in force it revises, or a Card it
-    /// retires, whose terms only KIFF's lines can word (`DraftCard::needs_kiff_words`), sent without them. This app's
-    /// own lines can't word those terms, so drawn from them the Card would read as less than it allows. Such a draft
-    /// is never drawn (`DraftCard::lines` says so instead) or signed (`Act::confirm_draft`, `Act::allow_from_now_on`).
+    /// A Card, the Card in force it revises, or a Card it retires, with terms (`DraftCard::has_terms`) sent without
+    /// KIFF's lines. This app words no Card's terms itself, so such a draft is never drawn (`DraftCard::lines` says
+    /// the words are missing instead) or signed (`Act::confirm_draft`, `Act::allow_from_now_on`).
     pub fn words_missing(&self) -> bool {
         let cards = self.cards.as_deref().unwrap_or_default();
         self.retires_unworded
@@ -353,21 +346,6 @@ impl AgentDraft {
                 .iter()
                 .any(|c| c.current.as_deref().is_some_and(DraftCard::unworded))
     }
-}
-
-fn money(minor: i64, unit: Option<&str>, scale: Option<i64>) -> Money {
-    // `KIFFMapping.money`: a unit's scale as declared, or none. A scale no amount can have
-    // reads as the bare number rather than a wrong figure.
-    u32::try_from(scale.unwrap_or(0))
-        .ok()
-        .and_then(|s| Money::new(minor, unit, s))
-        .or_else(|| Money::new(minor, None, 0))
-        .expect("a bare number is always an amount")
-}
-
-/// `KIFFMapping.isSum`.
-fn is_sum(quantity: &str) -> bool {
-    quantity.to_lowercase().starts_with("sum(")
 }
 
 fn int_of(v: &Value) -> Read<i64> {
@@ -512,7 +490,7 @@ impl AgentDraft {
             let r = object(r)?;
             if let Some(c) = field(r, "current") {
                 let t = terms(object(c)?)?;
-                if t.needs_kiff_words() && !t.kiff_worded() {
+                if t.has_terms() && !t.kiff_worded() {
                     retires_unworded.set(true);
                 }
             }
@@ -548,15 +526,14 @@ impl AgentDraft {
         self.no_tools != Some(true)
     }
 
-    /// `cardLines`: each Card's lines, two grants that read alike adding their action.
+    /// `cardLines`: each Card's lines, KIFF's own (`DraftCard::lines`).
     pub fn card_lines(&self, w: &WordBook) -> Result<Vec<Vec<String>>, WordsError> {
-        let all = self.cards.as_deref().unwrap_or_default();
-        let grants: Vec<Grant> = all
+        self.cards
+            .as_deref()
+            .unwrap_or_default()
             .iter()
-            .flat_map(|c| c.grants.clone().unwrap_or_default())
-            .collect();
-        let alike = alike(&grants);
-        all.iter().map(|c| c.lines(w, &alike)).collect()
+            .map(|c| c.lines(w))
+            .collect()
     }
 
     /// `lines`: every Card's lines in one list.
@@ -575,98 +552,18 @@ impl AgentDraft {
     }
 }
 
-/// `DraftCard.alike`: the names, ignoring case, that more than one of these grants reads as.
-pub fn alike(grants: &[Grant]) -> HashSet<String> {
-    let mut seen = HashSet::new();
-    let mut twice = HashSet::new();
-    for g in grants {
-        let name = tool_name(&g.action, g.title.as_deref()).to_lowercase();
-        if !seen.insert(name.clone()) {
-            twice.insert(name);
-        }
-    }
-    twice
-}
-
 impl DraftCard {
-    /// `asksPastLimits`: past a limit, the call asks the owner first.
-    pub fn asks_past_limits(&self) -> bool {
-        self.on_exceed.as_deref() == Some("owner")
-    }
-
-    /// `lines(alike:)`: KIFF's own lines when sent; else each action by its title with its caps,
-    /// then each total in its own window.
-    pub fn lines(&self, w: &WordBook, alike: &HashSet<String>) -> Result<Vec<String>, WordsError> {
+    /// The lines the person reads: KIFF's own, in the reader's language (cloud's `cardwords`). A Card with terms KIFF
+    /// sent no lines for says its words are missing, never this app's own wording, and is never signed
+    /// (`AgentDraft::words_missing`); a Card with no terms has no lines.
+    pub fn lines(&self, w: &WordBook) -> Result<Vec<String>, WordsError> {
         if self.kiff_worded() {
             return Ok(self.kiff_lines.clone().unwrap_or_default());
         }
-        // Terms only KIFF can word, sent without its lines: said, never drawn from this app's own lines, which would
-        // read as less than the Card allows (`AgentDraft::words_missing`). Every screen draws through here.
-        if self.needs_kiff_words() {
+        if self.has_terms() {
             return Ok(vec![w.line("approval.card_words_missing")?]);
         }
-        let mut out = Vec::new();
-        for g in self.grants.as_deref().unwrap_or_default() {
-            let name = tool_name(&g.action, g.title.as_deref());
-            let caps = g
-                .per_action_max
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .map(|cap| {
-                    let amount = if is_sum(&cap.quantity) {
-                        money(cap.max, cap.unit.as_deref(), cap.scale).formatted(w)?
-                    } else {
-                        cap.max.to_string()
-                    };
-                    w.get("card.line.up_to_each", &[("amount", &amount)])
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let action = if alike.contains(&name.to_lowercase()) {
-                format!("{name} · {}", tool_words(&g.action))
-            } else {
-                name
-            };
-            let more = if self.asks_past_limits() {
-                w.line("card.line.more_asks")?
-            } else {
-                String::new()
-            };
-            out.push(if caps.is_empty() {
-                action
-            } else {
-                format!("{action}: {}{more}", caps.join(", "))
-            });
-        }
-        let then = if self.asks_past_limits() {
-            w.line("card.line.then_asks")?
-        } else {
-            String::new()
-        };
-        for a in self.aggregates.as_deref().unwrap_or_default() {
-            // KIFF's own window, exactly: never a lifetime or hourly total read as a day's.
-            let window = Window::new(w, &a.window, None, None)?;
-            if is_sum(&a.quantity) {
-                let sum_label = if window.raw == "calendar_day" {
-                    w.get("card.window.in_total_window", &[("window", &window.label)])?
-                } else {
-                    window.label.clone()
-                };
-                out.push(format!(
-                    "{} {sum_label}{then}",
-                    money(a.limit, a.unit.as_deref(), a.scale).formatted(w)?
-                ));
-            } else if self.asks_past_limits() && a.limit == 0 {
-                out.push(w.line("card.held.each_call_asks")?);
-            } else {
-                out.push(w.count(
-                    "card.line.calls_in_window",
-                    a.limit,
-                    &[("window", &window.label), ("then", &then)],
-                )?);
-            }
-        }
-        Ok(out)
+        Ok(Vec::new())
     }
 }
 
@@ -734,6 +631,7 @@ mod tests {
         "id": "drf_s1", "agent_id": "refunds-acme", "status": "draft", "version": "v3",
         "label": "Refunds assistant", "future_field": {"anything": 1},
         "cards": [{
+            "lines": ["Refund a payment: up to €100 each", "list charges", "€1,000 in total a day", "20 calls a day"],
             "grants": [
                 {"action": "stripe__create_refund", "title": "Refund a payment",
                  "per_action_max": [{"quantity": "sum(amount)", "max": 10000, "unit": "EUR", "scale": 2}]},
@@ -746,12 +644,11 @@ mod tests {
         }]
     }"#;
 
-    /// `words_missing`, as the Mac's and the iPad's: a Card whose grant opens a category, is limited to listed values or
-    /// carries a purchase rule, sent without KIFF's own lines (or with blank ones), can't be worded here: it's never
-    /// drawn from this app's lines or signed. KIFF's lines, or a grant with none of those, read as before. The Card in
-    /// force it revises, and a Card it retires, count too.
+    /// `words_missing`: a Card with terms (an action or a total) sent without KIFF's own lines (or with blank ones) is
+    /// never drawn from this app's own wording or signed. The Card in force it revises, and a Card it retires, count
+    /// too; a Card with no terms needs none.
     #[test]
-    fn a_card_only_kiff_can_word_needs_kiffs_lines() {
+    fn a_card_with_terms_needs_kiffs_lines() {
         const HEAD: &str = r#"{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":"#;
         let read = |cards: &str| AgentDraft::read(format!("{HEAD}{cards}}}").as_bytes()).unwrap();
         let opens = r#"[{"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
@@ -775,14 +672,21 @@ mod tests {
         let worded = r#"[{"lines":["Sends a payment: asks you first"],"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
         assert!(!read(worded).words_missing(), "KIFF's lines word it");
         let plain = r#"[{"grants":[{"action":"list"},{"action":"send","opens":[]}]}]"#;
-        assert!(!read(plain).words_missing(), "nothing only KIFF can word");
-        let revises = r#"[{"lines":["New"],"grants":[{"action":"list"}],"current":{"id":"c1","grants":[{"action":"send","opens":[{"class":"money"}]}]}}]"#;
+        assert!(
+            read(plain).words_missing(),
+            "plain actions with no KIFF lines"
+        );
+        let total = r#"[{"aggregates":[{"quantity":"count","limit":20,"window":"calendar_day"}]}]"#;
+        assert!(read(total).words_missing(), "a total with no KIFF lines");
+        let bare = r#"[{"id":"crd_1"}]"#;
+        assert!(!read(bare).words_missing(), "a Card with no terms");
+        let revises = r#"[{"lines":["New"],"grants":[{"action":"list"}],"current":{"id":"c1","grants":[{"action":"list"}]}}]"#;
         assert!(
             read(revises).words_missing(),
             "the Card in force it revises, unworded"
         );
         assert!(!read("[]").words_missing());
-        let retired = r#"{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":[],"retires":[{"id":"m9","current":{"grants":[{"action":"send","opens":[{"class":"money"}]}]}}]}"#;
+        let retired = r#"{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":[],"retires":[{"id":"m9","current":{"grants":[{"action":"list"}]}}]}"#;
         assert!(
             AgentDraft::read(retired.as_bytes())
                 .unwrap()
@@ -792,7 +696,9 @@ mod tests {
         // Drawn, it says KIFF's words are missing, never this app's own lines.
         let w = words("en");
         let said = w.line("approval.card_words_missing").unwrap();
-        assert_eq!(read(opens).lines(&w).unwrap(), vec![said]);
+        assert_eq!(read(opens).lines(&w).unwrap(), vec![said.clone()]);
+        assert_eq!(read(plain).lines(&w).unwrap(), vec![said]);
+        assert!(read(bare).lines(&w).unwrap().is_empty());
     }
 
     #[test]
@@ -814,44 +720,15 @@ mod tests {
     }
 
     #[test]
-    fn kiffs_own_lines_win_and_past_limits_asks() {
+    fn a_cards_lines_are_kiffs_own() {
         let w = words("en");
         let own = r#"{"id":"d","agent_id":"a","status":"confirmed","version":"1",
-            "cards":[{"lines":["Refund up to €50"],"grants":[{"action":"x"}]}]}"#;
+            "cards":[{"lines":["Refund up to €50"],"on_exceed":"owner","grants":[{"action":"x","per_action_max":[{"quantity":"count","max":3}]}],
+            "aggregates":[{"quantity":"count","limit":5,"window":"rolling_1h"}]}]}"#;
         let d = AgentDraft::read(own.as_bytes()).unwrap();
         assert!(d.confirmed() && d.signed());
         assert_eq!(d.lines(&w).unwrap(), vec!["Refund up to €50"]);
-        let asks = r#"{"id":"d","agent_id":"a","status":"claimed","version":"1","cards":[{
-            "on_exceed":"owner",
-            "grants":[{"action":"pay","title":"Pay","per_action_max":[{"quantity":"count","max":3}]}],
-            "aggregates":[{"quantity":"count","limit":0,"window":"calendar_day"},
-                          {"quantity":"count","limit":5,"window":"rolling_1h"}]}]}"#;
-        let d = AgentDraft::read(asks.as_bytes()).unwrap();
-        assert!(d.signed() && !d.confirmed());
-        assert_eq!(
-            d.lines(&w).unwrap(),
-            vec![
-                "Pay: up to 3 each; more asks you first",
-                "Each call asks you first",
-                "5 calls in any hour, then it asks you",
-            ]
-        );
-    }
-
-    #[test]
-    fn two_grants_that_read_alike_add_their_action() {
-        let w = words("en");
-        let body = r#"{"id":"d","agent_id":"a","status":"draft","version":"1","cards":[
-            {"grants":[{"action":"stripe__write_refunds","title":"Write Stripe API data"}]},
-            {"grants":[{"action":"stripe__write_customers","title":"write stripe api data"}]}]}"#;
-        let d = AgentDraft::read(body.as_bytes()).unwrap();
-        assert_eq!(
-            d.card_lines(&w).unwrap(),
-            vec![
-                vec!["Write Stripe API data · write refunds"],
-                vec!["write stripe api data · write customers"],
-            ]
-        );
+        assert_eq!(d.card_lines(&w).unwrap(), vec![vec!["Refund up to €50"]]);
     }
 
     #[test]
