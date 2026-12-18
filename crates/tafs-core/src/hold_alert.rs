@@ -146,7 +146,8 @@ mod tests {
             "parameters":{"amount":15000},"parameter_units":{"amount":{"unit":"EUR","scale":2}},"reason":null,"units_unavailable":false,
             "next_steps":[],"created_at":"2026-11-15T12:00:00Z","expires_at":"2026-11-15T12:10:00.000Z","accounting_version":3,
             "title":"Refund a payment","arguments":{"amount":15000,"payment_intent":"pi_123","kiff_about":"Order 1042"},
-            "taf_about":"Order 1042","taf_reason":"Box arrived crushed","can_approve_once":true}"#;
+            "taf_about":"Order 1042","taf_reason":"Box arrived crushed","can_approve_once":true,
+            "reason_text":"Over €100 each"}"#;
         let two = one.replace("exc_1", "exc_2");
         held::read_held(format!(r#"{{"exceptions":[{one},{two}]}}"#).as_bytes()).unwrap()
     }
@@ -211,9 +212,8 @@ mod tests {
             l.body
         );
         assert!(
-            l.body.starts_with(
-                "Refund a payment, €150 · Over the Card's limit for one action. Answer by "
-            ),
+            l.body
+                .starts_with("Refund a payment, €150 · Over €100 each. Answer by "),
             "{}",
             l.body
         );
