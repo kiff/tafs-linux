@@ -31,6 +31,19 @@ pub struct AIConsent {
     /// The words' version: a yes is sent with the version it was given to.
     pub version: String,
     pub words: ConsentWords,
+    /// For a yes at an earlier version (`given_version`): what's new since it, and the current
+    /// version's lines, shown once (`upgrade_screen`). None for a yes at the current version.
+    #[serde(default)]
+    pub upgrade: Option<ConsentUpgrade>,
+}
+
+/// What a yes at an earlier version is shown once (tafs cloud's `upgrade`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConsentUpgrade {
+    #[serde(default)]
+    pub whats_new: String,
+    #[serde(default)]
+    pub lines: Vec<String>,
 }
 
 impl AIConsent {
@@ -40,6 +53,31 @@ impl AIConsent {
             .iter()
             .all(|w| !w.trim().is_empty())
             && !self.words.lines.is_empty()
+    }
+
+    /// A yes given to an earlier version, asked again once (the iPad's upgrade sheet): the
+    /// consent's screen with what's new over the current lines, whose Allow answers the current
+    /// version. None for a yes at the current version, a consent not given (its own screen asks),
+    /// or an upgrade with nothing new to show.
+    pub fn upgrade_screen(&self) -> Option<AIConsent> {
+        let u = self.upgrade.as_ref().filter(|_| self.given)?;
+        let whats_new = u.whats_new.trim();
+        let lines: Vec<String> = u
+            .lines
+            .iter()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect();
+        if whats_new.is_empty() || lines.is_empty() || self.version.trim().is_empty() {
+            return None;
+        }
+        let mut screen = self.clone();
+        screen.given = false;
+        screen.at = None;
+        screen.upgrade = None;
+        screen.words.lines = std::iter::once(whats_new.to_string()).chain(lines).collect();
+        Some(screen).filter(AIConsent::drawable)
     }
 
     /// Withdraw, in Account, when tafs cloud sent words for it.
@@ -58,6 +96,14 @@ pub fn read_consent(body: &[u8]) -> Option<AIConsent> {
     serde_json::from_slice::<Answer>(body)
         .ok()
         .map(|a| a.consent)
+}
+
+/// Whether Not now was answered for `version`'s upgrade on this computer: `kept` is what the app
+/// keeps for it (the version put off), or none. That version's upgrade isn't shown again; a newer
+/// one is.
+pub fn upgrade_put_off(kept: Option<&str>, version: &str) -> bool {
+    let version = version.trim();
+    !version.is_empty() && kept.is_some_and(|k| k.trim() == version)
 }
 
 /// Allow's body: the version of the words the person read.
@@ -140,6 +186,59 @@ mod tests {
         assert_eq!(suggestions_body(false), br#"{"show":false}"#);
     }
 
+    fn words() -> &'static str {
+        r#""words":{"title":"Your data and the AI","lines":["You said yes to this."],"allow":"Allow","not_now":"Not now","withdraw":"Withdraw","given":"AI use: allowed"}"#
+    }
+
+    /// A yes given to an earlier version that still lets tafs work: tafs cloud serves it given,
+    /// with an `upgrade` (what's new, and the current version's lines). It's asked once: the
+    /// screen shows what's new over the current lines, and Allow answers the current version.
+    #[test]
+    fn a_yes_at_an_earlier_version_is_asked_again_once_with_whats_new() {
+        let c = read_consent(
+            format!(
+                r#"{{"consent":{{"given":true,"version":"5","given_version":"4",{},"upgrade":{{"whats_new":"New: what connected apps return.","lines":["Line one."," ","Line two."]}}}}}}"#,
+                words()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert!(c.given);
+        let screen = c.upgrade_screen().unwrap();
+        assert!(!screen.given && screen.drawable());
+        assert_eq!(screen.version, "5");
+        assert_eq!(
+            screen.words.lines,
+            vec!["New: what connected apps return.", "Line one.", "Line two."]
+        );
+        assert_eq!(
+            (screen.words.title.as_str(), screen.words.allow.as_str()),
+            ("Your data and the AI", "Allow")
+        );
+        // Nothing to ask: the current version given, a consent not given (its own screen asks),
+        // or nothing new to show.
+        for body in [
+            format!(r#"{{"consent":{{"given":true,"version":"5",{}}}}}"#, words()),
+            format!(r#"{{"consent":{{"given":false,"version":"5",{},"upgrade":{{"whats_new":"n","lines":["l"]}}}}}}"#, words()),
+            format!(r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"whats_new":" ","lines":["l"]}}}}}}"#, words()),
+            format!(r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"whats_new":"n","lines":[" "]}}}}}}"#, words()),
+        ] {
+            assert!(read_consent(body.as_bytes()).unwrap().upgrade_screen().is_none(), "{body}");
+        }
+        // An upgrade with a field missing still reads the consent.
+        let odd = format!(r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"lines":["l"]}}}}}}"#, words());
+        assert!(read_consent(odd.as_bytes()).unwrap().upgrade_screen().is_none());
+    }
+
+    /// Not now on an upgrade is kept for its version: that version's isn't shown again, a newer one is.
+    #[test]
+    fn not_now_on_an_upgrade_is_kept_for_its_version() {
+        assert!(!upgrade_put_off(None, "5"));
+        assert!(upgrade_put_off(Some("5\n"), "5"));
+        assert!(!upgrade_put_off(Some("5"), "6"));
+        assert!(!upgrade_put_off(Some(""), ""));
+    }
+
     #[test]
     fn a_consent_without_its_words_is_no_screen() {
         let mut c = AIConsent {
@@ -154,6 +253,7 @@ mod tests {
                 withdraw: " ".into(),
                 given: "AI use: allowed".into(),
             },
+            upgrade: None,
         };
         assert!(c.drawable());
         assert_eq!(c.withdraw(), None);

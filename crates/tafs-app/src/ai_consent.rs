@@ -243,6 +243,9 @@ struct Consent {
     busy: Cell<bool>,
     error: RefCell<Option<String>>,
     redraw: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The version whose upgrade this screen shows (a yes at an earlier version, asked again
+    /// once), or none: its Not now is kept for that version on this computer.
+    upgrade_of: Option<String>,
 }
 
 impl Consent {
@@ -272,6 +275,7 @@ pub fn consent_row(w: Rc<WordBook>, source: Source, into: gtk::Box, shown: Rc<dy
             busy: Cell::new(false),
             error: RefCell::new(None),
             redraw: RefCell::new(None),
+            upgrade_of: None,
         });
         let draw: Rc<dyn Fn()> = {
             let (c2, into) = (Rc::downgrade(&c), into.clone());
@@ -344,7 +348,7 @@ fn withdraw(c: &Rc<Consent>) {
 }
 
 /// After sign-in (`loadAIConsent`): the consent, read; not given, its screen over the window, unless
-/// Not now was answered this session.
+/// Not now was answered this session; a yes at an earlier version, its upgrade once.
 pub fn ask_after_sign_in(w: Rc<WordBook>, source: Source, window: gtk::Widget) {
     if PUT_OFF.with(Cell::get) {
         return;
@@ -353,17 +357,29 @@ pub fn ask_after_sign_in(w: Rc<WordBook>, source: Source, window: gtk::Widget) {
         let Some(read) = get(&source, ai_consent::CONSENT_PATH, "consent")
             .await
             .and_then(|b| ai_consent::read_consent(&b))
-            .filter(|c| c.drawable() && !c.given)
         else {
+            return;
+        };
+        // Not given, its screen; a yes at an earlier version, its upgrade once (what's new over
+        // the current lines), unless Not now was answered for that version on this computer.
+        let (now, upgrade_of) = if !read.given && read.drawable() {
+            (read, None)
+        } else if let Some(screen) = read.upgrade_screen().filter(|_| {
+            !ai_consent::upgrade_put_off(crate::store::consent_upgrade_put_off().as_deref(), &read.version)
+        }) {
+            let version = read.version.clone();
+            (screen, Some(version))
+        } else {
             return;
         };
         let c = Rc::new(Consent {
             w,
             source,
-            now: RefCell::new(read),
+            now: RefCell::new(now),
             busy: Cell::new(false),
             error: RefCell::new(None),
             redraw: RefCell::new(None),
+            upgrade_of,
         });
         present(&c, &window);
     });
@@ -392,6 +408,7 @@ pub fn required(w: Rc<WordBook>, source: Source, refusal: &[u8], window: gtk::Wi
         busy: Cell::new(false),
         error: RefCell::new(None),
         redraw: RefCell::new(None),
+        upgrade_of: None,
     });
     present(&c, &window);
 }
@@ -456,6 +473,9 @@ fn present(c: &Rc<Consent>, parent: &gtk::Widget) {
                 let (c, dialog) = (c.clone(), dialog.clone());
                 not_now.connect_clicked(move |_| {
                     PUT_OFF.with(|p| p.set(true));
+                    if let Some(v) = &c.upgrade_of {
+                        crate::store::set_consent_upgrade_put_off(v);
+                    }
                     *c.error.borrow_mut() = None;
                     dialog.close();
                 });
@@ -473,6 +493,9 @@ fn present(c: &Rc<Consent>, parent: &gtk::Widget) {
             fill.borrow_mut().take();
             if !c.now.borrow().given {
                 PUT_OFF.with(|p| p.set(true));
+                if let Some(v) = &c.upgrade_of {
+                    crate::store::set_consent_upgrade_put_off(v);
+                }
             }
             c.redraw();
         });
