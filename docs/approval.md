@@ -274,7 +274,7 @@ from a screen recording or a clipboard manager's history.
   (`signed::Act::answer`, `held::release_needed`). KIFF's own page stays where it was.
 - **Coach's held install of a version is installed, never approved once** (kiff/tafs#206:
   approving it is installing it). Any held `version_install` is one, keyed on the action
-  (`HeldCall::is_install`), as `allow::allowable` already reads it: any agent's, and whatever its
+  (`HeldCall::is_install`), as KIFF's `allowable` already reads it: any agent's, and whatever its
   arguments say, so arguments that don't read never make it an ordinary call. Only a `taf` that's
   text and a version `n` that's a whole number above 0 name what an install elsewhere is matched on
   (`held::install_of`, as the iPad's `KIFFMapping.install`). Needs you's card and the dial offer neither

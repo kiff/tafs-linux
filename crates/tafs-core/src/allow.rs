@@ -13,26 +13,13 @@ use serde_json::Value;
 use crate::drafts::{AgentDraft, DraftCard};
 use crate::held::HeldCall;
 
-/// The breaches a Card change can lift. A "never" is refused, not held, so it never shows here.
-pub const LIFTABLE: [&str; 3] = [
-    "per_action_exceeded",
-    "limit_reached",
-    "resource_not_on_card",
-];
-
-/// `allowable`: a hold from KIFF whose every breach a Card change can lift. Never a sign-in fill
-/// (a Card that let fills go on their own would allow them without a release), and never Coach's
-/// install of a version (approving that is installing it).
+/// `allowable`: KIFF's own word on the hold (kiff/cloud docs/held-call-allow.md), which says no to
+/// a purchase, a sealed fill, an install, a Card's unit count, a breach no Card change lifts and a
+/// call that asks its owner whatever its Cards count. This computer keeps no copy of that rule. It
+/// adds only what it reads itself: a call read only in part, whose allowing can't be shown, and a
+/// sign-in fill, which only the phone's release allows, failing closed if KIFF ever said otherwise.
 pub fn allowable(call: &HeldCall) -> bool {
-    !call.needs_release
-        && !call.partly_read
-        && call.kiff_id.is_some()
-        && !call.is_install()
-        && !call.breach_outcomes.is_empty()
-        && call
-            .breach_outcomes
-            .iter()
-            .all(|o| LIFTABLE.contains(&o.as_str()))
+    call.allowable && call.kiff_id.is_some() && !call.needs_release && !call.partly_read
 }
 
 /// `allowIsLive`: the account's capabilities name `holds.allow`. A list without it, or no list at

@@ -11,7 +11,7 @@ fn call(id: &str, extra: &str) -> String {
     format!(
         r#"{{"id":"{id}","subject":"mail-taf","action":"OUTLOOK_REPLY","entity_id":"call_1","status":"held","accounting_version":3,
           "created_at":"2026-12-05T11:03:00Z","expires_at":null,"reason_text":"Over 10 sends a day",
-          "breaches":[{{"mandate_id":"m1","outcome":"limit_reached","quantity":"count","limit":10}}]{extra}}}"#
+          "breaches":[{{"mandate_id":"m1","outcome":"limit_reached","quantity":"count","limit":10}}],"allowable":true{extra}}}"#
     )
 }
 

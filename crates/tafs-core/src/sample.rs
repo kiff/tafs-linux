@@ -49,7 +49,7 @@ pub fn held(w: &WordBook, held_at: DateTime<Local>) -> Result<Vec<HeldCall>, Wor
         needs_release: false,
         agent: String::new(),
         action: String::new(),
-        breach_outcomes: vec![],
+        allowable: false,
         install: None,
         partly_read: false,
         mail: None,
