@@ -207,6 +207,10 @@ fn a_held_call_from_kiff_reads_as_the_ipad_shows_it() {
         held(&w, &with_text[0], "taf-rae").unwrap().reason,
         "€150 is over the €100 limit for one call"
     );
+    // With no `reason_text` the owner can't read why, so it's read only in part: Refuse only, as on
+    // the iPhone. The rest of this card reads the served hold.
+    assert!(call.partly_read && !call.approvable_once);
+    let call = held(&w, &with_text[0], "taf-rae").unwrap();
     assert_eq!(call.details, ["payment_intent: pi_123"]);
     assert_eq!(call.taf_reason.as_deref(), Some("Box arrived crushed"));
     let rae = [Holder {
@@ -1388,7 +1392,7 @@ fn a_fill_in_chrome_is_never_answered_with_this_computers_key() {
     let call = |browser: &str| {
         format!(
             r#"{{"exceptions":[{{"id":"exc_9","subject":"rae","action":"browse_act","entity_id":"e1","status":"held",
-            "breaches":[],"parameters":null,"reason":null,"parameter_units":null,"units_unavailable":null,"next_steps":null,
+            "breaches":[],"parameters":null,"reason":null,"reason_text":"Held for you","parameter_units":null,"units_unavailable":null,"next_steps":null,
             "created_at":"2026-11-15T12:00:00Z","expires_at":"2099-01-01T00:00:00Z","accounting_version":3,
             "can_approve_once":true{browser}}}]}}"#
         )
@@ -1455,7 +1459,7 @@ fn coachs_held_install_is_never_approved_once_here() {
         format!(
             r#"{{"exceptions":[{{"id":"{id}","subject":"setup-acme","action":"{action}","entity_id":"call_1","status":"held",
             "breaches":[{{"mandate_id":"coach-version-install","outcome":"limit_reached","quantity":"count","limit":0}}],
-            "parameters":null,"reason":null,"parameter_units":null,"units_unavailable":null,"next_steps":null,
+            "parameters":null,"reason":null,"reason_text":"Held for you","parameter_units":null,"units_unavailable":null,"next_steps":null,
             "created_at":"2026-12-05T12:00:00Z","expires_at":"2099-01-01T00:00:00Z","accounting_version":1,
             "can_approve_once":true,"arguments":{arguments}}}]}}"#
         )
@@ -1560,7 +1564,7 @@ fn a_live_version_answers_coachs_held_install_of_it() {
         let body = format!(
             r#"{{"exceptions":[{{"id":"{id}","subject":"setup-acme","action":"{action}","entity_id":"call_1","status":"held",
             "breaches":[{{"mandate_id":"coach-version-install","outcome":"limit_reached","quantity":"count","limit":0}}],
-            "parameters":null,"reason":null,"parameter_units":null,"units_unavailable":null,"next_steps":null,
+            "parameters":null,"reason":null,"reason_text":"Held for you","parameter_units":null,"units_unavailable":null,"next_steps":null,
             "created_at":"2026-12-05T12:00:00Z","expires_at":"2099-01-01T00:00:00Z","accounting_version":3,
             "can_approve_once":{once},"arguments":{arguments},"browser":{browser}}}]}}"#
         );
