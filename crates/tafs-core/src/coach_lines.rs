@@ -184,7 +184,10 @@ pub struct GrantAsk {
 /// The ask a connection's card gives (3.1): only for an approval waiting on the person, not
 /// replaced, with no taf's Card (the phone's approve connects the app only, and the Card would
 /// stay unsigned), whose grant planque lists with the digest this computer rebuilt, not connected
-/// and not a re-ask of Setup's reads. None for anything else, and none KIFF wouldn't take.
+/// and not a re-ask of Setup's reads. The grant is a request nobody answered yet, holding no sign-in
+/// (`pending_request`), and drives no browser but planque's hosted one: the owner's own Chrome is
+/// approved on the phone's own card, and a browser that doesn't read is never asked. None for
+/// anything else, and none KIFF wouldn't take.
 fn grant_ask(
     c: &Component,
     state: &CardState,
@@ -196,7 +199,11 @@ fn grant_ask(
             && !replaced
             && c.draft.is_none()
             && c.grant.as_deref() == Some(g.id.as_str())
-            && !g.connected()
+            && g.pending_request()
+            && matches!(
+                g.request.browser,
+                crate::connections::Browser::None | crate::connections::Browser::Hosted
+            )
             && g.setup_reads_ask.is_none()
             && g.digest_matches
     })?;
@@ -4459,6 +4466,51 @@ mod tests {
         c = phone_ask_thread(json!({}), json!({}));
         c.grants.as_mut().unwrap()[0].id = "g1".into();
         assert_eq!(approval_of(&c).phone_ask, None);
+        // Only a request nobody answered yet, holding no sign-in (`pending_request`): any other
+        // status, or pending with a sign-in planque holds, isn't asked.
+        for status in [
+            "approved",
+            "listed",
+            "needs_reconnect",
+            "signed_in",
+            "connected",
+            "revoked",
+            "cancelled",
+        ] {
+            c = phone_ask_thread(json!({}), json!({}));
+            c.grants.as_mut().unwrap()[0].status = status.into();
+            assert_eq!(approval_of(&c).phone_ask, None, "{status}");
+        }
+        c = phone_ask_thread(json!({"signed_in": true}), json!({}));
+        assert!(c.grants.as_ref().unwrap()[0].holds_sign_in());
+        assert_eq!(approval_of(&c).phone_ask, None, "pending with a sign-in");
+        // planque's hosted browser is asked; the owner's own Chrome, whose approve carries the
+        // phone's signature over its sites, never is, nor a browser that doesn't read.
+        let with_browser = |browser: Value| {
+            json!({"request": {"server": "https://mail.example", "agent": "a1",
+                               "tools": [{"tool": "fetch"}], "browser": browser}})
+        };
+        for (browser, asked) in [
+            (json!(null), true),
+            (json!({"sites": ["shop.example"]}), true),
+            (json!({"driver": null}), true),
+            (
+                json!({"driver": "extension", "chrome": "chr_1", "sites": ["shop.example"]}),
+                false,
+            ),
+            (json!({"driver": "chrome"}), false),
+            (json!({"driver": 7}), false),
+            (json!("extension"), false),
+            (json!([]), false),
+        ] {
+            let c = phone_ask_thread(with_browser(browser.clone()), json!({}));
+            assert_eq!(approval_of(&c).phone_ask.is_some(), asked, "{browser}");
+        }
+        let c = phone_ask_thread(with_browser(json!({"driver": "extension"})), json!({}));
+        assert_eq!(
+            c.grants.as_ref().unwrap()[0].request.browser,
+            crate::connections::Browser::OwnChrome
+        );
     }
 
     /// KIFF's preview of Setup's read Card for g1's re-ask: the balance read KIFF doesn't know, on

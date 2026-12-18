@@ -66,6 +66,34 @@ pub struct Request {
     pub connector: Option<Connector>,
     /// `api_key` for a vendor reached with a key the owner gives.
     pub kind: Option<String>,
+    /// The browser the connection drives (`request.browser`), as the Mac reads its driver.
+    pub browser: Browser,
+}
+
+/// A connection's browser (`request.browser.driver`): none, planque's hosted one, the owner's own
+/// Chrome (`extension`), whose approve carries the phone's signature over its sites, or one sent
+/// that doesn't read, which nothing here takes for either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Browser {
+    #[default]
+    None,
+    Hosted,
+    OwnChrome,
+    Unread,
+}
+
+impl Browser {
+    fn read(v: Option<&Value>) -> Browser {
+        let Some(v) = v else { return Browser::None };
+        let Some(o) = v.as_object() else {
+            return Browser::Unread;
+        };
+        match field(o, "driver") {
+            None => Browser::Hosted,
+            Some(Value::String(d)) if d == "extension" => Browser::OwnChrome,
+            Some(_) => Browser::Unread,
+        }
+    }
 }
 
 impl Request {
@@ -87,6 +115,7 @@ impl Request {
             tools: array(o, "tools", Tool::read)?,
             connector,
             kind: text_if(o, "kind")?,
+            browser: Browser::read(field(o, "browser")),
         })
     }
 }
