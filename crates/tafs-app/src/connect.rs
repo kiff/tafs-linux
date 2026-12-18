@@ -729,7 +729,7 @@ pub fn page(
                 let group = group();
                 let mut first = true;
                 // Why apps connect through Coach: said once over the apps to connect.
-                if says_why_through_coach(discover.len(), false) {
+                if says_why_through_coach(discover.len(), false, &s.query) {
                     let why = text(&l("connect.apps.why_through_coach"), 13, 400, &["tafs-dim"]);
                     why.set_margin_top(14);
                     why.set_margin_bottom(14);

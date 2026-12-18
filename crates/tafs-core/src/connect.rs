@@ -584,9 +584,10 @@ pub fn ask_coach_first_message(w: &WordBook, app: &App) -> Result<String, WordsE
 }
 
 /// `ConnectRow.saysWhyThroughCoach`: why apps connect through Coach, said once over Discover
-/// where there are apps to connect and the list wasn't opened from a taf.
-pub fn says_why_through_coach(discover: usize, for_taf: bool) -> bool {
-    discover > 0 && !for_taf
+/// where there are apps to connect, the list wasn't opened from a taf, and nothing is searched
+/// (the phone shows it only while the search is blank).
+pub fn says_why_through_coach(discover: usize, for_taf: bool, query: &str) -> bool {
+    discover > 0 && !for_taf && query.trim().is_empty()
 }
 
 /// `ConnectRow.saysMakeATaf`: "Make one first" over Discover only, where there are apps to
@@ -1013,9 +1014,11 @@ mod tests {
         assert!(w
             .get("connect.apps.why_through_coach", &[])
             .is_ok_and(|l| !l.is_empty()));
-        assert!(says_why_through_coach(4, false));
-        assert!(!says_why_through_coach(0, false));
-        assert!(!says_why_through_coach(4, true));
+        assert!(says_why_through_coach(4, false, ""));
+        assert!(says_why_through_coach(4, false, "  "));
+        assert!(!says_why_through_coach(4, false, "slack"));
+        assert!(!says_why_through_coach(0, false, ""));
+        assert!(!says_why_through_coach(4, true, ""));
     }
 }
 
