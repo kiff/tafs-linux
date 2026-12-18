@@ -20,6 +20,8 @@ missing=0
 expected=()
 joblist=$(mktemp)
 shot_jobs=${TAFS_SHOT_JOBS:-$(nproc)}
+# At least one worker: a count that isn't a whole number above 0 is one.
+[[ "$shot_jobs" =~ ^[0-9]+$ ]] && [ "$shot_jobs" -ge 1 ] || shot_jobs=1
 command -v Xvfb >/dev/null || shot_jobs=1
 # One launch, saving $1, in folders of its own: the settings copied from the shared ones above.
 shot() {
@@ -40,6 +42,8 @@ worker() {
     Xvfb ":$display" -screen 0 "${TAFS_SHOT_SCREEN:-1400x1500x24}" -nolisten tcp >/dev/null 2>&1 &
     xvfb=$!
     for _ in $(seq 50); do [ -e "/tmp/.X11-unix/X$display" ] && break; sleep 0.1; done
+    # A display that didn't come up is said here; its launches then save nothing, and the count below fails the run.
+    [ -e "/tmp/.X11-unix/X$display" ] || echo "worker $i: display :$display didn't start" >&2
     export DISPLAY=":$display"
   fi
   while IFS= read -r line; do
