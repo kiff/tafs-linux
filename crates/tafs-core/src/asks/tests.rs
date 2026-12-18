@@ -1187,3 +1187,47 @@ fn an_open_ask_past_its_end_and_the_grace_says_no_answer() {
     odd.expires_at = "2026-12-15T23:00:00Z".into();
     assert!(!past_grace(&odd, at("2026-12-15T17:00:00Z")));
 }
+
+#[test]
+fn coachs_tools_step_is_asked_at_the_gateway_only_as_the_control_servers_tools() {
+    let batch = r#"{"connections":[{"name":"coach_read","control":true,"url":"https://cloud.tafs.kiff.dev/mcp"}]}"#;
+    let ask =
+        Ask::of("POST", "/v1/connections/batch", batch.as_bytes()).expect("the batch is askable");
+    let r: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
+    assert_eq!(r["url"], "https://mcp.kiff.dev/v1/connections/batch");
+    assert_eq!(r["body"], batch);
+    assert_eq!(
+        askable("POST", "/v1/connections/batch"),
+        Some(Service::Gateway)
+    );
+    // A draft this computer composed is never asked: the phone's submit would issue its Cards.
+    // This computer submits it and asks for its confirm.
+    assert_eq!(askable("POST", "/v1/me/agent-drafts"), None);
+    assert!(Ask::of(
+        "POST",
+        "/v1/me/agent-drafts",
+        br#"{"agent_id":"agt_coach"}"#
+    )
+    .is_none());
+    for bad in [
+        "",
+        "{}",
+        "[]",
+        r#"{"connections":[]}"#,
+        r#"{"connections":[{"name":"a"}]}"#,
+        r#"{"connections":[{"name":"a","control":false}]}"#,
+        r#"{"connections":[{"name":"a","control":true},{"name":"stripe","url":"https://mcp.vendor.example"}]}"#,
+        r#"{"connections":[{"name":"a","control":"true"}]}"#,
+        r#"{"connections":[{"name":"b"}],"connections":[{"name":"a","control":true}]}"#,
+        r#"{"connections":[{"name":"a","control":false,"control":true}]}"#,
+        r#"{"connections":[{"name":"a","control":true}]} {}"#,
+    ] {
+        assert!(
+            Ask::of("POST", "/v1/connections/batch", bad.as_bytes()).is_none(),
+            "{bad}"
+        );
+    }
+    assert_eq!(askable("POST", "/v1/connections"), None);
+    assert_eq!(askable("POST", "/v1/connections/coach"), None);
+    assert_eq!(askable("DELETE", "/v1/connections/batch"), None);
+}
