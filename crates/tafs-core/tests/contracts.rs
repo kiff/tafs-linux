@@ -48,9 +48,13 @@ fn home_reads_as_the_ipad_reads_it() {
     // The Card in front: €800 left of its €1,000 today.
     let line = rae.card.as_ref().unwrap().line(&w).unwrap();
     assert_eq!(line.as_deref(), Some("€800 left today of €1,000"));
-    // The Overview keeps what it's doing; its last result is when it last ran, else nothing yet.
+    // tafs cloud flags Rae's work (`work.attention`), so the Overview says what went wrong in
+    // place of its next run; its last result is when it last ran, else nothing yet.
     let o = overview::lines(&w, &[home::overview_taf(w.language(), &rae)], &[], 0, "").unwrap();
-    assert_eq!(o.rows[0].now, "Next run Fri 16 Oct 12:30");
+    assert_eq!(
+        o.rows[0].now,
+        "Its last 2 checks found work too big for one run, so nothing ran"
+    );
     assert_eq!(o.rows[0].last_result, "Nothing yet");
     // tafs cloud says it isn't relevant now (`relevant_now: false`): not in Your tafs, whatever
     // this computer's clock says, since the apps never work the rule out themselves.
@@ -2048,6 +2052,8 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
     // As the voice design's "Home, ten tafs" draws a taf in a list: Working while it runs, Needs
     // you while it waits, else Idle, in Your tafs and on the Overview alike.
     let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    // Unflagged first: each state's own face. Rae's work is flagged in the contract.
+    answer["tafs"][0]["work"]["attention"] = false.into();
     for (state, face) in [
         ("working", State::Working),
         ("waiting", State::NeedsYou),
@@ -2065,6 +2071,25 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
         assert_eq!(home::row(&t).face, face, "{state}");
         let o = overview::lines(&w, &[home::overview_taf(w.language(), &t)], &[], 0, "").unwrap();
         assert_eq!(o.rows[0].face, face, "{state}");
+    }
+    // Flagged (`work.attention`): a working or idle taf has no state face of its own, and its
+    // line is what went wrong; waiting keeps its own.
+    answer["tafs"][0]["work"]["attention"] = true.into();
+    for (state, face) in [
+        ("working", State::Idle),
+        ("idle", State::Idle),
+        ("waiting", State::NeedsYou),
+    ] {
+        answer["tafs"][0]["state"] = state.into();
+        let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
+        let t = home::taf(&w, &h.tafs[0]).unwrap();
+        assert_eq!(home::row(&t).face, face, "flagged {state}");
+        let o = overview::lines(&w, &[home::overview_taf(w.language(), &t)], &[], 0, "").unwrap();
+        assert_eq!(o.rows[0].face, face, "flagged {state}");
+        assert_eq!(
+            o.rows[0].now, "Its last 2 checks found work too big for one run, so nothing ran",
+            "flagged {state}"
+        );
     }
 }
 
@@ -2259,4 +2284,39 @@ fn a_taf_s_question_waits_in_needs_you_with_its_taf_s_row() {
         lines.empty, None,
         "a question waiting is never \"Nothing is waiting\""
     );
+}
+
+/// The runs panel's line: while tafs cloud flags a taf's work (`work.attention`), what went wrong,
+/// never its next run; paused still says Paused; unflagged, its next run.
+#[test]
+fn a_flagged_tafs_runs_line_says_what_went_wrong_not_its_next_run() {
+    let w = en();
+    let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    answer["tafs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("unscheduled");
+    let line = |answer: &Value| {
+        let h = Home::read(&serde_json::to_vec(answer).unwrap()).unwrap();
+        tafs_core::runs::next_line(&w, &h.tafs[0]).unwrap()
+    };
+    assert_eq!(
+        line(&answer),
+        (
+            "Its last 2 checks found work too big for one run, so nothing ran".to_string(),
+            true
+        )
+    );
+    answer["tafs"][0]["work"]["line"] = "  ".into();
+    assert_ne!(line(&answer).0.trim(), "", "a blank flag line is no flag");
+    answer["tafs"][0]["work"]["line"] =
+        "Its last 2 checks found work too big for one run, so nothing ran".into();
+    answer["tafs"][0]["work"]["attention"] = false.into();
+    assert_ne!(
+        line(&answer).0,
+        "Its last 2 checks found work too big for one run, so nothing ran"
+    );
+    answer["tafs"][0]["work"]["attention"] = true.into();
+    answer["tafs"][0]["state"] = "paused".into();
+    assert_eq!(line(&answer).0, w.line("taf.state.paused").unwrap());
 }

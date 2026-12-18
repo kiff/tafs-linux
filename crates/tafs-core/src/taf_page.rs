@@ -63,9 +63,11 @@ impl TafState {
     }
 }
 
-/// `header`: the state chip shows unless what went wrong is said in place of "Working".
+/// `header`: the state chip shows unless tafs cloud flags what went wrong (`work.attention`) on
+/// a working or idle taf: its line is then the status, with no chip of its own. Paused, revoked,
+/// halted and waiting keep theirs.
 pub fn shows_chip(state: TafState, attention: bool) -> bool {
-    !(attention && state == TafState::Working)
+    !(attention && matches!(state, TafState::Working | TafState::Idle))
 }
 
 /// The Activity's filters (`ActivityFilter`).
@@ -211,5 +213,8 @@ mod tests {
         assert_eq!(TafState::from_cloud("stopped", false), TafState::Revoked);
         assert!(!shows_chip(TafState::Working, true));
         assert!(shows_chip(TafState::Paused, true));
+        assert!(!shows_chip(TafState::Idle, true));
+        assert!(shows_chip(TafState::Waiting, true));
+        assert!(shows_chip(TafState::Idle, false));
     }
 }

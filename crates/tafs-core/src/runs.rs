@@ -213,14 +213,20 @@ pub fn read_run_now(body: &[u8]) -> Option<RunNow> {
     Some(RunNow { session, words })
 }
 
-/// The panel's line (`RunsPanel`): it works from its chat, it's paused, or tafs cloud's words
-/// for its next run, else the app's own; `None` when it works from its chat, which has no Run now.
+/// The panel's line (`RunsPanel`): it works from its chat, it's paused, what went wrong where
+/// tafs cloud flags it (`work.attention`: no next run then), or tafs cloud's words for its next
+/// run, else the app's own; `None` when it works from its chat, which has no Run now.
 pub fn next_line(w: &WordBook, h: &HomeTaf) -> Result<(String, bool), WordsError> {
     if h.unscheduled == Some(true) {
         return Ok((w.line("taf.works_from_chat")?, false));
     }
+    let flagged = crate::home::Work::read(&h.work)
+        .filter(|work| work.attention && !work.line.trim().is_empty())
+        .map(|work| work.line);
     let line = if h.state == "paused" {
         w.line("taf.state.paused")?
+    } else if let Some(flagged) = flagged {
+        flagged
     } else if let Some(words) = &h.next_run_words {
         words.clone()
     } else if let Some(t) = &h.next_run {
