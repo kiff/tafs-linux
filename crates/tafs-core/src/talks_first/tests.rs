@@ -569,15 +569,16 @@ fn the_app_lets_any_session_talk_first_and_draws_tools_given_elsewhere_as_a_line
         coach.matches("*self.talks_first.borrow_mut() = ").count(),
         1
     );
-    // Tools given on another device: a line that opens nothing. The row's one sensitivity is
-    // that line's, and Open tools refuses them inside itself, before anything is drawn.
+    // Tools given on another device: a line that opens nothing, unless this session asks its
+    // phone for their batch. The row's one sensitivity is that line's, and Open tools refuses
+    // them inside itself, before anything is drawn.
     assert!(coach.contains("self.tools_row.set_sensitive(elsewhere.is_none())"));
     assert_eq!(coach.matches("tools_row.set_sensitive(").count(), 1);
     let open = coach.find("fn open_tools(").expect("open_tools");
     let body = &coach[open..];
     let body = &body[..body[1..].find("\n    fn ").map_or(body.len(), |e| e + 1)];
     let refused = body
-        .find("self.coach_tools.borrow().clone().filter(|t| !t.elsewhere()) else {")
+        .find(".filter(|t| !t.elsewhere() || (asks && t.phone_batch.is_some()))")
         .expect("open_tools refuses tools given elsewhere");
     assert!(refused < body.find("coach_tools::sheet(").expect("the sheet"));
     let kiff = read("crates/tafs-app/src/kiff.rs");
