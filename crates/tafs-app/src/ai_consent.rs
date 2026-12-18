@@ -244,7 +244,7 @@ struct Consent {
     error: RefCell<Option<String>>,
     redraw: RefCell<Option<Rc<dyn Fn()>>>,
     /// The version whose upgrade this screen shows (a yes at an earlier version, asked again
-    /// once), or none: its Not now is kept for that version on this computer.
+    /// once), or none: its Not now is said to tafs cloud for that version (`upgrade_seen`).
     upgrade_of: Option<String>,
 }
 
@@ -361,12 +361,10 @@ pub fn ask_after_sign_in(w: Rc<WordBook>, source: Source, window: gtk::Widget) {
             return;
         };
         // Not given, its screen; a yes at an earlier version, its upgrade once (what's new over
-        // the current lines), unless Not now was answered for that version on this computer.
+        // the current lines), which tafs cloud stops serving once its Not now is said.
         let (now, upgrade_of) = if !read.given && read.drawable() {
             (read, None)
-        } else if let Some(screen) = read.upgrade_screen().filter(|_| {
-            !ai_consent::upgrade_put_off(crate::store::consent_upgrade_put_off().as_deref(), &read.version)
-        }) {
+        } else if let Some(screen) = read.upgrade_screen() {
             let version = read.version.clone();
             (screen, Some(version))
         } else {
@@ -473,9 +471,7 @@ fn present(c: &Rc<Consent>, parent: &gtk::Widget) {
                 let (c, dialog) = (c.clone(), dialog.clone());
                 not_now.connect_clicked(move |_| {
                     PUT_OFF.with(|p| p.set(true));
-                    if let Some(v) = &c.upgrade_of {
-                        crate::store::set_consent_upgrade_put_off(v);
-                    }
+                    upgrade_seen(&c);
                     *c.error.borrow_mut() = None;
                     dialog.close();
                 });
@@ -493,15 +489,32 @@ fn present(c: &Rc<Consent>, parent: &gtk::Widget) {
             fill.borrow_mut().take();
             if !c.now.borrow().given {
                 PUT_OFF.with(|p| p.set(true));
-                if let Some(v) = &c.upgrade_of {
-                    crate::store::set_consent_upgrade_put_off(v);
-                }
+                upgrade_seen(&c);
             }
             c.redraw();
         });
     }
     OPEN.with(|o| *o.borrow_mut() = Some(dialog.downgrade()));
     dialog.present(Some(parent));
+}
+
+/// Not now on an upgrade (`upgrade_of`), said to tafs cloud once: it keeps it for the person and
+/// stops serving that version's upgrade on every device. A screen that isn't an upgrade says nothing.
+fn upgrade_seen(c: &Rc<Consent>) {
+    let Some(version) = c.upgrade_of.clone() else {
+        return;
+    };
+    let c = c.clone();
+    glib::spawn_future_local(async move {
+        let _ = send(
+            &c.w,
+            &c.source,
+            "POST",
+            ai_consent::UPGRADE_SEEN_PATH,
+            Some(ai_consent::allow_body(&version)),
+        )
+        .await;
+    });
 }
 
 type Fill = Rc<RefCell<Option<Rc<dyn Fn()>>>>;

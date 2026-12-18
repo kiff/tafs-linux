@@ -98,13 +98,9 @@ pub fn read_consent(body: &[u8]) -> Option<AIConsent> {
         .map(|a| a.consent)
 }
 
-/// Whether Not now was answered for `version`'s upgrade on this computer: `kept` is what the app
-/// keeps for it (the version put off), or none. That version's upgrade isn't shown again; a newer
-/// one is.
-pub fn upgrade_put_off(kept: Option<&str>, version: &str) -> bool {
-    let version = version.trim();
-    !version.is_empty() && kept.is_some_and(|k| k.trim() == version)
-}
+/// `POST {version}`: Not now on an upgrade, said to tafs cloud, which keeps it for the person and
+/// stops serving that version's `upgrade` on every device. The body is Allow's (`allow_body`).
+pub const UPGRADE_SEEN_PATH: &str = "/v1/me/ai-consent/upgrade-seen";
 
 /// Allow's body: the version of the words the person read.
 pub fn allow_body(version: &str) -> Vec<u8> {
@@ -215,6 +211,8 @@ mod tests {
             (screen.words.title.as_str(), screen.words.allow.as_str()),
             ("Your data and the AI", "Allow")
         );
+        // Not now on it is said to tafs cloud for that version, with Allow's body.
+        assert_eq!(UPGRADE_SEEN_PATH, "/v1/me/ai-consent/upgrade-seen");
         // Nothing to ask: the current version given, a consent not given (its own screen asks),
         // or nothing new to show.
         for body in [
@@ -228,15 +226,6 @@ mod tests {
         // An upgrade with a field missing still reads the consent.
         let odd = format!(r#"{{"consent":{{"given":true,"version":"5",{},"upgrade":{{"lines":["l"]}}}}}}"#, words());
         assert!(read_consent(odd.as_bytes()).unwrap().upgrade_screen().is_none());
-    }
-
-    /// Not now on an upgrade is kept for its version: that version's isn't shown again, a newer one is.
-    #[test]
-    fn not_now_on_an_upgrade_is_kept_for_its_version() {
-        assert!(!upgrade_put_off(None, "5"));
-        assert!(upgrade_put_off(Some("5\n"), "5"));
-        assert!(!upgrade_put_off(Some("5"), "6"));
-        assert!(!upgrade_put_off(Some(""), ""));
     }
 
     #[test]
