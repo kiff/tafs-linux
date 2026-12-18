@@ -119,8 +119,9 @@ without its title, its lines, Allow or Not now is no screen, and draws no row
 - **A yes at an earlier version is asked again once:** tafs cloud serves it given, with an
   `upgrade` (what's new and the current version's lines). After sign-in the screen shows what's
   new over the current lines, and Allow sends the current version (`AIConsent::upgrade_screen`).
-  Not now, or closing it, keeps the yes as it was, and that version's upgrade isn't shown again on
-  this computer (`consent-upgrade` in the app's config, `upgrade_put_off`). A newer version's is.
+  Not now, or closing it, keeps the yes as it was and is said to tafs cloud
+  (`POST /v1/me/ai-consent/upgrade-seen {version}`), which stops serving that version's upgrade for
+  the person on every device. A newer version's is shown.
 - **Withdraw** is `DELETE /v1/me/ai-consent`. Each is unsigned, at tafs cloud as the session.
 
 A turn tafs cloud refuses for want of the consent (`ai_consent_required`) puts the screen up on
