@@ -283,3 +283,14 @@ fn set_flag(name: &str, on: bool) {
     }
     let _ = std::fs::write(path, tafs_core::prefs::switch_text(on));
 }
+
+/// The consent version whose upgrade Not now put off on this computer (`consent-upgrade`), or none.
+pub fn consent_upgrade_put_off() -> Option<String> {
+    std::fs::read_to_string(gtk::glib::user_config_dir().join("tafs").join("consent-upgrade")).ok()
+}
+
+pub fn set_consent_upgrade_put_off(version: &str) {
+    let dir = gtk::glib::user_config_dir().join("tafs");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("consent-upgrade"), version);
+}
