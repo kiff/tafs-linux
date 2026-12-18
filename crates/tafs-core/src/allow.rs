@@ -14,7 +14,7 @@ use crate::drafts::{AgentDraft, DraftCard};
 use crate::held::HeldCall;
 
 /// `allowable`: KIFF's own word on the hold (kiff/cloud docs/held-call-allow.md), which says no to
-/// a purchase, a sealed fill, an install, a Card's unit count, a breach no Card change lifts and a
+/// a purchase, a sealed fill, an install, a Card's unit count, a hold no Card change lets go on its own and a
 /// call that asks its owner whatever its Cards count. This computer keeps no copy of that rule. It
 /// adds only what it reads itself: a call read only in part, whose allowing can't be shown, and a
 /// sign-in fill, which only the phone's release allows, failing closed if KIFF ever said otherwise.
