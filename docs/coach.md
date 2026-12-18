@@ -397,7 +397,8 @@ with how its calls run as KIFF serves it, then its tools.
   the grant, as served, in its order (kiff/cloud `kindChoices`; `tool_kinds::choices`), never worked
   out here from the floor and the class. KIFF's list runs from the floor up to Deletes, money stays
   money, and on a `read` floor it's "it only reads" then the class and stricter, never Changes. A
-  name this app doesn't know is dropped, and a grant KIFF serves none for offers none.
+  list holding a name this app doesn't know offers nothing, as on Android, and a grant KIFF serves
+  none for offers none.
 - **"It only reads"** is offered on one row only: a tool KIFF doesn't know (`kind_unknown`) on a
   `read` floor above its class (`ToolKindRow::says_reads`), never on one whose Card already signs
   it a read, where saying it again would change nothing. Pressed, KIFF's words for it

@@ -204,16 +204,15 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
     rows
 }
 
-/// The kinds a row offers: KIFF's `kind_choices` as served, in its order, each once. A name this
-/// app doesn't know is dropped, and a grant KIFF serves none for offers none, so nothing is ever
-/// offered that KIFF didn't list.
+/// The kinds a row offers: KIFF's `kind_choices` as served, in its order, each once. A list
+/// holding a name this app doesn't know offers nothing, as on Android: never part of KIFF's list.
+/// A grant KIFF serves none for offers none.
 pub fn choices(served: Option<&[String]>) -> Vec<ToolKind> {
     let mut out = Vec::new();
-    for k in served
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|s| ToolKind::of(Some(s)))
-    {
+    for s in served.unwrap_or_default() {
+        let Some(k) = ToolKind::of(Some(s)) else {
+            return Vec::new();
+        };
         if !out.contains(&k) {
             out.push(k);
         }

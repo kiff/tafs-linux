@@ -104,7 +104,8 @@ fn the_choices_are_kiffs_as_served_never_worked_out_here() {
         r#"{"action":"lookup","tool_class":"read","kind_floor":"read","kind_choices":["read","irreversible","delete"]},"#,
         r#"{"action":"none","tool_class":"irreversible","kind_floor":"read","kind_unknown":true},"#,
         r#"{"action":"odd","tool_class":"write","kind_choices":["write",7,"spend","write","delete"]},"#,
-        r#"{"action":"shape","tool_class":"delete","kind_choices":"delete"}"#,
+        r#"{"action":"shape","tool_class":"delete","kind_choices":"delete"},"#,
+        r#"{"action":"twice","tool_class":"write","kind_choices":["write",7,"write","delete"]}"#,
     )));
     assert_eq!(
         rows[0].choices,
@@ -114,9 +115,12 @@ fn the_choices_are_kiffs_as_served_never_worked_out_here() {
     assert!(rows[1].choices.is_empty());
     assert!(!rows[1].says_reads());
     assert!(pick(&rows, &BTreeMap::new(), "none", ToolKind::Read).is_none());
-    // A name this app doesn't know is dropped, each kind once; a field of another shape is none.
-    assert_eq!(rows[2].choices, [ToolKind::Write, ToolKind::Delete]);
+    // A list holding a name this app doesn't know offers nothing, as on Android; a field of
+    // another shape is none.
+    assert!(rows[2].choices.is_empty());
     assert!(rows[3].choices.is_empty());
+    // An item of another shape is dropped as it's read, and each kind is offered once.
+    assert_eq!(rows[4].choices, [ToolKind::Write, ToolKind::Delete]);
     assert!(pick(&rows, &BTreeMap::new(), "lookup", ToolKind::Write).is_none());
 }
 
