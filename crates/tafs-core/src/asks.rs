@@ -290,39 +290,18 @@ pub fn is_grant_approve(method: &str, path: &str) -> bool {
     method == "POST" && matches(GRANT_APPROVE, path)
 }
 
-/// A grant's `kiff_profile` as the approve shows it: the profile's and its words' SHA-256, and the
-/// words' language (empty for none).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProfileHashes {
-    pub profile_sha256: String,
-    pub words_sha256: String,
-    pub words_lang: String,
-}
-
-/// The approve body this computer shows and asks with, in its JCS bytes: `{"digest":…}`, then
-/// `"kiff_profile"` with `profile_sha256`, `words_lang` (left out when empty) and `words_sha256`,
-/// no white space. None when a hash isn't 64 lowercase hex or the language isn't a short tag. Its
-/// values are hex and a tag, so nothing in it is escaped.
-pub fn grant_approve_body(digest: &str, profile: Option<&ProfileHashes>) -> Option<Vec<u8>> {
-    if !hex_sha256(digest)
-        || profile.is_some_and(|p| {
-            !hex_sha256(&p.profile_sha256)
-                || !hex_sha256(&p.words_sha256)
-                || !lang_tag(&p.words_lang)
-        })
-    {
+/// The approve this computer asks the phone for, in its JCS bytes: `{"digest":…}`, with
+/// `"kiff_profile":{"profile_sha256":…}` for a grant that carries a profile, no white space. A
+/// profile's words are in the phone's own language, so their hash is the phone's to add when it
+/// signs: this computer never sends one. None when a hash isn't 64 lowercase hex. Its values are
+/// hex, so nothing in it is escaped.
+pub fn grant_approve_body(digest: &str, profile_sha256: Option<&str>) -> Option<Vec<u8>> {
+    if !hex_sha256(digest) || profile_sha256.is_some_and(|p| !hex_sha256(p)) {
         return None;
     }
     let mut text = format!("{{\"digest\":\"{digest}\"");
-    if let Some(p) = profile {
-        text += &format!(
-            ",\"kiff_profile\":{{\"profile_sha256\":\"{}\"",
-            p.profile_sha256
-        );
-        if !p.words_lang.is_empty() {
-            text += &format!(",\"words_lang\":\"{}\"", p.words_lang);
-        }
-        text += &format!(",\"words_sha256\":\"{}\"}}", p.words_sha256);
+    if let Some(p) = profile_sha256 {
+        text += &format!(",\"kiff_profile\":{{\"profile_sha256\":\"{p}\"}}");
     }
     text.push('}');
     Some(text.into_bytes())
@@ -330,8 +309,9 @@ pub fn grant_approve_body(digest: &str, profile: Option<&ProfileHashes>) -> Opti
 
 /// KIFF's `asks.GrantApproveAskable`: a grant's approve asked of the phone names one of `tenant`'s
 /// grants by planque's id shape (`grt_` and 16 base64url characters), and its body is the approve
-/// this computer showed and nothing else, `{digest, kiff_profile?}`, in its JCS bytes
-/// ([`grant_approve_body`]). Hashes only, so this computer can't show the phone words of its own.
+/// this computer showed and nothing else, `{digest, kiff_profile?: {profile_sha256}}`, in its JCS
+/// bytes ([`grant_approve_body`]). Hashes only, so this computer can't show the phone words of its
+/// own.
 /// Any other form of the same values KIFF refuses as not askable, since the phone rebuilds these
 /// bytes and signs only when they're the same.
 pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
@@ -362,27 +342,17 @@ pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
     let profile = match o.get("kiff_profile") {
         None => None,
         Some(Value::Object(p)) => {
-            let field = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_owned);
-            let allowed = ["profile_sha256", "words_sha256", "words_lang"];
-            if p.iter()
-                .any(|(k, v)| !allowed.contains(&k.as_str()) || !v.is_string())
-            {
+            if p.keys().any(|k| k != "profile_sha256") {
                 return false;
             }
-            let (Some(profile_sha256), Some(words_sha256)) =
-                (field("profile_sha256"), field("words_sha256"))
-            else {
+            let Some(h) = p.get("profile_sha256").and_then(Value::as_str) else {
                 return false;
             };
-            Some(ProfileHashes {
-                profile_sha256,
-                words_sha256,
-                words_lang: field("words_lang").unwrap_or_default(),
-            })
+            Some(h.to_owned())
         }
         Some(_) => return false,
     };
-    grant_approve_body(digest, profile.as_ref()).is_some_and(|canonical| canonical == body)
+    grant_approve_body(digest, profile.as_deref()).is_some_and(|canonical| canonical == body)
 }
 
 /// planque's grant id: `grt_` and 16 base64url characters.
@@ -398,11 +368,6 @@ fn hex_sha256(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-}
-
-/// Empty, or a short BCP 47 tag: letters, digits and hyphens, at most 16.
-fn lang_tag(s: &str) -> bool {
-    s.len() <= 16 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 
 /// Whether `method` and `path` are an askable route asked only with no body ([`NO_BODY`]).

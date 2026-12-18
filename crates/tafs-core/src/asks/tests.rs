@@ -1257,14 +1257,6 @@ const PROFILE: &str = "111111111111111111111111111111111111111111111111111111111
 const WORDS: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 const GRANT: &str = "/v1/accounts/t1/grants/grt_AbCd-_0123456789/approve";
 
-fn hashes(lang: &str) -> ProfileHashes {
-    ProfileHashes {
-        profile_sha256: PROFILE.into(),
-        words_sha256: WORDS.into(),
-        words_lang: lang.into(),
-    }
-}
-
 /// A Coach connection's approval at planque, asked of the phone (KIFF's `GrantApproveAskable`):
 /// on planque's host, one of the account's grants by planque's id shape, its body the approve this
 /// computer showed in its JCS bytes, hashes only.
@@ -1272,18 +1264,15 @@ fn hashes(lang: &str) -> ProfileHashes {
 fn a_grants_approve_is_asked_at_planque_as_its_jcs_bytes() {
     let plain = grant_approve_body(DIGEST, None).unwrap();
     assert_eq!(plain, format!(r#"{{"digest":"{DIGEST}"}}"#).into_bytes());
-    let with_lang = grant_approve_body(DIGEST, Some(&hashes("pt-BR"))).unwrap();
+    // A profile is asked by its own hash alone: its words' hash is in the phone's language, the
+    // phone's to add when it signs.
+    let profiled = grant_approve_body(DIGEST, Some(PROFILE)).unwrap();
     assert_eq!(
-        with_lang,
-        format!(r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_lang":"pt-BR","words_sha256":"{WORDS}"}}}}"#).into_bytes()
+        profiled,
+        format!(r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}"}}}}"#)
+            .into_bytes()
     );
-    // English words carry no language, and none is written.
-    let english = grant_approve_body(DIGEST, Some(&hashes(""))).unwrap();
-    assert_eq!(
-        english,
-        format!(r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_sha256":"{WORDS}"}}}}"#).into_bytes()
-    );
-    for body in [&plain, &with_lang, &english] {
+    for body in [&plain, &profiled] {
         assert!(grant_approve_askable(GRANT, "t1", body));
         let ask = Ask::of("POST", GRANT, body).unwrap();
         let v: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
@@ -1306,20 +1295,25 @@ fn a_grants_approve_in_any_other_form_or_for_another_grant_is_never_asked() {
         format!(r#"{{"digest":"{DIGEST}","scope":"all"}}"#),
         format!(r#"{{"digest":"{DIGEST}","digest":"{DIGEST}"}}"#),
         format!(r#"{{"digest":"{DIGEST}"}} {{}}"#),
-        // The same values, not in JCS order, or an empty language written: the phone's bytes
-        // would differ.
+        // The same values, not in JCS order: the bytes KIFF closes on would differ.
+        format!(r#"{{"kiff_profile":{{"profile_sha256":"{PROFILE}"}},"digest":"{DIGEST}"}}"#),
+        // A words hash or language: the phone's to add, never this computer's.
         format!(
-            r#"{{"kiff_profile":{{"profile_sha256":"{PROFILE}","words_sha256":"{WORDS}"}},"digest":"{DIGEST}"}}"#
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_sha256":"{WORDS}"}}}}"#
+        ),
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_lang":"fr"}}}}"#
+        ),
+        format!(r#"{{"digest":"{DIGEST}","kiff_profile":{{}}}}"#),
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{}"}}}}"#,
+            "A".repeat(64)
         ),
         format!(
             r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_sha256":"{WORDS}","words_lang":"fr"}}}}"#
         ),
         format!(
             r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_lang":"","words_sha256":"{WORDS}"}}}}"#
-        ),
-        format!(r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}"}}}}"#),
-        format!(
-            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}","words_lang":"fr fr","words_sha256":"{WORDS}"}}}}"#
         ),
         format!(
             r#"{{"digest":"{DIGEST}","kiff_profile":{{"lines":[],"profile_sha256":"{PROFILE}","words_sha256":"{WORDS}"}}}}"#
@@ -1358,7 +1352,7 @@ fn a_grants_approve_in_any_other_form_or_for_another_grant_is_never_asked() {
         assert!(Ask::of("POST", &path, &body).is_none(), "{route}");
     }
     assert!(grant_approve_body(&DIGEST.to_uppercase(), None).is_none());
-    assert!(grant_approve_body(DIGEST, Some(&hashes("a-very-long-language-tag"))).is_none());
+    assert!(grant_approve_body(DIGEST, Some(&PROFILE[..63])).is_none());
 }
 
 #[test]
