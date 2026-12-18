@@ -668,6 +668,20 @@ mod tests {
             elsewhere_line(&w, Some(&t), true).unwrap(),
             Some(line.clone())
         );
+        // A Card served beside a lone batch: the draft is still the phone's alone, so the batch
+        // isn't asked from here either.
+        let card_and_connect = format!(
+            r#"{{"tools": {{"state": "to_give", "approves_here": false,
+            "card": {{"method": "POST", "path": "/v1/me/agent-drafts", "body": {{}}, "cards": []}},
+            "connect": {{"method": "POST", "path": "/v1/connections/batch", "gateway": true, "body": {batch}, "lines": ["Run tafs"]}}}}}}"#
+        );
+        let t = CoachTools::read(card_and_connect.as_bytes()).unwrap();
+        assert!(t.connect.is_some());
+        assert_eq!(t.phone_batch, None);
+        assert_eq!(
+            elsewhere_line(&w, Some(&t), true).unwrap(),
+            Some(line.clone())
+        );
         // A connection that isn't the control server's: KIFF takes no such ask.
         let vendor = lone.replace(r#""control":true"#, r#""control":false"#);
         let t = CoachTools::read(vendor.as_bytes()).unwrap();
