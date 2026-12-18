@@ -1238,9 +1238,9 @@ fn a_drafts_submit_is_never_asked_since_this_computer_submits_it_itself() {
     // phone issues in one signature. It submits the draft itself and asks for its confirm.
     assert_eq!(askable("POST", "/v1/me/agent-drafts"), None);
     assert!(Ask::of("POST", "/v1/me/agent-drafts", b"{}").is_none());
-    assert!(NEVER_ASKABLE
-        .iter()
-        .any(|r| r.service == Service::Kiff && r.method == "POST" && r.path == "/v1/me/agent-drafts"));
+    assert!(NEVER_ASKABLE.iter().any(|r| r.service == Service::Kiff
+        && r.method == "POST"
+        && r.path == "/v1/me/agent-drafts"));
     assert_eq!(
         askable("POST", "/v1/me/agent-drafts/drf_1/confirm"),
         Some(Service::Kiff)
