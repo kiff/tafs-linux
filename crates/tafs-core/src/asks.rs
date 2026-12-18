@@ -412,29 +412,36 @@ impl SignedAsk {
     }
 }
 
+/// An act's request as its ask names it, with KIFF's `~` spelled plain: None for an act KIFF won't
+/// take as an ask, or one this computer draws no request for.
+fn request_of(act: &Act) -> Option<(&'static str, String, Vec<u8>)> {
+    match act {
+        // Approving a held call once is asked with no body: the phone reads the hold itself and
+        // signs its own answer, never this computer's.
+        Act::ApproveOnce { .. } => {
+            let (method, path) = act.route();
+            Some((method, tilde_plain(&path), vec![]))
+        }
+        // The switch this computer doesn't begin itself (`Act::request` draws none): asked, the
+        // phone begins it, with the body this computer would send.
+        Act::MakeLive { taf, version } => Some((
+            "POST",
+            tilde_plain(&crate::versions::switch_path(taf, *version)),
+            crate::versions::switch_body(),
+        )),
+        _ => {
+            let (method, path, body) = act.request()?;
+            Some((method, tilde_plain(&path), body))
+        }
+    }
+}
+
 impl Ask {
     /// The ask for an act, its request as the act would send it: None for an act KIFF won't take
     /// as an ask, or one this computer draws no request for.
     pub fn of_act(act: &Act) -> Option<Ask> {
-        match act {
-            // Approving a held call once is asked with no body: the phone reads the hold itself and
-            // signs its own answer, never this computer's.
-            Act::ApproveOnce { .. } => {
-                let (method, path) = act.route();
-                Ask::of(method, &tilde_plain(&path), &[])
-            }
-            // The switch this computer doesn't begin itself (`Act::request` draws none): asked,
-            // the phone begins it, with the body this computer would send.
-            Act::MakeLive { taf, version } => Ask::of(
-                "POST",
-                &tilde_plain(&crate::versions::switch_path(taf, *version)),
-                &crate::versions::switch_body(),
-            ),
-            _ => {
-                let (method, path, body) = act.request()?;
-                Ask::of(method, &tilde_plain(&path), &body)
-            }
-        }
+        let (method, path, body) = request_of(act)?;
+        Ask::of(method, &path, &body)
     }
 
     /// The ask for one request: an askable route, a body of text no longer than [`MAX_BODY`], and
@@ -689,14 +696,24 @@ pub enum Sent {
 /// the device key with nothing asked of the person, and sent to KIFF. Nothing is sent for a
 /// session that may not ask, or an act no phone is asked for.
 pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) -> Sent {
-    ask_for(w, kept, Ask::of_act(act), calls)
+    match request_of(act) {
+        Some((method, path, body)) => ask_for(w, kept, method, &path, &body, calls),
+        None => Sent::NotAsked,
+    }
+}
+
+/// planque's approve of `grant` on `tenant`'s account: the path an ask for it names.
+pub fn grant_approve_path(tenant: &str, grant: &str) -> String {
+    GRANT_APPROVE
+        .replace("{tenant}", tenant)
+        .replace("{id}", grant)
 }
 
 /// Asks the phone for Coach's tools batch, its bytes exactly as tafs cloud served them
 /// (`CoachTools::phone_batch`): the phone sends it itself, with its own draft for a pair.
 /// Nothing is sent for a session that may not ask, or a batch KIFF wouldn't take as an ask.
 pub fn ask_batch(w: &WordBook, kept: &KeptSession, batch: &[u8], calls: &mut impl Calls) -> Sent {
-    ask_for(w, kept, Ask::of("POST", BATCH, batch), calls)
+    ask_for(w, kept, "POST", BATCH, batch, calls)
 }
 
 /// Asks the phone for planque's approve of one of this account's grants (`path`), its body the
@@ -709,17 +726,31 @@ pub fn ask_grant(
     body: &[u8],
     calls: &mut impl Calls,
 ) -> Sent {
-    let tenant = kept.tenant.as_deref().unwrap_or("");
-    if !grant_approve_askable(path, tenant, body) {
+    if !is_grant_approve("POST", path) {
         return Sent::NotAsked;
     }
-    ask_for(w, kept, Ask::of("POST", path, body), calls)
+    ask_for(w, kept, "POST", path, body, calls)
 }
 
-fn ask_for(w: &WordBook, kept: &KeptSession, ask: Option<Ask>, calls: &mut impl Calls) -> Sent {
-    let (true, Some(tenant), Some(key), Some(ask)) =
-        (may_ask(kept), kept.tenant.as_deref(), kept.key(), ask)
+/// Every ask is sent here: a grant's approve, whatever asked for it, only for one of the session's
+/// own account's grants, with the body KIFF takes ([`grant_approve_askable`]), before anything
+/// is signed.
+fn ask_for(
+    w: &WordBook,
+    kept: &KeptSession,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    calls: &mut impl Calls,
+) -> Sent {
+    let (true, Some(tenant), Some(key)) = (may_ask(kept), kept.tenant.as_deref(), kept.key())
     else {
+        return Sent::NotAsked;
+    };
+    if is_grant_approve(method, path) && !grant_approve_askable(path, tenant, body) {
+        return Sent::NotAsked;
+    }
+    let Some(ask) = Ask::of(method, path, body) else {
         return Sent::NotAsked;
     };
     let Some(signed) = ask.sign(tenant, &key, &calls.signed_at()) else {

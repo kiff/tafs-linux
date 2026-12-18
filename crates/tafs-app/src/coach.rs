@@ -4167,8 +4167,36 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     if let Some(d) = &a.decline {
         p.append(&refuse_button(page, d));
     }
-    if let Some(g) = &a.gate {
-        p.append(&crate::approval::not_ready(g));
+    // A connection's card this computer can't approve: a session that may ask its phone asks it
+    // for planque's approve (3.1) in the gate's place; any other keeps the gate's line.
+    let phone_ask = match (&a.phone_ask, &page.source) {
+        (
+            Some(ask),
+            CoachSource::Cloud {
+                kept, languages, ..
+            },
+        ) if crate::ask_phone::offers(Some(kept)) => {
+            let done: Rc<dyn Fn()> = {
+                let p = Rc::downgrade(page);
+                Rc::new(move || {
+                    if let Some(p) = p.upgrade() {
+                        glib::spawn_future_local(async move { p.read_thread_now().await });
+                    }
+                })
+            };
+            Some(crate::ask_phone::grant_box(
+                &page.w,
+                ask.clone(),
+                done,
+                languages.iter().map(|l| l.to_string()).collect(),
+            ))
+        }
+        _ => None,
+    };
+    match (phone_ask, &a.gate) {
+        (Some(ask), _) => p.append(&ask),
+        (None, Some(g)) => p.append(&crate::approval::not_ready(g)),
+        (None, None) => {}
     }
     if let Some(approve) = &a.approve {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is

@@ -360,6 +360,21 @@ takes the phone's approval key only), which a computer never does. Signing in at
 access, and a drive runs on the phone for KIFF's critical key. Those cards keep the can't-approve
 line where those buttons go.
 
+**The phone asked for a connection's approve** (3.1, as the Mac's and Windows'): where this computer
+can't approve a connection's card, a session that may ask its phone (`asks::may_ask`: paired, with
+a tenant and a device key) gets Approve (`approval.approve`) in the can't-approve line's place
+(`ask_phone::grant_box`). It sends KIFF planque's approve of the card's grant as an ask
+(`POST /v1/me/asks`), signed by the device key with nothing asked of the person, since the ask
+grants nothing: the phone reads the grant itself, shows it and signs only the same bytes. The body
+is the digest this computer rebuilt and, for a grant with a profile, the profile's own hash
+(`jcs::digest`), in JCS bytes (`asks::grant_approve_body`); every ask holds a grant's approve to the
+session's own account before anything is signed (`asks::ask_for`). Only a card waiting on the
+person, not replaced, with no taf's Card (the phone's approve connects the app only), whose grant
+planque lists with the digest this computer rebuilt, not connected and not a re-ask of Setup's
+reads (`coach_lines::GrantAsk`). While it waits, the card says who it went to and the time left,
+with Cancel; once it's over, how it ended, with Ask again after a decline or no answer. Approved,
+the thread is read again, so the card's answer is the thread's, never the ask's word alone.
+
 ### What the Card may do, by kind
 
 Under the Card being approved, the approval says what this taf may do, by kind (`tool_kinds`, as

@@ -165,6 +165,50 @@ pub struct ApprovalLines {
     pub setup_reads_not_read: Option<SetupReadsNotRead>,
     /// Decline, beside where Approve would be, while the card asks.
     pub decline: Option<Refuse>,
+    /// The phone asked for the connection's approve (3.1), in the gate's place for a session that
+    /// may ask its phone: planque's approve of the card's grant, with the body this computer showed.
+    pub phone_ask: Option<GrantAsk>,
+}
+
+/// A connection's approve asked of the phone (3.1, the Mac's and Windows' `PhoneGrantAsk`): the
+/// card's grant and the approve's body, the digest this computer rebuilt and, for a grant with a
+/// profile, the profile's own hash (`asks::grant_approve_body`). The phone reads the grant itself,
+/// shows it and adds its words' hash when it signs; the path names the session's own account,
+/// which only the app knows (`asks::grant_approve_path`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantAsk {
+    pub grant: String,
+    pub body: Vec<u8>,
+}
+
+/// The ask a connection's card gives (3.1): only for an approval waiting on the person, not
+/// replaced, with no taf's Card (the phone's approve connects the app only, and the Card would
+/// stay unsigned), whose grant planque lists with the digest this computer rebuilt, not connected
+/// and not a re-ask of Setup's reads. None for anything else, and none KIFF wouldn't take.
+fn grant_ask(
+    c: &Component,
+    state: &CardState,
+    replaced: bool,
+    grant: Option<&crate::connections::Grant>,
+) -> Option<GrantAsk> {
+    let g = grant.filter(|g| {
+        *state == CardState::NeedsYou
+            && !replaced
+            && c.draft.is_none()
+            && c.grant.as_deref() == Some(g.id.as_str())
+            && !g.connected()
+            && g.setup_reads_ask.is_none()
+            && g.digest_matches
+    })?;
+    let profile = match &g.profile {
+        Some(p) => Some(crate::jcs::digest(p).ok()?),
+        None => None,
+    };
+    let body = crate::asks::grant_approve_body(&g.digest, profile.as_deref())?;
+    crate::asks::is_grant_id(&g.id).then(|| GrantAsk {
+        grant: g.id.clone(),
+        body,
+    })
 }
 
 /// A re-ask's preview of Setup's read Card that KIFF wouldn't give: its reason, as a draft read's
@@ -1501,6 +1545,15 @@ fn approval_lines(
         // re-ask's card says it can't be approved here, never "approve on another device": no
         // phone people have approves a re-ask yet, so that would send them to an approval none
         // can give. Declining it stays here.
+        phone_ask: if asks
+            && approve.is_none()
+            && mode == Mode::Kiff
+            && drafts.approving != Some(c.id.as_str())
+        {
+            grant_ask(c, &state, replaced, grant)
+        } else {
+            None
+        },
         gate: if asks && approve.is_none() && drafts.approving != Some(c.id.as_str()) {
             if reask && mode == Mode::Kiff {
                 Some(NotReady {
@@ -4324,6 +4377,88 @@ mod tests {
             ),
             CardState::Failed(None)
         );
+    }
+
+    /// A connection's card waiting on the person, its grant `grt_AAAAAAAAAAAAAAAA` as planque lists
+    /// it with the digest this computer rebuilt: the phone may be asked for its approve.
+    fn phone_ask_thread(extra: Value, card: Value) -> crate::coach_send::Conversation {
+        let mut component = json!({"type": "approval", "id": "card", "grant": "grt_AAAAAAAAAAAAAAAA",
+            "service": "gmail", "text": "Coach's own words.", "waits": "owner"});
+        for (k, v) in card.as_object().unwrap() {
+            component[k] = v.clone();
+        }
+        let mut shown = json!({"at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2",
+            "seq": 6, "component": component, "key": "sess1#card"});
+        // An answer is the shown card's, not its component's.
+        if let Some(answer) = shown["component"].as_object_mut().unwrap().remove("answer") {
+            shown["answer"] = answer;
+        }
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(read(&json!({"messages": [], "components": [shown]})), now());
+        let mut g = grant("pending", extra);
+        g.id = "grt_AAAAAAAAAAAAAAAA".into();
+        g.digest = "a".repeat(64);
+        g.digest_matches = true;
+        c.grants = Some(vec![g]);
+        c
+    }
+
+    #[test]
+    fn a_connections_card_asks_the_phone_for_its_approve_only_while_it_waits() {
+        // Waiting, no taf's Card, digest rebuilt: planque's approve, the digest alone, in JCS.
+        let a = approval_of(&phone_ask_thread(json!({}), json!({})));
+        let ask = a.phone_ask.expect("asked for its approve");
+        assert_eq!(ask.grant, "grt_AAAAAAAAAAAAAAAA");
+        let digest = "a".repeat(64);
+        assert_eq!(
+            String::from_utf8(ask.body.clone()).unwrap(),
+            format!(r#"{{"digest":"{digest}"}}"#)
+        );
+        assert!(crate::asks::grant_approve_askable(
+            &crate::asks::grant_approve_path("t1", &ask.grant),
+            "t1",
+            &ask.body
+        ));
+        assert!(
+            a.gate.is_some(),
+            "the gate line stays for a session that can't ask"
+        );
+        // A grant with a profile: the profile's own hash, never its words'.
+        let profile = json!({"version": "kiff.profile.v1", "operations": []});
+        let mut c = phone_ask_thread(json!({}), json!({}));
+        c.grants.as_mut().unwrap()[0].profile = Some(profile.clone());
+        let a = approval_of(&c);
+        let hash = crate::jcs::digest(&profile).unwrap();
+        assert_eq!(
+            String::from_utf8(a.phone_ask.unwrap().body).unwrap(),
+            format!(r#"{{"digest":"{digest}","kiff_profile":{{"profile_sha256":"{hash}"}}}}"#)
+        );
+        // A card with the taf's Card: the phone's approve connects the app only, so it isn't asked.
+        assert_eq!(
+            approval_of(&phone_ask_thread(json!({}), json!({"draft": "drf_s1"}))).phone_ask,
+            None
+        );
+        // Answered, connected, re-asked, or a digest this computer didn't rebuild: none.
+        let mut c = phone_ask_thread(
+            json!({}),
+            json!({"answer": {"state": "answered", "words": "declined", "at": "2026-10-16T12:00:40.000Z"}}),
+        );
+        assert_eq!(approval_of(&c).phone_ask, None);
+        c = phone_ask_thread(json!({}), json!({}));
+        c.grants.as_mut().unwrap()[0].status = "connected".into();
+        assert_eq!(approval_of(&c).phone_ask, None);
+        c = phone_ask_thread(
+            json!({"setup_reads_ask": {"tools": ["fetch"], "digest": "sha256:ask1"}}),
+            json!({}),
+        );
+        assert_eq!(approval_of(&c).phone_ask, None);
+        c = phone_ask_thread(json!({}), json!({}));
+        c.grants.as_mut().unwrap()[0].digest_matches = false;
+        assert_eq!(approval_of(&c).phone_ask, None);
+        // Another grant than the card's, or one whose id KIFF wouldn't take: none.
+        c = phone_ask_thread(json!({}), json!({}));
+        c.grants.as_mut().unwrap()[0].id = "g1".into();
+        assert_eq!(approval_of(&c).phone_ask, None);
     }
 
     /// KIFF's preview of Setup's read Card for g1's re-ask: the balance read KIFF doesn't know, on

@@ -1393,3 +1393,41 @@ fn five_stale_asks_this_hour_are_kiffs_own_refusal() {
         Sent::Refused(Refused::StaleCapped, String::new())
     );
 }
+
+#[test]
+fn a_grants_approve_path_names_the_account_and_the_grant() {
+    assert_eq!(grant_approve_path("t1", "grt_AbCd-_0123456789"), GRANT);
+    let body = grant_approve_body(DIGEST, Some(PROFILE)).unwrap();
+    assert!(grant_approve_askable(
+        &grant_approve_path("t1", "grt_AbCd-_0123456789"),
+        "t1",
+        &body
+    ));
+    // Another account's path is never the session's, whoever built it.
+    assert!(!grant_approve_askable(
+        &grant_approve_path("t2", "grt_AbCd-_0123456789"),
+        "t1",
+        &body
+    ));
+}
+
+#[test]
+fn every_ask_holds_a_grants_approve_to_the_sessions_own_account() {
+    // ask_grant, the only caller that names a grant, and the one send path under every ask: a path
+    // that isn't a grant's approve is no grant ask, and another account's is refused unsigned.
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Phone, Some("t1"), &key.to_kept());
+    let body = grant_approve_body(DIGEST, None).unwrap();
+    let mut kiff = Fake::answering(vec![]);
+    assert_eq!(
+        ask_grant(&w, &kept, "/v1/connections/batch", &body, &mut kiff),
+        Sent::NotAsked
+    );
+    let other = session(ApprovalMode::Phone, Some("t2"), &key.to_kept());
+    assert_eq!(
+        ask_grant(&w, &other, GRANT, &body, &mut kiff),
+        Sent::NotAsked
+    );
+    assert!(kiff.sent.is_empty());
+}
