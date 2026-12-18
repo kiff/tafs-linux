@@ -95,8 +95,27 @@ fn call_of(act: &What) -> String {
             Act::ApproveOnce { call, .. } => call.clone(),
             _ => String::new(),
         },
-        What::Tools { .. } => "coach-tools".to_string(),
+        What::Tools { batch, .. } => tools_key(kept().as_ref(), batch),
     }
+}
+
+/// Where the tools step's ask is kept while it's open: for the signed-in account and the batch it
+/// asked, so an ask never outlives a sign-out, never shows for another account on this computer,
+/// and a step whose batch changed starts with nothing asked.
+fn tools_key(kept: Option<&KeptSession>, batch: &str) -> String {
+    let who = kept
+        .map(|k| {
+            format!(
+                "{}/{}",
+                k.tenant.as_deref().unwrap_or(""),
+                k.subject.as_deref().unwrap_or("")
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "coach-tools:{who}:{}",
+        tafs_core::attach::sha256(batch.as_bytes())
+    )
 }
 
 fn now_of(call: &str) -> Option<HeldAsk> {
@@ -397,5 +416,39 @@ fn same_ask(call: &str, asked: &asks::Asked) -> bool {
 fn redraw(b: &glib::WeakRef<gtk::Box>, w: &Rc<WordBook>, act: &What, languages: &[String]) {
     if let Some(b) = b.upgrade() {
         draw(&b, w, act, languages);
+    }
+}
+
+#[cfg(test)]
+mod tools_key_tests {
+    use super::*;
+
+    fn session(tenant: &str, subject: &str) -> KeptSession {
+        let mut k: KeptSession = serde_json::from_value(serde_json::json!({
+            "host": "https://api.kiff.dev", "token": "t", "approval_mode": "phone",
+            "expires_at": 0, "device_key": ""
+        }))
+        .unwrap();
+        k.tenant = Some(tenant.into());
+        k.subject = Some(subject.into());
+        k
+    }
+
+    #[test]
+    fn a_tools_ask_is_kept_per_account_and_per_batch() {
+        let a = session("t1", "alice");
+        let batch = r#"{"connections":[]}"#;
+        assert_eq!(tools_key(Some(&a), batch), tools_key(Some(&a), batch));
+        // Another account on this computer, or none signed in, never sees it.
+        assert_ne!(
+            tools_key(Some(&a), batch),
+            tools_key(Some(&session("t2", "bob")), batch)
+        );
+        assert_ne!(tools_key(Some(&a), batch), tools_key(None, batch));
+        // A step whose batch changed starts with nothing asked.
+        assert_ne!(
+            tools_key(Some(&a), batch),
+            tools_key(Some(&a), r#"{"connections":[{}]}"#)
+        );
     }
 }
