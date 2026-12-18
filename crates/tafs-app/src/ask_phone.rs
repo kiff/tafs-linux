@@ -2,8 +2,8 @@
 //! (design/2026-12-15-computer-asks-phone.md, the computer's screen): the ask names the hold with
 //! no body, signed by the device key with nothing asked of the person, since it grants nothing. The
 //! phone reads the hold itself and signs its own answer. The card shows who it went to and the time
-//! left, with Cancel; once it ends, how (`asks::shown`), with Ask again after a decline or no
-//! answer.
+//! left, with Cancel; once it ends, how (`asks::shown`), with Ask again after a decline, no answer
+//! or a change while it waited (`asks::offers_again`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
