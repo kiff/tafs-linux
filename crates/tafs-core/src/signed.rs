@@ -846,6 +846,29 @@ mod tests {
         WordBook::load(&WordBook::default_root(), lang).unwrap()
     }
 
+    /// A draft whose Card has terms sent without KIFF's lines is never signed: neither confirmed nor allowed from now on
+    /// (`AgentDraft::words_missing`). The same draft with KIFF's lines is.
+    #[test]
+    fn an_unworded_draft_is_never_signed() {
+        let read = |cards: &str| {
+            crate::drafts::AgentDraft::read(
+                format!(
+                    r#"{{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":{cards}}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let unworded = read(r#"[{"grants":[{"action":"list"}]}]"#);
+        assert!(Act::confirm_draft(&unworded, false).is_none());
+        assert!(Act::confirm_draft(&unworded, true).is_none());
+        assert!(Act::allow_from_now_on(&unworded, None).is_none());
+        let worded = read(r#"[{"lines":["x"],"grants":[{"action":"list"}]}]"#);
+        assert!(Act::confirm_draft(&worded, false).is_some());
+        assert!(Act::confirm_draft(&worded, true).is_some());
+        assert!(Act::allow_from_now_on(&worded, None).is_some());
+    }
+
     /// KIFF refusing a group add that wasn't approved as sharing is (`approval_key_required`,
     /// `passkey_required`) reads as a refused share does: `key_approval` says a refusal by its
     /// status, so the person gets the same plain line on either route.
