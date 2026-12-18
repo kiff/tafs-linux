@@ -57,6 +57,11 @@ pub fn as_it_was() {
     }
 }
 
+/// Whether this window has a way to Coach (none signed out, nor in the sample).
+pub fn opens() -> bool {
+    OPEN.with(|o| o.borrow().is_some())
+}
+
 /// `startNewTaf`: Coach in a new conversation, on no taf; what's in its box stays.
 pub fn new_taf() {
     open(Start::New, None);
@@ -119,6 +124,21 @@ pub fn forget() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_handed_to_coach_needs_a_way_to_coach() {
+        forget();
+        assert!(!opens());
+        set_opener(Some(Rc::new(|| {})));
+        assert!(opens());
+        hand("Help me connect Stripe for a taf.");
+        let mut conv = Conversation::default();
+        conv.chat = Some("chat_old".into());
+        apply(&mut conv);
+        assert!(conv.fresh);
+        forget();
+        assert!(!opens());
+    }
 
     #[test]
     fn coach_opens_on_what_was_asked_once() {
