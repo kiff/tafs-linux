@@ -9,9 +9,9 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 conversation with `connect.apps.ask_coach_first_message` for that app in the box, not sent, and
 `connect.apps.why_through_coach` says once, over Discover, why apps connect through Coach (tafs-linux#318).
 
-**Coach's tools step asks the phone** (`asks`): Coach's tools batch (`POST /v1/connections/batch`, every connection
-the control server's) is an ask this computer sends its phone, as KIFF's askable list has it; a draft's submit never
-is (tafs-linux#318).
+**Coach's tools batch is askable** (`asks`): in `tafs-core`, Coach's tools batch (`POST /v1/connections/batch`,
+every connection the control server's) is an ask this computer may send its phone, as KIFF's askable list has it, and
+a draft's submit never is; no screen sends it yet (tafs-linux#318).
 
 **What a taf may do, on Coach's approval, again** (`may_do`): a draft's lines are read from KIFF's
 `category_lines`, the name KIFF now serves them under, so the four groups show again (tafs-linux#319).
