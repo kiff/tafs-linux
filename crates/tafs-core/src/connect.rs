@@ -574,6 +574,22 @@ fn fold(name: &str) -> String {
         .collect()
 }
 
+/// `ConnectRow.askCoachFirstMessage`: Ask Coach's first message for an app, in a new
+/// conversation, in Coach's box and not sent, so the person sends it or edits it first.
+pub fn ask_coach_first_message(w: &WordBook, app: &App) -> Result<String, WordsError> {
+    w.get(
+        "connect.apps.ask_coach_first_message",
+        &[("app", called(app))],
+    )
+}
+
+/// `ConnectRow.saysWhyThroughCoach`: why apps connect through Coach, said once over Discover
+/// where there are apps to connect, the list wasn't opened from a taf, and nothing is searched
+/// (the phone shows it only while the search is blank).
+pub fn says_why_through_coach(discover: usize, for_taf: bool, query: &str) -> bool {
+    discover > 0 && !for_taf && query.trim().is_empty()
+}
+
 /// `ConnectRow.saysMakeATaf`: "Make one first" over Discover only, where there are apps to
 /// connect, the list wasn't opened from a taf, and no taf can have them.
 pub fn says_make_a_taf(discover: usize, for_taf: bool, connectable: usize) -> bool {
@@ -985,6 +1001,24 @@ mod tests {
         assert!(!says_make_a_taf(0, false, 0));
         assert!(!says_make_a_taf(4, true, 0));
         assert!(!says_make_a_taf(4, false, 1));
+    }
+
+    #[test]
+    fn ask_coach_writes_its_first_message_for_the_app_and_says_why_through_coach() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let stripe = app("stripe", "Stripe", "available");
+        assert_eq!(
+            ask_coach_first_message(&w, &stripe).unwrap(),
+            "Help me connect Stripe for a taf."
+        );
+        assert!(w
+            .get("connect.apps.why_through_coach", &[])
+            .is_ok_and(|l| !l.is_empty()));
+        assert!(says_why_through_coach(4, false, ""));
+        assert!(says_why_through_coach(4, false, "  "));
+        assert!(!says_why_through_coach(4, false, "slack"));
+        assert!(!says_why_through_coach(0, false, ""));
+        assert!(!says_why_through_coach(4, true, ""));
     }
 }
 

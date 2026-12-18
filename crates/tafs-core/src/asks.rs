@@ -31,11 +31,15 @@ pub const MAX_BODY: usize = 64 * 1024;
 /// The most a whole ask may be, its body escaped in it (KIFF reads `asks.MaxBody` + 4 KB).
 pub const MAX_ASK: usize = MAX_BODY + 4 * 1024;
 
+/// KIFF's gateway, where Coach's tools batch goes (KIFF's `asks.Hosts.Gateway`).
+pub const GATEWAY_HOST: &str = "mcp.kiff.dev";
+
 /// The service a route is at, and so the host its url names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     Kiff,
     Tafs,
+    Gateway,
 }
 
 impl Service {
@@ -43,6 +47,7 @@ impl Service {
         match self {
             Service::Kiff => KIFF_HOST,
             Service::Tafs => TAFS_CLOUD_HOST,
+            Service::Gateway => GATEWAY_HOST,
         }
     }
 }
@@ -65,7 +70,7 @@ const fn route(service: Service, method: &'static str, path: &'static str) -> Ro
 
 /// The act routes a computer may ask its phone for: KIFF's `asks.Askable`, less going back from a
 /// version, which no phone draws.
-pub const ASKABLE: [Route; 7] = [
+pub const ASKABLE: [Route; 8] = [
     route(Service::Kiff, "POST", "/v1/me/agent-drafts/{id}/confirm"),
     route(Service::Kiff, "POST", "/v1/me/mandates"),
     route(Service::Kiff, "POST", "/v1/me/mandates/{id}/extra-room"),
@@ -73,7 +78,12 @@ pub const ASKABLE: [Route; 7] = [
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/switch"),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/live"),
     route(Service::Tafs, "POST", "/v1/tafs/{taf}/trial/install"),
+    // Coach's tools step: only the control server's tools ([`batch_askable`]).
+    route(Service::Gateway, "POST", BATCH),
 ];
+
+/// Coach's tools batch at KIFF's gateway.
+const BATCH: &str = "/v1/connections/batch";
 
 /// Approving a held call once: askable only with no body ([`NO_BODY`]).
 const APPROVE_ONCE: &str = "/v1/me/card-exceptions/{id}/approve-once";
@@ -89,7 +99,7 @@ pub const NO_BODY: [Route; 1] = [route(Service::Kiff, "POST", APPROVE_ONCE)];
 pub const MAX_VERSION: u64 = 2_147_483_647;
 
 /// KIFF's `asks.NeverAskable`: routes no ask names, whatever [`ASKABLE`] says.
-pub const NEVER_ASKABLE: [Route; 21] = [
+pub const NEVER_ASKABLE: [Route; 22] = [
     route(Service::Kiff, "POST", "/v1/me/pairings"),
     route(Service::Kiff, "DELETE", "/v1/me/devices/{id}"),
     route(Service::Kiff, "POST", "/v1/me/devices/{id}/lift-ask-pause"),
@@ -119,6 +129,10 @@ pub const NEVER_ASKABLE: [Route; 21] = [
         "/v1/me/card-exceptions/{id}/allow-draft",
     ),
     route(Service::Kiff, "GET", "/v1/me/card-exceptions/{id}"),
+    // A draft's submit: with Cards in it, the phone's submit would issue them, so this computer
+    // would be composing Cards the phone issues in one signature. It submits the draft itself
+    // and asks for its confirm.
+    route(Service::Kiff, "POST", "/v1/me/agent-drafts"),
 ];
 
 /// Whether `pattern` matches `path` segment by segment, as the phone that signs it reads one
@@ -179,6 +193,82 @@ pub fn askable(method: &str, path: &str) -> Option<Service> {
     match (listed(&ASKABLE), listed(&NEVER_ASKABLE)) {
         (Some(service), None) => Some(service),
         _ => None,
+    }
+}
+
+/// KIFF's `asks.BatchAskable`: a tools batch is asked only as the control server's own tools,
+/// every connection `"control": true` (the JSON value, never a string), at least one, with no key
+/// written twice anywhere and nothing after it. KIFF's gateway then connects only the platform's
+/// own control servers.
+pub fn batch_askable(body: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(body) else {
+        return false;
+    };
+    if serde_json::from_str::<OnceEach>(text).is_err() {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let Some(cs) = v.get("connections").and_then(Value::as_array) else {
+        return false;
+    };
+    !cs.is_empty()
+        && cs
+            .iter()
+            .all(|c| c.get("control") == Some(&Value::Bool(true)))
+}
+
+/// One JSON value with no object key written twice, at any depth: read as KIFF's
+/// `noRepeatedKeys` reads a batch, where a reader keeping the last of two `control`s would see
+/// another batch than one keeping the first.
+struct OnceEach;
+
+impl<'de> serde::Deserialize<'de> for OnceEach {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(OnceEachVisitor)
+    }
+}
+
+struct OnceEachVisitor;
+
+impl<'de> serde::de::Visitor<'de> for OnceEachVisitor {
+    type Value = OnceEach;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON value with each key once")
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<OnceEach, E> {
+        Ok(OnceEach)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<OnceEach, E> {
+        Ok(OnceEach)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<OnceEach, E> {
+        Ok(OnceEach)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<OnceEach, E> {
+        Ok(OnceEach)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<OnceEach, E> {
+        Ok(OnceEach)
+    }
+    fn visit_unit<E>(self) -> Result<OnceEach, E> {
+        Ok(OnceEach)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<OnceEach, A::Error> {
+        while seq.next_element::<OnceEach>()?.is_some() {}
+        Ok(OnceEach)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<OnceEach, A::Error> {
+        let mut seen = std::collections::HashSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !seen.insert(key) {
+                return Err(serde::de::Error::custom("a key written twice"));
+            }
+            map.next_value::<OnceEach>()?;
+        }
+        Ok(OnceEach)
     }
 }
 
@@ -254,6 +344,9 @@ impl Ask {
     pub fn of(method: &str, path: &str, body: &[u8]) -> Option<Ask> {
         let service = askable(method, path)?;
         if body.len() > MAX_BODY || (!body.is_empty() && asked_with_no_body(method, path)) {
+            return None;
+        }
+        if method == "POST" && path == BATCH && !batch_askable(body) {
             return None;
         }
         let text = std::str::from_utf8(body).ok()?;
