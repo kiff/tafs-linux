@@ -289,6 +289,7 @@ fn entry(
     if let Ok(Some(used)) = row_used_by(w, g) {
         v.append(&text(&used, 13, 400, &["tafs-soft"]));
     }
+    holder_line(&v, app, g);
     // The files it reaches, when only picked ones: read only, choosing others is the phone's.
     if let Ok(Some(picked)) = row_picked(w, g) {
         v.append(&text(&picked, 13, 400, &["tafs-soft"]));
@@ -321,6 +322,16 @@ fn entry(
     r.upcast()
 }
 
+/// Who keeps the connection's sign-in or key, in tafs cloud's words, under its name (the iPad's
+/// `holderLine`): nothing when tafs cloud names nobody.
+fn holder_line(lines: &gtk::Box, app: &App, g: &Grant) {
+    if let Some(held) = tafs_core::connect::holder(app, &g.id) {
+        let said = text(held, 13, 400, &["tafs-soft"]);
+        said.set_widget_name(&format!("connect.holder.{}", g.id));
+        lines.append(&said);
+    }
+}
+
 /// A connection's own row (`row`): its lines, how to fix it, and Remove access, or Cancel while
 /// its request or sign-in waits.
 fn row(ctx: &Rc<Ctx>, app: &App, g: &Grant, refuse: &Refuse) -> gtk::Widget {
@@ -341,6 +352,7 @@ fn row(ctx: &Rc<Ctx>, app: &App, g: &Grant, refuse: &Refuse) -> gtk::Widget {
     if let Ok(Some(also)) = tafs_core::connections::also_on_cards(&w, g, &ctx.using) {
         v.append(&text(&also, 13, 400, &["tafs-soft"]));
     }
+    holder_line(&v, app, g);
     if let Ok(Some(s)) = status_line(&w, g) {
         v.append(&text(&s, 13, 400, &["tafs-dim"]));
     }
@@ -746,4 +758,22 @@ pub(crate) fn profile_words_panel(
         }
     });
     panel.upcast()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Both of a connection's rows say who keeps it, under its name and before its health or
+    /// status, as the iPad's `holderLine`.
+    #[test]
+    fn both_rows_draw_who_keeps_it() {
+        let src = include_str!("connections.rs");
+        // Split so this test's own text isn't counted.
+        let call = concat!("    holder_", "line(&v, app, g);");
+        assert_eq!(src.matches(call).count(), 2);
+        let first = src.find(call).unwrap();
+        assert!(first < src[first..].find("if let Some(h) = &g.health").unwrap() + first);
+        let second = src.rfind(call).unwrap();
+        assert!(second < src[second..].find("status_line(&w, g)").unwrap() + second);
+        assert!(src.contains(concat!("tafs_core::connect::", "holder(app, &g.id)")));
+    }
 }
