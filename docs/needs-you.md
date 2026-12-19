@@ -68,8 +68,9 @@ An amber-edged panel (`Panel(stroke: amber 40%)`):
   disclosure: never the amount again, nor KIFF's own arguments.
 - **Why it's held**, KIFF's ask with its line breaks, in its own amber band (14 medium on the amber
   at 14%, full width) right above "Nothing is sent until you approve." and the answers, so the
-  rule sits beside the action (the design book's page 3, as the iPad's). Not on a purchase
-  (`CardLines::asks_in_band`). A screen reader isn't told it twice: the face's sentence says it.
+  rule sits beside the action (the design book's page 3, as the iPad's). A purchase keeps it
+  too (`CardLines::asks_in_band`): the iPad leaves it off only because its purchase body draws
+  KIFF's own lines, and this card has no such body. A screen reader isn't told it twice: the face's sentence says it.
 - **Under it:**
   - **Expired:** "Expired. Nobody answered in time, so KIFF refused it and nothing was sent."
   - **Someone else answers** (the person can't answer the account's holds): "Nothing is sent until

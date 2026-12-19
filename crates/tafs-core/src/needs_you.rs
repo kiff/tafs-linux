@@ -137,9 +137,11 @@ impl CardLines {
     }
 
     /// Whether KIFF's ask is drawn in its own amber band right above the answers (the design
-    /// book's page 3): on every held call but a purchase, as the iPad's band.
+    /// book's page 3): on every held call with an ask, a purchase too. The iPad leaves it off a
+    /// purchase only because its purchase body draws KIFF's own lines instead; this card has no
+    /// such body, so without the band nothing on a purchase would say why KIFF held it.
     pub fn asks_in_band(&self) -> bool {
-        !self.purchase && !self.reason.trim().is_empty()
+        !self.reason.trim().is_empty()
     }
 
     /// Whether this computer, when it can't approve, sends the hold's Approve once to the phone
@@ -681,9 +683,9 @@ mod tests {
 
     /// The design book's page 3: a card leads with money only when it has KIFF's amount or its
     /// line that it couldn't read one; otherwise the summary leads. KIFF's ask has its own band on
-    /// every held call but a purchase.
+    /// every held call with one, a purchase too.
     #[test]
-    fn the_action_leads_without_money_and_the_ask_has_its_band_but_on_a_purchase() {
+    fn the_action_leads_without_money_and_the_ask_has_its_band_a_purchase_too() {
         use serde_json::json;
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let card = |extra: serde_json::Value| {
@@ -720,7 +722,8 @@ mod tests {
         assert!(c.asks_in_band());
         c.reason = " \n".into();
         assert!(!c.asks_in_band(), "no ask, no band");
+        // A purchase keeps its band: no purchase body here says why KIFF held it.
         let purchase = card(json!({"purchase": {"case_id": "pc_1", "version": 2}}));
-        assert!(purchase.purchase && !purchase.asks_in_band());
+        assert!(purchase.purchase && purchase.asks_in_band());
     }
 }
