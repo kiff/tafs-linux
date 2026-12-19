@@ -1324,7 +1324,7 @@ pub fn held_faces(held: &[tafs_core::needs_you::CardLines]) -> Vec<HeldFace> {
             id: c.id.clone(),
             summary: c.summary.clone(),
             amount: c.amount.clone(),
-            reason: c.reason.clone(),
+            reason: c.reason_line.clone(),
             approvable_once: c.approvable_once,
             accounting_version: c.accounting_version,
         })

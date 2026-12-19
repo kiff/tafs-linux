@@ -35,6 +35,7 @@ pub fn held(w: &WordBook, held_at: DateTime<Local>) -> Result<Vec<HeldCall>, Wor
         summary,
         amount,
         context,
+        reason_lines: reason.clone(),
         reason,
         held_at,
         expires_at: lapses,

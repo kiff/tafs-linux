@@ -205,7 +205,10 @@ pub struct HeldCall {
     pub amount: Option<Money>,
     /// What it's for, in the sample's words; none from KIFF.
     pub context: String,
+    /// Why it's held, on one line, as lists draw it.
     pub reason: String,
+    /// Why it's held as its card draws it: KIFF's line breaks kept (`as_drawn`), else `reason`.
+    pub reason_lines: String,
     /// When it was held (`heldAt`): where its card goes in its taf's chat.
     pub held_at: DateTime<Local>,
     pub expires_at: DateTime<Local>,
@@ -296,14 +299,54 @@ pub fn install_of(e: &CardException) -> Option<VersionInstall> {
 /// The arguments KIFF's gateway adds to every call, never listed under Details.
 const KIFF_OWN_ARGUMENTS: [&str; 3] = ["kiff_operation_id", "kiff_about", "kiff_reason"];
 
+/// KIFF's words when something of them shows once drawn, else none: blank words, or only
+/// direction marks and control characters, are no words, so the hold reads as having no reason
+/// and stays Refuse only (the held-shown table's B2 rows).
+pub fn shown(text: Option<&str>) -> Option<&str> {
+    text.filter(|t| !one_line(t).trim().is_empty())
+}
+
+/// KIFF's words on one line, as lists draw them (the held-shown table's `reason`): direction
+/// marks dropped, every control character (a line break too) a space, and KIFF's own spaces as
+/// sent, none folded or trimmed.
+pub fn one_line(text: &str) -> String {
+    text.chars()
+        .filter(|c| !direction_mark(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// KIFF's words as the card draws them (the held-shown table's `reason_lines`): direction marks
+/// dropped, a line feed, a CR LF or a lone CR one line break, any other control character a
+/// space, KIFF's own spaces as sent.
+pub fn as_drawn(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|c| !direction_mark(*c))
+        .map(|c| if c != '\n' && c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// The direction marks and embeddings drawn words never carry: U+200E, U+200F, U+061C,
+/// U+202A to U+202E, U+2066 to U+2069.
+fn direction_mark(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// `KIFFMapping.held`.
 pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, WordsError> {
     // Why it's held, in KIFF's own words for people (its `reason_text`, in the reader's language);
     // else what the outcome means, in words. Never KIFF's reason code as sent ("over"), which is
     // for machines. This app words no Card's limit itself, a count's or an amount's.
-    let reason = match e.reason_text.as_deref().filter(|r| !r.trim().is_empty()) {
-        Some(r) => r.to_string(),
-        None => outcome_text(w, reason_breach(e).map(|b| b.outcome.as_str()))?,
+    // KIFF's words as drawn (tafs's vectors/held-shown.json): on one line for lists, with their
+    // breaks on the card; words with nothing left to show once drawn are none.
+    let (reason, reason_lines) = match shown(e.reason_text.as_deref()) {
+        Some(r) => (one_line(r), as_drawn(r)),
+        None => {
+            let outcome = outcome_text(w, reason_breach(e).map(|b| b.outcome.as_str()))?;
+            (outcome.clone(), outcome)
+        }
     };
     let name = says(&e.action, e.title.as_deref());
     let partly_read = noted_partly_read(&e.id, crate::held_mail::partly_read(e));
@@ -320,6 +363,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         amount: amount(e),
         context: String::new(),
         reason,
+        reason_lines,
         held_at: e.created_at.with_timezone(&Local),
         expires_at: e
             .expires_at

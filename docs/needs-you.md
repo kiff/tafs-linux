@@ -150,8 +150,14 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
   a grant's own prefix and suffix never shown (`toolWords`).
 - **Why** (in this order): KIFF's own words (`reason_text`), in the reader's language; else its
   outcome in words ("Over the Card's limit for one action"), never KIFF's reason code as sent. This
-  app words no Card's limit itself. A hold with no `reason_text`, or a null or blank one, is read
-  only in part: the owner can't read why, so Refuse only, as on the iPhone (`held_mail::partly_read`).
+  app words no Card's limit itself. KIFF's words are drawn as the shared held-shown table says
+  (tafs's `vectors/held-shown.json`, read row by row by `tests/held_shown.rs`): direction marks
+  dropped and KIFF's own spaces as sent; on one line in the sidebar, the dial and the alert, each
+  control character, a line break too, a space (`held::one_line`); on the card with its line
+  breaks, a CR LF or a lone CR one break (`held::as_drawn`). A hold with no `reason_text`, or one
+  with nothing left to show once drawn (blank, or only direction marks and control characters,
+  `held::shown`), is read only in part: the owner can't read why, so Refuse only, as on the iPhone
+  (`held_mail::partly_read`).
 - **Its amount:** a parameter KIFF declares a unit for, in that unit; else the parameter a breach
   sums, as a bare number.
 - **What it moves** (`moves`): KIFF's own read of a money call's amount, read apart, never a
