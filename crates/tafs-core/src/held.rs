@@ -96,6 +96,11 @@ pub struct CardException {
     /// Why it isn't (`askable_reason`), when KIFF says.
     #[serde(default)]
     pub askable_reason: Option<String>,
+    /// Whether a Card change can lift it (`allowable`), by KIFF's own rule (kiff/cloud
+    /// `allowable.go`): what "Allow this from now on" is offered from. A hold with no word on it
+    /// isn't: the app keeps no copy of the rule.
+    #[serde(default)]
+    pub allowable: Option<bool>,
     /// The taf's own words: one that isn't text is left out, never the hold.
     #[serde(default)]
     pub taf_about: Value,
@@ -225,12 +230,11 @@ pub struct HeldCall {
     /// It fills a sign-in in the person's Chrome (`browser.sealed_fill` or `browser.fill`): only
     /// the phone answers it, with its release; this computer's key never does.
     pub needs_release: bool,
-    /// The KIFF agent it's held for, the action it would take, and each breach's outcome as KIFF
-    /// names it: what "Allow this from now on" is decided from (`allow::allowable`). Empty for a
-    /// sample's.
+    /// The KIFF agent it's held for and the action it would take. Empty for a sample's.
     pub agent: String,
     pub action: String,
-    pub breach_outcomes: Vec<String>,
+    /// KIFF says a Card change can lift it, and every field read whole (`allow::allowable`).
+    pub allowable: bool,
     /// The taf and version a held `version_install` names, when its arguments read whole
     /// (`KIFFMapping.install`): what an install elsewhere is matched against. Whether it's an
     /// install at all is the action's (`is_install`), never this parse.
@@ -253,8 +257,8 @@ pub struct HeldCall {
 impl HeldCall {
     /// A hold of a version to install (`version_install`), whatever its arguments say: approving
     /// it is installing it (kiff/tafs#206), so it's never approved once or given extra room here,
-    /// only installed from its card, then answered. Keyed on the action, as `allow::allowable`
-    /// is, so arguments that don't read never make it an ordinary call.
+    /// only installed from its card, then answered. Keyed on the action, so arguments that don't
+    /// read never make it an ordinary call.
     pub fn is_install(&self) -> bool {
         self.action == INSTALL_ACTION
     }
@@ -417,7 +421,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         needs_release: noted_release(&e.id, needs_release(&e.browser)),
         agent: e.subject.clone(),
         action: e.action.clone(),
-        breach_outcomes: e.breaches.iter().map(|b| b.outcome.clone()).collect(),
+        allowable: e.allowable == Some(true) && !partly_read,
         install: noted_install(&e.id, e.action == INSTALL_ACTION, install_of(e)),
         partly_read,
         mail: crate::held_mail::HeldMail::of(&e.mail),

@@ -284,7 +284,8 @@ fn nothing_allowing_is_signed_for_a_call_read_only_in_part() {
 
 #[test]
 fn a_card_change_never_offers_to_allow_a_call_read_only_in_part() {
-    let mut c = shown(&[call("ce_allow", &format!("{LINES}{ARGUMENTS}"))]).remove(0);
+    let served = format!(r#"{LINES}{ARGUMENTS},"allowable":true"#);
+    let mut c = shown(&[call("ce_allow", &served)]).remove(0);
     assert!(crate::allow::allowable(&c));
     c.partly_read = true;
     assert!(!crate::allow::allowable(&c));
