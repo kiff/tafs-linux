@@ -131,6 +131,24 @@ fn each_refusal_says_why_as_the_shared_rows_do() {
         ),
         Some("unworded")
     );
+    // A Card worded only by characters that draw nothing is unworded (table B, B2g/B2h).
+    assert_eq!(
+        why(
+            CANONICAL,
+            preview_with(|p| p["cards"][0]["lines"] = json!(["\u{200B}"])),
+            "refunds"
+        ),
+        Some("unworded")
+    );
+    let hidden_only = json!(["\u{2060}\u{FEFF} \u{00AD}\u{200E}"]);
+    assert_eq!(
+        why(
+            CANONICAL,
+            preview_with(|p| p["cards"][0]["lines"] = hidden_only),
+            "refunds"
+        ),
+        Some("unworded")
+    );
     assert_eq!(
         why(
             CANONICAL,

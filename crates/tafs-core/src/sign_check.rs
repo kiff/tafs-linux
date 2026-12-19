@@ -54,7 +54,7 @@ impl Refused {
     }
 }
 
-/// One Card as KIFF words it: its title and its lines, blank lines dropped.
+/// One Card as KIFF words it: its title and its lines, lines that show nothing (`held::shown`) dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardWords {
     pub title: String,
@@ -176,7 +176,8 @@ pub fn check(body: &[u8], preview: Option<&Value>, agent: &str) -> Result<Checke
         let kept: Vec<String> = lines
             .iter()
             .filter_map(Value::as_str)
-            .filter(|l| !l.trim().is_empty())
+            // A line that shows nothing once drawn (blank, or only characters that draw nothing) is none.
+            .filter(|l| crate::held::shown(Some(*l)).is_some())
             .map(str::to_string)
             .collect();
         if kept.is_empty() {
