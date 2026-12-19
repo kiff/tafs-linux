@@ -344,6 +344,30 @@ fn a_count_over_its_limit_reads_in_kiffs_words() {
     );
 }
 
+/// A Card's money total: what's left is KIFF's `remaining` as served, €500 here, never the limit
+/// minus the use (€1,000 − €200 = €800).
+#[test]
+fn a_cards_money_left_is_kiffs_remaining_on_home() {
+    let w = en();
+    let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    let total = &mut answer["tafs"][0]["card"]["cards"][0]["total"];
+    total["limit"]["minor"] = 100000.into();
+    total["used"]["minor"] = 20000.into();
+    total["remaining"] = serde_json::json!({"minor": 50000, "unit": "EUR", "scale": 2});
+    let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
+    let line = home::taf(&w, &h.tafs[0])
+        .unwrap()
+        .card
+        .unwrap()
+        .line(&w)
+        .unwrap()
+        .unwrap();
+    assert!(
+        line.starts_with("€500 ") && !line.contains("€800"),
+        "{line}"
+    );
+}
+
 /// A Card's count of calls: what's left is KIFF's `remaining` as served, never the limit minus
 /// the use; with none served, the limit and "use unavailable".
 #[test]
