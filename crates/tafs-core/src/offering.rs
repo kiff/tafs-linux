@@ -111,7 +111,7 @@ fn said(v: &Value, key: &str) -> Option<String> {
     v.get(key)
         .and_then(Value::as_str)
         .map(crate::held::visible)
-        .filter(|t| !t.trim().is_empty())
+        .filter(|t| crate::held::says(t))
 }
 
 fn read_price(v: &Value) -> Option<Price> {
@@ -147,7 +147,7 @@ fn read_item(v: &Value) -> Option<Item> {
             .map(|a| {
                 a.iter()
                     .filter_map(|l| l.as_str().map(crate::held::visible))
-                    .filter(|l| !l.trim().is_empty())
+                    .filter(|l| crate::held::says(l))
                     .collect()
             })
             .unwrap_or_default(),
@@ -520,6 +520,15 @@ pub fn view(w: &WordBook, o: &Offering) -> Result<PlansView, WordsError> {
 
 #[cfg(test)]
 mod tests {
+    /// Served words that draw nothing are none (table B, B2g/B2h): no name, so no item to buy.
+    #[test]
+    fn words_that_draw_nothing_are_not_said() {
+        let v = serde_json::json!({"name": "Solo", "h": "\u{200B}\u{2060}", "d": "\u{200E}"});
+        assert_eq!(said(&v, "name").as_deref(), Some("Solo"));
+        assert_eq!(said(&v, "h"), None);
+        assert_eq!(said(&v, "d"), None);
+    }
+
     use super::*;
 
     /// An offering contract at the pin (`shared/contracts`).

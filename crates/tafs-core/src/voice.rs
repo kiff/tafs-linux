@@ -61,7 +61,7 @@ impl ConsentWords {
             &self.not_now,
         ]
         .iter()
-        .all(|s| !s.trim().is_empty())
+        .all(|s| crate::held::says(s))
             && self.sha256 == self.hash()
     }
 
@@ -299,6 +299,25 @@ pub fn ended_line(reason: &str, w: &crate::words::WordBook) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Words that draw nothing are none, even under their own hash (table B, B2g/B2h): no screen.
+    #[test]
+    fn consent_words_that_draw_nothing_are_not_drawn_even_hashed() {
+        let mut w = ConsentWords {
+            lang: "en".into(),
+            version: "1".into(),
+            title: "Talk to your taf".into(),
+            body: "Your voice stays here.".into(),
+            allow: "Allow".into(),
+            not_now: "Not now".into(),
+            sha256: String::new(),
+        };
+        w.sha256 = w.hash();
+        assert!(w.drawable());
+        w.not_now = "\u{200B}".into();
+        w.sha256 = w.hash();
+        assert!(!w.drawable());
+    }
+
     use super::*;
 
     fn contract() -> Value {

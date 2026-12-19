@@ -38,13 +38,13 @@ impl AIConsent {
     pub fn drawable(&self) -> bool {
         [&self.words.title, &self.words.allow, &self.words.not_now]
             .iter()
-            .all(|w| !w.trim().is_empty())
-            && !self.words.lines.is_empty()
+            .all(|w| crate::held::says(w))
+            && self.words.lines.iter().any(|l| crate::held::says(l))
     }
 
     /// Withdraw, in Account, when tafs cloud sent words for it.
     pub fn withdraw(&self) -> Option<&str> {
-        Some(self.words.withdraw.as_str()).filter(|w| !w.trim().is_empty())
+        Some(self.words.withdraw.as_str()).filter(|w| crate::held::says(w))
     }
 }
 
@@ -157,6 +157,14 @@ mod tests {
         };
         assert!(c.drawable());
         assert_eq!(c.withdraw(), None);
+        // Words that draw nothing are none (table B, B2g/B2h): no screen, no Withdraw.
+        c.words.withdraw = "\u{2060}".into();
+        assert_eq!(c.withdraw(), None);
+        c.words.title = "\u{200B}".into();
+        assert!(!c.drawable());
+        c.words.title = "T".into();
+        c.words.lines = vec!["\u{200B}".into()];
+        assert!(!c.drawable());
         c.words.lines.clear();
         assert!(!c.drawable());
         assert_eq!(allow_body("1"), br#"{"version":"1"}"#);

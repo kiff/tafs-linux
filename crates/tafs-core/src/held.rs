@@ -311,6 +311,12 @@ pub fn shown(text: Option<&str>) -> Option<&str> {
     })
 }
 
+/// Whether served words show something once drawn (`shown`): blank words, or only direction marks,
+/// controls and characters that draw nothing, say nothing (the held-shown table's B2 rows).
+pub fn says(text: &str) -> bool {
+    shown(Some(text)).is_some()
+}
+
 /// The characters that draw nothing, as the iPhone's `Handling.hidden`: the soft hyphen U+00AD,
 /// U+180E, U+200B to U+200D, U+2060 to U+2064, U+FEFF, U+206A to U+206F, and the tags U+E0000 to
 /// U+E007F.
