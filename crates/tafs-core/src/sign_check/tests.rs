@@ -45,6 +45,10 @@ fn a_draft_kiff_words_for_these_bytes_is_signed_and_shown_in_kiffs_words() {
     let shown = check(CANONICAL.as_bytes(), Some(&preview()), "refunds").unwrap();
     assert_eq!(shown.body, CANONICAL.as_bytes());
     assert_eq!(shown.card_title.as_deref(), Some("Refunds"));
+    // A title of only characters that draw nothing is none: the app shows nothing to sign.
+    let unseen = preview_with(|p| p["card_title"] = json!("\u{200B}\u{2060}"));
+    let shown = check(CANONICAL.as_bytes(), unseen.as_ref(), "refunds").unwrap();
+    assert_eq!(shown.card_title, None);
     assert_eq!(
         shown.cards,
         [CardWords {

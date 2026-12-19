@@ -190,7 +190,10 @@ pub fn check(body: &[u8], preview: Option<&Value>, agent: &str) -> Result<Checke
     }
     Ok(Checked {
         body: body.to_vec(),
-        card_title: text(preview, "card_title").map(str::to_string),
+        // A title that shows nothing once drawn is none, so the sheet is never headed blank.
+        card_title: text(preview, "card_title")
+            .filter(|t| crate::held::shown(Some(*t)).is_some())
+            .map(str::to_string),
         cards,
     })
 }

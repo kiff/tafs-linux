@@ -833,8 +833,11 @@ impl Component {
     /// rules is a notice whose rules didn't come through. An empty list is a taf with no tools,
     /// its words the row agreed to.
     pub fn shows_rules(&self) -> bool {
+        // A row that shows nothing once drawn (blank, or only characters that draw nothing) is no row.
         let rows = self.text.as_deref().map_or(0, |t| {
-            t.split('\n').filter(|r| !r.trim().is_empty()).count()
+            t.split('\n')
+                .filter(|r| crate::held::shown(Some(*r)).is_some())
+                .count()
         });
         self.kind == Kind::Notice && self.rules.is_some_and(|n| rows >= n.max(1))
     }
@@ -2024,6 +2027,9 @@ mod tests {
             // rules: [] is a taf with no tools: its words are what's agreed.
             ("It only answers from its door.", 0, true),
             ("  ", 0, false),
+            // A row of only characters that draw nothing is no row (table B, B2g/B2h).
+            ("\u{200B}", 0, false),
+            ("Read messages\n\u{2060}\u{FEFF} \u{200E}", 2, false),
         ] {
             let t = thread(
                 &serde_json::from_str(&format!(
