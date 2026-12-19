@@ -333,7 +333,8 @@ In the iPad's order, in a column at most 720 wide:
   never offered. A read that fails, takes longer than 1.5 s (`pactl` is stopped then) or lists no
   output is no read, and nothing changes on it: it isn't evidence that the output picked went
   away, so one bad read never moves a headset call to the speakers. A tap does nothing before they're read, as Android's; with one output it shows
-  `voice.call.only_output` under the buttons for 4 s, read out; with more, a list of them, the one
+  `voice.call.only_output_headphones` under the buttons for 4 s, read out (headphones, never
+  AirPods, as Android's line); with more, a list of them, the one
   in use marked. A pick reopens the call's speaker on that sink (`Link::use_output`,
   `Audio::speaker_on`); the voice queued carries on there, and an output that can't open leaves
   the call where it was. The output picked going away takes the call back to the default: a

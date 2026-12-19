@@ -43,7 +43,8 @@ pub struct AudioOutput {
 pub enum AudioTap {
     /// Before the call's outputs are read: nothing, as Android's before its audio says.
     Nothing,
-    /// One output only: `voice.call.only_output` under the buttons for a moment, read out.
+    /// One output only: `voice.call.only_output_headphones` under the buttons for a moment, read
+    /// out (a computer takes headphones, never AirPods, as Android's line).
     OnlyOne,
     /// More than one: the list of outputs, the one in use marked.
     List,
@@ -199,8 +200,11 @@ pub fn on_tap(outputs: &[AudioOutput]) -> AudioTap {
 
 /// The line a tap with one output shows, naming it as Audio's label does.
 pub fn only_one_line(w: &WordBook, current: Option<&AudioOutput>) -> String {
-    w.get("voice.call.only_output", &[("output", &label(w, current))])
-        .unwrap_or_default()
+    w.get(
+        "voice.call.only_output_headphones",
+        &[("output", &label(w, current))],
+    )
+    .unwrap_or_default()
 }
 
 /// The list's rows, in the system's order: each output, its drawn name (Audio for one with none)
@@ -386,8 +390,15 @@ Sink #54
         assert_eq!(on_tap(&[a.clone(), b]), AudioTap::List);
         assert_eq!(
             only_one_line(&w, Some(&a)),
-            w.get("voice.call.only_output", &[("output", "Speakers")])
-                .unwrap()
+            w.get(
+                "voice.call.only_output_headphones",
+                &[("output", "Speakers")]
+            )
+            .unwrap()
+        );
+        assert!(
+            !only_one_line(&w, Some(&a)).contains("AirPods"),
+            "a computer's line names headphones only"
         );
         assert!(only_one_line(&w, Some(&a)).starts_with("Speakers "));
         assert!(only_one_line(&w, None).starts_with("Audio "));
