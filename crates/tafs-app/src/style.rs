@@ -249,6 +249,7 @@ button.tafs-held-row:hover { background-color: shade(@tafs_raised, 0.97); }
 separator.tafs-line { background-color: @tafs_line; min-height: 1px; }
 
 /* A held call: the reason as an amber chip, the countdown monospaced 12, the taf's words on a wash. */
+.tafs-ask-band { font-size: 14px; font-weight: 500; color: @tafs_amber_text; background-color: alpha(@tafs_amber, 0.14); border-radius: 12px; padding: 10px 12px; }
 .tafs-chip { font-size: 12px; font-weight: 500; color: @tafs_amber_text; background-color: alpha(@tafs_amber, 0.14); border-radius: 999px; padding: 5px 10px; }
 .tafs-countdown { font-size: 12px; }
 .tafs-taf-says { background-color: alpha(@tafs_soft, 0.08); border-radius: 10px; padding: 10px; }

@@ -129,6 +129,21 @@ impl PhoneAsk {
 }
 
 impl CardLines {
+    /// Whether the card leads with money: KIFF's amount, or its line that it couldn't read one,
+    /// as the iPad's `leadsWithMoney`. Without either the summary leads, drawn at an action's size
+    /// (the design book's page 3), so an identifier never reads as supporting text.
+    pub fn leads_with_money(&self) -> bool {
+        self.amount.is_some() || self.amount_unread.is_some()
+    }
+
+    /// Whether KIFF's ask is drawn in its own amber band right above the answers (the design
+    /// book's page 3): on every held call with an ask, a purchase too. The iPad leaves it off a
+    /// purchase only because its purchase body draws KIFF's own lines instead; this card has no
+    /// such body, so without the band nothing on a purchase would say why KIFF held it.
+    pub fn asks_in_band(&self) -> bool {
+        !self.reason.trim().is_empty()
+    }
+
     /// Whether this computer, when it can't approve, sends the hold's Approve once to the phone
     /// as an ask: only when KIFF says it may (`askable`, by the rule KIFF holds the ask to, so a
     /// purchase, a sealed fill, an install, a hold past its time or one approving once can't pass
@@ -664,5 +679,51 @@ mod tests {
         assert!(!part.asks_phone());
         // No accounting version: nothing an ask could name.
         assert!(!card(json!({"accounting_version": null})).asks_phone());
+    }
+
+    /// The design book's page 3: a card leads with money only when it has KIFF's amount or its
+    /// line that it couldn't read one; otherwise the summary leads. KIFF's ask has its own band on
+    /// every held call with one, a purchase too.
+    #[test]
+    fn the_action_leads_without_money_and_the_ask_has_its_band_a_purchase_too() {
+        use serde_json::json;
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let card = |extra: serde_json::Value| {
+            let mut e = json!({
+                "id": "exc_1", "subject": "agt_shop", "action": "order", "entity_id": "ch_1",
+                "status": "held", "created_at": "2026-12-15T10:00:00Z", "expires_at": null,
+                "accounting_version": 7, "summary": "Place an order", "details": [],
+                "reason_text": "Held for you", "arguments": {"item": "Paper"},
+                "breaches": [{"mandate_id": "m1", "outcome": "limit_reached"}],
+            });
+            for (k, v) in extra.as_object().unwrap() {
+                e[k] = v.clone();
+            }
+            let e: crate::held::CardException = serde_json::from_value(e).unwrap();
+            let call = crate::held::held(&w, &e, "taf-1").unwrap();
+            lines(&w, &[call], &[], true, true, false, chrono::Local::now())
+                .unwrap()
+                .cards
+                .remove(0)
+        };
+        let mut c = card(json!({}));
+        assert!(
+            c.amount.is_none() && c.amount_unread.is_none(),
+            "an order with no money"
+        );
+        assert!(!c.leads_with_money(), "no amount: the summary leads");
+        c.amount = Some("€60.00".into());
+        assert!(c.leads_with_money());
+        (c.amount, c.amount_unread) = (None, Some("KIFF couldn't read the amount.".into()));
+        assert!(
+            c.leads_with_money(),
+            "the unread line stands where the amount would"
+        );
+        assert!(c.asks_in_band());
+        c.reason = " \n".into();
+        assert!(!c.asks_in_band(), "no ask, no band");
+        // A purchase keeps its band: no purchase body here says why KIFF held it.
+        let purchase = card(json!({"purchase": {"case_id": "pc_1", "version": 2}}));
+        assert!(purchase.purchase && purchase.asks_in_band());
     }
 }

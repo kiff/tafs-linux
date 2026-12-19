@@ -44,8 +44,11 @@ An amber-edged panel (`Panel(stroke: amber 40%)`):
   closed). Only with no `moves`, or a null one (an older KIFF), as before: in its own currency, or
   saying it has none. A screen reader says it as drawn: "Amount: €20.00", or
   that KIFF couldn't read it.
-- **What it asks** (16 semibold), and what it's for (14, soft) when the sample says.
-- **Why it's held**, as an amber chip (12 medium on the amber at 14%).
+- **What it asks** (16 semibold), and what it's for (14, soft) when the sample says. With no amount
+  and no "couldn't read" line, what it asks leads instead, at an action's size (22 bold), so an
+  identifier never reads as supporting text (the design book's page 3, the iPad's `leadsWithMoney`;
+  `CardLines::leads_with_money`). The taf's name, what it asks and what it's for wrap however long
+  they are, never cut short.
 - A screen reader reads the face as one sentence: "Rae asks: Refund a payment, €150. €150 is over
   the €100 limit for one call. It lapses at 13:10. Nothing is sent until you approve."
 - **A held mail send as it will leave**, when KIFF names it whole (`mail` on the held call, read
@@ -63,6 +66,11 @@ An amber-edged panel (`Panel(stroke: amber 40%)`):
   KIFF's caps (120 and 280) with "…".
 - **Details:** what a call is on, one line an argument, monospaced and selectable, behind a
   disclosure: never the amount again, nor KIFF's own arguments.
+- **Why it's held**, KIFF's ask with its line breaks, in its own amber band (14 medium on the amber
+  at 14%, full width) right above "Nothing is sent until you approve." and the answers, so the
+  rule sits beside the action (the design book's page 3, as the iPad's). A purchase keeps it
+  too (`CardLines::asks_in_band`): the iPad leaves it off only because its purchase body draws
+  KIFF's own lines, and this card has no such body. A screen reader isn't told it twice: the face's sentence says it.
 - **Under it:**
   - **Expired:** "Expired. Nobody answered in time, so KIFF refused it and nothing was sent."
   - **Someone else answers** (the person can't answer the account's holds): "Nothing is sent until
