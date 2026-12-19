@@ -300,32 +300,56 @@ pub fn install_of(e: &CardException) -> Option<VersionInstall> {
 const KIFF_OWN_ARGUMENTS: [&str; 3] = ["kiff_operation_id", "kiff_about", "kiff_reason"];
 
 /// KIFF's words when something of them shows once drawn, else none: blank words, or only
-/// direction marks and control characters, are no words, so the hold reads as having no reason
-/// and stays Refuse only (the held-shown table's B2 rows).
+/// direction marks, control characters and zero-width ones (U+200B, U+2060, U+FEFF), are no
+/// words, so the hold reads as having no reason and stays Refuse only (the held-shown table's B2
+/// rows). A zero-width character inside real words is still drawn as sent.
 pub fn shown(text: Option<&str>) -> Option<&str> {
-    text.filter(|t| !one_line(t).trim().is_empty())
+    text.filter(|t| {
+        one_line(t)
+            .chars()
+            .any(|c| !c.is_whitespace() && !matches!(c, '\u{200B}' | '\u{2060}' | '\u{FEFF}'))
+    })
 }
 
 /// KIFF's words on one line, as lists draw them (the held-shown table's `reason`): direction
-/// marks dropped, every control character (a line break too) a space, and KIFF's own spaces as
-/// sent, none folded or trimmed.
+/// marks dropped, every control character and line separator (a line break, U+2028, U+2029) a
+/// space, and KIFF's own spaces as sent, none folded or trimmed.
 pub fn one_line(text: &str) -> String {
     text.chars()
         .filter(|c| !direction_mark(*c))
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || line_separator(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
 /// KIFF's words as the card draws them (the held-shown table's `reason_lines`): direction marks
-/// dropped, a line feed, a CR LF or a lone CR one line break, any other control character a
-/// space, KIFF's own spaces as sent.
+/// dropped, a line feed, a CR LF, a lone CR, U+2028 or U+2029 one line break, any other control
+/// character a space, KIFF's own spaces as sent.
 pub fn as_drawn(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace('\r', "\n")
         .chars()
         .filter(|c| !direction_mark(*c))
-        .map(|c| if c != '\n' && c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if line_separator(c) {
+                '\n'
+            } else if c != '\n' && c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect()
+}
+
+/// The Unicode line and paragraph separators, U+2028 and U+2029: a line break as drawn.
+fn line_separator(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 /// The direction marks and embeddings drawn words never carry: U+200E, U+200F, U+061C,
