@@ -181,7 +181,7 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
             kind,
             tool_class: class,
             sureness,
-            choices: choices(floor, class),
+            choices: served(g.kind_choices.as_deref()),
             // A gate_why this app doesn't read says the gate covers only some calls, in a way not
             // drawn here: not known.
             gate: if g.gate_why.is_none() || access {
@@ -204,25 +204,21 @@ pub fn rows(cards: &[DraftCard]) -> Vec<ToolKindRow> {
     rows
 }
 
-/// From the floor up to delete; money stays money. A read floor (a tool KIFF doesn't know that
-/// its app marks read-only) offers "it only reads" or the tool's own class and stricter, never a
-/// change in between: KIFF refuses `write` there (`kindBelowFloor`).
-pub fn choices(floor: ToolKind, class: ToolKind) -> Vec<ToolKind> {
-    if class == ToolKind::Money || floor == ToolKind::Money {
-        return vec![ToolKind::Money];
+/// The kinds KIFF serves for the grant (`kind_choices`), each once, in KIFF's order: a name this
+/// app doesn't know isn't offered, and none served offers nothing. Never worked out here from the
+/// floor and the class: KIFF's list is the one rule with what it issues (`kindBelowFloor`).
+pub fn served(served: Option<&[String]>) -> Vec<ToolKind> {
+    let mut out = Vec::new();
+    for k in served
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|s| ToolKind::of(Some(s)))
+    {
+        if !out.contains(&k) {
+            out.push(k);
+        }
     }
-    let up_to_delete = |from: ToolKind| {
-        ToolKind::ALL
-            .into_iter()
-            .filter(move |k| *k >= from && *k <= ToolKind::Delete)
-    };
-    if floor == ToolKind::Read && class > ToolKind::Read {
-        std::iter::once(ToolKind::Read)
-            .chain(up_to_delete(class))
-            .collect()
-    } else {
-        up_to_delete(floor).collect()
-    }
+    out
 }
 
 /// The person's picks after picking `kind` for `action`: only a kind the row offers; picking the
