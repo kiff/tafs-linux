@@ -1418,7 +1418,10 @@ mod tests {
             all.push(' ');
         }
         assert!(!has_words(&all));
-        assert_eq!(shown(Some("Ok\u{FE0F} \u{3164}")), Some("Ok\u{FE0F} \u{3164}"));
+        assert_eq!(
+            shown(Some("Ok\u{FE0F} \u{3164}")),
+            Some("Ok\u{FE0F} \u{3164}")
+        );
         assert!(has_words("\u{2764}\u{FE0F}"));
     }
 }
