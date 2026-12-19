@@ -242,7 +242,7 @@ impl CallScreen {
         only_one.set_margin_start(18);
         only_one.set_margin_end(18);
         only_one.set_visible(false);
-        only_one.set_widget_name("voice.call.only_output");
+        only_one.set_widget_name("voice.call.only_output_headphones");
         let foot = gtk::Box::new(gtk::Orientation::Vertical, 0);
         foot.set_margin_bottom(22);
         foot.set_vexpand(false);
