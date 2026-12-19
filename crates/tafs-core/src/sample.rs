@@ -168,6 +168,7 @@ pub fn card(w: &WordBook, key: &str) -> Result<Card, WordsError> {
             calls: Some(CallsTotal {
                 limit,
                 used: Some(used),
+                remaining: Some(limit - used),
                 window: day()?,
             }),
             total: None,
@@ -415,6 +416,7 @@ pub fn full_cards(
                 calls: Some(CallsTotal {
                     limit: 40,
                     used: Some(12),
+                    remaining: Some(28),
                     window: day()?,
                 }),
             }

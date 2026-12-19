@@ -344,6 +344,60 @@ fn a_count_over_its_limit_reads_in_kiffs_words() {
     );
 }
 
+/// A Card's money total: what's left is KIFF's `remaining` as served, €500 here, never the limit
+/// minus the use (€1,000 − €200 = €800).
+#[test]
+fn a_cards_money_left_is_kiffs_remaining_on_home() {
+    let w = en();
+    let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+    let total = &mut answer["tafs"][0]["card"]["cards"][0]["total"];
+    total["limit"]["minor"] = 100000.into();
+    total["used"]["minor"] = 20000.into();
+    total["remaining"] = serde_json::json!({"minor": 50000, "unit": "EUR", "scale": 2});
+    let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
+    let line = home::taf(&w, &h.tafs[0])
+        .unwrap()
+        .card
+        .unwrap()
+        .line(&w)
+        .unwrap()
+        .unwrap();
+    assert!(
+        line.starts_with("€500 ") && !line.contains("€800"),
+        "{line}"
+    );
+}
+
+/// A Card's count of calls: what's left is KIFF's `remaining` as served, never the limit minus
+/// the use; with none served, the limit and "use unavailable".
+#[test]
+fn a_cards_calls_left_are_kiffs_remaining_on_home() {
+    let w = en();
+    let line = |calls: Value| {
+        let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
+        let card = &mut answer["tafs"][0]["card"]["cards"][0];
+        card.as_object_mut().unwrap().remove("total");
+        card["calls"] = calls;
+        let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
+        home::taf(&w, &h.tafs[0])
+            .unwrap()
+            .card
+            .unwrap()
+            .line(&w)
+            .unwrap()
+            .unwrap()
+    };
+    // KIFF's 5, not 40 − 12.
+    assert_eq!(
+        line(
+            serde_json::json!({"limit": 40, "used": 12, "remaining": 5, "window": "calendar_day"})
+        ),
+        "5 calls left today of 40"
+    );
+    let none = line(serde_json::json!({"limit": 40, "used": 12, "window": "calendar_day"}));
+    assert!(none.starts_with("40 ") && !none.contains("28"), "{none}");
+}
+
 #[test]
 fn a_scale_past_eighteen_is_unreadable_on_home_and_held_calls() {
     use tafs_core::held::{held, read_held};
@@ -360,9 +414,9 @@ fn a_scale_past_eighteen_is_unreadable_on_home_and_held_calls() {
             line.as_deref().is_none_or(|l| !l.contains('€')),
             "{scale}: {line:?}"
         );
-        // The used alone unreadable: use unavailable, never a figure from it.
+        // What's left alone unreadable: use unavailable, never a figure from it or from the use.
         let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
-        answer["tafs"][0]["card"]["cards"][0]["total"]["used"]["scale"] = scale.into();
+        answer["tafs"][0]["card"]["cards"][0]["total"]["remaining"]["scale"] = scale.into();
         let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
         let line = home::taf(&w, &h.tafs[0])
             .unwrap()
