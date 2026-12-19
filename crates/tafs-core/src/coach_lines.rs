@@ -1830,8 +1830,8 @@ fn card(
                 })
             }
             None => {
-                // Nothing is agreed to unseen: Agree only under the rules it names, drawn above it.
-                let unseen = c.offers_agree() && !thread.agreed_notice_shown(shown);
+                // Nothing is agreed to unseen: Agree only where tafs cloud says its notice was drawn.
+                let unseen = !c.may_agree();
                 Card::Confirm {
                     id: c.id.clone(),
                     text: c.text.clone().unwrap_or_default(),

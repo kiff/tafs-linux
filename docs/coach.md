@@ -198,10 +198,10 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   card in their own words ("Approve", "€50") and none at all when the card shows it, and
   "Answered the card above" under words that answered a card. Coach's words full width, its
   Markdown as formatting, under "Worked for 1 min 1 s ›", which opens its steps in Coach's words.
-- **Agree only under rules drawn above it,** as tafs cloud checks at Agree and every app does
-  (`SetupThread::agreed_notice_shown`): a confirm that offers Agree must name a notice (`agrees`) drawn in the same
-  chat at or before it, carrying a `rules` list and a non-blank row of text for each rule (one row at least). Otherwise
-  it has no Agree, says the rules didn't come through (`coach.rules_not_shown`) with Try again, which reads the thread
+- **Agree only under rules drawn above it,** by tafs cloud's word on each confirm (`agreeable`,
+  `Component::may_agree`): the check it runs at Agree, that the notice the confirm names (`agrees`) was drawn whole in
+  the same chat at or before it, served with the confirm. The app keeps no copy of it. Where tafs cloud says no, or
+  says nothing, the confirm has no Agree, says the rules didn't come through (`coach.rules_not_shown`) with Try again, which reads the thread
   again, and keeps its other choices ("Change them"), which agree to nothing.
 - **Each card by its kind:** a notice in its tone; a confirm's question and choices, answered here; a
   questions card's questions and choices, picked here with "1 of 2 answered", Something else… and
