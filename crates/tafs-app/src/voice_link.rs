@@ -8,7 +8,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tafs_core::voice::VoiceStart;
@@ -32,11 +32,13 @@ enum Ask {
     Hangup,
 }
 
-/// The open call: End call, and Mute from the call bar. (The socket's `stop`, the tap, waits for
-/// the design to draw it.)
+/// The open call: End call, Mute from the call bar or the call screen, and the output Audio picks.
+/// (The socket's `stop`, the tap, waits for the design to draw it.)
 pub struct Link {
     asks: mpsc::Sender<Ask>,
     muted: Arc<AtomicBool>,
+    speaker: mpsc::Sender<Play>,
+    playing_on: Arc<Mutex<Option<String>>>,
 }
 
 impl Link {
@@ -49,6 +51,17 @@ impl Link {
     pub fn set_muted(&self, muted: bool) {
         self.muted.store(muted, Ordering::Relaxed);
     }
+
+    /// Audio's pick: the voice plays on the output named, or on the default with none. The voice
+    /// queued carries on there; an output that can't open leaves the call where it was.
+    pub fn use_output(&self, sink: Option<String>) {
+        let _ = self.speaker.send(Play::Output(sink));
+    }
+
+    /// The output the voice plays on: the one picked once it opened, none for the default.
+    pub fn output(&self) -> Option<String> {
+        self.playing_on.lock().map(|o| o.clone()).unwrap_or(None)
+    }
 }
 
 enum Play {
@@ -56,6 +69,8 @@ enum Play {
     Frame(u64, Vec<u8>),
     /// Drop what the audio server holds.
     Flush,
+    /// Play on this output from now (the default with none).
+    Output(Option<String>),
 }
 
 /// Where the voice is played: the call's speaker, or a test's record of what was written.
@@ -64,6 +79,11 @@ trait Sink {
     fn play(&mut self, frame: &[u8]) -> bool;
     /// Drops what's queued for playing now.
     fn stop_playing(&mut self);
+    /// Plays on the output named from now, or on the default with none; false, and where it was,
+    /// when it can't open there.
+    fn use_output(&mut self, _sink: Option<&str>) -> bool {
+        false
+    }
 }
 
 /// Where the call's voice comes from: the microphone, or a test's.
@@ -89,6 +109,16 @@ impl Sink for Audio {
     }
     fn stop_playing(&mut self) {
         Audio::stop_playing(self)
+    }
+    fn use_output(&mut self, sink: Option<&str>) -> bool {
+        match Audio::speaker_on(sink) {
+            Some(there) => {
+                // The old stream is freed as it's replaced.
+                *self = there;
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -143,6 +173,9 @@ pub fn open(
 ) -> Link {
     let (asks, asked) = mpsc::channel();
     let muted = Arc::new(AtomicBool::new(false));
+    let (to_speaker, speaker_rx) = mpsc::channel();
+    let playing_on = Arc::new(Mutex::new(None));
+    let (picks, picked, picked_on) = (to_speaker.clone(), playing_on.clone(), playing_on);
     let (muting, muted_told) = (muted.clone(), muted.clone());
     std::thread::spawn(move || {
         let tell = |h: Heard| heard.send_blocking(h).is_ok();
@@ -170,7 +203,7 @@ pub fn open(
                 let (frames, heard_frames) = mpsc::sync_channel(8);
                 let listening = Arc::new(AtomicBool::new(true));
                 record(mic, frames, listening.clone(), muting);
-                let playing = speaker.map(play);
+                let playing = speaker.map(|s| play_on(s, to_speaker, speaker_rx, picked));
                 let every = Duration::from_millis(voice_socket::MIC_EVERY_MS);
                 let why = run_muted(
                     ws,
@@ -202,7 +235,12 @@ pub fn open(
             }
         }
     });
-    Link { asks, muted }
+    Link {
+        asks,
+        muted,
+        speaker: picks,
+        playing_on: picked_on,
+    }
 }
 
 type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
@@ -340,8 +378,21 @@ fn record(
 
 /// The speaker: the voice's frames as they come; a flush, or the call's end, drops what's
 /// queued.
-fn play(mut speaker: impl Sink + Send + 'static) -> Speaker {
+#[cfg(test)]
+fn play(speaker: impl Sink + Send + 'static) -> Speaker {
     let (queue, rx) = mpsc::channel();
+    play_on(speaker, queue, rx, Arc::new(Mutex::new(None)))
+}
+
+/// `play`, on a queue Audio's pick also reaches: a pick reopens the speaker on that output and
+/// `playing_on` says it once it's open. A write that fails tries the default once (the output
+/// picked unplugged) before the speaker is given up.
+fn play_on(
+    mut speaker: impl Sink + Send + 'static,
+    queue: mpsc::Sender<Play>,
+    rx: mpsc::Receiver<Play>,
+    playing_on: Arc<Mutex<Option<String>>>,
+) -> Speaker {
     let generation = Arc::new(AtomicU64::new(0));
     let (played, dropped) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
     let now = generation.clone();
@@ -353,7 +404,14 @@ fn play(mut speaker: impl Sink + Send + 'static) -> Speaker {
                     if queued != now.load(Ordering::SeqCst) {
                         continue;
                     }
-                    if !speaker.play(&f) {
+                    let played = speaker.play(&f)
+                        || (speaker.use_output(None) && {
+                            if let Ok(mut on) = playing_on.lock() {
+                                *on = None;
+                            }
+                            speaker.play(&f)
+                        });
+                    if !played {
                         // The speaker is gone: this frame and every one already queued are dropped.
                         lost.fetch_add(1, Ordering::SeqCst);
                         while let Ok(p) = rx.try_recv() {
@@ -366,6 +424,13 @@ fn play(mut speaker: impl Sink + Send + 'static) -> Speaker {
                     wrote.fetch_add(1, Ordering::SeqCst);
                 }
                 Play::Flush => speaker.stop_playing(),
+                Play::Output(sink) => {
+                    if speaker.use_output(sink.as_deref()) {
+                        if let Ok(mut on) = playing_on.lock() {
+                            *on = sink;
+                        }
+                    }
+                }
             }
         }
     });
@@ -1433,5 +1498,123 @@ mod tests {
                 Wrote::Flush
             ]
         );
+    }
+}
+
+/// Audio's pick on the speaker's own queue.
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    /// A speaker on one output at a time: it opens only where `there` lists, writes fail on the
+    /// one named `gone`, and `log` says each frame with the output it played on.
+    struct Outputs {
+        on: Option<String>,
+        there: Vec<Option<String>>,
+        gone: Arc<Mutex<Option<String>>>,
+        log: mpsc::Sender<(Option<String>, Vec<u8>)>,
+    }
+
+    impl Sink for Outputs {
+        fn play(&mut self, frame: &[u8]) -> bool {
+            if self.on.is_some() && *self.gone.lock().unwrap() == self.on {
+                return false;
+            }
+            self.log.send((self.on.clone(), frame.to_vec())).is_ok()
+        }
+        fn stop_playing(&mut self) {}
+        fn use_output(&mut self, sink: Option<&str>) -> bool {
+            let sink = sink.map(str::to_string);
+            if !self.there.contains(&sink) {
+                return false;
+            }
+            self.on = sink;
+            true
+        }
+    }
+
+    /// The speaker, Audio's queue to it, the output it says it plays on, the output to make
+    /// go away, and what it played.
+    type Opened = (
+        Speaker,
+        mpsc::Sender<Play>,
+        Arc<Mutex<Option<String>>>,
+        Arc<Mutex<Option<String>>>,
+        mpsc::Receiver<(Option<String>, Vec<u8>)>,
+    );
+
+    fn speaker(there: &[Option<&str>]) -> Opened {
+        let (log, heard) = mpsc::channel();
+        let gone = Arc::new(Mutex::new(None));
+        let sink = Outputs {
+            on: None,
+            there: there.iter().map(|s| s.map(str::to_string)).collect(),
+            gone: gone.clone(),
+            log,
+        };
+        let (queue, rx) = mpsc::channel();
+        let playing_on = Arc::new(Mutex::new(None));
+        let picks = queue.clone();
+        let s = play_on(sink, queue, rx, playing_on.clone());
+        (s, picks, playing_on, gone, heard)
+    }
+
+    fn next(heard: &mpsc::Receiver<(Option<String>, Vec<u8>)>) -> (Option<String>, Vec<u8>) {
+        heard.recv_timeout(Duration::from_secs(2)).expect("a frame")
+    }
+
+    /// A pick plays what comes next there and says it once it's open; one that can't open
+    /// leaves the voice where it was.
+    #[test]
+    fn a_pick_plays_there_and_one_that_cant_open_stays() {
+        let (s, picks, playing_on, _gone, heard) = speaker(&[None, Some("headset")]);
+        s.frame(vec![1]);
+        assert_eq!(next(&heard), (None, vec![1]));
+        picks.send(Play::Output(Some("headset".into()))).unwrap();
+        s.frame(vec![2]);
+        assert_eq!(next(&heard), (Some("headset".into()), vec![2]));
+        assert_eq!(playing_on.lock().unwrap().as_deref(), Some("headset"));
+        picks.send(Play::Output(Some("not there".into()))).unwrap();
+        s.frame(vec![3]);
+        assert_eq!(next(&heard), (Some("headset".into()), vec![3]));
+        assert_eq!(playing_on.lock().unwrap().as_deref(), Some("headset"));
+        picks.send(Play::Output(None)).unwrap();
+        s.frame(vec![4]);
+        assert_eq!(next(&heard), (None, vec![4]));
+        assert_eq!(*playing_on.lock().unwrap(), None);
+    }
+
+    /// The output picked going away mid-call: the frame it couldn't play plays on the default,
+    /// and the voice carries on there.
+    #[test]
+    fn the_output_picked_gone_the_voice_goes_back_to_the_default() {
+        let (s, picks, playing_on, gone, heard) = speaker(&[None, Some("headset")]);
+        picks.send(Play::Output(Some("headset".into()))).unwrap();
+        s.frame(vec![1]);
+        assert_eq!(next(&heard), (Some("headset".into()), vec![1]));
+        *gone.lock().unwrap() = Some("headset".into());
+        s.frame(vec![2]);
+        s.frame(vec![3]);
+        assert_eq!(next(&heard), (None, vec![2]));
+        assert_eq!(next(&heard), (None, vec![3]));
+        assert_eq!(*playing_on.lock().unwrap(), None);
+        // Each frame counted played, none dropped (the count follows the write).
+        let counted = Instant::now();
+        while s.counts() != (3, 0) && counted.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(s.counts(), (3, 0));
+    }
+
+    /// A speaker that can't open anywhere else is given up as before: nothing more plays.
+    #[test]
+    fn a_speaker_with_nowhere_to_go_is_given_up() {
+        let (s, picks, _playing_on, gone, heard) = speaker(&[Some("headset")]);
+        picks.send(Play::Output(Some("headset".into()))).unwrap();
+        s.frame(vec![1]);
+        assert_eq!(next(&heard), (Some("headset".into()), vec![1]));
+        *gone.lock().unwrap() = Some("headset".into());
+        s.frame(vec![2]);
+        assert!(heard.recv_timeout(Duration::from_millis(300)).is_err());
     }
 }
