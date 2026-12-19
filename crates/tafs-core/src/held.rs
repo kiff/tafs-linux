@@ -311,7 +311,7 @@ pub fn shown(text: Option<&str>) -> Option<&str> {
     text.filter(|t| {
         one_line(t)
             .chars()
-            .any(|c| !c.is_whitespace() && !hidden(c))
+            .any(|c| !c.is_whitespace() && !draws_nothing(c))
     })
 }
 
@@ -326,6 +326,41 @@ pub fn has_words(text: &str) -> bool {
 /// U+E007F.
 fn hidden(c: char) -> bool {
     matches!(c, '\u{00AD}' | '\u{180E}' | '\u{200B}'..='\u{200D}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{206A}'..='\u{206F}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// Whether a character draws nothing as tafs cloud's own check counts it: `hidden`, or one of the
+/// others the held-shown table's B2i lists: U+034F, U+0600 to U+0605, U+061C, U+06DD, U+070F,
+/// U+0890, U+0891, U+08E2, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, U+17B4, U+17B5,
+/// U+180B to U+180D, U+180F, the blank braille cell U+2800, the variation selectors U+FE00 to
+/// U+FE0F, U+FFF9 to U+FFFB, U+110BD, U+110CD, U+13430 to U+1343F, U+1BCA0 to U+1BCA3 and U+1D173
+/// to U+1D17A. Only for whether words show (`shown`): nothing is stripped by it, so inside real
+/// words they're drawn as sent and an emoji keeps its selector (B1h), as Android's `drawsNothing`.
+fn draws_nothing(c: char) -> bool {
+    hidden(c)
+        || matches!(
+            c,
+            '\u{034F}'
+                | '\u{0600}'..='\u{0605}'
+                | '\u{061C}'
+                | '\u{06DD}'
+                | '\u{070F}'
+                | '\u{0890}'..='\u{0891}'
+                | '\u{08E2}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180D}'
+                | '\u{180F}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FFA0}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+        )
 }
 
 /// KIFF's words on one line, as lists draw them (the held-shown table's `reason`): direction
@@ -1398,5 +1433,28 @@ mod tests {
             let e = &read_held(held.as_bytes()).unwrap()[0];
             assert_eq!(details(e), case.lines, "{}", case.name);
         }
+    }
+
+    /// The held-shown table's B2i: words of only the other characters tafs cloud's own check
+    /// counts as drawing nothing are no words, alone, together or with spaces, so the hold has no
+    /// reason. Inside real words they're drawn as sent (B1h): an emoji keeps its selector.
+    #[test]
+    fn words_of_only_b2i_characters_are_no_words() {
+        // One of each B2i range's ends, as the row's reason sends them.
+        let each = "\u{034F}\u{0600}\u{0605}\u{061C}\u{06DD}\u{070F}\u{0890}\u{0891}\u{08E2}\u{115F}\u{1160}\u{17B4}\u{17B5}\u{180B}\u{180D}\u{180F}\u{2800}\u{3164}\u{FE00}\u{FE0F}\u{FFA0}\u{FFF9}\u{FFFB}\u{110BD}\u{110CD}\u{13430}\u{1343F}\u{1BCA0}\u{1BCA3}\u{1D173}\u{1D17A}";
+        let mut all = String::new();
+        for c in each.chars() {
+            assert!(!has_words(&format!(" {c} ")), "U+{:04X}", c as u32);
+            all.push(c);
+            all.push(' ');
+        }
+        assert!(!has_words(&all));
+        assert_eq!(
+            shown(Some("Ok\u{FE0F} \u{3164}")),
+            Some("Ok\u{FE0F} \u{3164}")
+        );
+        assert!(has_words("\u{2764}\u{FE0F}"));
+        // `hidden` strips (the notice's rows draw through it), so B2i's characters stay out of it.
+        assert!(each.chars().all(|c| !hidden(c)));
     }
 }
