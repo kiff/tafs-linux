@@ -202,3 +202,39 @@ fn blank_lines_are_dropped_and_cards_are_drawn_in_the_drafts_order() {
     )
     .is_ok());
 }
+
+/// Every row of the shared table every app's sign check reads (`shared/vectors/sign-check.json`)
+/// comes out as it says: signed with KIFF's lines Card by Card in the draft's order, or refused
+/// for the one reason it names.
+#[test]
+fn every_row_of_the_shared_sign_check_table_comes_out_as_it_says() {
+    let path = format!(
+        "{}/../../shared/vectors/sign-check.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let vector: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let rows = vector["rows"].as_array().unwrap();
+    assert!(rows.len() >= 30);
+    for row in rows {
+        let name = row["name"].as_str().unwrap();
+        let draft = row["draft"].as_str().unwrap().as_bytes();
+        let preview = Some(&row["preview"]).filter(|p| !p.is_null());
+        let agent = row["agent"].as_str().unwrap_or_default();
+        let came = check(draft, preview, agent);
+        match (&row["out"]["sign"], &row["out"]["refuse"]) {
+            (Value::Array(cards), _) => {
+                let checked = came.unwrap_or_else(|why| panic!("{name}: refused {}", why.name()));
+                let lines: Vec<Vec<String>> =
+                    checked.cards.iter().map(|c| c.lines.clone()).collect();
+                let want: Vec<Vec<String>> =
+                    serde_json::from_value(Value::Array(cards.clone())).unwrap();
+                assert_eq!(lines, want, "{name}");
+                assert_eq!(checked.body, draft, "{name}: the exact bytes");
+            }
+            (_, Value::String(why)) => {
+                assert_eq!(came.err().map(Refused::name), Some(why.as_str()), "{name}");
+            }
+            _ => panic!("{name}: a row says sign or refuse"),
+        }
+    }
+}
