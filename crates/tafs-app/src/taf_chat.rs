@@ -380,6 +380,8 @@ fn start_call(p: &Rc<Page>) {
             if muted {
                 set_muted(p, true);
             }
+        } else if muted {
+            set_muted(p, true);
         }
         return;
     }
@@ -498,6 +500,7 @@ fn call_screen(
 ) -> Rc<crate::voice_call::CallScreen> {
     let about = p.voice.borrow().as_ref().and_then(|a| a.words.clone());
     let (weak, small) = (Rc::downgrade(p), Rc::downgrade(p));
+    let (mute, pick, on) = (Rc::downgrade(p), Rc::downgrade(p), Rc::downgrade(p));
     let screen = crate::voice_call::CallScreen::new(
         p.w.clone(),
         &p.taf.name,
@@ -512,6 +515,23 @@ fn call_screen(
             if let Some(p) = weak.upgrade() {
                 end_call(&p);
             }
+        }),
+        Rc::new(move |muted| {
+            if let Some(p) = mute.upgrade() {
+                set_muted(&p, muted);
+            }
+        }),
+        // Audio's pick: the call's speaker plays there from now.
+        Rc::new(move |sink| {
+            if let Some(p) = pick.upgrade() {
+                if let Some(link) = p.link.borrow().as_ref() {
+                    link.use_output(sink);
+                }
+            }
+        }),
+        Rc::new(move || {
+            on.upgrade()
+                .and_then(|p| p.link.borrow().as_ref().and_then(|l| l.output()))
         }),
     );
     p.call_layer.add_overlay(&screen.root);
@@ -715,8 +735,8 @@ fn open_full(p: &Rc<Page>) {
     }
 }
 
-/// Mute or Unmute from the bar: the microphone's frames go as silence until Unmute, and the
-/// status says Muted.
+/// Mute or Unmute from the bar or the call screen: the microphone's frames go as silence until
+/// Unmute, and the status says Muted on both.
 fn set_muted(p: &Rc<Page>, muted: bool) {
     if let Some(link) = p.link.borrow().as_ref() {
         link.set_muted(muted);

@@ -25,7 +25,7 @@ thread_local! {
     /// file, the first n (all but the last unless named), for a screenshot. Nothing is sent.
     static CALL_FILE: RefCell<Option<(PathBuf, Option<usize>)>> = const { RefCell::new(None) };
     /// `--call-small[=muted]`: the call from files is made small at once, its bar over the chat,
-    /// muted if named.
+    /// muted if named. `--call-muted`: muted on the full call screen.
     static SMALL: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     /// The account's voice as last read this session: a yes given here stands at once.
     static ACCOUNT: RefCell<Option<VoiceAccount>> = const { RefCell::new(None) };
@@ -42,6 +42,11 @@ pub fn use_file(arg: &str) {
 
 pub fn make_small(muted: bool) {
     SMALL.with(|s| s.set((true, muted)));
+}
+
+/// `--call-muted`: the call from files stays full and is muted.
+pub fn mute_on_screen() {
+    SMALL.with(|s| s.set((false, true)));
 }
 
 /// Taken once: whether the call from files opens made small, and muted.
