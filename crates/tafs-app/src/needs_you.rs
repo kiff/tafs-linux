@@ -1035,16 +1035,16 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
     } else if let Some(unread) = &c.amount_unread {
         face.append(&text(unread, 16, 600, &["tafs-amber-text"]));
     }
-    face.append(&text(&c.summary, 16, 600, &["tafs-ink"]));
+    // The whole summary, wrapped as long as it is. With no money it leads, at an action's size, so
+    // an identifier never reads as supporting text (the design book's page 3, as the iPad's).
+    if c.leads_with_money() {
+        face.append(&text(&c.summary, 16, 600, &["tafs-ink"]));
+    } else {
+        face.append(&text(&c.summary, 22, 700, &["tafs-ink"]));
+    }
     if !c.context.is_empty() {
         face.append(&text(&c.context, 14, 400, &["tafs-soft"]));
     }
-    let chip = gtk::Label::new(Some(&c.reason));
-    chip.add_css_class("tafs-chip");
-    chip.set_halign(gtk::Align::Start);
-    chip.set_wrap(true);
-    chip.set_xalign(0.0);
-    face.append(&chip);
     // One sentence for a screen reader: the taf, what it asks, when it lapses.
     face.update_property(&[gtk::accessible::Property::Label(&c.sentence)]);
     p.append(&face);
@@ -1085,6 +1085,20 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
         }
         e.set_child(Some(&b));
         p.append(&e);
+    }
+    // KIFF's ask, every line of it, in its own amber band right above the answers (the design
+    // book's page 3), not up with the amount. The card's one sentence already says it, so a screen
+    // reader isn't told it twice.
+    if c.asks_in_band() {
+        let band = gtk::Label::new(Some(&c.reason));
+        band.add_css_class("tafs-ask-band");
+        band.set_use_markup(false);
+        band.set_wrap(true);
+        band.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        band.set_xalign(0.0);
+        band.set_hexpand(true);
+        band.update_state(&[gtk::accessible::State::Hidden(true)]);
+        p.append(&band);
     }
 
     match &c.answers {
@@ -1537,6 +1551,39 @@ mod tests {
         // Each card passes its own hand, as Home listed it.
         assert!(this.contains("(&send.grant, &send.hand, hands, aside)"));
         assert!(this.contains("(&turn.grant, &turn.hand, hands, aside)"));
+    }
+
+    /// The design book's page 3 on a held call's card: with no money the summary leads at an
+    /// action's size; KIFF's ask is no chip up in the face but its own band after the details,
+    /// right above "nothing is sent" and the answers, hidden from a screen reader (the face's one
+    /// sentence says it); nothing on the face is cut short.
+    #[test]
+    fn a_held_card_lets_the_action_lead_and_its_ask_sits_above_the_answers() {
+        let this = include_str!("needs_you.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        let card = &this[this.find("pub fn held_card(").unwrap()..];
+        let card = &card[..card.find("\n}\n").unwrap()];
+        assert!(card.contains("if c.leads_with_money() {"));
+        assert!(
+            card.contains("text(&c.summary, 22, 700,"),
+            "the action's size"
+        );
+        assert!(!card.contains("tafs-chip"), "no chip in the face");
+        let details = card
+            .find("if let Some((heading, lines)) = &c.details")
+            .unwrap();
+        let band = card.find("if c.asks_in_band() {").expect("the band");
+        let answers = card.find("match &c.answers {").unwrap();
+        assert!(
+            details < band && band < answers,
+            "after the details, right above the answers"
+        );
+        let drawn = &card[band..answers];
+        assert!(drawn.contains("tafs-ask-band") && drawn.contains("State::Hidden(true)"));
+        assert!(
+            !card.contains("ellipsize") && !card.contains("set_lines"),
+            "never cut"
+        );
     }
 
     /// A step's host line is one left-to-right isolated run, wrapped and never cut: in Arabic,
