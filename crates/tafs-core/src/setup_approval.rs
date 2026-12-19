@@ -303,10 +303,12 @@ pub fn offers_built(grant: Option<&Grant>, card_grant: &str, shown_digest: Optio
     })
 }
 
-/// Whether a `built_cards` ask is one this computer signs: `kiff.request.v1`, no message of its
-/// own, and KIFF's draft route alone. Its body is then held to KIFF's preview (`sign_check`).
-pub fn signs_built(ask: &Ask) -> Option<&Request> {
-    (ask.step == BUILT_CARDS
+/// Whether a `built_cards` ask is one this computer signs: asked for on this tap (`offered`),
+/// `kiff.request.v1`, no message of its own, and KIFF's draft route alone. Its body is then held
+/// to KIFF's preview (`sign_check`).
+pub fn signs_built(ask: &Ask, offered: bool) -> Option<&Request> {
+    (offered
+        && ask.step == BUILT_CARDS
         && ask.scheme.as_deref() == Some(REQUEST_SCHEME)
         && ask.message.is_empty())
     .then_some(())?;

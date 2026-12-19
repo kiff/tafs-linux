@@ -839,7 +839,7 @@ mod tests {
                 let card = code.find("fn approve_card(").unwrap();
                 let at = |what: &str| card + code[card..].find(what).unwrap();
                 assert!(at("setup_approval::offers_built(") < at("setup_approval::ask_body("));
-                assert!(at("setup_approval::signs_built(&ask)") < at("p.built_cards("));
+                assert!(at("setup_approval::signs_built(&ask, built)") < at("p.built_cards("));
                 let start = code.find("fn approve_card(").unwrap();
                 let at = |what: &str| start + code[start..].find(what).unwrap();
                 let (checked, act, approved, came, reported) = (
