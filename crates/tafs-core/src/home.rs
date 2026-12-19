@@ -117,6 +117,9 @@ pub struct Rule {
 pub struct Total<V> {
     pub limit: V,
     pub used: Option<V>,
+    /// What's left, as KIFF serves it: the face shows this, never the limit minus the use.
+    #[serde(default)]
+    pub remaining: Option<V>,
     pub window: String,
     #[serde(default)]
     pub window_words: Option<WindowWords>,
@@ -861,6 +864,7 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
                     t.used.as_ref().and_then(Amount::money),
                     window(w, &t.window, t.window_words.as_ref())?,
                 );
+                m.remaining = t.remaining.as_ref().and_then(Amount::money);
                 m.extra = t.extra_room.as_ref().and_then(Amount::money);
                 m.base = t.base_limit.as_ref().and_then(Amount::money);
                 m.room_ends = t.room_window_end.map(|t| ends_words(w, t));
@@ -872,6 +876,7 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
             Some(t) => Some(CallsTotal {
                 limit: t.limit,
                 used: t.used,
+                remaining: t.remaining,
                 window: window(w, &t.window, t.window_words.as_ref())?,
             }),
             None => None,
@@ -887,13 +892,12 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
         let Some(limit) = rule.per_window.as_ref().and_then(Amount::money) else {
             return Ok(Some(Card::default()));
         };
+        // The use as tafs cloud read it, else none: never a zero worked out here. Nothing serves
+        // what's left on a merged Card, so its face shows the limit and says its use is unavailable.
         let used = match c.used.get(&rule.action) {
+            Some(_) if c.usage_unknown.contains(&rule.action) => None,
             Some(a) => a.money(),
-            None if c.usage_unknown.contains(&rule.action) => None,
-            None => Some(Money {
-                minor: 0,
-                ..limit.clone()
-            }),
+            None => None,
         };
         let window = window(w, &rule.window, rule.window_words.as_ref())?;
         return Ok(Some(Card {
@@ -902,18 +906,15 @@ fn shown_card(w: &WordBook, c: &CardSummary) -> Result<Option<Card>, WordsError>
         }));
     }
     if let Some(rule) = c.rules.iter().find(|r| r.count_per_window.is_some()) {
-        // No count is none used, unless KIFF couldn't read it.
-        let used = if c.usage_unknown.contains(&rule.action) {
-            None
-        } else {
-            Some(0)
-        };
+        // tafs cloud reads no count of calls for a merged Card: its use is unavailable, never a
+        // zero worked out here.
         let window = window(w, &rule.window, rule.window_words.as_ref())?;
         return Ok(Some(Card {
             total: None,
             calls: Some(CallsTotal {
                 limit: rule.count_per_window.unwrap(),
-                used,
+                used: None,
+                remaining: None,
                 window,
             }),
         }));

@@ -134,6 +134,11 @@ pub struct Grant {
     pub kind_floor: Option<String>,
     pub kind_known: bool,
     pub kind_unknown: bool,
+    /// The kinds KIFF lets the person sign the grant as (`kind_choices`, kiff/cloud
+    /// `handlers/kind_choices.go`), in KIFF's order: served beside the class and the floor, one
+    /// rule with what KIFF issues, never worked out here from them. None when KIFF serves none,
+    /// or a list of another shape: then nothing is offered.
+    pub kind_choices: Option<Vec<String>>,
     /// What KIFF does with the grant's calls on this Card (`gate`, kiff/cloud
     /// `handlers/card_gate.go`): `none`, `closed`, `asks`, `limits`, `open` or `unknown`; KIFF's
     /// own words for the values an opening holds for (`gate_when`); `access` when only the calls
@@ -388,6 +393,7 @@ fn grant(v: &Value) -> Read<Grant> {
         kind_floor: lenient_text(o, "kind_floor"),
         kind_known: field(o, "kind_known") == Some(&Value::Bool(true)),
         kind_unknown: field(o, "kind_unknown") == Some(&Value::Bool(true)),
+        kind_choices: lenient_texts(o, "kind_choices"),
         gate: lenient_text(o, "gate"),
         gate_when: lenient_text(o, "gate_when"),
         gate_why: lenient_text(o, "gate_why"),
@@ -399,6 +405,16 @@ fn grant(v: &Value) -> Read<Grant> {
 
 /// A field's text, or none when it's missing or of another shape: what a grant may do, by kind,
 /// is drawn only from what KIFF sent as it should, and never fails the draft's read.
+/// A list of texts, read leniently: none when it's missing, not a list, or holds anything but
+/// text, so a list of another shape never fails the draft and offers nothing.
+fn lenient_texts(o: &Map<String, Value>, key: &str) -> Option<Vec<String>> {
+    field(o, key)?
+        .as_array()?
+        .iter()
+        .map(|v| v.as_str().map(|s| s.trim().to_string()))
+        .collect()
+}
+
 fn lenient_text(o: &Map<String, Value>, key: &str) -> Option<String> {
     field(o, key)
         .and_then(Value::as_str)
@@ -609,7 +625,7 @@ mod tests {
 
     #[test]
     fn setups_read_card_is_read_from_kiffs_preview_only_as_that_grants() {
-        let one = r#"{"id":"setup-reads-g1","grants":[{"action":"stripe_get_balance","tool_class":"irreversible","kind_floor":"read","kind_unknown":true}],"lines":["Setup may read Stripe"]}"#;
+        let one = r#"{"id":"setup-reads-g1","grants":[{"action":"stripe_get_balance","tool_class":"irreversible","kind_choices":["read","irreversible","delete"],"kind_floor":"read","kind_unknown":true}],"lines":["Setup may read Stripe"]}"#;
         let c = setup_reads_card(one.as_bytes(), "g1").unwrap();
         assert_eq!(c.card_id.as_deref(), Some("setup-reads-g1"));
         assert_eq!(c.grants.as_ref().unwrap().len(), 1);
