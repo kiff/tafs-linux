@@ -34,6 +34,11 @@ pub struct App {
     pub needed_by: Option<Vec<UsedBy>>,
     /// Its live connections made under a taf that doesn't need it (`misplaced`).
     pub misplaced: Vec<Misplaced>,
+    /// Who keeps each of its connections' sign-in or key, by grant, in tafs cloud's words
+    /// ("Composio holds it", "tafs keeps it encrypted"): its `connections`' `route.holder_words`,
+    /// sent only with this device's signed grants read, drawn visible. A connection tafs cloud
+    /// names nobody for has none here, never a guess (the iPad's `holderLine`).
+    pub holders: std::collections::BTreeMap<String, String>,
     /// The app's key, one row per app (kiff/tafs `docs/api.md`, "One row per app"): tafs cloud
     /// merges an app's routes into one row, whose other fields are the chosen route's. None from a
     /// tafs cloud before it, and then the row is its entry.
@@ -254,6 +259,7 @@ impl App {
                         .ok()
                 })
                 .unwrap_or_default(),
+            holders: holders_of(v),
             // Read leniently, as the iPhone's: a key or route of another shape is unsaid, never
             // the app.
             app: v
@@ -544,9 +550,51 @@ pub fn merged(shown: Vec<App>, page: Vec<App>) -> Vec<App> {
             }
         }
         row.routes = routes;
+        for (grant, words) in other.holders {
+            row.holders.entry(grant).or_insert(words);
+        }
         rows[at] = row;
     }
     rows
+}
+
+/// An app's `connections`, read leniently for who keeps each: a connection without its grant, a
+/// route that isn't an object, or words that draw nothing are left out, never the app. The first a
+/// grant is named with stands.
+fn holders_of(v: &Value) -> std::collections::BTreeMap<String, String> {
+    let mut by = std::collections::BTreeMap::new();
+    for c in v
+        .get("connections")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(grant) = c
+            .get("grant")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+        else {
+            continue;
+        };
+        let words = c
+            .get("route")
+            .and_then(Value::as_object)
+            .and_then(|r| r.get("holder_words"))
+            .and_then(Value::as_str)
+            .filter(|w| crate::held::has_words(w));
+        if let Some(words) = words {
+            by.entry(grant.to_string())
+                .or_insert_with(|| crate::held::visible(words).trim().to_string());
+        }
+    }
+    by
+}
+
+/// Who keeps a connection's sign-in or key, in tafs cloud's words, as the iPad's `holderLine`:
+/// none when tafs cloud named nobody for that grant.
+pub fn holder<'a>(app: &'a App, grant: &str) -> Option<&'a str> {
+    app.holders.get(grant).map(String::as_str)
 }
 
 /// `ConnectRow.keys`: the names one app goes by across the catalog's forms: its entry's last part
@@ -772,6 +820,88 @@ mod tests {
         let page = ConnectApps::read(br#"{"apps":[{"entry":"a","name":"  ","line":5}]}"#).unwrap();
         assert_eq!(page.apps[0].name, None);
         assert_eq!(page.apps[0].line, None);
+    }
+
+    fn holders(connections: Value) -> App {
+        App::read(&serde_json::json!({"entry": "connector:composio:gmail", "app": "gmail", "state": "connected", "connections": connections})).unwrap()
+    }
+
+    fn conn(grant: &str, route: Value) -> Value {
+        serde_json::json!({"grant": grant, "taf": {"id": "t1", "name": "Rae"}, "route": route, "health": {"status": "connected"}})
+    }
+
+    /// 2.8, custody served: each connection says who keeps its sign-in or key in tafs cloud's
+    /// words, by grant.
+    #[test]
+    fn each_connection_says_who_keeps_it_in_tafs_cloud_s_words() {
+        let a = holders(serde_json::json!([
+            conn(
+                "g1",
+                serde_json::json!({"entry": "connector:composio:gmail", "holder": "composio", "holder_words": "Composio holds it"})
+            ),
+            conn(
+                "g2",
+                serde_json::json!({"entry": "gmail@1", "holder": "tafs", "holder_words": "tafs keeps it encrypted"})
+            ),
+        ]));
+        assert_eq!(holder(&a, "g1"), Some("Composio holds it"));
+        assert_eq!(holder(&a, "g2"), Some("tafs keeps it encrypted"));
+        assert_eq!(holder(&a, "g3"), None);
+    }
+
+    /// Never a guess: no words, words that draw nothing, a holder named without words, a route
+    /// of another shape or a connection without its grant say nothing, and the app still reads.
+    #[test]
+    fn nobody_named_says_nothing() {
+        let a = holders(serde_json::json!([
+            conn("none", serde_json::json!({"entry": "e", "holder": "composio"})),
+            conn("blank", serde_json::json!({"entry": "e", "holder_words": "  "})),
+            conn("hidden", serde_json::json!({"entry": "e", "holder_words": "\u{200b}\u{2066}\u{2069}"})),
+            conn("number", serde_json::json!({"entry": "e", "holder_words": 7})),
+            conn("noroute", serde_json::json!("composio")),
+            {"taf": {"id": "t1"}, "route": {"holder_words": "Composio holds it"}},
+        ]));
+        assert!(a.holders.is_empty());
+        assert!(holders(serde_json::json!("x")).holders.is_empty());
+        assert!(App::read(&serde_json::json!({"entry": "x"}))
+            .unwrap()
+            .holders
+            .is_empty());
+    }
+
+    /// Drawn visible: no direction characters, controls as spaces, trimmed. The first a grant is
+    /// named with stands.
+    #[test]
+    fn the_words_are_drawn_visible_and_the_first_stands() {
+        let a = holders(serde_json::json!([
+            conn(
+                "g1",
+                serde_json::json!({"entry": "e", "holder_words": " \u{202e}Composio\nholds it "})
+            ),
+            conn(
+                "g1",
+                serde_json::json!({"entry": "e", "holder_words": "Someone else"})
+            ),
+        ]));
+        assert_eq!(holder(&a, "g1"), Some("Composio holds it"));
+    }
+
+    /// Across pages, the row keeps every connection's holder both pages named.
+    #[test]
+    fn a_page_merged_keeps_both_pages_holders() {
+        let first = holders(serde_json::json!([conn(
+            "g1",
+            serde_json::json!({"entry": "connector:composio:gmail", "holder_words": "Composio holds it"})
+        )]));
+        let mut second = holders(serde_json::json!([conn(
+            "g2",
+            serde_json::json!({"entry": "gmail@1", "holder_words": "tafs keeps it encrypted"})
+        )]));
+        second.entry = "gmail@1".into();
+        let rows = merged(vec![first], vec![second]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(holder(&rows[0], "g1"), Some("Composio holds it"));
+        assert_eq!(holder(&rows[0], "g2"), Some("tafs keeps it encrypted"));
     }
 
     #[test]
