@@ -98,6 +98,7 @@ pub mod setup_approval;
 pub mod setup_shape;
 pub mod share;
 pub mod sidebar;
+pub mod sign_check;
 pub mod sign_in_needs;
 pub mod signed;
 pub mod signin;

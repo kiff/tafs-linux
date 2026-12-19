@@ -1,0 +1,198 @@
+//! Shown = signed, from this computer's own read of KIFF (kiff/tafs docs/coach.md, "Coach's tools
+//! step"), as Windows' and the phones' `SignCheck`: a draft tafs cloud built is signed only as KIFF
+//! words it for this computer. The computer sends the draft's exact bytes to KIFF's preview over
+//! its own session (`POST /v1/me/agent-drafts/preview`), and draws only the lines that preview
+//! answers, never tafs cloud's relayed words.
+//!
+//! `check` fails closed, and says why as every app's sign check says it:
+//! - `canonical`: the bytes aren't their own canonical JSON (JCS);
+//! - `preview`: KIFF's preview didn't come, or isn't an answer;
+//! - `keys`: a top-level key a draft doesn't carry;
+//! - `agent`: no step agent, or another agent, on the draft, in KIFF's answer or as a Card's
+//!   subject;
+//! - `digest`: a digest that isn't KIFF's for these bytes, or present on one side only;
+//! - `unworded`: a Card KIFF's preview doesn't word, or nothing to draw.
+
+use serde_json::{Map, Value};
+
+/// KIFF's preview of a draft alone, as this computer's session (kiff/cloud `previewDraft`).
+pub const DRAFT_PREVIEW_PATH: &str = "/v1/me/agent-drafts/preview";
+
+/// The top-level keys a draft carries (kiff/cloud `agentDraftBody`, as tafs cloud builds it):
+/// nothing else is signed.
+const DRAFT_KEYS: [&str; 6] = [
+    "agent_id",
+    "label",
+    "cards",
+    "no_tools",
+    "openings_digest",
+    "contract_digest",
+];
+
+/// Why a draft isn't signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    Canonical,
+    Preview,
+    Keys,
+    Agent,
+    Digest,
+    Unworded,
+}
+
+impl Refused {
+    /// The reason as the shared sign-check rows name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Refused::Canonical => "canonical",
+            Refused::Preview => "preview",
+            Refused::Keys => "keys",
+            Refused::Agent => "agent",
+            Refused::Digest => "digest",
+            Refused::Unworded => "unworded",
+        }
+    }
+}
+
+/// One Card as KIFF words it: its title and its lines, blank lines dropped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardWords {
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+/// A draft that passed: its exact bytes, and KIFF's own words for them, Card by Card in the
+/// draft's order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    pub body: Vec<u8>,
+    pub card_title: Option<String>,
+    pub cards: Vec<CardWords>,
+}
+
+/// `bytes`' canonical form (JCS), when they're a JSON value that has one: none for bytes that
+/// aren't JSON, or hold an integer past 2^53.
+pub fn canonical(bytes: &[u8]) -> Option<Vec<u8>> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    crate::jcs::canonical(&v).ok().map(String::into_bytes)
+}
+
+/// Whether `bytes` are already their own canonical form: a key written twice, spacing, another
+/// key order or a number written otherwise are not.
+fn own_canonical(bytes: &[u8]) -> bool {
+    canonical(bytes).is_some_and(|c| c == bytes)
+}
+
+fn text<'a>(o: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    o.get(key).and_then(Value::as_str)
+}
+
+/// `body` as signed and shown, when `preview`, KIFF's answer to this computer's preview of exactly
+/// those bytes, words every Card it holds and nothing else, for `agent`, the step's own agent;
+/// else why not. A preview that didn't come is `None`. KIFF's lines are matched to the draft's
+/// Cards by id and drawn in the draft's order, never the preview's; a blank line is dropped, and
+/// a Card left with none is unworded.
+pub fn check(body: &[u8], preview: Option<&Value>, agent: &str) -> Result<Checked, Refused> {
+    if agent.trim().is_empty() {
+        return Err(Refused::Agent);
+    }
+    if !own_canonical(body) {
+        return Err(Refused::Canonical);
+    }
+    let draft: Value = serde_json::from_slice(body).map_err(|_| Refused::Canonical)?;
+    let Some(preview) = preview.and_then(Value::as_object) else {
+        return Err(Refused::Preview);
+    };
+    let Some(draft) = draft
+        .as_object()
+        .filter(|d| d.keys().all(|k| DRAFT_KEYS.contains(&k.as_str())))
+    else {
+        return Err(Refused::Keys);
+    };
+    if text(draft, "agent_id") != Some(agent)
+        || text(preview, "agent_id").is_some_and(|said| said != agent)
+    {
+        return Err(Refused::Agent);
+    }
+    // Each digest the preview gave for these bytes is the one the body carries, and the body
+    // carries none it didn't give.
+    for digest in ["openings_digest", "contract_digest"] {
+        let given = text(preview, digest).filter(|g| !g.is_empty());
+        let carried = draft
+            .get(digest)
+            .filter(|v| !v.is_null())
+            .map(|v| v.as_str().unwrap_or(""));
+        if given != carried {
+            return Err(Refused::Digest);
+        }
+    }
+    let drafted = draft
+        .get("cards")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let worded = preview.get("cards").and_then(Value::as_array);
+    if drafted.is_empty() && draft.get("no_tools") != Some(&Value::Bool(true)) {
+        return Err(Refused::Unworded);
+    }
+    let Some(worded) = worded.filter(|w| w.len() == drafted.len()) else {
+        return Err(Refused::Unworded);
+    };
+    // KIFF's words by Card id; an id KIFF words twice words neither.
+    let mut by_id: std::collections::HashMap<&str, Option<&Map<String, Value>>> =
+        std::collections::HashMap::new();
+    for c in worded.iter().filter_map(Value::as_object) {
+        if let Some(id) = text(c, "id").filter(|i| !i.is_empty()) {
+            let twice = by_id.contains_key(id);
+            by_id.insert(id, if twice { None } else { Some(c) });
+        }
+    }
+    let mut ids = std::collections::HashSet::new();
+    let mut cards = Vec::new();
+    for card in &drafted {
+        // Card by Card in the draft's order, each the step's own agent's and worded: a Card for
+        // another subject, or none, gives that authority to someone the step doesn't name.
+        let Some(card) = card.as_object() else {
+            return Err(Refused::Unworded);
+        };
+        if text(card, "subject") != Some(agent) {
+            return Err(Refused::Agent);
+        }
+        let Some(id) = text(card, "id").filter(|i| !i.is_empty()) else {
+            return Err(Refused::Unworded);
+        };
+        if !ids.insert(id) {
+            return Err(Refused::Unworded);
+        }
+        let Some(Some(words)) = by_id.get(id) else {
+            return Err(Refused::Unworded);
+        };
+        let Some(lines) = words.get("lines").and_then(Value::as_array) else {
+            return Err(Refused::Unworded);
+        };
+        if !lines.iter().all(Value::is_string) {
+            return Err(Refused::Unworded);
+        }
+        let kept: Vec<String> = lines
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_string)
+            .collect();
+        if kept.is_empty() {
+            return Err(Refused::Unworded);
+        }
+        cards.push(CardWords {
+            title: text(words, "title").unwrap_or_default().to_string(),
+            lines: kept,
+        });
+    }
+    Ok(Checked {
+        body: body.to_vec(),
+        card_title: text(preview, "card_title").map(str::to_string),
+        cards,
+    })
+}
+
+#[cfg(test)]
+mod tests;
