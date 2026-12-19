@@ -14,6 +14,8 @@ fn card_ask(draft: &str, version: &str, message: String) -> Ask {
             draft: draft.into(),
             version: version.into(),
         }),
+        scheme: None,
+        request: None,
     }
 }
 
@@ -148,12 +150,13 @@ fn the_ask_and_the_report_go_where_tafs_cloud_takes_them() {
         report_path("taf1", "c2", "ask 3"),
         "/v1/tafs/taf1/components/c2/approval/ask%203"
     );
-    let body: Value = serde_json::from_slice(&ask_body("g1", "drf_1", "v7", Some("s_1"))).unwrap();
+    let body: Value =
+        serde_json::from_slice(&ask_body("g1", "drf_1", "v7", Some("s_1"), false)).unwrap();
     assert_eq!(
         body,
         serde_json::json!({"grant":"g1","draft":"drf_1","shown_draft":"v7","session":"s_1"})
     );
-    let body: Value = serde_json::from_slice(&ask_body("g1", "drf_1", "v7", None)).unwrap();
+    let body: Value = serde_json::from_slice(&ask_body("g1", "drf_1", "v7", None, false)).unwrap();
     assert!(body.get("session").is_none());
     // What came of it, never an answer: confirmed, or failed with why (trimmed, at most 500).
     assert_eq!(
@@ -195,4 +198,264 @@ fn the_report_is_signed_over_exactly_the_bytes_sent() {
     ] {
         assert!(vk.verify(&m, &sig).is_err());
     }
+}
+
+/// A connected grant this computer read whole: no browser, its digest rebuilt, never asked again.
+fn read_grant(extra: Value) -> crate::connections::Grant {
+    let mut base = serde_json::json!({
+        "id": "g1", "status": "connected", "text": "Refunds", "digest": "sha256:dg1",
+        "request": {"server": "https://stripe.example", "agent": "a1", "tools": [{"tool": "refund"}]},
+        "events": []
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        if k == "browser" {
+            base["request"]["browser"] = v.clone();
+        } else {
+            base[k] = v.clone();
+        }
+    }
+    let mut g = crate::connections::Grant::read(&base).unwrap();
+    g.digest_matches = true;
+    g
+}
+
+#[test]
+fn the_built_set_is_offered_from_a_grant_read_whole_with_its_digest_shown() {
+    let g = read_grant(serde_json::json!({}));
+    assert!(offers_built(Some(&g), "g1", Some("sha256:dg1")));
+    let hosted = read_grant(serde_json::json!({"browser": {"region": "eu"}}));
+    assert!(offers_built(Some(&hosted), "g1", Some("sha256:dg1")));
+    let no_driver = read_grant(serde_json::json!({"browser": {"driver": null}}));
+    assert!(offers_built(Some(&no_driver), "g1", Some("sha256:dg1")));
+}
+
+/// One row for each way the built set is never offered.
+#[test]
+fn the_built_set_is_never_offered() {
+    use serde_json::json;
+    let base = || read_grant(json!({}));
+    let mut mismatch = base();
+    mismatch.digest_matches = false;
+    let mut no_digest = base();
+    no_digest.digest = String::new();
+    let rows: Vec<(&str, Option<crate::connections::Grant>, &str, Option<&str>)> = vec![
+        ("no grant", None, "g1", Some("sha256:dg1")),
+        (
+            "another card's grant",
+            Some(base()),
+            "g2",
+            Some("sha256:dg1"),
+        ),
+        (
+            "a card naming no grant",
+            Some(base()),
+            "",
+            Some("sha256:dg1"),
+        ),
+        (
+            "the owner's own Chrome",
+            Some(read_grant(json!({"browser": {"driver": "extension"}}))),
+            "g1",
+            Some("sha256:dg1"),
+        ),
+        (
+            "a hosted driver named",
+            Some(read_grant(json!({"browser": {"driver": "hosted"}}))),
+            "g1",
+            Some("sha256:dg1"),
+        ),
+        (
+            "a driver of another shape",
+            Some(read_grant(json!({"browser": {"driver": 1}}))),
+            "g1",
+            Some("sha256:dg1"),
+        ),
+        (
+            "a browser this computer can't read",
+            Some(read_grant(json!({"browser": "hosted"}))),
+            "g1",
+            Some("sha256:dg1"),
+        ),
+        (
+            "a request that doesn't match its digest",
+            Some(mismatch),
+            "g1",
+            Some("sha256:dg1"),
+        ),
+        (
+            "a grant planque asked again",
+            Some(read_grant(
+                json!({"setup_reads_ask": {"tools": ["refund_read"], "digest": "sha256:ask"}}),
+            )),
+            "g1",
+            Some("sha256:dg1"),
+        ),
+        (
+            "a malformed ask again",
+            Some(read_grant(json!({"setup_reads_ask": "sha256:ask"}))),
+            "g1",
+            Some("sha256:dg1"),
+        ),
+        ("no digest shown", Some(base()), "g1", None),
+        (
+            "another digest shown",
+            Some(base()),
+            "g1",
+            Some("sha256:dg0"),
+        ),
+        ("a grant with no digest", Some(no_digest), "g1", Some("")),
+    ];
+    for (what, grant, card_grant, shown) in rows {
+        assert!(!offers_built(grant.as_ref(), card_grant, shown), "{what}");
+    }
+}
+
+#[test]
+fn the_built_set_is_asked_for_only_where_offered() {
+    let offered: Value =
+        serde_json::from_slice(&ask_body("g1", "drf_1", "v7", Some("s_1"), true)).unwrap();
+    assert_eq!(offered["can"], serde_json::json!(["built_cards"]));
+    let not: Value =
+        serde_json::from_slice(&ask_body("g1", "drf_1", "v7", Some("s_1"), false)).unwrap();
+    assert!(not.get("can").is_none());
+}
+
+const BUILT_BODY: &str = r#"{"agent_id":"agt_refunds","label":"Refunds","cards":[{"id":"c1"}]}"#;
+
+fn built(ask: &str) -> String {
+    format!(r#"{{"outcome":"sign","session":"s_9","ask":{ask}}}"#)
+}
+
+fn good_ask() -> String {
+    format!(
+        r#"{{"id":"ask_3","step":"built_cards","scheme":"kiff.request.v1","message":"","request":{{"id":"draft","method":"POST","path":"/v1/me/agent-drafts","body":{BUILT_BODY}}},"preview":{{"card_title":"tafs cloud's words"}},"reason":"Approve Refunds","key":"critical"}}"#
+    )
+}
+
+#[test]
+fn a_built_cards_ask_is_read_whole_and_signed_only_on_kiffs_draft_route() {
+    let Decision::Sign { ask, session } = Decision::read(built(&good_ask()).as_bytes()) else {
+        panic!("read");
+    };
+    assert_eq!(session.as_deref(), Some("s_9"));
+    assert_eq!(ask.step, BUILT_CARDS);
+    assert_eq!(ask.reason, "Approve Refunds");
+    let request = signs_built(&ask).expect("signed");
+    assert_eq!(request.path, "/v1/me/agent-drafts");
+    let body: Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(body, serde_json::from_str::<Value>(BUILT_BODY).unwrap());
+    // A built set is never the Card step's: its message isn't one this computer builds.
+    assert!(!signs_here(&ask, "drf_1", "v7", T));
+}
+
+/// The ask read whole: anything else beside it, or any key written twice, reads as nothing.
+#[test]
+fn a_built_cards_ask_of_any_other_shape_signs_nothing() {
+    let good = good_ask();
+    let rows: Vec<(&str, String)> = vec![
+        ("a key of its own", good.replacen(r#""key":"critical""#, r#""key":"critical","extra":1"#, 1)),
+        ("a kiff draft beside it", good.replacen(r#""key":"critical""#, r#""key":"critical","kiff":{"draft":"d","version":"v"}"#, 1)),
+        ("a key written twice", good.replacen(r#""message":"""#, r#""message":"","message":"""#, 1)),
+        ("a request key written twice", good.replacen(r#""method":"POST""#, r#""method":"PUT","method":"POST""#, 1)),
+        ("a body key written twice", good.replacen(r#""label":"Refunds""#, r#""label":"Other","label":"Refunds""#, 1)),
+        ("a request key of its own", good.replacen(r#""id":"draft""#, r#""id":"draft","extra":1"#, 1)),
+        ("a request missing its id", good.replacen(r#""id":"draft","#, "", 1)),
+        ("a body that isn't an object", good.replacen(BUILT_BODY, r#""{}""#, 1)),
+        ("no scheme", good.replacen(r#""scheme":"kiff.request.v1","#, "", 1)),
+        ("a message of another shape", good.replacen(r#""message":"""#, r#""message":null"#, 1)),
+        ("no request", good.replacen(&format!(r#""request":{{"id":"draft","method":"POST","path":"/v1/me/agent-drafts","body":{BUILT_BODY}}},"#), "", 1)),
+        ("a reason of another shape", good.replacen(r#""reason":"Approve Refunds""#, r#""reason":3"#, 1)),
+    ];
+    for (what, ask) in rows {
+        assert_eq!(
+            Decision::read(built(&ask).as_bytes()),
+            Decision::Unknown,
+            "{what}"
+        );
+    }
+    // Two asks in the answer: nothing is read.
+    let twice = format!(r#"{{"outcome":"sign","ask":{good},"ask":{good}}}"#);
+    assert_eq!(Decision::read(twice.as_bytes()), Decision::Unknown);
+}
+
+/// Read, but never signed: another scheme, a message to sign, or any route but KIFF's drafts.
+#[test]
+fn a_built_cards_ask_for_anything_but_kiffs_draft_route_is_never_signed() {
+    let good = good_ask();
+    let rows: Vec<(&str, String)> = vec![
+        (
+            "another scheme",
+            good.replacen("kiff.request.v1", "kiff.requests.v1", 1),
+        ),
+        (
+            "a message to sign",
+            good.replacen(r#""message":"""#, r#""message":"tafs.cards.v1|t|d|v""#, 1),
+        ),
+        (
+            "KIFF's preview route",
+            good.replacen(
+                r#""path":"/v1/me/agent-drafts""#,
+                r#""path":"/v1/me/agent-drafts/preview""#,
+                1,
+            ),
+        ),
+        (
+            "a draft's own route",
+            good.replacen(
+                r#""path":"/v1/me/agent-drafts""#,
+                r#""path":"/v1/me/agent-drafts/d_1/confirm""#,
+                1,
+            ),
+        ),
+        (
+            "the gateway's route",
+            good.replacen(
+                r#""path":"/v1/me/agent-drafts""#,
+                r#""path":"/v1/connections/batch""#,
+                1,
+            ),
+        ),
+        (
+            "another method",
+            good.replacen(r#""method":"POST""#, r#""method":"PUT""#, 1),
+        ),
+        (
+            "another request",
+            good.replacen(r#""id":"draft""#, r#""id":"connect""#, 1),
+        ),
+    ];
+    for (what, ask) in rows {
+        let Decision::Sign { ask, .. } = Decision::read(built(&ask).as_bytes()) else {
+            panic!("{what}: read");
+        };
+        assert!(signs_built(&ask).is_none(), "{what}");
+    }
+    // The Card step itself is never a built set.
+    let card = card_ask("drf_1", "v7", cards_message(T, "drf_1", "v7"));
+    assert!(signs_built(&card).is_none());
+}
+
+#[test]
+fn the_draft_kiff_made_is_reported_only_when_it_went() {
+    assert_eq!(
+        made_draft(br#"{"id":"dr_9","status":"draft"}"#).as_deref(),
+        Some("dr_9")
+    );
+    for none in [
+        &br#"{"id":""}"#[..],
+        br#"{"id":3}"#,
+        br#"{}"#,
+        br#"[]"#,
+        b"x",
+    ] {
+        assert_eq!(made_draft(none), None);
+    }
+    assert_eq!(
+        report_body_made(&Ok(()), Some("s_1"), Some("dr_9")),
+        br#"{"draft":"dr_9","result":"confirmed","session":"s_1"}"#
+    );
+    assert_eq!(
+        report_body_made(&Err("no".into()), Some("s_1"), Some("dr_9")),
+        br#"{"result":"failed","session":"s_1","why":"no"}"#
+    );
 }

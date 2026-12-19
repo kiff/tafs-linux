@@ -1815,14 +1815,18 @@ impl Page {
     /// 4. once the key answered, what came of it is reported, signed by the device key.
     ///
     /// The connection's step is never signed here; a closed PIN sheet sends and reports nothing.
-    fn approve_card(self: &Rc<Self>, id: &str, parent: &gtk::Widget) {
+    ///
+    /// tafs cloud's built set (`built_cards`) is asked for only where the card's grant still
+    /// holds the digest the card was drawn with and offers it (`setup_approval::offers_built`);
+    /// then `built_cards` signs it.
+    fn approve_card(self: &Rc<Self>, id: &str, built_digest: Option<&str>, parent: &gtk::Widget) {
         let CoachSource::Cloud {
             kept, languages, ..
         } = self.source.clone()
         else {
             return;
         };
-        let (taf, generation, shown, version, picked) = {
+        let (taf, generation, shown, version, picked, built) = {
             let c = self.conv.borrow();
             if c.approving.is_some() || !c.key_approves {
                 return;
@@ -1848,7 +1852,16 @@ impl Page {
                 .cloned();
             // The person's kinds on it, held to KIFF's preview read for exactly those picks.
             let picked = read.as_ref().map(|d| c.kinds_to_confirm(d));
-            (taf, c.generation, shown, read, picked)
+            // The built set only from the card's grant as read now, at the digest drawn.
+            let card_grant = shown.component.grant.as_deref().unwrap_or_default();
+            let built = setup_approval::offers_built(
+                c.grants
+                    .as_ref()
+                    .and_then(|g| g.iter().find(|g| g.id == card_grant)),
+                card_grant,
+                built_digest,
+            );
+            (taf, c.generation, shown, read, picked, built)
         };
         let (Some(grant), Some(draft), Some(read)) = (
             shown.component.grant.clone(),
@@ -1881,7 +1894,8 @@ impl Page {
         self.draw();
         let (p, id, parent) = (self.clone(), id.to_string(), parent.clone());
         glib::spawn_future_local(async move {
-            let body = setup_approval::ask_body(&grant, &draft, &version, Some(&shown.session));
+            let body =
+                setup_approval::ask_body(&grant, &draft, &version, Some(&shown.session), built);
             let device = p.device.borrow().clone();
             let (k, l, t, c) = (kept.clone(), languages.clone(), taf.clone(), id.clone());
             let asked = gtk::gio::spawn_blocking(move || {
@@ -1915,6 +1929,23 @@ impl Page {
                     p.approved_card(&id, note);
                     p.load_thread().await;
                 }
+                // tafs cloud's built set: only where this computer offered it, and only KIFF's
+                // draft route; then KIFF's own words for exactly its bytes before the key.
+                setup_approval::Decision::Sign { ask, session }
+                    if ask.step == setup_approval::BUILT_CARDS =>
+                {
+                    let Some(request) =
+                        setup_approval::signs_built(&ask).filter(|_| built).cloned()
+                    else {
+                        let line = p.w.line("coach.ask_not_this_cards").ok();
+                        return p.approved_card(&id, line);
+                    };
+                    let session = session.unwrap_or(shown.session.clone());
+                    p.built_cards(
+                        &kept, &languages, &taf, &id, &ask.id, &session, &draft, request, &parent,
+                    )
+                    .await;
+                }
                 setup_approval::Decision::Sign { ask, session }
                     if setup_approval::signs_here(&ask, &draft, &version, &tenant) =>
                 {
@@ -1924,6 +1955,7 @@ impl Page {
                         return p.approved_card(&id, p.w.line("approval.card_words_missing").ok());
                     };
                     let session = session.unwrap_or(shown.session.clone());
+                    let ask_id = ask.id.clone();
                     let (p2, id2, kept2, languages2) =
                         (p.clone(), id.clone(), kept.clone(), languages.clone());
                     let done: crate::key_approval::Approved = Rc::new(move |outcome| {
@@ -1937,7 +1969,7 @@ impl Page {
                             kept2.clone(),
                             languages2.clone(),
                             taf.clone(),
-                            ask.id.clone(),
+                            ask_id.clone(),
                             session.clone(),
                         );
                         glib::spawn_future_local(async move {
@@ -1949,6 +1981,7 @@ impl Page {
                                 &ask3,
                                 &session3,
                                 came,
+                                None,
                             )
                             .await;
                         });
@@ -1981,6 +2014,187 @@ impl Page {
         });
     }
 
+    /// The Cards tafs cloud built from the agreed rules (`built_cards`), as Windows and the phones
+    /// sign them:
+    /// 1. whose Cards these are: the card's own draft's agent, read from KIFF, never from tafs
+    ///    cloud's request;
+    /// 2. the body as its canonical bytes, previewed by KIFF for this computer's session and held
+    ///    to that preview (`sign_check::check`), with KIFF's own title;
+    /// 3. KIFF's title and lines alone, on their own sheet (`built_cards_sheet`);
+    /// 4. on its Approve, the security key approves KIFF's `POST /v1/me/agent-drafts` with exactly
+    ///    those bytes (`Act::SubmitBuiltDraft`);
+    /// 5. once the key answered, what came of it is reported with the draft KIFF made.
+    ///
+    /// Cancel on the sheet, or a closed PIN sheet, sends and reports nothing.
+    #[allow(clippy::too_many_arguments)]
+    async fn built_cards(
+        self: &Rc<Self>,
+        kept: &KeptSession,
+        languages: &[&'static str],
+        taf: &str,
+        id: &str,
+        ask: &str,
+        session: &str,
+        draft: &str,
+        request: setup_approval::Request,
+        parent: &gtk::Widget,
+    ) {
+        let not_this = || self.w.line("coach.ask_not_this_cards").ok();
+        let not_read = |why: String| {
+            self.w
+                .get("connect.approve_not_read", &[("why", &why)])
+                .ok()
+        };
+        let generation = self.conv.borrow().generation;
+        let Some(bytes) = tafs_core::sign_check::canonical(&request.body) else {
+            return self.approved_card(id, not_this());
+        };
+        let (k, l, d, b) = (
+            kept.clone(),
+            languages.to_vec(),
+            tafs_core::drafts::draft_path(draft),
+            bytes.clone(),
+        );
+        let read = gtk::gio::spawn_blocking(move || {
+            let held = crate::kiff::kiff_get(&k.token, &l, &d)?;
+            let preview = tafs_core::signed::Unsigned::new(
+                "POST",
+                tafs_core::sign_check::DRAFT_PREVIEW_PATH.into(),
+                b,
+            )
+            .ok_or(tafs_core::signin::KiffError::Unreadable)?;
+            let previewed = crate::kiff::kiff_send(&k.token, &l, &preview)?;
+            Ok::<_, tafs_core::signin::KiffError>((held, previewed))
+        })
+        .await
+        .unwrap_or(Err(tafs_core::signin::KiffError::Offline));
+        if !self.open() || self.conv.borrow().generation != generation {
+            return self.approved_card(id, None);
+        }
+        let (held, previewed) = match read {
+            Ok((h, _)) | Ok((_, h)) if h.status == 401 => return self.signed_out(),
+            Ok((h, _)) | Ok((_, h)) if !(200..300).contains(&h.status) => {
+                return self.approved_card(id, not_read(refusal(&self.w, &h)));
+            }
+            Ok(both) => both,
+            Err(e) => {
+                return self.approved_card(id, not_read(e.words(&self.w).unwrap_or_default()))
+            }
+        };
+        // Whose Cards these are: the card's own draft's agent, as KIFF holds it.
+        let agent = serde_json::from_slice::<serde_json::Value>(&held.body)
+            .ok()
+            .and_then(|v| {
+                v.get("agent_id")
+                    .and_then(|a| a.as_str())
+                    .map(str::to_string)
+            })
+            .filter(|a| !a.trim().is_empty());
+        let preview = serde_json::from_slice::<serde_json::Value>(&previewed.body).ok();
+        // KIFF's own title heads them: with none, the sheet would be headed in tafs cloud's words.
+        let Some(checked) = agent
+            .and_then(|a| tafs_core::sign_check::check(&bytes, preview.as_ref(), &a).ok())
+            .filter(|c| {
+                c.card_title
+                    .as_deref()
+                    .is_some_and(|t| !t.trim().is_empty())
+            })
+        else {
+            return self.approved_card(id, not_this());
+        };
+        let title = checked.card_title.clone().unwrap_or_default();
+        let (p, id, kept, languages, taf, ask, session, parent) = (
+            self.clone(),
+            id.to_string(),
+            kept.clone(),
+            languages.to_vec(),
+            taf.to_string(),
+            ask.to_string(),
+            session.to_string(),
+            parent.clone(),
+        );
+        let over = parent.clone();
+        let shown: Rc<dyn Fn(bool)> = Rc::new(move |approved| {
+            // Cancelled: nothing signed or sent, and the card says so.
+            if !approved {
+                let line = p.w.line("common.not_done_unconfirmed").ok();
+                return p.approved_card(&id, line);
+            }
+            if !p.open() || p.conv.borrow().generation != generation {
+                return p.approved_card(&id, None);
+            }
+            let act = tafs_core::signed::Act::SubmitBuiltDraft {
+                body: checked.body.clone(),
+            };
+            let keep: crate::key_approval::Answer = Default::default();
+            let (p2, id2, kept2, languages2, taf2, ask2, session2, keep2) = (
+                p.clone(),
+                id.clone(),
+                kept.clone(),
+                languages.clone(),
+                taf.clone(),
+                ask.clone(),
+                session.clone(),
+                keep.clone(),
+            );
+            let done: crate::key_approval::Approved = Rc::new(move |outcome| {
+                // Closed without a try: nothing was sent, so nothing is reported.
+                let Some(came) = outcome else {
+                    return p2.approved_card(&id2, None);
+                };
+                // tafs cloud approves it only on KIFF's record of the draft KIFF named: none
+                // named, nothing to approve.
+                let made = keep2
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .and_then(|a| setup_approval::made_draft(&a));
+                let (came, made) = match (came, made) {
+                    (Ok(()), Some(m)) => (Ok(()), Some(m)),
+                    (Ok(()), None) => (
+                        Err(p2.w.line("coach.no_draft_named").unwrap_or_default()),
+                        None,
+                    ),
+                    (Err(why), _) => (Err(why), None),
+                };
+                let (p3, id3, kept3, languages3, taf3, ask3, session3) = (
+                    p2.clone(),
+                    id2.clone(),
+                    kept2.clone(),
+                    languages2.clone(),
+                    taf2.clone(),
+                    ask2.clone(),
+                    session2.clone(),
+                );
+                glib::spawn_future_local(async move {
+                    p3.report_card(
+                        &kept3,
+                        &languages3,
+                        &taf3,
+                        &id3,
+                        &ask3,
+                        &session3,
+                        came,
+                        made,
+                    )
+                    .await;
+                });
+            });
+            crate::key_approval::approve_keeping(
+                p.w.clone(),
+                &parent,
+                kept.clone(),
+                languages.clone(),
+                &act,
+                None,
+                vec![],
+                Some(keep),
+                done,
+            );
+        });
+        crate::built_cards_sheet::present(&self.w, &title, &checked.cards, &over, shown);
+    }
+
     /// What came of the Card step's confirm, once the security key answered: reported to tafs
     /// cloud, signed by the device key over exactly the bytes sent, with a fresh read proof. Then
     /// the thread is read again.
@@ -1994,8 +2208,9 @@ impl Page {
         ask: &str,
         session: &str,
         came: Result<(), String>,
+        made: Option<String>,
     ) {
-        let body = setup_approval::report_body(&came, Some(session));
+        let body = setup_approval::report_body_made(&came, Some(session), made.as_deref());
         let device = self.device.borrow().clone();
         let (k, l, t, c, a) = (
             kept.clone(),
@@ -4205,10 +4420,14 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         let b = primary(&approve.words);
         b.set_halign(gtk::Align::Start);
         b.set_widget_name(&format!("approval.card-step.{}", approve.id));
-        let (pg, id) = (Rc::downgrade(page), approve.id.clone());
+        let (pg, id, built) = (
+            Rc::downgrade(page),
+            approve.id.clone(),
+            approve.built_digest.clone(),
+        );
         b.connect_clicked(move |b| {
             if let Some(pg) = pg.upgrade() {
-                pg.approve_card(&id, b.upcast_ref());
+                pg.approve_card(&id, built.as_deref(), b.upcast_ref());
             }
         });
         p.append(&b);
