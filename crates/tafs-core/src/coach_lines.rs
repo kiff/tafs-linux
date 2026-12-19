@@ -5197,29 +5197,38 @@ mod tests {
             .unwrap()
     }
 
-    /// Nothing agreed to unseen: a confirm whose rules aren't drawn above it has no Agree, says
-    /// why, and keeps Change them; under its rules, Agree is there.
+    /// Nothing agreed to unseen: a confirm tafs cloud says isn't agreeable (its notice not drawn
+    /// whole above it), or says nothing on, has no Agree, says why, and keeps Change them; one it
+    /// says is agreeable has Agree, whatever the app would have read of the notice.
     #[test]
-    fn a_confirm_offers_agree_only_under_its_rules() {
-        let confirm = json!({"at": "2026-10-16T12:00:30.000Z", "session": "sess1", "run": "run2",
-            "component": {"type": "confirm", "id": "rules", "text": "Use these rules?", "agrees": "rules_list",
-                          "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]}});
-        let notice = |text: &str| {
-            json!({"at": "2026-10-16T12:00:20.000Z", "session": "sess1", "run": "run2",
-            "component": {"type": "notice", "id": "rules_list", "text": text, "rules": [{"tool": "a"}, {"tool": "b"}]}})
+    fn a_confirm_offers_agree_only_where_tafs_cloud_says_so() {
+        let confirm = |served: Value| {
+            let mut c = json!({"type": "confirm", "id": "rules", "text": "Use these rules?", "agrees": "rules_list",
+                "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]});
+            if !served.is_null() {
+                c["agreeable"] = served;
+            }
+            json!({"at": "2026-10-16T12:00:30.000Z", "session": "sess1", "run": "run2", "component": c})
         };
+        let notice = json!({"at": "2026-10-16T12:00:20.000Z", "session": "sess1", "run": "run2",
+            "component": {"type": "notice", "id": "rules_list", "text": "Read messages\nRead folders",
+                          "rules": [{"tool": "a"}, {"tool": "b"}]}});
 
-        let (options, unseen) = confirm_of(json!([
-            notice("Read your Outlook mail, and only read it:"),
-            confirm.clone()
-        ]));
-        assert_eq!(options, [("Change them".to_string(), "change".to_string())]);
-        assert_eq!(
-            unseen.as_deref(),
-            Some(book().line("coach.rules_not_shown").unwrap().as_str())
-        );
+        for served in [json!(false), Value::Null, json!("yes")] {
+            let (options, unseen) = confirm_of(json!([notice.clone(), confirm(served.clone())]));
+            assert_eq!(
+                options,
+                [("Change them".to_string(), "change".to_string())],
+                "{served}"
+            );
+            assert_eq!(
+                unseen.as_deref(),
+                Some(book().line("coach.rules_not_shown").unwrap().as_str())
+            );
+        }
 
-        let (options, unseen) = confirm_of(json!([notice("Read messages\nRead folders"), confirm]));
+        // tafs cloud's yes stands even where no notice reached this computer: its word decides.
+        let (options, unseen) = confirm_of(json!([confirm(json!(true))]));
         assert_eq!(
             options.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(),
             ["agree", "change"]
