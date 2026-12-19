@@ -5220,8 +5220,10 @@ mod tests {
             Some(book().line("coach.rules_not_shown").unwrap().as_str())
         );
 
-        let (options, unseen) =
-            confirm_of(json!([notice("Read messages\nRead folders"), confirm.clone()]));
+        let (options, unseen) = confirm_of(json!([
+            notice("Read messages\nRead folders"),
+            confirm.clone()
+        ]));
         assert_eq!(
             options.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(),
             ["agree", "change"]
