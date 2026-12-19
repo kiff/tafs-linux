@@ -156,10 +156,11 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
   control character and line separator (a line break, U+2028, U+2029) a space (`held::one_line`);
   on the card with its line breaks, a CR LF, a lone CR, U+2028 or U+2029 one break
   (`held::as_drawn`). A hold with no `reason_text`, or one with nothing left to show once drawn
-  (blank, or only direction marks, control characters and zero-width ones: U+200B, U+2060,
-  U+FEFF; `held::shown`), is read only in part: the owner can't read why, so Refuse only, as on
-  the iPhone (`held_mail::partly_read`). A zero-width character inside real words is drawn as
-  sent.
+  (blank, or only direction marks, control characters and characters that draw nothing, the
+  iPhone's `Handling.hidden` set: U+00AD, U+180E, U+200B to U+200D, U+2060 to U+2064, U+FEFF,
+  U+206A to U+206F, U+E0000 to U+E007F; `held::shown`), is read only in part: the owner can't
+  read why, so Refuse only, as on the iPhone (`held_mail::partly_read`). One of those inside real
+  words is drawn as sent.
 - **Its amount:** a parameter KIFF declares a unit for, in that unit; else the parameter a breach
   sums, as a bare number.
 - **What it moves** (`moves`): KIFF's own read of a money call's amount, read apart, never a
