@@ -624,7 +624,7 @@ impl Connection {
             return None;
         }
         // Words that draw nothing are none (table B, B2g/B2h).
-        self.words.as_deref().filter(|w| crate::held::says(w))
+        self.words.as_deref().filter(|w| crate::held::has_words(w))
     }
 }
 
@@ -695,7 +695,7 @@ pub struct Component {
 /// Words that show nothing once drawn (blank, or only characters that draw nothing) are none
 /// (`Signs`, `Wider`; table B, B2g/B2h).
 fn words_of(s: Option<String>) -> Option<String> {
-    s.filter(|w| crate::held::says(w))
+    s.filter(|w| crate::held::has_words(w))
 }
 
 impl Component {

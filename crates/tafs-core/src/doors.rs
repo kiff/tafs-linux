@@ -112,12 +112,12 @@ impl DoorSettingSheet {
     /// Whole: a title, at least one section, and no blank heading or text. Anything less isn't
     /// drawn, so the sheet never shows half of what tafs cloud says.
     fn whole(&self) -> bool {
-        crate::held::says(&self.title)
+        crate::held::has_words(&self.title)
             && !self.sections.is_empty()
             && self
                 .sections
                 .iter()
-                .all(|s| crate::held::says(&s.heading) && crate::held::says(&s.text))
+                .all(|s| crate::held::has_words(&s.heading) && crate::held::has_words(&s.text))
     }
 }
 
@@ -125,7 +125,7 @@ impl DoorSettingWords {
     fn whole(&self) -> bool {
         [&self.title, &self.line, &self.on_prompt]
             .iter()
-            .all(|t| crate::held::says(t))
+            .all(|t| crate::held::has_words(t))
     }
 }
 

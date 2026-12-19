@@ -313,7 +313,7 @@ pub fn shown(text: Option<&str>) -> Option<&str> {
 
 /// Whether served words show something once drawn (`shown`): blank words, or only direction marks,
 /// controls and characters that draw nothing, say nothing (the held-shown table's B2 rows).
-pub fn says(text: &str) -> bool {
+pub fn has_words(text: &str) -> bool {
     shown(Some(text)).is_some()
 }
 

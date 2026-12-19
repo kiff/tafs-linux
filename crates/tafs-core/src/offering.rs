@@ -111,7 +111,7 @@ fn said(v: &Value, key: &str) -> Option<String> {
     v.get(key)
         .and_then(Value::as_str)
         .map(crate::held::visible)
-        .filter(|t| crate::held::says(t))
+        .filter(|t| crate::held::has_words(t))
 }
 
 fn read_price(v: &Value) -> Option<Price> {
@@ -147,7 +147,7 @@ fn read_item(v: &Value) -> Option<Item> {
             .map(|a| {
                 a.iter()
                     .filter_map(|l| l.as_str().map(crate::held::visible))
-                    .filter(|l| crate::held::says(l))
+                    .filter(|l| crate::held::has_words(l))
                     .collect()
             })
             .unwrap_or_default(),

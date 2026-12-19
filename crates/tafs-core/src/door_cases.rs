@@ -284,12 +284,12 @@ pub fn drawn(actions: &[CaseAction], can_sign: bool, opens_connect_apps: bool) -
         .iter()
         .filter(|a| {
             KNOWN.contains(&a.id.as_str())
-                && crate::held::says(&a.label)
+                && crate::held::has_words(&a.label)
                 && (a.id != "connect_app" || opens_connect_apps)
         })
         .collect();
     let signable =
-        |a: &CaseAction| can_sign && a.prompt.as_deref().is_some_and(crate::held::says);
+        |a: &CaseAction| can_sign && a.prompt.as_deref().is_some_and(crate::held::has_words);
     let shown: Vec<CaseAction> = known
         .iter()
         .filter(|a| !a.signs() || signable(a))

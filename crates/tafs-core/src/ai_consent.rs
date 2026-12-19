@@ -38,13 +38,13 @@ impl AIConsent {
     pub fn drawable(&self) -> bool {
         [&self.words.title, &self.words.allow, &self.words.not_now]
             .iter()
-            .all(|w| crate::held::says(w))
-            && self.words.lines.iter().any(|l| crate::held::says(l))
+            .all(|w| crate::held::has_words(w))
+            && self.words.lines.iter().any(|l| crate::held::has_words(l))
     }
 
     /// Withdraw, in Account, when tafs cloud sent words for it.
     pub fn withdraw(&self) -> Option<&str> {
-        Some(self.words.withdraw.as_str()).filter(|w| crate::held::says(w))
+        Some(self.words.withdraw.as_str()).filter(|w| crate::held::has_words(w))
     }
 }
 

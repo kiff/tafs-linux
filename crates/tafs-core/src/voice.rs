@@ -61,7 +61,7 @@ impl ConsentWords {
             &self.not_now,
         ]
         .iter()
-        .all(|s| crate::held::says(s))
+        .all(|s| crate::held::has_words(s))
             && self.sha256 == self.hash()
     }
 
