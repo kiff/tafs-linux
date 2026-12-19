@@ -112,12 +112,12 @@ impl DoorSettingSheet {
     /// Whole: a title, at least one section, and no blank heading or text. Anything less isn't
     /// drawn, so the sheet never shows half of what tafs cloud says.
     fn whole(&self) -> bool {
-        !self.title.trim().is_empty()
+        crate::held::has_words(&self.title)
             && !self.sections.is_empty()
             && self
                 .sections
                 .iter()
-                .all(|s| !s.heading.trim().is_empty() && !s.text.trim().is_empty())
+                .all(|s| crate::held::has_words(&s.heading) && crate::held::has_words(&s.text))
     }
 }
 
@@ -125,7 +125,7 @@ impl DoorSettingWords {
     fn whole(&self) -> bool {
         [&self.title, &self.line, &self.on_prompt]
             .iter()
-            .all(|t| !t.trim().is_empty())
+            .all(|t| crate::held::has_words(t))
     }
 }
 
@@ -1099,6 +1099,20 @@ pub fn pair_hint(w: &WordBook, door: &Door) -> Result<String, WordsError> {
 
 #[cfg(test)]
 mod tests {
+    /// A door setting's words that draw nothing aren't whole (table B, B2g/B2h): no switch.
+    #[test]
+    fn a_door_setting_whose_words_draw_nothing_is_not_whole() {
+        let words = |title: &str| -> DoorSettingWords {
+            serde_json::from_value(serde_json::json!({
+                "title": title, "line": "Answers proven senders", "on_prompt": "Turn it on?"
+            }))
+            .unwrap()
+        };
+        assert!(words("Proven senders").whole());
+        assert!(!words("\u{200B}").whole());
+        assert!(!words("\u{2060}\u{FEFF} \u{200E}").whole());
+    }
+
     use super::*;
 
     fn words() -> WordBook {

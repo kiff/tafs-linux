@@ -45,6 +45,10 @@ fn a_draft_kiff_words_for_these_bytes_is_signed_and_shown_in_kiffs_words() {
     let shown = check(CANONICAL.as_bytes(), Some(&preview()), "refunds").unwrap();
     assert_eq!(shown.body, CANONICAL.as_bytes());
     assert_eq!(shown.card_title.as_deref(), Some("Refunds"));
+    // A title of only characters that draw nothing is none: the app shows nothing to sign.
+    let unseen = preview_with(|p| p["card_title"] = json!("\u{200B}\u{2060}"));
+    let shown = check(CANONICAL.as_bytes(), unseen.as_ref(), "refunds").unwrap();
+    assert_eq!(shown.card_title, None);
     assert_eq!(
         shown.cards,
         [CardWords {
@@ -127,6 +131,24 @@ fn each_refusal_says_why_as_the_shared_rows_do() {
         why(
             CANONICAL,
             preview_with(|p| p["cards"][0]["lines"] = json!([" ", ""])),
+            "refunds"
+        ),
+        Some("unworded")
+    );
+    // A Card worded only by characters that draw nothing is unworded (table B, B2g/B2h).
+    assert_eq!(
+        why(
+            CANONICAL,
+            preview_with(|p| p["cards"][0]["lines"] = json!(["\u{200B}"])),
+            "refunds"
+        ),
+        Some("unworded")
+    );
+    let hidden_only = json!(["\u{2060}\u{FEFF} \u{00AD}\u{200E}"]);
+    assert_eq!(
+        why(
+            CANONICAL,
+            preview_with(|p| p["cards"][0]["lines"] = hidden_only),
             "refunds"
         ),
         Some("unworded")

@@ -623,7 +623,8 @@ impl Connection {
         if self.done != Some(true) {
             return None;
         }
-        self.words.as_deref().filter(|w| !w.trim().is_empty())
+        // Words that draw nothing are none (table B, B2g/B2h).
+        self.words.as_deref().filter(|w| crate::held::has_words(w))
     }
 }
 
@@ -691,9 +692,10 @@ pub struct Component {
     pub expires: Option<DateTime<Utc>>,
 }
 
-/// A blank line of words is none (`Signs`, `Wider`).
+/// Words that show nothing once drawn (blank, or only characters that draw nothing) are none
+/// (`Signs`, `Wider`; table B, B2g/B2h).
 fn words_of(s: Option<String>) -> Option<String> {
-    s.filter(|w| !w.trim().is_empty())
+    s.filter(|w| crate::held::has_words(w))
 }
 
 impl Component {
@@ -833,8 +835,11 @@ impl Component {
     /// rules is a notice whose rules didn't come through. An empty list is a taf with no tools,
     /// its words the row agreed to.
     pub fn shows_rules(&self) -> bool {
+        // A row that shows nothing once drawn (blank, or only characters that draw nothing) is no row.
         let rows = self.text.as_deref().map_or(0, |t| {
-            t.split('\n').filter(|r| !r.trim().is_empty()).count()
+            t.split('\n')
+                .filter(|r| crate::held::shown(Some(*r)).is_some())
+                .count()
         });
         self.kind == Kind::Notice && self.rules.is_some_and(|n| rows >= n.max(1))
     }
@@ -1773,6 +1778,19 @@ mod tests {
     }
 
     #[test]
+    fn a_done_connection_whose_words_draw_nothing_has_no_line() {
+        let done = |words: &str| Connection {
+            done: Some(true),
+            words: Some(words.into()),
+        };
+        assert_eq!(
+            done("Stripe is connected").done_words(),
+            Some("Stripe is connected")
+        );
+        assert_eq!(done("\u{200B}\u{2060}").done_words(), None);
+    }
+
+    #[test]
     fn signs_are_read_leniently_but_must_be_a_mark() {
         let mut v = contract("coach-conversation.json");
         v["components"][1]["component"]["signs"] =
@@ -1783,6 +1801,11 @@ mod tests {
             (s.card, s.words.as_deref(), s.takes.as_deref()),
             (None, None, Some("tap"))
         );
+        // Words that draw nothing are none: the draft is never signed under them as if present.
+        v["components"][1]["component"]["signs"] = json!({"words": "\u{200B}\u{2060}"});
+        let t = thread(&v).unwrap();
+        let s = t.components[1].component.signs.as_ref().unwrap();
+        assert_eq!(s.words, None);
         // Not an object: the card can't be read, and is left out.
         v["components"][1]["component"]["signs"] = json!("tap");
         assert_eq!(thread(&v).unwrap().components.len(), 2);
@@ -2024,6 +2047,9 @@ mod tests {
             // rules: [] is a taf with no tools: its words are what's agreed.
             ("It only answers from its door.", 0, true),
             ("  ", 0, false),
+            // A row of only characters that draw nothing is no row (table B, B2g/B2h).
+            ("\u{200B}", 0, false),
+            ("Read messages\n\u{2060}\u{FEFF} \u{200E}", 2, false),
         ] {
             let t = thread(
                 &serde_json::from_str(&format!(

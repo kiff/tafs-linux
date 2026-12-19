@@ -284,12 +284,12 @@ pub fn drawn(actions: &[CaseAction], can_sign: bool, opens_connect_apps: bool) -
         .iter()
         .filter(|a| {
             KNOWN.contains(&a.id.as_str())
-                && !a.label.trim().is_empty()
+                && crate::held::has_words(&a.label)
                 && (a.id != "connect_app" || opens_connect_apps)
         })
         .collect();
     let signable =
-        |a: &CaseAction| can_sign && a.prompt.as_deref().is_some_and(|p| !p.trim().is_empty());
+        |a: &CaseAction| can_sign && a.prompt.as_deref().is_some_and(crate::held::has_words);
     let shown: Vec<CaseAction> = known
         .iter()
         .filter(|a| !a.signs() || signable(a))
@@ -374,6 +374,22 @@ pub fn read_case(body: &[u8]) -> Option<CaseView> {
 
 #[cfg(test)]
 mod tests {
+    /// A label or a signed action's prompt that draws nothing is no label and no prompt (table B,
+    /// B2g/B2h): the button isn't drawn, so nothing is signed under words no one can read.
+    #[test]
+    fn a_case_action_whose_words_draw_nothing_is_not_drawn() {
+        let send = |label: &str, prompt: &str| CaseAction {
+            id: "send".into(),
+            label: label.into(),
+            signed: true,
+            prompt: Some(prompt.into()),
+        };
+        let shown = |a: CaseAction| drawn(&[a], true, false).buttons.len();
+        assert_eq!(shown(send("Send", "Send it?")), 1);
+        assert_eq!(shown(send("\u{200B}", "Send it?")), 0);
+        assert_eq!(shown(send("Send", "\u{2060}\u{FEFF} \u{200E}")), 0);
+    }
+
     use super::*;
 
     fn action(id: &str, signed: bool, prompt: Option<&str>) -> CaseAction {
