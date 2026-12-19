@@ -691,9 +691,10 @@ pub struct Component {
     pub expires: Option<DateTime<Utc>>,
 }
 
-/// A blank line of words is none (`Signs`, `Wider`).
+/// Words that show nothing once drawn (blank, or only characters that draw nothing) are none
+/// (`Signs`, `Wider`; table B, B2g/B2h).
 fn words_of(s: Option<String>) -> Option<String> {
-    s.filter(|w| !w.trim().is_empty())
+    s.filter(|w| crate::held::says(w))
 }
 
 impl Component {
@@ -1786,6 +1787,11 @@ mod tests {
             (s.card, s.words.as_deref(), s.takes.as_deref()),
             (None, None, Some("tap"))
         );
+        // Words that draw nothing are none: the draft is never signed under them as if present.
+        v["components"][1]["component"]["signs"] = json!({"words": "\u{200B}\u{2060}"});
+        let t = thread(&v).unwrap();
+        let s = t.components[1].component.signs.as_ref().unwrap();
+        assert_eq!(s.words, None);
         // Not an object: the card can't be read, and is left out.
         v["components"][1]["component"]["signs"] = json!("tap");
         assert_eq!(thread(&v).unwrap().components.len(), 2);
