@@ -326,14 +326,19 @@ In the iPad's order, in a column at most 720 wide:
 - **Audio** (`voice.call.audio`, `tafs_core::call_outputs`) is named for the output the voice
   plays on: the one picked, else the audio server's default, by the name the system shows
   (made visible: no direction characters, controls as spaces), and Audio when that shows nothing.
+  Its icon is the output's: headphones when the sink's active port, form factor or icon says
+  headphones or a headset, else the speakers (the iPhone draws its route's symbol).
   The outputs are the audio server's sinks (`pactl list sinks` and `pactl info`, in the C locale),
   read when the screen opens and every 2 s while it's up; the server's own no-device sink is
-  never offered. A tap does nothing before they're read, as Android's; with one output it shows
+  never offered. A read that fails, takes longer than 1.5 s (`pactl` is stopped then) or lists no
+  output is no read, and nothing changes on it: it isn't evidence that the output picked went
+  away, so one bad read never moves a headset call to the speakers. A tap does nothing before they're read, as Android's; with one output it shows
   `voice.call.only_output` under the buttons for 4 s, read out; with more, a list of them, the one
   in use marked. A pick reopens the call's speaker on that sink (`Link::use_output`,
   `Audio::speaker_on`); the voice queued carries on there, and an output that can't open leaves
   the call where it was. The output picked going away takes the call back to the default: a
-  write that fails tries the default once, and the next read drops the pick. Without `pactl`,
+  write that fails tries the default once, and a read that lists other outputs without it drops
+  the pick. Without `pactl`,
   Audio stays Audio and its tap does nothing.
 - **The voice's note** on the call screen is drawn under its label, "The voice's note · not sent
   to your taf" (`voice.call.note_label`), upright, then the note in italics (`note_markup`).

@@ -160,29 +160,96 @@ impl Audio {
     }
 }
 
-/// This computer's outputs and the default one, as the audio server says them; none where
-/// `pactl` isn't there or the server doesn't answer (Audio's tap then does nothing). In the C
-/// locale, so the keys read are the same in every language.
-pub fn outputs() -> (Vec<tafs_core::call_outputs::AudioOutput>, Option<String>) {
-    use tafs_core::call_outputs::{default_sink, sinks, LIST_SINKS, SERVER_INFO};
-    let said = |args: &[&str]| -> String {
-        std::process::Command::new(args[0])
-            .args(&args[1..])
-            .env("LC_ALL", "C")
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default()
+/// This computer's outputs and the default one, as the audio server says them, in the C locale so
+/// the keys read are the same in every language. None where `pactl` isn't there, fails, takes
+/// longer than `READ_WAIT` or lists no output: that's no read, and nothing changes on it (a
+/// headset picked stays picked).
+pub fn outputs() -> Option<(Vec<tafs_core::call_outputs::AudioOutput>, Option<String>)> {
+    use tafs_core::call_outputs::{read, LIST_SINKS, READ_WAIT, SERVER_INFO};
+    let listed = said(&LIST_SINKS, READ_WAIT);
+    let info = listed.as_ref().and_then(|_| said(&SERVER_INFO, READ_WAIT));
+    read(listed.as_deref(), info.as_deref())
+}
+
+/// What a command printed, none where it couldn't start, failed or ran past `wait` (then it's
+/// stopped, which ends the read of its output too).
+fn said(args: &[&str], wait: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    let mut child = std::process::Command::new(args[0])
+        .args(&args[1..])
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    // Read as it prints, so a long answer never fills the pipe and blocks it.
+    let reading = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        stdout.read_to_end(&mut text).ok().map(|_| text)
+    });
+    let until = std::time::Instant::now() + wait;
+    let done = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
     };
-    (sinks(&said(&LIST_SINKS)), default_sink(&said(&SERVER_INFO)))
+    let text = reading.join().ok().flatten()?;
+    done.then(|| String::from_utf8_lossy(&text).into_owned())
 }
 
 impl Drop for Audio {
     fn drop(&mut self) {
         // SAFETY: `s` came from `pa_simple_new` and is freed once, here.
         unsafe { (self.free)(self.s) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::said;
+    use std::time::{Duration, Instant};
+
+    /// A run that hangs is stopped at the wait and counts as no read, so a headset picked stays.
+    #[test]
+    fn a_read_that_hangs_is_stopped_and_is_no_read() {
+        let start = Instant::now();
+        assert_eq!(said(&["sleep", "5"], Duration::from_millis(200)), None);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    /// A failed run, or one that can't start, is no read; one that ends well is what it printed.
+    #[test]
+    fn a_failed_read_is_no_read() {
+        let wait = Duration::from_secs(5);
+        assert_eq!(said(&["false"], wait), None);
+        assert_eq!(said(&["tafs-no-such-command"], wait), None);
+        assert_eq!(
+            said(&["printf", "Sink #1"], wait).as_deref(),
+            Some("Sink #1")
+        );
+    }
+
+    /// A long answer is read as it's printed, so it never fills the pipe and blocks the run.
+    #[test]
+    fn a_long_answer_is_read_whole() {
+        let long = said(
+            &["head", "-c", "300000", "/dev/zero"],
+            Duration::from_secs(5),
+        );
+        assert_eq!(long.map(|t| t.len()), Some(300000));
     }
 }

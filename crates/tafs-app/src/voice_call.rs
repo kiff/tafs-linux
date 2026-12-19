@@ -94,6 +94,7 @@ pub struct CallScreen {
     mute_icon: gtk::Image,
     mute_label: gtk::Label,
     audio: gtk::Button,
+    audio_icon: gtk::Image,
     audio_label: gtk::Label,
     only_one: gtk::Label,
     only_one_shown: Cell<u32>,
@@ -228,7 +229,8 @@ impl CallScreen {
             let on_end = on_end.clone();
             end.connect_clicked(move |_| on_end());
         }
-        let (audio, _, audio_label) = control("audio-speakers-symbolic", "voice.call.audio");
+        let (audio, audio_icon, audio_label) =
+            control(call_outputs::icon(None), "voice.call.audio");
         controls.append(&mute);
         controls.append(&end);
         controls.append(&audio);
@@ -297,6 +299,7 @@ impl CallScreen {
             mute_icon,
             mute_label,
             audio,
+            audio_icon,
             audio_label,
             only_one,
             only_one_shown: Cell::new(0),
@@ -352,16 +355,18 @@ impl CallScreen {
             let read = gtk::gio::spawn_blocking(crate::voice_audio::outputs).await;
             let Some(screen) = weak.upgrade() else { return };
             screen.reading.set(false);
-            if let Ok((all, default)) = read {
+            // A failed or empty read changes nothing: it isn't evidence an output went away.
+            if let Ok(Some((all, default))) = read {
                 screen.set_outputs(all, default);
             }
         });
     }
 
-    /// The outputs as read: a pick that's gone goes back to the default, and the label follows.
+    /// The outputs as read: a pick a read lists others without goes back to the default, and the
+    /// label and icon follow.
     fn set_outputs(&self, all: Vec<AudioOutput>, default: Option<String>) {
         let picked = (self.playing_on)();
-        if picked.is_some() && !call_outputs::pick_stands(&all, picked.as_deref()) {
+        if call_outputs::pick_lost(&all, picked.as_deref()) {
             (self.on_output)(None);
         }
         *self.outputs.borrow_mut() = Outputs { all, default };
@@ -376,7 +381,10 @@ impl CallScreen {
     }
 
     fn draw_audio(&self) {
-        let label = call_outputs::label(&self.w, self.in_use().as_ref());
+        let in_use = self.in_use();
+        self.audio_icon
+            .set_icon_name(Some(call_outputs::icon(in_use.as_ref())));
+        let label = call_outputs::label(&self.w, in_use.as_ref());
         self.audio_label.set_label(&label);
         self.audio.set_tooltip_text(Some(&label));
         self.audio
@@ -446,15 +454,18 @@ impl CallScreen {
         }
     }
 
-    /// A pick: the voice plays there, and Audio says it once it's open.
+    /// A pick: the voice plays there, and Audio says it once it's open (a Bluetooth stream can take
+    /// a moment, so it's drawn again after a second; the 2 s read draws it after that).
     fn pick(self: &Rc<Self>, output: &AudioOutput) {
         (self.on_output)(Some(output.id.clone()));
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
-            if let Some(screen) = weak.upgrade() {
-                screen.draw_audio();
-            }
-        });
+        for ms in [300, 1000] {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                if let Some(screen) = weak.upgrade() {
+                    screen.draw_audio();
+                }
+            });
+        }
     }
 
     /// Draws the call as it is now; what changed in the status or the words is announced.
@@ -631,17 +642,21 @@ mod tests {
     #[test]
     fn audio_draws_the_core_s_rules() {
         let src = include_str!("voice_call.rs");
-        assert!(src.contains("let label = call_outputs::label(&self.w, self.in_use().as_ref());"));
+        assert!(src.contains("let label = call_outputs::label(&self.w, in_use.as_ref());"));
+        // The icon is the output's: headphones or the speakers.
+        assert!(src.contains(".set_icon_name(Some(call_outputs::icon(in_use.as_ref())));"));
         assert!(
             src.contains("match call_outputs::on_tap(&all) {\n            AudioTap::Nothing => {}")
         );
         assert!(src.contains("glib::timeout_add_local_once(call_outputs::ONLY_ONE_SHOWN"));
         assert!(src.contains(".announce(&line, gtk::AccessibleAnnouncementPriority::Medium);"));
         assert!(src.contains("row.set_active(in_use);"));
-        // A pick that's gone goes back to the default.
+        // A pick a read lists others without goes back to the default; a failed or empty read
+        // never reaches it.
         assert!(src.contains(
-            "if picked.is_some() && !call_outputs::pick_stands(&all, picked.as_deref()) {\n            (self.on_output)(None);"
+            "if call_outputs::pick_lost(&all, picked.as_deref()) {\n            (self.on_output)(None);"
         ));
+        assert!(src.contains("if let Ok(Some((all, default))) = read {"));
     }
 
     /// The chevron is named with the line that says what it does, and drawn only with it.

@@ -13,6 +13,9 @@ use crate::words::WordBook;
 /// How long the only-output line stays under the buttons, as the iPhone's.
 pub const ONLY_ONE_SHOWN: Duration = Duration::from_secs(4);
 
+/// How long one `pactl` read may take before it's given up and counts as no read.
+pub const READ_WAIT: Duration = Duration::from_millis(1500);
+
 /// How often the outputs are read again while the call screen is up: a headset plugged in or
 /// taken away shows in the list, and a pick that's gone gives way to the default.
 pub const READ_EVERY: Duration = Duration::from_secs(2);
@@ -26,12 +29,13 @@ pub const SERVER_INFO: [&str; 2] = ["pactl", "info"];
 /// The sink the audio server draws when it has no device: it plays nowhere, so it's never offered.
 const NO_DEVICE: &str = "auto_null";
 
-/// One of this computer's outputs: its sink name (what a stream opens on) and the name the system
-/// shows for it.
+/// One of this computer's outputs: its sink name (what a stream opens on), the name the system
+/// shows for it, and whether it plays in the ears (headphones or a headset), for Audio's icon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioOutput {
     pub id: String,
     pub name: String,
+    pub headphones: bool,
 }
 
 /// What a tap on the call screen's Audio does.
@@ -47,41 +51,89 @@ pub enum AudioTap {
 
 /// The sinks `pactl list sinks` lists, in its order: each block's `Name` and `Description`, read
 /// only at the block's own depth (a property under it is indented further). A block with no name,
-/// a name listed twice and the no-device sink are left out.
+/// a name listed twice and the no-device sink are left out. An output plays in the ears when its
+/// active port, its form factor or its icon says headphones or a headset.
 pub fn sinks(listed: &str) -> Vec<AudioOutput> {
+    #[derive(Default)]
+    struct Block {
+        id: Option<String>,
+        name: String,
+        headphones: bool,
+    }
     let mut out: Vec<AudioOutput> = Vec::new();
-    let mut block: Option<(Option<String>, String)> = None;
-    let close = |block: &mut Option<(Option<String>, String)>, out: &mut Vec<AudioOutput>| {
-        if let Some((Some(id), name)) = block.take() {
+    let mut block: Option<Block> = None;
+    let close = |block: &mut Option<Block>, out: &mut Vec<AudioOutput>| {
+        if let Some(Block {
+            id: Some(id),
+            name,
+            headphones,
+        }) = block.take()
+        {
             if id != NO_DEVICE && !out.iter().any(|o| o.id == id) {
-                out.push(AudioOutput { id, name });
+                out.push(AudioOutput {
+                    id,
+                    name,
+                    headphones,
+                });
             }
         }
+    };
+    let in_ears = |v: &str| {
+        let v = v.to_ascii_lowercase();
+        ["headphone", "headset", "hands-free", "handset"]
+            .iter()
+            .any(|k| v.contains(k))
     };
     for line in listed.lines() {
         if line.starts_with("Sink #") {
             close(&mut block, &mut out);
-            block = Some((None, String::new()));
+            block = Some(Block::default());
             continue;
         }
-        let Some((id, name)) = block.as_mut() else {
+        let Some(b) = block.as_mut() else {
             continue;
         };
         // The block's own fields are one tab in; its properties two.
-        let Some(field) = line.strip_prefix('\t').filter(|f| !f.starts_with('\t')) else {
+        if let Some(prop) = line.strip_prefix("\t\t") {
+            if let Some((key, v)) = prop.split_once(" = ") {
+                if matches!(key.trim(), "device.form_factor" | "device.icon_name") && in_ears(v) {
+                    b.headphones = true;
+                }
+            }
+            continue;
+        }
+        let Some(field) = line.strip_prefix('\t') else {
             continue;
         };
         if let Some(v) = field.strip_prefix("Name: ") {
             let v = v.trim();
             if !v.is_empty() {
-                *id = Some(v.to_string());
+                b.id = Some(v.to_string());
             }
         } else if let Some(v) = field.strip_prefix("Description: ") {
-            *name = v.trim().to_string();
+            b.name = v.trim().to_string();
+        } else if let Some(v) = field.strip_prefix("Active Port: ") {
+            if in_ears(v) {
+                b.headphones = true;
+            }
         }
     }
     close(&mut block, &mut out);
     out
+}
+
+/// One read of the outputs from what `pactl list sinks` and `pactl info` said (none where a run
+/// failed or took too long). A failed list, or one with no output in it, is no read: it isn't
+/// evidence that any output went away, so nothing changes on it.
+pub fn read(
+    listed: Option<&str>,
+    info: Option<&str>,
+) -> Option<(Vec<AudioOutput>, Option<String>)> {
+    let all = sinks(listed?);
+    if all.is_empty() {
+        return None;
+    }
+    Some((all, info.and_then(default_sink)))
 }
 
 /// The default sink `pactl info` names, none where it names none.
@@ -113,10 +165,19 @@ pub fn current<'a>(
         .or_else(|| outputs.first())
 }
 
-/// Whether the pick still stands: false once the output picked is gone, so the call goes back to
-/// the default.
-pub fn pick_stands(outputs: &[AudioOutput], picked: Option<&str>) -> bool {
-    picked.is_some_and(|id| outputs.iter().any(|o| o.id == id))
+/// Whether the output picked is gone, so the call goes back to the default: only when a read lists
+/// outputs and the pick isn't among them. No pick, or no outputs read, never drops one.
+pub fn pick_lost(outputs: &[AudioOutput], picked: Option<&str>) -> bool {
+    picked.is_some_and(|id| !outputs.is_empty() && !outputs.iter().any(|o| o.id == id))
+}
+
+/// Audio's icon: headphones for an output in the ears, else the speakers.
+pub fn icon(current: Option<&AudioOutput>) -> &'static str {
+    if current.is_some_and(|o| o.headphones) {
+        "audio-headphones-symbolic"
+    } else {
+        "audio-speakers-symbolic"
+    }
 }
 
 /// Audio's label: the output in use by name, else the app's word for Audio.
@@ -170,6 +231,14 @@ mod tests {
         AudioOutput {
             id: id.into(),
             name: name.into(),
+            headphones: false,
+        }
+    }
+
+    fn ears(id: &str, name: &str) -> AudioOutput {
+        AudioOutput {
+            headphones: true,
+            ..out(id, name)
         }
     }
 
@@ -188,6 +257,7 @@ Sink #52
 \tDescription: Headset Pro
 \tProperties:
 \t\tName: not this one
+\t\tdevice.form_factor = \"headset\"
 
 Sink #53
 \tName: auto_null
@@ -209,7 +279,7 @@ Sink #54
                     "alsa_output.pci-0000_00_1f.3.analog-stereo",
                     "Built-in Audio Analog Stereo"
                 ),
-                out("bluez_output.00_1B_66_AA_BB_CC.1", "Headset Pro"),
+                ears("bluez_output.00_1B_66_AA_BB_CC.1", "Headset Pro"),
             ]
         );
         assert!(sinks("").is_empty());
@@ -239,13 +309,59 @@ Sink #54
         assert!(current(&[], Some("a"), Some("a")).is_none());
     }
 
+    /// A pick is dropped only when a read lists outputs without it: no pick, or a read with
+    /// nothing in it, never drops one.
     #[test]
-    fn a_pick_that_s_gone_no_longer_stands() {
+    fn a_pick_is_lost_only_when_a_read_lists_others() {
         let all = [out("a", "Speakers"), out("b", "Headset")];
-        assert!(pick_stands(&all, Some("b")));
-        assert!(!pick_stands(&all, Some("c")));
-        assert!(!pick_stands(&all, None));
-        assert!(!pick_stands(&[], Some("b")));
+        assert!(!pick_lost(&all, Some("b")));
+        assert!(pick_lost(&all, Some("c")));
+        assert!(!pick_lost(&all, None));
+        assert!(!pick_lost(&[], Some("b")));
+    }
+
+    /// A run that failed or took too long, or a list with no output in it, is no read, so a
+    /// headset picked stays picked; the default comes only from `pactl info`.
+    #[test]
+    fn a_failed_or_empty_read_is_no_read() {
+        assert_eq!(read(None, Some("Default Sink: a\n")), None);
+        assert_eq!(read(Some(""), Some("Default Sink: a\n")), None);
+        assert_eq!(read(Some("Sink #1\n\tName: auto_null\n"), None), None);
+        let one = "Sink #1\n\tName: a\n\tDescription: A\n";
+        assert_eq!(read(Some(one), None), Some((vec![out("a", "A")], None)));
+        assert_eq!(
+            read(Some(one), Some("Default Sink: a\n")),
+            Some((vec![out("a", "A")], Some("a".into())))
+        );
+        // Each step a call takes: a pick, then a failed read and an empty one; the pick stays.
+        let picked = Some("b");
+        for listed in [None, Some(""), Some("Failure: Connection refused\n")] {
+            let lost = read(listed, None).is_some_and(|(all, _)| pick_lost(&all, picked));
+            assert!(!lost, "{listed:?}");
+        }
+    }
+
+    /// Audio's icon is the output's: headphones by its active port, form factor or icon, else
+    /// the speakers.
+    #[test]
+    fn the_icon_follows_the_output() {
+        let port = "Sink #1\n\tName: a\n\tDescription: Built-in\n\tActive Port: analog-output-headphones\n";
+        let icon_name = "Sink #2\n\tName: b\n\tProperties:\n\t\tdevice.icon_name = \"audio-headset-bluetooth\"\n";
+        let speaker = "Sink #3\n\tName: c\n\tActive Port: analog-output-speaker\n\tProperties:\n\t\tdevice.form_factor = \"internal\"\n";
+        for (listed, ears) in [(port, true), (icon_name, true), (speaker, false)] {
+            let all = sinks(listed);
+            assert_eq!(all[0].headphones, ears, "{listed}");
+            let want = if ears {
+                "audio-headphones-symbolic"
+            } else {
+                "audio-speakers-symbolic"
+            };
+            assert_eq!(icon(all.first()), want);
+        }
+        assert_eq!(icon(None), "audio-speakers-symbolic");
+        // The name says nothing: a sink named Headphones on the speakers' port is the speakers.
+        let named = "Sink #4\n\tName: d\n\tDescription: Headphones\n";
+        assert!(!sinks(named)[0].headphones);
     }
 
     /// Audio is named for the output in use, drawn visible, and is Audio when that shows nothing.
