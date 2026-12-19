@@ -62,6 +62,36 @@ pub fn approve(
     revoke_first: Vec<String>,
     done: Approved,
 ) {
+    approve_keeping(
+        w,
+        parent,
+        kept,
+        languages,
+        act,
+        what,
+        revoke_first,
+        None,
+        done,
+    );
+}
+
+/// KIFF's answer once it took the act, kept for whoever asked (`approve_keeping`).
+pub type Answer = Arc<Mutex<Option<Vec<u8>>>>;
+
+/// As `approve`, keeping KIFF's answer in `answer` once it took the act: what a built draft's
+/// report names (the draft KIFF made). Nothing is kept for a refusal or a cancel.
+#[allow(clippy::too_many_arguments)]
+pub fn approve_keeping(
+    w: Rc<WordBook>,
+    parent: &impl gtk::prelude::IsA<gtk::Widget>,
+    kept: KeptSession,
+    languages: Vec<&'static str>,
+    act: &Act,
+    what: Option<&str>,
+    revoke_first: Vec<String>,
+    keep_answer: Option<Answer>,
+    done: Approved,
+) {
     // A request signed in its header, or a held call's answer signed in its body.
     let signs = match (act.request(), act.answer()) {
         (Some((method, path, body)), _) => Signs::Request { method, path, body },
@@ -157,6 +187,11 @@ pub fn approve(
                     crate::kiff::send_answer(&token, &languages, &act_sent, signed.as_bytes())
                 }
             };
+            if let (Ok(a), Some(keep)) = (&answered, &keep_answer) {
+                if (200..300).contains(&a.status) {
+                    *keep.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.body.clone());
+                }
+            }
             let sent: Result<Option<String>, String> = match answered {
                 Ok(a) if (200..300).contains(&a.status) => Ok(removing
                     .then(|| tafs_core::removal::read(&a.body))
@@ -779,7 +814,32 @@ mod tests {
                     "one signature, in report_card"
                 );
                 assert_eq!(count("setup_approval_report("), 1);
-                assert_eq!(count(".report_card("), 1, "reported from one place");
+                assert_eq!(
+                    count(".report_card("),
+                    2,
+                    "reported from the Card step and from the built set"
+                );
+                // The built set: KIFF's preview checked, its sheet's Approve, then the key, and
+                // the report only from the key's answer, with the draft KIFF made.
+                let built = code.find("async fn built_cards(").unwrap();
+                let at = |what: &str| built + code[built..].find(what).unwrap();
+                let (previewed, checked, act, came, made, reported, keyed, shown) = (
+                    at("DRAFT_PREVIEW_PATH"),
+                    at("sign_check::check("),
+                    at("Act::SubmitBuiltDraft {"),
+                    at("let Some(came) = outcome"),
+                    at("setup_approval::made_draft("),
+                    at(".report_card("),
+                    at("crate::key_approval::approve_keeping("),
+                    at("built_cards_sheet::present("),
+                );
+                assert!(previewed < checked && checked < act && act < came);
+                assert!(came < made && made < reported && reported < keyed && keyed < shown);
+                // Asked for only where offered, and signed only on KIFF's draft route.
+                let card = code.find("fn approve_card(").unwrap();
+                let at = |what: &str| card + code[card..].find(what).unwrap();
+                assert!(at("setup_approval::offers_built(") < at("setup_approval::ask_body("));
+                assert!(at("setup_approval::signs_built(&ask)") < at("p.built_cards("));
                 let start = code.find("fn approve_card(").unwrap();
                 let at = |what: &str| start + code[start..].find(what).unwrap();
                 let (checked, act, approved, came, reported) = (

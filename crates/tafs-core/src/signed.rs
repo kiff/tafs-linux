@@ -285,6 +285,10 @@ pub enum Act {
         version: String,
         hold: Option<(String, i64)>,
     },
+    /// The Cards tafs cloud built from the agreed rules (`built_cards`, `setup_approval`): KIFF's
+    /// `POST /v1/me/agent-drafts` with exactly the canonical bytes KIFF's own preview of them
+    /// worded and the person read (`sign_check`), approved on the security key.
+    SubmitBuiltDraft { body: Vec<u8> },
     /// `goBackFromTrial`: the trial's KIFF draft ended with the setup signer, then the trial.
     EndTrial { draft: String },
     /// `discardSettingUp`: a taf being set up discarded, its Cards revoked and tafs cloud's
@@ -481,6 +485,10 @@ impl Act {
                 None => serde_json::json!({ "version": version }),
             })
             .ok()?,
+            // Only bytes that are their own canonical JSON: what KIFF's preview worded.
+            Act::SubmitBuiltDraft { body } => {
+                crate::sign_check::canonical(body).filter(|c| c == body)?
+            }
             _ => return None,
         };
         let (method, path) = self.route();
@@ -548,6 +556,7 @@ impl Act {
                 "POST",
                 format!("/v1/me/agent-drafts/{}/confirm", escaped(draft)),
             ),
+            Act::SubmitBuiltDraft { .. } => ("POST", crate::setup_approval::DRAFTS_PATH.into()),
             Act::EndTrial { draft } => (
                 "DELETE",
                 format!("/v1/me/agent-drafts/{}/trial", escaped(draft)),
@@ -841,6 +850,29 @@ impl Act {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The built set goes to KIFF's draft route as exactly its canonical bytes, approved on the
+    /// key; bytes that aren't their own canonical JSON are never sent.
+    #[test]
+    fn a_built_draft_is_sent_to_kiffs_draft_route_only_as_its_canonical_bytes() {
+        let body =
+            br#"{"agent_id":"agt_refunds","cards":[{"id":"c1"}],"label":"Refunds"}"#.to_vec();
+        let act = Act::SubmitBuiltDraft { body: body.clone() };
+        assert_eq!(
+            act.request(),
+            Some(("POST", "/v1/me/agent-drafts".to_string(), body.clone()))
+        );
+        assert!(signed("POST", "/v1/me/agent-drafts"));
+        assert!(!act.at_cloud() && !act.device_signed());
+        assert!(act.still_requests("POST", "/v1/me/agent-drafts", &body));
+        for not in [
+            &br#"{"label":"Refunds","agent_id":"agt_refunds"}"#[..],
+            br#"{ "agent_id":"agt_refunds"}"#,
+            b"not json",
+        ] {
+            assert_eq!(Act::SubmitBuiltDraft { body: not.to_vec() }.request(), None);
+        }
+    }
 
     fn words(lang: &str) -> WordBook {
         WordBook::load(&WordBook::default_root(), lang).unwrap()

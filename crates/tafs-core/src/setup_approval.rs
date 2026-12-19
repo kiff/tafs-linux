@@ -14,11 +14,54 @@
 //! its message is exactly the one this computer builds itself (`cards_message`). Then the draft is
 //! confirmed on the security key, and what came of it is reported (`report`), signed by the device
 //! key over the exact bytes sent. Any other ask signs nothing.
+//!
+//! The Cards tafs cloud built from the agreed rules (`built_cards`), as the phones and Windows sign
+//! them: offered only from a grant this computer read whole (`offers_built`), the ask read whole
+//! and strictly (`kiff.request.v1`, no message, KIFF's draft route, only its own keys, none twice),
+//! the body signed as its canonical bytes once KIFF's own preview of exactly them is shown
+//! (`sign_check`), then sent to KIFF and the draft KIFF made reported.
 
+use std::collections::HashSet;
+
+use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 
 use crate::access::escaped;
+use crate::connections::{Browser, Grant};
 use crate::keys::DeviceKey;
+
+/// The step a computer that signs tafs cloud's built set says it signs (`can`), as the phones do.
+pub const BUILT_CARDS: &str = "built_cards";
+
+/// What a `built_cards` ask signs: KIFF's request message over the body's canonical bytes.
+pub const REQUEST_SCHEME: &str = "kiff.request.v1";
+
+/// KIFF's draft route, the one request a `built_cards` ask may name.
+pub const DRAFTS_PATH: &str = "/v1/me/agent-drafts";
+
+/// A `built_cards` ask's own keys, as the iPhone's strict read: one with any other isn't read, so
+/// nothing tafs cloud adds beside the request is ever taken as part of what's signed.
+const BUILT_ASK_KEYS: [&str; 8] = [
+    "id", "step", "scheme", "message", "request", "preview", "reason", "key",
+];
+
+/// The one request a `built_cards` ask signs, as tafs cloud sends it: exactly its id, method,
+/// path and body (a JSON object). This computer signs and sends the body's canonical bytes, never
+/// these.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub id: String,
+    pub method: String,
+    pub path: String,
+    pub body: Vec<u8>,
+}
+
+impl Request {
+    /// Whether this is KIFF's draft route alone, posted: the only request a `built_cards` ask signs.
+    pub fn is_drafts(&self) -> bool {
+        self.id == "draft" && self.method == "POST" && self.path == DRAFTS_PATH
+    }
+}
 
 /// KIFF's draft an ask confirms, at exactly this version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +81,10 @@ pub struct Ask {
     /// What the prompt says.
     pub reason: String,
     pub kiff: Option<AskDraft>,
+    /// What's signed, where tafs cloud says (`kiff.request.v1` for `built_cards`).
+    pub scheme: Option<String>,
+    /// The `built_cards` step's one request, read whole.
+    pub request: Option<Request>,
 }
 
 /// tafs cloud's answer to Approve, or to what came of a signed ask.
@@ -48,7 +95,10 @@ pub enum Decision {
     /// What the card showed is out of date: read the draft again, and sign nothing.
     ReadAgain { note: Option<String> },
     /// One ask to sign, in the chat `session` names.
-    Sign { ask: Ask, session: Option<String> },
+    Sign {
+        ask: Box<Ask>,
+        session: Option<String>,
+    },
     /// An outcome this app doesn't know, or an ask it can't read: nothing is signed.
     Unknown,
 }
@@ -74,6 +124,9 @@ impl Decision {
                 let Some(Value::Object(a)) = o.get("ask") else {
                     return Decision::Unknown;
                 };
+                if a.get("step").and_then(Value::as_str) == Some(BUILT_CARDS) {
+                    return built_ask(body, a, text(&o, "session"));
+                }
                 let kiff = match a.get("kiff") {
                     Some(Value::Object(k)) => match (text(k, "draft"), text(k, "version")) {
                         (Some(draft), Some(version)) => Some(AskDraft { draft, version }),
@@ -88,19 +141,185 @@ impl Decision {
                     return Decision::Unknown;
                 };
                 Decision::Sign {
-                    ask: Ask {
+                    ask: Box::new(Ask {
                         id,
                         step,
                         message,
                         reason: text(a, "reason").unwrap_or_default(),
                         kiff,
-                    },
+                        scheme: None,
+                        request: None,
+                    }),
                     session: text(&o, "session"),
                 }
             }
             _ => Decision::Unknown,
         }
     }
+}
+
+/// A `built_cards` ask, read whole as the iPhone reads it: no key written twice anywhere in the
+/// answer, only the ask's own keys, its id, step, reason and scheme as text, its message text
+/// (empty, checked when signed), and its request exactly id, method and path as text and a body
+/// object. tafs cloud's relayed `preview` is never read. Anything else is `Unknown`.
+fn built_ask(body: &[u8], a: &Map<String, Value>, session: Option<String>) -> Decision {
+    if !once_each(body) || !a.keys().all(|k| BUILT_ASK_KEYS.contains(&k.as_str())) {
+        return Decision::Unknown;
+    }
+    let (Some(id), Some(scheme), Some(Value::String(message)), Some(Value::Object(r))) = (
+        text(a, "id"),
+        text(a, "scheme"),
+        a.get("message"),
+        a.get("request"),
+    ) else {
+        return Decision::Unknown;
+    };
+    let reason = match a.get("reason") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(r)) => r.clone(),
+        Some(_) => return Decision::Unknown,
+    };
+    if !matches!(
+        a.get("key"),
+        None | Some(Value::Null) | Some(Value::String(_))
+    ) {
+        return Decision::Unknown;
+    }
+    let (4, Some(rid), Some(method), Some(path), Some(Value::Object(b))) = (
+        r.len(),
+        text(r, "id"),
+        text(r, "method"),
+        text(r, "path"),
+        r.get("body"),
+    ) else {
+        return Decision::Unknown;
+    };
+    let Ok(body) = serde_json::to_vec(b) else {
+        return Decision::Unknown;
+    };
+    Decision::Sign {
+        ask: Box::new(Ask {
+            id,
+            step: BUILT_CARDS.into(),
+            message: message.clone(),
+            reason,
+            kiff: None,
+            scheme: Some(scheme),
+            request: Some(Request {
+                id: rid,
+                method,
+                path,
+                body,
+            }),
+        }),
+        session,
+    }
+}
+
+/// Whether no object anywhere in `body` writes a key twice. A JSON reader keeps one of the two
+/// silently, so an answer that does is never read for signing.
+fn once_each(body: &[u8]) -> bool {
+    serde_json::from_slice::<Once>(body).is_ok_and(|o| o.0)
+}
+
+struct Once(bool);
+
+impl<'de> Deserialize<'de> for Once {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Once, D::Error> {
+        d.deserialize_any(OnceVisitor)
+    }
+}
+
+struct OnceVisitor;
+
+impl<'de> Visitor<'de> for OnceVisitor {
+    type Value = Once;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Once, E> {
+        Ok(Once(true))
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Once, E> {
+        Ok(Once(true))
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Once, E> {
+        Ok(Once(true))
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Once, E> {
+        Ok(Once(true))
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Once, E> {
+        Ok(Once(true))
+    }
+
+    fn visit_unit<E>(self) -> Result<Once, E> {
+        Ok(Once(true))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Once, A::Error> {
+        let mut ok = true;
+        while let Some(Once(o)) = seq.next_element()? {
+            ok &= o;
+        }
+        Ok(Once(ok))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Once, A::Error> {
+        let mut seen = HashSet::new();
+        let mut ok = true;
+        while let Some(k) = map.next_key::<String>()? {
+            ok &= seen.insert(k);
+            let Once(o) = map.next_value()?;
+            ok &= o;
+        }
+        Ok(Once(ok))
+    }
+}
+
+/// Whether this computer offers to sign tafs cloud's built set (`BUILT_CARDS`) on the card for
+/// `card_grant`: only from that grant as this computer read it, whose browser is none or planque's
+/// hosted one with no driver (never the owner's own Chrome, nor a browser this computer can't
+/// read), whose request this computer rebuilt to planque's digest (`digest_matches`), with no
+/// `setup_reads_ask` of any shape (`reasked`), and with that same digest the one the card was
+/// drawn with (`shown_digest`). Anything else offers nothing, and the Card step is approved as
+/// before.
+pub fn offers_built(grant: Option<&Grant>, card_grant: &str, shown_digest: Option<&str>) -> bool {
+    grant.is_some_and(|g| {
+        !card_grant.is_empty()
+            && g.id == card_grant
+            && matches!(g.request.browser, Browser::None | Browser::Hosted)
+            && g.digest_matches
+            && !g.reasked
+            && g.setup_reads_ask.is_none()
+            && !g.digest.is_empty()
+            && shown_digest == Some(g.digest.as_str())
+    })
+}
+
+/// Whether a `built_cards` ask is one this computer signs: `kiff.request.v1`, no message of its
+/// own, and KIFF's draft route alone. Its body is then held to KIFF's preview (`sign_check`).
+pub fn signs_built(ask: &Ask) -> Option<&Request> {
+    (ask.step == BUILT_CARDS
+        && ask.scheme.as_deref() == Some(REQUEST_SCHEME)
+        && ask.message.is_empty())
+    .then_some(())?;
+    ask.request.as_ref().filter(|r| r.is_drafts())
+}
+
+/// The id of the draft KIFF made from the signed request, from KIFF's answer: none when it names
+/// none, and then nothing is approved.
+pub fn made_draft(answer: &[u8]) -> Option<String> {
+    let Ok(Value::Object(o)) = serde_json::from_slice::<Value>(answer) else {
+        return None;
+    };
+    text(&o, "id")
 }
 
 /// The Card step's message, as the iPad's `expectedApprovalMessage` builds it for `cards`.
@@ -141,11 +360,21 @@ pub fn ask_path(taf: &str, component: &str) -> String {
     )
 }
 
-/// Approve clicked: what the card showed, so tafs cloud compares it with what KIFF holds now.
-pub fn ask_body(grant: &str, draft: &str, shown: &str, session: Option<&str>) -> Vec<u8> {
+/// Approve clicked: what the card showed, so tafs cloud compares it with what KIFF holds now, and
+/// `can: ["built_cards"]` only where this computer signs the built set (`offers_built`).
+pub fn ask_body(
+    grant: &str,
+    draft: &str,
+    shown: &str,
+    session: Option<&str>,
+    built: bool,
+) -> Vec<u8> {
     let mut b = serde_json::json!({ "grant": grant, "draft": draft, "shown_draft": shown });
     if let Some(s) = session.filter(|s| !s.is_empty()) {
         b["session"] = Value::String(s.to_string());
+    }
+    if built {
+        b["can"] = serde_json::json!([BUILT_CARDS]);
     }
     serde_json::to_vec(&b).unwrap_or_default()
 }
@@ -158,11 +387,24 @@ pub fn report_path(taf: &str, component: &str, ask: &str) -> String {
 /// What came of the confirm: `confirmed`, or `failed` with why. Never an answer, only what
 /// happened. Keys sorted, as the Mac's `JSONEncoder` sends them.
 pub fn report_body(came: &Result<(), String>, session: Option<&str>) -> Vec<u8> {
+    report_body_made(came, session, None)
+}
+
+/// What came of the call, with the draft KIFF made from a signed `built_cards` request (`draft`)
+/// when it went: tafs cloud approves it only on KIFF's record of that draft.
+pub fn report_body_made(
+    came: &Result<(), String>,
+    session: Option<&str>,
+    draft: Option<&str>,
+) -> Vec<u8> {
     let mut b = Map::new();
     b.insert(
         "result".into(),
         Value::String(if came.is_ok() { "confirmed" } else { "failed" }.into()),
     );
+    if let (Ok(()), Some(d)) = (came, draft.filter(|d| !d.is_empty())) {
+        b.insert("draft".into(), Value::String(d.to_string()));
+    }
     if let Some(s) = session.filter(|s| !s.is_empty()) {
         b.insert("session".into(), Value::String(s.to_string()));
     }
