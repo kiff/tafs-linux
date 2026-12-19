@@ -693,14 +693,20 @@ mod tests {
         assert!(read(blank).words_missing(), "blank KIFF lines are none");
         let unseen =
             r#"[{"lines":["\u200B"],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
-        assert!(read(unseen).words_missing(), "a line that draws nothing is none");
+        assert!(
+            read(unseen).words_missing(),
+            "a line that draws nothing is none"
+        );
         let unseen_mixed = r#"[{"lines":["\u2060\uFEFF \u00AD\u200E"],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
         assert!(
             read(unseen_mixed).words_missing(),
             "only hidden characters, spaces and a direction mark are none"
         );
         let inside = r#"[{"lines":["Sends a pay\u200Bment: asks you first"],"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
-        assert!(!read(inside).words_missing(), "a hidden character inside words still words it");
+        assert!(
+            !read(inside).words_missing(),
+            "a hidden character inside words still words it"
+        );
         let worded = r#"[{"lines":["Sends a payment: asks you first"],"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
         assert!(!read(worded).words_missing(), "KIFF's lines word it");
         let plain = r#"[{"grants":[{"action":"list"},{"action":"send","opens":[]}]}]"#;
