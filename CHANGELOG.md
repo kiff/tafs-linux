@@ -21,6 +21,9 @@ and a hold's reason are KIFF's own words (#325), now that tafs cloud serves KIFF
 
 **The Overview:** a taf whose work needs looking at says so on the Overview, its rows and its runs line (#328).
 
+**The call:** with one output, a tap on Audio says to connect headphones to choose them, naming no AirPods, as Android
+does (#345).
+
 **KIFF's rows on a rules notice** (#339): Coach draws KIFF's rows under each rule and an Agree sends their digest, where
 tafs cloud serves them; its switch isn't on for every account yet, so the notes don't say it.
 
