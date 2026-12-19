@@ -1934,9 +1934,7 @@ impl Page {
                 setup_approval::Decision::Sign { ask, session }
                     if ask.step == setup_approval::BUILT_CARDS =>
                 {
-                    let Some(request) =
-                        setup_approval::signs_built(&ask).filter(|_| built).cloned()
-                    else {
+                    let Some(request) = setup_approval::signs_built(&ask, built).cloned() else {
                         let line = p.w.line("coach.ask_not_this_cards").ok();
                         return p.approved_card(&id, line);
                     };

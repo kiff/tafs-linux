@@ -340,7 +340,9 @@ fn a_built_cards_ask_is_read_whole_and_signed_only_on_kiffs_draft_route() {
     assert_eq!(session.as_deref(), Some("s_9"));
     assert_eq!(ask.step, BUILT_CARDS);
     assert_eq!(ask.reason, "Approve Refunds");
-    let request = signs_built(&ask).expect("signed");
+    let request = signs_built(&ask, true).expect("signed");
+    // Not asked for on this tap: the same ask signs nothing.
+    assert!(signs_built(&ask, false).is_none());
     assert_eq!(request.path, "/v1/me/agent-drafts");
     let body: Value = serde_json::from_slice(&request.body).unwrap();
     assert_eq!(body, serde_json::from_str::<Value>(BUILT_BODY).unwrap());
@@ -428,11 +430,11 @@ fn a_built_cards_ask_for_anything_but_kiffs_draft_route_is_never_signed() {
         let Decision::Sign { ask, .. } = Decision::read(built(&ask).as_bytes()) else {
             panic!("{what}: read");
         };
-        assert!(signs_built(&ask).is_none(), "{what}");
+        assert!(signs_built(&ask, true).is_none(), "{what}");
     }
     // The Card step itself is never a built set.
     let card = card_ask("drf_1", "v7", cards_message(T, "drf_1", "v7"));
-    assert!(signs_built(&card).is_none());
+    assert!(signs_built(&card, true).is_none());
 }
 
 #[test]
