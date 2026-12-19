@@ -319,6 +319,11 @@ pub fn may_do_lines(v: Option<&Value>) -> Vec<MayDoLine> {
         .unwrap_or_default()
 }
 
+/// Whether a line of KIFF's shows something once drawn (`held::shown`).
+fn shows(line: &str) -> bool {
+    crate::held::shown(Some(line)).is_some()
+}
+
 impl DraftCard {
     /// It has terms to read: an action or a total. This app words none of them itself, so they read only in KIFF's
     /// lines.
@@ -327,11 +332,12 @@ impl DraftCard {
             || !self.aggregates.as_deref().unwrap_or_default().is_empty()
     }
 
-    /// KIFF sent its own lines for it, at least one with words: lines that are all blank are none.
+    /// KIFF sent its own lines for it, at least one with words once drawn: lines that are blank, or only direction
+    /// marks, controls and characters that draw nothing (`held::shown`), are none (the held-shown table's B2 rows).
     pub fn kiff_worded(&self) -> bool {
         self.kiff_lines
             .as_ref()
-            .is_some_and(|l| l.iter().any(|line| !line.trim().is_empty()))
+            .is_some_and(|l| l.iter().any(|line| shows(line)))
     }
 
     fn unworded(&self) -> bool {
@@ -685,6 +691,16 @@ mod tests {
         let blank =
             r#"[{"lines":[" "],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
         assert!(read(blank).words_missing(), "blank KIFF lines are none");
+        let unseen =
+            r#"[{"lines":["\u200B"],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
+        assert!(read(unseen).words_missing(), "a line that draws nothing is none");
+        let unseen_mixed = r#"[{"lines":["\u2060\uFEFF \u00AD\u200E"],"grants":[{"action":"send","opens":[{"class":"delete"}]}]}]"#;
+        assert!(
+            read(unseen_mixed).words_missing(),
+            "only hidden characters, spaces and a direction mark are none"
+        );
+        let inside = r#"[{"lines":["Sends a pay\u200Bment: asks you first"],"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
+        assert!(!read(inside).words_missing(), "a hidden character inside words still words it");
         let worded = r#"[{"lines":["Sends a payment: asks you first"],"grants":[{"action":"send","opens":[{"class":"money"}]}]}]"#;
         assert!(!read(worded).words_missing(), "KIFF's lines word it");
         let plain = r#"[{"grants":[{"action":"list"},{"action":"send","opens":[]}]}]"#;
