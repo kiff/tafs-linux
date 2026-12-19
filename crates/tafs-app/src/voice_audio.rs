@@ -1,7 +1,9 @@
 //! A call's microphone and speaker: the audio server's simple API (`libpulse-simple`, which
 //! PipeWire serves too), loaded when a call opens, so the app needs no audio library to start.
 //! 16-bit PCM, 24 kHz, mono both ways, as the relay speaks it. Nothing is kept: frames go to the
-//! socket or the speaker and are dropped.
+//! socket or the speaker and are dropped. The speaker opens on the audio server's default output,
+//! or on the one picked on the call screen's Audio (`speaker_on`); the outputs and the default are
+//! read with `pactl` (`outputs`).
 
 use std::ffi::{c_char, c_int, c_void};
 
@@ -49,14 +51,25 @@ unsafe impl Send for Audio {}
 impl Audio {
     /// The microphone, or none where the audio server has no input (or there's no server).
     pub fn microphone() -> Option<Audio> {
-        Self::open(PA_STREAM_RECORD, c"Talking to a taf")
+        Self::open(PA_STREAM_RECORD, None, c"Talking to a taf")
     }
 
+    /// The speaker on the audio server's default output.
     pub fn speaker() -> Option<Audio> {
-        Self::open(PA_STREAM_PLAYBACK, c"Your taf")
+        Self::speaker_on(None)
     }
 
-    fn open(dir: c_int, stream: &std::ffi::CStr) -> Option<Audio> {
+    /// The speaker on the output named (a sink's name, as `pactl` lists it), or on the default
+    /// with none; none where it can't open there.
+    pub fn speaker_on(sink: Option<&str>) -> Option<Audio> {
+        let sink = match sink {
+            Some(s) => Some(std::ffi::CString::new(s).ok()?),
+            None => None,
+        };
+        Self::open(PA_STREAM_PLAYBACK, sink.as_deref(), c"Your taf")
+    }
+
+    fn open(dir: c_int, dev: Option<&std::ffi::CStr>, stream: &std::ffi::CStr) -> Option<Audio> {
         // SAFETY: the library is the audio server's simple client, and each symbol is taken with
         // the signature its header (`pulse/simple.h`) declares.
         unsafe {
@@ -95,7 +108,7 @@ impl Audio {
                 std::ptr::null(),
                 c"tafs".as_ptr(),
                 dir,
-                std::ptr::null(),
+                dev.map_or(std::ptr::null(), |d| d.as_ptr()),
                 stream.as_ptr(),
                 &spec,
                 std::ptr::null(),
@@ -145,6 +158,26 @@ impl Audio {
         // SAFETY: as `record`.
         unsafe { (self.flush)(self.s, &mut error) };
     }
+}
+
+/// This computer's outputs and the default one, as the audio server says them; none where
+/// `pactl` isn't there or the server doesn't answer (Audio's tap then does nothing). In the C
+/// locale, so the keys read are the same in every language.
+pub fn outputs() -> (Vec<tafs_core::call_outputs::AudioOutput>, Option<String>) {
+    use tafs_core::call_outputs::{default_sink, sinks, LIST_SINKS, SERVER_INFO};
+    let said = |args: &[&str]| -> String {
+        std::process::Command::new(args[0])
+            .args(&args[1..])
+            .env("LC_ALL", "C")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    (sinks(&said(&LIST_SINKS)), default_sink(&said(&SERVER_INFO)))
 }
 
 impl Drop for Audio {

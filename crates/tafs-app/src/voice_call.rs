@@ -2,14 +2,20 @@
 //! the window, over the taf's chat, dark. The taf's name, the mascot Calling, the status right
 //! under it (Connecting…, Listening…, Thinking…, Speaking…), the latest words under that, the
 //! voice's note under its label, the lines on where the voice goes and the minutes, About voice,
-//! and one End call. A chevron at the top, on the start side, makes the call small (the call bar,
-//! `voice_bar`). Esc is End call. The status and the words are announced as they change.
+//! and under it three round buttons, as the iPhone's `VoiceCallScreen`: Mute, End call and Audio.
+//! A chevron at the top, on the start side, makes the call small (the call bar, `voice_bar`). Esc
+//! is End call. The status and the words are announced as they change.
+//!
+//! Mute is the bar's, one state: muted, its name is Muted (Unmute to a screen reader) and the
+//! status says the taf can't hear you. Audio is named for the output in use and lists the outputs
+//! (`tafs_core::call_outputs`), read again every 2 s while the screen is up.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
+use tafs_core::call_outputs::{self, AudioOutput, AudioTap};
 use tafs_core::mascot_motion::{self, State};
 use tafs_core::voice::{ConsentWords, VoiceStart};
 use tafs_core::voice_socket::Call;
@@ -27,9 +33,47 @@ const CSS: &str = "
 .tafs-call button.call-small { background: rgba(255,255,255,0.08); color: #e9ecf3; border-radius: 18px; min-width: 36px; min-height: 36px; padding: 0; }
 .tafs-call button.call-about { color: #c9cede; background: none; box-shadow: none; min-height: 44px; }
 .tafs-call button.call-about label { text-decoration: underline; }
-.tafs-call button.call-end { background: #d64545; color: #ffffff; border-radius: 26px; min-height: 52px; font-weight: 600; }
-.tafs-call button.call-end:hover { background: #c23b3b; }
+.tafs-call button.call-ctl { background: none; box-shadow: none; padding: 0; color: #e9ecf3; }
+.tafs-call .ctl-circle { background: rgba(255,255,255,0.08); color: #e9ecf3; border-radius: 32px; min-width: 64px; min-height: 64px; }
+.tafs-call button.call-ctl:hover .ctl-circle { background: rgba(255,255,255,0.14); }
+.tafs-call button.call-ctl.on .ctl-circle { background: #e9ecf3; color: #11131A; }
+.tafs-call button.call-end .ctl-circle { background: #d64545; color: #ffffff; }
+.tafs-call button.call-end:hover .ctl-circle { background: #c23b3b; }
+.tafs-call .ctl-label { color: #c9cede; }
 ";
+
+/// One of the call's round buttons, with its name under it (the mockup's `.ctl`): the circle, its
+/// icon, and the name, one line, ellipsized.
+fn control(icon: &str, id: &str) -> (gtk::Button, gtk::Image, gtk::Label) {
+    let button = gtk::Button::new();
+    button.add_css_class("call-ctl");
+    button.set_widget_name(id);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let circle = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    circle.add_css_class("ctl-circle");
+    circle.set_halign(gtk::Align::Center);
+    let image = gtk::Image::from_icon_name(icon);
+    image.set_pixel_size(22);
+    image.set_vexpand(true);
+    image.set_valign(gtk::Align::Center);
+    circle.append(&image);
+    column.append(&circle);
+    let label = text("", 12, 400, &["ctl-label"]);
+    label.set_wrap(false);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_max_width_chars(12);
+    label.set_halign(gtk::Align::Center);
+    column.append(&label);
+    button.set_child(Some(&column));
+    (button, image, label)
+}
+
+/// What Audio knows of this computer's outputs.
+#[derive(Default)]
+struct Outputs {
+    all: Vec<AudioOutput>,
+    default: Option<String>,
+}
 
 pub struct CallScreen {
     pub root: gtk::Box,
@@ -40,12 +84,27 @@ pub struct CallScreen {
     note: gtk::Label,
     ended: gtk::Label,
     end: gtk::Button,
+    controls: gtk::Box,
+    mute: gtk::Button,
+    mute_icon: gtk::Image,
+    mute_label: gtk::Label,
+    audio: gtk::Button,
+    audio_label: gtk::Label,
+    only_one: gtk::Label,
+    only_one_shown: Cell<u32>,
+    outputs: RefCell<Outputs>,
+    reading: Cell<bool>,
+    playing_on: Rc<dyn Fn() -> Option<String>>,
+    on_output: Rc<dyn Fn(Option<String>)>,
     shown: RefCell<Call>,
 }
 
 impl CallScreen {
     /// `about`: consent A's full text, opened by About voice. `on_small`: the chevron, the call
-    /// made small. `on_end`: End call, or Esc.
+    /// made small. `on_end`: End call, or Esc. `on_mute`: Mute or Unmute, with what it now is.
+    /// `on_output`: Audio's pick (the default with none). `playing_on`: the output the voice
+    /// plays on, none for the default.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         w: Rc<WordBook>,
         taf: &str,
@@ -53,6 +112,9 @@ impl CallScreen {
         about: Option<ConsentWords>,
         on_small: Rc<dyn Fn()>,
         on_end: Rc<dyn Fn()>,
+        on_mute: Rc<dyn Fn(bool)>,
+        on_output: Rc<dyn Fn(Option<String>)>,
+        playing_on: Rc<dyn Fn() -> Option<String>>,
     ) -> Rc<CallScreen> {
         // The call's look, added to the display once, however many calls there are.
         thread_local! {
@@ -144,17 +206,40 @@ impl CallScreen {
             });
         }
         column.append(&about_button);
-        let end = gtk::Button::with_label(&w.line("voice.call.end_call").unwrap_or_default());
+        // Mute, End call and Audio, in that order, as the iPhone's.
+        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 28);
+        controls.set_halign(gtk::Align::Center);
+        controls.set_margin_top(12);
+        let (mute, mute_icon, mute_label) = control(
+            "microphone-sensitivity-high-symbolic",
+            "voice.call.screen_mute",
+        );
+        let end_name = w.line("voice.call.end_call").unwrap_or_default();
+        let (end, _, end_label) = control("window-close-symbolic", "voice.call.end");
         end.add_css_class("call-end");
-        end.set_margin_top(12);
-        end.set_margin_bottom(22);
-        end.set_size_request(220, -1);
-        end.set_halign(gtk::Align::Center);
-        end.set_widget_name("voice.call.end");
+        end_label.set_label(&end_name);
+        end.update_property(&[gtk::accessible::Property::Label(&end_name)]);
         {
             let on_end = on_end.clone();
             end.connect_clicked(move |_| on_end());
         }
+        let (audio, _, audio_label) = control("audio-speakers-symbolic", "voice.call.audio");
+        controls.append(&mute);
+        controls.append(&end);
+        controls.append(&audio);
+        // One output only: it says so under the buttons for a moment.
+        let only_one = text("", 13, 400, &["call-words"]);
+        only_one.set_justify(gtk::Justification::Center);
+        only_one.set_halign(gtk::Align::Center);
+        only_one.set_margin_top(6);
+        only_one.set_margin_start(18);
+        only_one.set_margin_end(18);
+        only_one.set_visible(false);
+        only_one.set_widget_name("voice.call.only_output");
+        let foot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        foot.set_margin_bottom(22);
+        foot.append(&controls);
+        foot.append(&only_one);
         // Everything above scrolls in a short window; End call stays in reach under it.
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
@@ -179,7 +264,7 @@ impl CallScreen {
             top.add_overlay(&small);
         }
         root.append(&top);
-        root.append(&end);
+        root.append(&foot);
         // Esc is End call, as on the Mac.
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -201,17 +286,212 @@ impl CallScreen {
             note,
             ended,
             end,
+            controls,
+            mute,
+            mute_icon,
+            mute_label,
+            audio,
+            audio_label,
+            only_one,
+            only_one_shown: Cell::new(0),
+            outputs: RefCell::new(Outputs::default()),
+            reading: Cell::new(false),
+            playing_on,
+            on_output,
             shown: RefCell::new(Call::default()),
         });
+        {
+            let weak = Rc::downgrade(&screen);
+            screen.mute.connect_clicked(move |_| {
+                if let Some(screen) = weak.upgrade() {
+                    let muted = !screen.shown.borrow().muted;
+                    on_mute(muted);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(&screen);
+            screen.audio.connect_clicked(move |_| {
+                if let Some(screen) = weak.upgrade() {
+                    screen.on_audio();
+                }
+            });
+        }
+        // The outputs, now and every 2 s while the screen is up: a headset plugged in or taken
+        // away shows, and a pick that's gone gives way to the default.
+        screen.read_outputs();
+        {
+            let weak = Rc::downgrade(&screen);
+            glib::timeout_add_local(call_outputs::READ_EVERY, move || match weak.upgrade() {
+                Some(screen) => {
+                    if screen.root.is_mapped() {
+                        screen.read_outputs();
+                    }
+                    glib::ControlFlow::Continue
+                }
+                None => glib::ControlFlow::Break,
+            });
+        }
         screen.show(&Call::default());
         screen
+    }
+
+    /// Reads the outputs off the main thread, one read at a time.
+    fn read_outputs(self: &Rc<Self>) {
+        if self.reading.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let read = gtk::gio::spawn_blocking(crate::voice_audio::outputs).await;
+            let Some(screen) = weak.upgrade() else { return };
+            screen.reading.set(false);
+            if let Ok((all, default)) = read {
+                screen.set_outputs(all, default);
+            }
+        });
+    }
+
+    /// The outputs as read: a pick that's gone goes back to the default, and the label follows.
+    fn set_outputs(&self, all: Vec<AudioOutput>, default: Option<String>) {
+        let picked = (self.playing_on)();
+        if picked.is_some() && !call_outputs::pick_stands(&all, picked.as_deref()) {
+            (self.on_output)(None);
+        }
+        *self.outputs.borrow_mut() = Outputs { all, default };
+        self.draw_audio();
+    }
+
+    /// The output in use, as Audio names it.
+    fn in_use(&self) -> Option<AudioOutput> {
+        let o = self.outputs.borrow();
+        let picked = (self.playing_on)();
+        call_outputs::current(&o.all, picked.as_deref(), o.default.as_deref()).cloned()
+    }
+
+    fn draw_audio(&self) {
+        let label = call_outputs::label(&self.w, self.in_use().as_ref());
+        self.audio_label.set_label(&label);
+        self.audio.set_tooltip_text(Some(&label));
+        self.audio
+            .update_property(&[gtk::accessible::Property::Label(&label)]);
+    }
+
+    /// A tap on Audio: nothing before the outputs are read; one output says so for a moment;
+    /// more open the list, the one in use marked.
+    fn on_audio(self: &Rc<Self>) {
+        let w = &self.w;
+        let current = self.in_use();
+        let all = self.outputs.borrow().all.clone();
+        match call_outputs::on_tap(&all) {
+            AudioTap::Nothing => {}
+            AudioTap::OnlyOne => {
+                let line = call_outputs::only_one_line(w, current.as_ref());
+                self.only_one.set_label(&line);
+                self.only_one.set_visible(true);
+                self.root
+                    .announce(&line, gtk::AccessibleAnnouncementPriority::Medium);
+                let shown = self.only_one_shown.get() + 1;
+                self.only_one_shown.set(shown);
+                let weak = Rc::downgrade(self);
+                glib::timeout_add_local_once(call_outputs::ONLY_ONE_SHOWN, move || {
+                    if let Some(screen) = weak.upgrade() {
+                        if screen.only_one_shown.get() == shown {
+                            screen.only_one.set_visible(false);
+                        }
+                    }
+                });
+            }
+            AudioTap::List => {
+                let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                list.set_margin_top(6);
+                list.set_margin_bottom(6);
+                let popover = gtk::Popover::new();
+                let mut group: Option<gtk::CheckButton> = None;
+                for (output, name, in_use) in call_outputs::rows(w, &all, current.as_ref()) {
+                    let row = gtk::CheckButton::with_label(&name);
+                    row.set_active(in_use);
+                    if let Some(first) = &group {
+                        row.set_group(Some(first));
+                    } else {
+                        group = Some(row.clone());
+                    }
+                    let (weak, pop) = (Rc::downgrade(self), popover.clone());
+                    row.connect_toggled(move |row| {
+                        if !row.is_active() {
+                            return;
+                        }
+                        pop.popdown();
+                        if let Some(screen) = weak.upgrade() {
+                            screen.pick(&output);
+                        }
+                    });
+                    list.append(&row);
+                }
+                popover.set_child(Some(&list));
+                popover.set_parent(&self.audio);
+                popover.connect_closed(|p| {
+                    let p = p.clone();
+                    // Unparented once it's closed, after GTK is done with it.
+                    glib::idle_add_local_once(move || p.unparent());
+                });
+                popover.popup();
+            }
+        }
+    }
+
+    /// A pick: the voice plays there, and Audio says it once it's open.
+    fn pick(self: &Rc<Self>, output: &AudioOutput) {
+        (self.on_output)(Some(output.id.clone()));
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            if let Some(screen) = weak.upgrade() {
+                screen.draw_audio();
+            }
+        });
     }
 
     /// Draws the call as it is now; what changed in the status or the words is announced.
     pub fn show(&self, call: &Call) {
         let w = &self.w;
-        let status = call.status(w);
+        // Muted, the full screen says the taf can't hear you, as the iPhone's.
+        let status = if call.muted && call.ended.is_none() {
+            w.line("voice.call.muted_cant_hear").unwrap_or_default()
+        } else {
+            call.status(w)
+        };
         let before = self.shown.replace(call.clone());
+        // Mute: Muted once muted, its name to a screen reader Unmute.
+        let (icon, shown, named) = if call.muted {
+            (
+                "microphone-disabled-symbolic",
+                "voice.call.muted",
+                "voice.call.unmute",
+            )
+        } else {
+            (
+                "microphone-sensitivity-high-symbolic",
+                "voice.call.mute",
+                "voice.call.mute",
+            )
+        };
+        self.mute_icon.set_icon_name(Some(icon));
+        self.mute_label
+            .set_label(&w.line(shown).unwrap_or_default());
+        let named = w.line(named).unwrap_or_default();
+        self.mute.set_tooltip_text(Some(&named));
+        self.mute
+            .update_property(&[gtk::accessible::Property::Label(&named)]);
+        if call.muted {
+            self.mute.add_css_class("on");
+        } else {
+            self.mute.remove_css_class("on");
+        }
+        // Over, the buttons go: the screen says why, and the chat comes back.
+        self.controls.set_visible(call.ended.is_none());
+        if call.ended.is_some() {
+            self.only_one.set_visible(false);
+        }
         if self.status.label() != status {
             self.status.set_label(&status);
             self.root
@@ -290,6 +570,68 @@ mod tests {
         let italic = m.find("<i>").unwrap();
         assert!(label_end < italic && m.ends_with("</i>"));
         assert!(m.starts_with("<span weight=\"600\""));
+    }
+
+    /// Under About voice, three round buttons in the iPhone's order: Mute, End call, Audio.
+    #[test]
+    fn mute_end_call_and_audio_in_that_order() {
+        let src = include_str!("voice_call.rs");
+        let at = |s: &str| src.find(s).expect(s);
+        let (mute, end, audio) = (
+            at("controls.append(&mute);"),
+            at("controls.append(&end);"),
+            at("controls.append(&audio);"),
+        );
+        assert!(mute < end && end < audio);
+        assert!(at("column.append(&about_button);") < at("let controls = gtk::Box"));
+        // End call is named End call, to the eye and to a screen reader.
+        assert!(src.contains("end_label.set_label(&end_name);"));
+        assert!(
+            src.contains("end.update_property(&[gtk::accessible::Property::Label(&end_name)]);")
+        );
+    }
+
+    /// Muted, the button reads Muted, a screen reader hears Unmute, and the status says the taf
+    /// can't hear you, until the call is over; over, the buttons go.
+    #[test]
+    fn muted_reads_muted_and_the_status_says_the_taf_can_t_hear_you() {
+        let src = include_str!("voice_call.rs");
+        assert!(src.contains(
+            "(\"microphone-disabled-symbolic\", \"voice.call.muted\", \"voice.call.unmute\")"
+        ));
+        assert!(src.contains(
+            "let status = if call.muted && call.ended.is_none() {\n            w.line(\"voice.call.muted_cant_hear\")"
+        ));
+        assert!(src.contains("self.controls.set_visible(call.ended.is_none());"));
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        for key in [
+            "voice.call.mute",
+            "voice.call.muted",
+            "voice.call.unmute",
+            "voice.call.muted_cant_hear",
+            "voice.call.audio",
+            "voice.call.end_call",
+        ] {
+            assert!(!w.line(key).unwrap().is_empty(), "{key}");
+        }
+    }
+
+    /// Audio is named for the output in use, and its tap is the core's: nothing, the one-output
+    /// line for 4 s, read out, or the list with the one in use marked.
+    #[test]
+    fn audio_draws_the_core_s_rules() {
+        let src = include_str!("voice_call.rs");
+        assert!(src.contains("let label = call_outputs::label(&self.w, self.in_use().as_ref());"));
+        assert!(
+            src.contains("match call_outputs::on_tap(&all) {\n            AudioTap::Nothing => {}")
+        );
+        assert!(src.contains("glib::timeout_add_local_once(call_outputs::ONLY_ONE_SHOWN"));
+        assert!(src.contains(".announce(&line, gtk::AccessibleAnnouncementPriority::Medium);"));
+        assert!(src.contains("row.set_active(in_use);"));
+        // A pick that's gone goes back to the default.
+        assert!(src.contains(
+            "if picked.is_some() && !call_outputs::pick_stands(&all, picked.as_deref()) {\n            (self.on_output)(None);"
+        ));
     }
 
     /// The chevron is named with the line that says what it does, and drawn only with it.
