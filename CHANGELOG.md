@@ -3,6 +3,30 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.22
+
+**Served facts, read as served** (2.8): a tool's kind choices and what's left on a Card are KIFF's (tafs-linux#329); "Allow
+this from now on" is offered where KIFF serves `allowable: true` and the call read whole (#336); a rules confirm's Agree
+needs tafs cloud's `agreeable` beside this computer's own check that its notice is drawn with a row that shows for each
+rule (#337); each connection says who keeps its sign-in or key, in tafs cloud's own words (#342).
+
+**Nothing signed that draws nothing** (table B): words made only of characters that draw nothing are no reason, and the
+Unicode line separators break a card (#334); a Card whose only KIFF line draws nothing is unworded (#335); every row of
+the shared sign-check and held-shown tables comes out as they say (#332, #333); words of only the other characters tafs
+cloud counts as drawing nothing are no words too, B2i (#338).
+
+**Coach and the approvals:** Coach's approval card asks the phone for a connection's approve (#326); the Cards tafs cloud
+built are signed only to the agreed bar (#330), and the built set only when this tap asked for it (#331); a draft's lines
+and a hold's reason are KIFF's own words (#325), now that tafs cloud serves KIFF's Card lines to every account.
+
+**The Overview:** a taf whose work needs looking at says so on the Overview, its rows and its runs line (#328).
+
+**The call:** with one output, a tap on Audio says to connect headphones to choose them, naming no AirPods, as Android
+does (#345).
+
+**KIFF's rows on a rules notice** (#339): Coach draws KIFF's rows under each rule and an Agree sends their digest, where
+tafs cloud serves them; its switch isn't on for every account yet, so the notes don't say it.
+
 ## v1.2.21
 
 **Coach's tools step asks the phone** (`coach`, `ask_phone`): while Coach's own tools are another device's to give,
