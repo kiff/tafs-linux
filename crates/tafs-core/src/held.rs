@@ -1121,6 +1121,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_drawn_row_keeps_what_draws_inside_a_word() {
+        // A variation selector shapes the character before it: it's kept, as the iPhone, Android
+        // and Windows keep it (the held-shown table's B1h); only what draws nothing goes.
+        assert_eq!(
+            drawn(Some("Refunds \u{2764}\u{FE0F}")).as_deref(),
+            Some("Refunds \u{2764}\u{FE0F}")
+        );
+        assert_eq!(
+            drawn(Some("1\u{FE0F}\u{20E3} step")).as_deref(),
+            Some("1\u{FE0F}\u{20E3} step")
+        );
+        assert_eq!(
+            drawn(Some("\u{200E}Refunds\u{00AD}\n  only")).as_deref(),
+            Some("Refunds   only")
+        );
+        assert_eq!(drawn(Some("\u{200B}\u{2060}")), None);
+    }
+
+    #[test]
     fn an_answered_call_goes_on_at_tafs_clouds_own_path() {
         assert_eq!(
             continue_path("depl_1", "ce_1").as_deref(),
