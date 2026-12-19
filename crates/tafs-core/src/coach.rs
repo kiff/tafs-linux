@@ -1988,7 +1988,8 @@ mod tests {
 
     const CONFIRM: &str = r#"{"type": "confirm", "id": "rules", "title": "Use these rules?", "agrees": "rules_list",
         "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]"#;
-    const NOTICE: &str = r#"{"type": "notice", "id": "rules_list", "text": "Read messages", "rules": []}"#;
+    const NOTICE: &str =
+        r#"{"type": "notice", "id": "rules_list", "text": "Read messages", "rules": []}"#;
 
     fn agrees(served: &str, cards: &[String]) -> bool {
         let confirm = card(&format!("{CONFIRM}{served}}}"), "03:25", "s1");
