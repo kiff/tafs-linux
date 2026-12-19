@@ -147,6 +147,12 @@ for a key where it goes ("The key goes from this phone…"), and in the approve 
   provider's connection says to remove and connect again; else Replace the key, which opens the
   key's sheet, or Sign in again), and Remove access, or Cancel the request / Cancel while it
   waits.
+- **Who keeps a connection's sign-in or key** (2.8, custody served), as the iPad's `holderLine`:
+  tafs cloud's `connections[].route.holder_words` on the app ("Composio holds it", "tafs keeps it
+  encrypted"), read with this computer's signed grants, by grant (`App::holders`,
+  `connect::holder`). It's drawn under the connection's name on both rows, before its health or
+  status, made visible (no direction characters, controls as spaces). A connection tafs cloud
+  names nobody for says nothing: this computer never works out who keeps it.
 - From removed tafs (`removed_tafs`): each with its taf's name as planque keeps it, planque's
   words, and "Kept: …'s Card uses it"; Clear these connections where tafs cloud lists one with
   nobody using it (`clearable`), asking "Clear 2 connections from removed tafs?" first.
