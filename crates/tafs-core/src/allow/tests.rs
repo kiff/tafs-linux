@@ -1,41 +1,43 @@
 use super::*;
 use serde_json::json;
 
-fn call(outcomes: &[&str]) -> HeldCall {
+fn call_with(outcome: &str, served: Option<bool>) -> HeldCall {
     let w = crate::words::WordBook::load(&crate::words::WordBook::default_root(), "en").unwrap();
-    let e: crate::held::CardException = serde_json::from_value(json!({
+    let mut e = json!({
         "id": "exc_1", "subject": "agt_refunds", "action": "refund", "entity_id": "ch_1",
         "status": "held", "created_at": "2026-11-23T10:00:00Z", "expires_at": null, "accounting_version": 7,
         "reason_text": "Held for you",
-        "breaches": outcomes.iter().map(|o| json!({"mandate_id": "m1", "outcome": o})).collect::<Vec<_>>(),
-    }))
-    .unwrap();
+        "breaches": [{"mandate_id": "m1", "outcome": outcome}],
+    });
+    if let Some(a) = served {
+        e["allowable"] = json!(a);
+    }
+    let e: crate::held::CardException = serde_json::from_value(e).unwrap();
     crate::held::held(&w, &e, "taf-1").unwrap()
 }
 
+fn call(served: Option<bool>) -> HeldCall {
+    call_with("per_action_exceeded", served)
+}
+
 #[test]
-fn offered_only_on_a_hold_a_card_change_can_lift() {
-    assert!(allowable(&call(&["per_action_exceeded"])));
-    assert!(allowable(&call(&["limit_reached", "resource_not_on_card"])));
-    // A "never", or any outcome this app doesn't know, among them: no offer.
-    assert!(!allowable(&call(&["per_action_exceeded", "never"])));
-    assert!(!allowable(&call(&["unit_mismatch"])));
-    assert!(!allowable(&call(&[])));
-    // A sign-in fill, Coach's install, or a call not from KIFF: never.
-    let mut c = call(&["per_action_exceeded"]);
-    c.needs_release = true;
-    assert!(!allowable(&c));
-    let mut c = call(&["per_action_exceeded"]);
-    c.action = "version_install".into();
-    assert!(!allowable(&c));
-    let mut c = call(&["per_action_exceeded"]);
-    c.kiff_id = None;
+fn offered_only_where_kiff_says_a_card_change_can_lift_it() {
+    assert!(allowable(&call(Some(true))));
+    // KIFF says no, or says nothing (a KIFF from before it): no offer.
+    assert!(!allowable(&call(Some(false))));
+    assert!(!allowable(&call(None)));
+    // The breaches aren't read here: KIFF's word decides, whatever they say.
+    assert!(allowable(&call_with("unit_mismatch", Some(true))));
+    assert!(!allowable(&call_with("limit_reached", None)));
+    // A call read only in part: never, whatever KIFF says.
+    let mut c = call(Some(true));
+    c.partly_read = true;
     assert!(!allowable(&c));
 
     // Live only when KIFF names `holds.allow`; a Cards manager, or a KIFF that sends no list.
     let caps = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let both = caps(&["holds.allow", "cards.manage"]);
-    let c = call(&["per_action_exceeded"]);
+    let c = call(Some(true));
     assert!(offers(true, Some(&both), true, &c));
     assert!(!offers(true, None, true, &c));
     assert!(!offers(true, Some(&caps(&["cards.manage"])), true, &c));

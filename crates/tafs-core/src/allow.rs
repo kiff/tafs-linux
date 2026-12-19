@@ -1,6 +1,7 @@
 //! "Allow this from now on" on a held call (kiff/tafs `docs/allow-from-now-on.md`, the iPad's
-//! `HoldAllow`, `AllowSheetView`). Whether to offer it is the app's own rule, from the held call KIFF
-//! sent and the account's capabilities, with no request. What it offers is tafs cloud's
+//! `HoldAllow`, `AllowSheetView`). Whether a Card change can lift the hold is KIFF's, served on the
+//! held call (`allowable`); whether to offer it here adds only the account's capabilities and that
+//! the call read whole, with no request. What it offers is tafs cloud's
 //! (`POST /v1/tafs/{id}/holds/{exception}/allow`). What's signed is KIFF's draft, which this
 //! computer reads itself (`GET /v1/me/agent-drafts/{id}`) and signs only when it's exactly what
 //! was offered (`matches`): one confirm, with this computer's security key, naming the held call
@@ -13,26 +14,11 @@ use serde_json::Value;
 use crate::drafts::{AgentDraft, DraftCard};
 use crate::held::HeldCall;
 
-/// The breaches a Card change can lift. A "never" is refused, not held, so it never shows here.
-pub const LIFTABLE: [&str; 3] = [
-    "per_action_exceeded",
-    "limit_reached",
-    "resource_not_on_card",
-];
-
-/// `allowable`: a hold from KIFF whose every breach a Card change can lift. Never a sign-in fill
-/// (a Card that let fills go on their own would allow them without a release), and never Coach's
-/// install of a version (approving that is installing it).
+/// `allowable`: KIFF says a Card change can lift this hold (its served `allowable`: every breach
+/// one a Card change lifts, never a unit count, a sign-in fill only the phone answers, or Coach's
+/// install), and every field this computer would show read whole. A KIFF that says nothing: no.
 pub fn allowable(call: &HeldCall) -> bool {
-    !call.needs_release
-        && !call.partly_read
-        && call.kiff_id.is_some()
-        && !call.is_install()
-        && !call.breach_outcomes.is_empty()
-        && call
-            .breach_outcomes
-            .iter()
-            .all(|o| LIFTABLE.contains(&o.as_str()))
+    call.allowable && !call.partly_read
 }
 
 /// `allowIsLive`: the account's capabilities name `holds.allow`. A list without it, or no list at
