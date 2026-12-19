@@ -33,6 +33,62 @@ fn every_row_of_the_shared_held_shown_table_draws_as_it_says() {
     let rows = table["rows"].as_array().unwrap();
     assert!(rows.len() >= 13, "the table holds every row");
     for row in rows {
+        check(&w, row);
+    }
+}
+
+/// The two rows the table takes next (B1g and B2g, written to tafs's table and read here until
+/// the pin has them): U+2028 and U+2029 are one break on the card and a space on one line, and
+/// words made only of characters that draw nothing (the iPhone's `Handling.hidden`: U+00AD,
+/// U+180E, U+200B to U+200D, U+2060 to U+2064, U+FEFF, U+206A to U+206F, U+E0000 to U+E007F),
+/// alone or with spaces, direction marks or controls, are no words, so Refuse only. One inside
+/// real words is drawn as sent.
+#[test]
+fn line_separators_break_the_card_and_invisible_words_are_no_words() {
+    let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+    let row = |id: &str, why: &str, expect: Value| {
+        serde_json::json!({
+            "id": id,
+            "hold": {"id": format!("ce_{id}"), "subject": "setup-acme", "action": "taf_results",
+                "created_at": "2026-10-30T22:50:00Z", "can_approve_once": true,
+                "breaches": [{"outcome": "limit_reached", "quantity": "count", "limit": 20, "used": 20, "draw": 1, "window": "calendar_day"}],
+                "reason_text": why},
+            "expect": expect,
+        })
+    };
+    let none = serde_json::json!({"outcome": "limit_reached", "approve_once": false});
+    for r in [
+        row(
+            "b1g",
+            "Sends to:\u{2028}shop A\u{2029}shop B",
+            serde_json::json!({"reason": "Sends to: shop A shop B", "reason_lines": "Sends to:\nshop A\nshop B", "approve_once": true}),
+        ),
+        row("b2g1", "\u{200B}", none.clone()),
+        row("b2g2", "\u{2060} \u{FEFF}", none.clone()),
+        row("b2g3", "\u{200E}\u{200B}\u{7}  \u{FEFF}", none.clone()),
+        // None of the first three: the rest of the set, every range at its ends.
+        row(
+            "b2g5",
+            "\u{00AD}\u{180E}\u{200C}\u{200D} \u{2061}\u{2064}\u{206A}\u{206F}\u{E0000}\u{E007F}",
+            none.clone(),
+        ),
+        row(
+            "b2g4",
+            "Over\u{200B}the limit",
+            serde_json::json!({"reason": "Over\u{200B}the limit", "approve_once": true}),
+        ),
+        row(
+            "b2g6",
+            "Soft\u{00AD}ware",
+            serde_json::json!({"reason": "Soft\u{00AD}ware", "approve_once": true}),
+        ),
+    ] {
+        check(&w, &r);
+    }
+}
+
+fn check(w: &WordBook, row: &Value) {
+    {
         let id = row["id"].as_str().unwrap();
         let body = serde_json::json!({ "exceptions": [served(&row["hold"])] }).to_string();
         let read = read_held_each(body.as_bytes()).unwrap();
@@ -41,10 +97,10 @@ fn every_row_of_the_shared_held_shown_table_draws_as_it_says() {
             "{id}: the hold reads"
         );
         let hold = &read.calls[0];
-        let call = held(&w, hold, "Acme").unwrap();
+        let call = held(w, hold, "Acme").unwrap();
         // The card as Needs you draws it.
         let card = lines(
-            &w,
+            w,
             std::slice::from_ref(&call),
             &[],
             true,
@@ -77,7 +133,7 @@ fn every_row_of_the_shared_held_shown_table_draws_as_it_says() {
                 outcome,
                 "{id}: outcome"
             );
-            let words = outcome_text(&w, (!outcome.is_empty()).then_some(outcome)).unwrap();
+            let words = outcome_text(w, (!outcome.is_empty()).then_some(outcome)).unwrap();
             assert!(
                 call.reason == words && card.reason == words,
                 "{id}: drawn in the shared words"

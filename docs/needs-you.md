@@ -153,11 +153,14 @@ session (`heldCalls`), and each call as the iPad shows it (`KIFFMapping.held`):
   app words no Card's limit itself. KIFF's words are drawn as the shared held-shown table says
   (tafs's `vectors/held-shown.json`, read row by row by `tests/held_shown.rs`): direction marks
   dropped and KIFF's own spaces as sent; on one line in the sidebar, the dial and the alert, each
-  control character, a line break too, a space (`held::one_line`); on the card with its line
-  breaks, a CR LF or a lone CR one break (`held::as_drawn`). A hold with no `reason_text`, or one
-  with nothing left to show once drawn (blank, or only direction marks and control characters,
-  `held::shown`), is read only in part: the owner can't read why, so Refuse only, as on the iPhone
-  (`held_mail::partly_read`).
+  control character and line separator (a line break, U+2028, U+2029) a space (`held::one_line`);
+  on the card with its line breaks, a CR LF, a lone CR, U+2028 or U+2029 one break
+  (`held::as_drawn`). A hold with no `reason_text`, or one with nothing left to show once drawn
+  (blank, or only direction marks, control characters and characters that draw nothing, the
+  iPhone's `Handling.hidden` set: U+00AD, U+180E, U+200B to U+200D, U+2060 to U+2064, U+FEFF,
+  U+206A to U+206F, U+E0000 to U+E007F; `held::shown`), is read only in part: the owner can't
+  read why, so Refuse only, as on the iPhone (`held_mail::partly_read`). One of those inside real
+  words is drawn as sent.
 - **Its amount:** a parameter KIFF declares a unit for, in that unit; else the parameter a breach
   sums, as a bare number.
 - **What it moves** (`moves`): KIFF's own read of a money call's amount, read apart, never a
