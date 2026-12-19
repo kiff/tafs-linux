@@ -360,9 +360,9 @@ fn a_scale_past_eighteen_is_unreadable_on_home_and_held_calls() {
             line.as_deref().is_none_or(|l| !l.contains('€')),
             "{scale}: {line:?}"
         );
-        // The used alone unreadable: use unavailable, never a figure from it.
+        // What's left alone unreadable: use unavailable, never a figure from it or from the use.
         let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
-        answer["tafs"][0]["card"]["cards"][0]["total"]["used"]["scale"] = scale.into();
+        answer["tafs"][0]["card"]["cards"][0]["total"]["remaining"]["scale"] = scale.into();
         let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
         let line = home::taf(&w, &h.tafs[0])
             .unwrap()
