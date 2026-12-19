@@ -623,7 +623,8 @@ impl Connection {
         if self.done != Some(true) {
             return None;
         }
-        self.words.as_deref().filter(|w| !w.trim().is_empty())
+        // Words that draw nothing are none (table B, B2g/B2h).
+        self.words.as_deref().filter(|w| crate::held::says(w))
     }
 }
 
@@ -1774,6 +1775,16 @@ mod tests {
             .component
             .wider_words()
             .is_some_and(|w| w.starts_with("Composio connects your Google Sheets account"))));
+    }
+
+    #[test]
+    fn a_done_connection_whose_words_draw_nothing_has_no_line() {
+        let done = |words: &str| Connection {
+            done: Some(true),
+            words: Some(words.into()),
+        };
+        assert_eq!(done("Stripe is connected").done_words(), Some("Stripe is connected"));
+        assert_eq!(done("\u{200B}\u{2060}").done_words(), None);
     }
 
     #[test]
