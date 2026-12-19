@@ -1830,8 +1830,9 @@ fn card(
                 })
             }
             None => {
-                // Nothing is agreed to unseen: Agree only where tafs cloud says its notice was drawn.
-                let unseen = !c.may_agree();
+                // Nothing is agreed to unseen: Agree only where tafs cloud says its notice was drawn,
+                // and it's drawn here too.
+                let unseen = !thread.may_agree(shown);
                 Card::Confirm {
                     id: c.id.clone(),
                     text: c.text.clone().unwrap_or_default(),
@@ -5198,10 +5199,10 @@ mod tests {
     }
 
     /// Nothing agreed to unseen: a confirm tafs cloud says isn't agreeable (its notice not drawn
-    /// whole above it), or says nothing on, has no Agree, says why, and keeps Change them; one it
-    /// says is agreeable has Agree, whatever the app would have read of the notice.
+    /// whole above it), or says nothing on, or whose notice isn't here, has no Agree, says why,
+    /// and keeps Change them; one it says is agreeable, its notice here, has Agree.
     #[test]
-    fn a_confirm_offers_agree_only_where_tafs_cloud_says_so() {
+    fn a_confirm_offers_agree_only_where_tafs_cloud_says_so_and_its_notice_is_here() {
         let confirm = |served: Value| {
             let mut c = json!({"type": "confirm", "id": "rules", "text": "Use these rules?", "agrees": "rules_list",
                 "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]});
@@ -5227,8 +5228,13 @@ mod tests {
             );
         }
 
-        // tafs cloud's yes stands even where no notice reached this computer: its word decides.
-        let (options, unseen) = confirm_of(json!([confirm(json!(true))]));
+        // tafs cloud's yes with no notice here: no Agree, nothing agreed to that this computer
+        // didn't show.
+        let (options, _) = confirm_of(json!([confirm(json!(true))]));
+        assert_eq!(options, [("Change them".to_string(), "change".to_string())]);
+
+        // tafs cloud's yes, its notice drawn here: Agree.
+        let (options, unseen) = confirm_of(json!([notice.clone(), confirm(json!(true))]));
         assert_eq!(
             options.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(),
             ["agree", "change"]

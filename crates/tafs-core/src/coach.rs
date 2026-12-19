@@ -834,14 +834,6 @@ impl Component {
                 .any(|o| o.value == Self::AGREE)
     }
 
-    /// Whether a confirm may offer Agree: only where tafs cloud says the notice it agrees to was
-    /// drawn whole above it (`agreeable`), so nothing is agreed to unseen and what's drawn is what
-    /// tafs cloud takes. A confirm that offers no Agree is offered as it comes; one tafs cloud
-    /// said nothing on offers no Agree. The app keeps no copy of the check.
-    pub fn may_agree(&self) -> bool {
-        !self.offers_agree() || self.agreeable == Some(true)
-    }
-
     /// The wider line's words (`widerWords`), when tafs cloud sent some.
     pub fn wider_words(&self) -> Option<&str> {
         self.wider.as_ref()?.words.as_deref()
@@ -1405,6 +1397,27 @@ impl SetupThread {
             text,
             words: Some(words.clone()),
         })
+    }
+
+    /// Whether a confirm may offer Agree, as the phones do: tafs cloud says the notice it agrees to
+    /// was drawn whole above it (`agreeable`), and that notice is here too, in the same chat at or
+    /// before it, so nothing is agreed to that this computer didn't show. Whether the notice reads
+    /// whole is tafs cloud's; this checks only that it's here. A confirm that offers no Agree is
+    /// offered as it comes; one tafs cloud said nothing on offers no Agree.
+    pub fn may_agree(&self, confirm: &ShownComponent) -> bool {
+        let c = &confirm.component;
+        if !c.offers_agree() {
+            return true;
+        }
+        let drawn = c.agrees.as_deref().is_some_and(|id| {
+            self.components.iter().any(|n| {
+                n.session == confirm.session
+                    && n.component.kind == Kind::Notice
+                    && n.component.id == id
+                    && n.first_at <= confirm.first_at
+            })
+        });
+        drawn && c.agreeable == Some(true)
     }
 
     /// The owner's latest answer to a component (`answer(to:)`): the one recorded on the card,
@@ -1973,31 +1986,46 @@ mod tests {
         )
     }
 
-    fn confirm(served: &str) -> Component {
-        let c = format!(
-            r#"{{"type": "confirm", "id": "rules", "title": "Use these rules?", "agrees": "rules_list",
-            "options": [{{"label": "Agree", "value": "agree"}}, {{"label": "Change them", "value": "change"}}]{served}}}"#
-        );
+    const CONFIRM: &str = r#"{"type": "confirm", "id": "rules", "title": "Use these rules?", "agrees": "rules_list",
+        "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]"#;
+    const NOTICE: &str = r#"{"type": "notice", "id": "rules_list", "text": "Read messages", "rules": []}"#;
+
+    fn agrees(served: &str, cards: &[String]) -> bool {
+        let confirm = card(&format!("{CONFIRM}{served}}}"), "03:25", "s1");
+        let all: Vec<String> = cards.iter().cloned().chain([confirm]).collect();
         let t = thread(
             &serde_json::from_str(&format!(
                 r#"{{"messages": [], "components": [{}]}}"#,
-                card(&c, "03:25", "s1")
+                all.join(", ")
             ))
             .unwrap(),
         )
         .unwrap();
-        t.components[0].component.clone()
+        let confirm = t
+            .components
+            .iter()
+            .find(|c| c.component.kind == Kind::Confirm)
+            .unwrap();
+        t.may_agree(confirm)
     }
 
-    /// Agree is offered where tafs cloud says the notice was drawn whole above it, and only then:
-    /// its word of another shape, or none, offers no Agree.
+    /// Agree is offered where tafs cloud says the notice was drawn whole above it and that notice
+    /// is here too, in the same chat at or before the confirm: tafs cloud's no, a word of another
+    /// shape or none, or a notice missing here, offers no Agree.
     #[test]
-    fn agree_is_offered_only_where_tafs_cloud_says_so() {
-        assert!(confirm(r#", "agreeable": true"#).may_agree());
-        assert!(!confirm(r#", "agreeable": false"#).may_agree());
-        assert!(!confirm("").may_agree());
-        assert!(!confirm(r#", "agreeable": "yes""#).may_agree());
-        assert_eq!(confirm(r#", "agreeable": "yes""#).agreeable, None);
+    fn agree_is_offered_only_where_tafs_cloud_says_so_and_its_notice_is_here() {
+        let notice = card(NOTICE, "03:22", "s1");
+        let yes = r#", "agreeable": true"#;
+        assert!(agrees(yes, std::slice::from_ref(&notice)));
+        for served in [r#", "agreeable": false"#, "", r#", "agreeable": "yes""#] {
+            assert!(!agrees(served, std::slice::from_ref(&notice)), "{served}");
+        }
+        // tafs cloud's yes, the notice not here: missing, in another chat, after it, or another id.
+        assert!(!agrees(yes, &[]));
+        assert!(!agrees(yes, &[card(NOTICE, "03:22", "s0")]));
+        assert!(!agrees(yes, &[card(NOTICE, "03:26", "s1")]));
+        let other = NOTICE.replace("rules_list", "rules-0");
+        assert!(!agrees(yes, &[card(&other, "03:22", "s1")]));
     }
 
     #[test]
@@ -2011,7 +2039,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        assert!(t.components[0].component.may_agree());
+        assert!(t.may_agree(&t.components[0]));
         // An `agrees` of another shape fails the card.
         let odd = r#"{"type": "confirm", "id": "rules", "agrees": 3, "options": [{"label": "Agree", "value": "agree"}]}"#;
         let t = thread(
