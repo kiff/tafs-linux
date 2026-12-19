@@ -3510,6 +3510,56 @@ mod tests {
         assert_eq!(c.kinds_to_confirm(&v2), Ok(None));
     }
 
+    /// The same draft, id and version, read again without `read` in the grant's `kind_choices`:
+    /// the kept pick is never signed. It's dropped with its preview, and even a confirm handed the
+    /// old pick and preview refuses (`servedPicks`).
+    #[test]
+    fn a_pick_kiff_no_longer_serves_is_never_confirmed() {
+        let mut c = approval_thread(None);
+        let d = classed("v1", None);
+        c.took_draft("drf_s1", Ok(d.clone()));
+        assert!(c.say_reads(&d, "api_details"));
+        let key = crate::tool_kinds::pick_key(&d);
+        c.took_preview(
+            &key,
+            c.kind_picks[&key].clone(),
+            c.kind_pick_seq,
+            Ok(classed("v1", Some("ks_1"))),
+            "changed",
+        );
+        assert!(c.kinds_to_confirm(&d).unwrap().is_some());
+        let old = (c.kind_picks[&key].clone(), c.kind_previews[&key].clone());
+        // Read again: same id and version, `read` no longer served.
+        let mut again: serde_json::Value = json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1",
+            "label": "Refunds", "cards": [{"id": "crd_1", "lines": ["Refund a payment: up to €5 each"],
+            "grants": [
+                {"action": "api_details", "title": "API details", "tool_class": "irreversible", "kind_choices": ["irreversible", "delete"], "kind_floor": "read", "kind_unknown": true, "gate": "asks"},
+                {"action": "refund", "title": "Refund a payment", "tool_class": "money", "kind_choices": ["money"], "gate": "asks"}]}]});
+        let d2 = AgentDraft::read(again.to_string().as_bytes()).unwrap();
+        // Even with the old pick and preview kept: refused.
+        assert_eq!(
+            crate::tool_kinds::to_confirm(&d2, Some(&old.0), Some(&old.1)),
+            Err(())
+        );
+        c.took_draft("drf_s1", Ok(d2.clone()));
+        assert!(!c.kind_picks.contains_key(&key) && !c.kind_previews.contains_key(&key));
+        assert_eq!(
+            c.kinds_to_confirm(&d2),
+            Ok(None),
+            "no pick left: the confirm as before"
+        );
+        // A pick still served is kept through a re-read.
+        again["cards"][0]["grants"][0]["kind_choices"] = json!(["read", "irreversible", "delete"]);
+        let d3 = AgentDraft::read(again.to_string().as_bytes()).unwrap();
+        c.took_draft("drf_s1", Ok(d3.clone()));
+        assert!(c.say_reads(&d3, "api_details"));
+        c.took_draft("drf_s1", Ok(d3.clone()));
+        assert_eq!(
+            c.kind_picks[&key]["api_details"],
+            crate::tool_kinds::ToolKind::Read
+        );
+    }
+
     /// KIFF's preview marks a pick `person_read`, beside a `limits` gate, before anything is
     /// signed. The rows stay the draft's: the picked row reads as it did before the preview came,
     /// with its take-back, so the pick can still be taken back. Only the lines are the preview's.

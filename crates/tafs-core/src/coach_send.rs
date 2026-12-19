@@ -1091,10 +1091,31 @@ impl Conversation {
     }
 
     /// `readCardDraft`'s answer: the draft, kept and its error gone; or KIFF's reason, kept for
-    /// the card while a draft read before stays drawn.
+    /// the card while a draft read before stays drawn. A pick kept for this draft that its grant
+    /// no longer serves (`kind_choices`) is dropped, and with it the preview read for the picks.
     pub fn took_draft(&mut self, id: &str, read: Result<crate::drafts::AgentDraft, String>) {
         match read {
             Ok(d) => {
+                let key = crate::tool_kinds::pick_key(&d);
+                if let Some(picks) = self.kind_picks.get(&key).cloned() {
+                    let rows = crate::tool_kinds::rows(d.cards.as_deref().unwrap_or_default());
+                    let kept: std::collections::BTreeMap<_, _> = picks
+                        .iter()
+                        .filter(|(a, k)| {
+                            rows.iter()
+                                .any(|r| &&r.action == a && r.choices.contains(k))
+                        })
+                        .map(|(a, k)| (a.clone(), *k))
+                        .collect();
+                    if kept != picks {
+                        self.kind_previews.remove(&key);
+                        if kept.is_empty() {
+                            self.kind_picks.remove(&key);
+                        } else {
+                            self.kind_picks.insert(key, kept);
+                        }
+                    }
+                }
                 self.drafts.insert(id.to_string(), d);
                 self.draft_errors.remove(id);
             }
