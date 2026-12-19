@@ -380,6 +380,8 @@ fn start_call(p: &Rc<Page>) {
             if muted {
                 set_muted(p, true);
             }
+        } else if muted {
+            set_muted(p, true);
         }
         return;
     }

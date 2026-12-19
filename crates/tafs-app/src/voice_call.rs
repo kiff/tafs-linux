@@ -52,9 +52,14 @@ fn control(icon: &str, id: &str) -> (gtk::Button, gtk::Image, gtk::Label) {
     let circle = gtk::Box::new(gtk::Orientation::Vertical, 0);
     circle.add_css_class("ctl-circle");
     circle.set_halign(gtk::Align::Center);
+    circle.set_valign(gtk::Align::Start);
+    circle.set_size_request(64, 64);
+    // Centred in the circle, without asking the call screen for height (expanding here would
+    // reach up to the foot and squeeze the call above it).
     let image = gtk::Image::from_icon_name(icon);
     image.set_pixel_size(22);
-    image.set_vexpand(true);
+    image.set_size_request(64, 64);
+    image.set_halign(gtk::Align::Center);
     image.set_valign(gtk::Align::Center);
     circle.append(&image);
     column.append(&circle);
@@ -238,6 +243,7 @@ impl CallScreen {
         only_one.set_widget_name("voice.call.only_output");
         let foot = gtk::Box::new(gtk::Orientation::Vertical, 0);
         foot.set_margin_bottom(22);
+        foot.set_vexpand(false);
         foot.append(&controls);
         foot.append(&only_one);
         // Everything above scrolls in a short window; End call stays in reach under it.
@@ -596,9 +602,13 @@ mod tests {
     #[test]
     fn muted_reads_muted_and_the_status_says_the_taf_can_t_hear_you() {
         let src = include_str!("voice_call.rs");
-        assert!(src.contains(
-            "(\"microphone-disabled-symbolic\", \"voice.call.muted\", \"voice.call.unmute\")"
-        ));
+        let muted = src.find("\"microphone-disabled-symbolic\",").unwrap();
+        let rest = &src[muted..muted + 120];
+        let (shown, named) = (
+            rest.find("\"voice.call.muted\",").unwrap(),
+            rest.find("\"voice.call.unmute\",").unwrap(),
+        );
+        assert!(shown < named);
         assert!(src.contains(
             "let status = if call.muted && call.ended.is_none() {\n            w.line(\"voice.call.muted_cant_hear\")"
         ));

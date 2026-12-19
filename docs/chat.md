@@ -316,8 +316,25 @@ In the iPad's order, in a column at most 720 wide:
 - **Mute** (the bar's mic, `voice.call.mute`; **Unmute** when muted, a struck mic in a light
   circle): each frame the microphone hears goes to the relay as silence of the same length
   (`voice_socket::silence`, `Link::set_muted`), so the voice hears nothing and the call keeps its
-  pace; the status reads **Muted** (`voice.call.muted`) until Unmute, on the bar and the call
-  screen. A mute tapped before the socket opened holds once it does.
+  pace; the status reads **Muted** (`voice.call.muted`) until Unmute on the bar, and **Muted ·
+  the taf can't hear you** (`voice.call.muted_cant_hear`) on the call screen. A mute tapped before
+  the socket opened holds once it does.
+- **Mute, End call and Audio** under the call screen, three round buttons with their names under
+  them, in the iPhone's order (`voice_call::control`). Mute is the bar's, one state: muted, it
+  reads **Muted** in a light circle, and a screen reader hears **Unmute**. Once the call is over
+  the buttons go. Screenshots: `taf-talk-call`, `taf-talk-call-muted`.
+- **Audio** (`voice.call.audio`, `tafs_core::call_outputs`) is named for the output the voice
+  plays on: the one picked, else the audio server's default, by the name the system shows
+  (made visible: no direction characters, controls as spaces), and Audio when that shows nothing.
+  The outputs are the audio server's sinks (`pactl list sinks` and `pactl info`, in the C locale),
+  read when the screen opens and every 2 s while it's up; the server's own no-device sink is
+  never offered. A tap does nothing before they're read, as Android's; with one output it shows
+  `voice.call.only_output` under the buttons for 4 s, read out; with more, a list of them, the one
+  in use marked. A pick reopens the call's speaker on that sink (`Link::use_output`,
+  `Audio::speaker_on`); the voice queued carries on there, and an output that can't open leaves
+  the call where it was. The output picked going away takes the call back to the default: a
+  write that fails tries the default once, and the next read drops the pick. Without `pactl`,
+  Audio stays Audio and its tap does nothing.
 - **The voice's note** on the call screen is drawn under its label, "The voice's note · not sent
   to your taf" (`voice.call.note_label`), upright, then the note in italics (`note_markup`).
 - **The box:** "Message Rae", or "Write the next message" while it works; Send on the brand sweep, its
