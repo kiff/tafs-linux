@@ -64,7 +64,10 @@ pub struct CardLines {
     pub amount_unread: Option<String>,
     pub summary: String,
     pub context: String,
+    /// Why it's held as the card draws it, KIFF's line breaks kept.
     pub reason: String,
+    /// Why it's held on one line, as the taf's dial and a screen reader say it.
+    pub reason_line: String,
     /// "The taf says", with its lines, when it said anything.
     pub taf_says: Option<(String, Vec<String>)>,
     /// "Details", with its lines.
@@ -408,7 +411,8 @@ pub fn lines(
             amount_unread,
             summary: call.summary.clone(),
             context: call.context.clone(),
-            reason: call.reason.clone(),
+            reason: call.reason_lines.clone(),
+            reason_line: call.reason.clone(),
             taf_says: (!says.is_empty())
                 .then(|| w.line("needs_you.taf_says").map(|t| (t, says)))
                 .transpose()?,
