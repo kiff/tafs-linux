@@ -315,6 +315,15 @@ pub fn shown(text: Option<&str>) -> Option<&str> {
     })
 }
 
+/// Served words as a rules notice draws them (a row, a rule's heading, KIFF's title), as Android's
+/// `shownRow` and the iPhone's `Handling.shown`: on one line (`one_line`), every character that
+/// draws nothing out, trimmed; none when nothing is left.
+pub fn drawn(text: Option<&str>) -> Option<String> {
+    let kept: String = one_line(text?).chars().filter(|c| !hidden(*c)).collect();
+    let kept = kept.trim();
+    shown(Some(kept)).map(str::to_string)
+}
+
 /// Whether served words show something once drawn (`shown`): blank words, or only direction marks,
 /// controls and characters that draw nothing, say nothing (the held-shown table's B2 rows).
 pub fn has_words(text: &str) -> bool {

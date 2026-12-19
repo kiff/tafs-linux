@@ -430,20 +430,28 @@ pub struct ResultLines {
 pub enum Card {
     /// Coach's dial card (`KnobDraftCard`).
     Knob(KnobLines),
+    /// A notice. Served with KIFF's rows (kiff/tafs docs/coach.md, "The notice's rows"), its text
+    /// is only the lead-in, and `card_title` with `rows` (each rule's heading and KIFF's lines for
+    /// each Card under it) are what's agreed to; empty when none are drawn.
     Notice {
         title: Option<String>,
         text: String,
         tone: Tone,
+        card_title: Option<String>,
+        rows: Vec<crate::coach::RuleRows>,
     },
     Outcome(Outcome),
     /// A confirm's question and its choices, each its label and the value sent. One that agrees
     /// to rules not drawn above it offers no Agree: `unseen` is the line that says the rules
     /// didn't come through, drawn with Try again, and its other choices stay.
+    ///
+    /// `rows_digest` is the digest of the notice's KIFF rows drawn above it, which its Agree sends.
     Confirm {
         id: String,
         text: String,
         options: Vec<(String, String)>,
         unseen: Option<String>,
+        rows_digest: Option<String>,
     },
     /// A questions card as it waits (`QuestionsCard`): what the owner picks is the app's to
     /// keep, so the card carries its questions as Coach sent them.
@@ -1809,6 +1817,8 @@ fn card(
                 Some("success") => Tone::Ok,
                 _ => Tone::Soft,
             },
+            card_title: c.agreeable_rows().and_then(|_| c.card_title_drawn()),
+            rows: c.agreeable_rows().unwrap_or_default(),
         },
         Kind::Confirm => match thread.answer_to(&c.id) {
             Some(a) => {
@@ -1848,6 +1858,8 @@ fn card(
                     } else {
                         None
                     },
+                    // Kept with this drawing: an Agree sends the rows drawn, never rows read after.
+                    rows_digest: thread.drawn_digest(shown),
                 }
             }
         },

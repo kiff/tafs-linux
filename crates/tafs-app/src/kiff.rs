@@ -207,6 +207,34 @@ pub fn cloud_send(
     cloud_send_within(token, languages, method, path, body, None)
 }
 
+/// A POST to tafs cloud as the session with this device's signed read of its connections
+/// (`proof`), when it has one, as `Planque-Device-Signature`: an Agree over a notice's KIFF rows,
+/// which tafs cloud builds again from it. It signs nothing itself, and never sends what the device
+/// signs at tafs cloud. Neither the token nor the proof is ever logged.
+pub fn cloud_send_proof(
+    token: &str,
+    languages: &[&str],
+    path: &str,
+    body: &[u8],
+    proof: Option<&str>,
+) -> Result<Answer, KiffError> {
+    let url = format!("{}{path}", tafs_core::home::TAFS_CLOUD);
+    if !may_send_to(&url) || tafs_core::signed::signed_at_cloud("POST", path) {
+        return Err(KiffError::Unreadable);
+    }
+    let mut request = agent()
+        .post(&url)
+        .set("Accept", "application/json")
+        .set("Accept-Language", &accept_language(languages))
+        .set("X-Time-Zone", &tafs_core::account_time::local_identifier())
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json");
+    if let Some(proof) = proof {
+        request = request.set(tafs_core::planque::HEADER, proof);
+    }
+    Kiff::read(request.send_bytes(body))
+}
+
 /// [`cloud_send`], waiting at most `within` for the whole answer where given (a call's start,
 /// `voice::START_WITHIN`); past it, the send reads as offline.
 pub fn cloud_send_within(

@@ -653,6 +653,32 @@ pub struct Wider {
     pub words: Option<String>,
 }
 
+/// One of KIFF's preview Cards on a rules notice (`SetupComponent.NoticeCard`): KIFF's lines for
+/// it, and the index of the rule it sits under (none: under no rule).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeCard {
+    pub lines: Vec<String>,
+    pub rule: Option<i64>,
+}
+
+impl NoticeCard {
+    /// KIFF's lines as drawn (`kiffShown`), a line that draws nothing dropped.
+    pub fn drawn(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .filter_map(|l| crate::held::drawn(Some(l)))
+            .collect()
+    }
+}
+
+/// A rule's heading (none for the Cards under no rule) and KIFF's rows for each Card under it
+/// (`SetupComponent.RuleRows`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleRows {
+    pub title: Option<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
 /// One thing Coach shows in its chat (`SetupComponent`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Component {
@@ -688,6 +714,20 @@ pub struct Component {
     /// A notice's rules (`rules`), counted: none when it carries no list, read leniently (a card
     /// of another kind may say otherwise).
     pub rules: Option<usize>,
+    /// Each rule's heading (`rules[i].title`), in order, as drawn (`held::drawn`); none where a
+    /// rule has none that reads.
+    pub rule_titles: Vec<Option<String>>,
+    /// A rules notice's rows, where tafs cloud serves them (kiff/tafs docs/coach.md, "The notice's
+    /// rows"): KIFF's preview of the Cards its rules build (`cards`), each with KIFF's lines and
+    /// the rule it sits under. Its text is then only the lead-in.
+    pub notice_cards: Option<Vec<NoticeCard>>,
+    /// KIFF's title for the rows' Cards (`card_title`).
+    pub card_title: Option<String>,
+    /// The rows' digest (`rows_digest`): an Agree over them carries it, and tafs cloud refuses one
+    /// over other rows.
+    pub rows_digest: Option<String>,
+    /// Why a notice served with rows has none (`lines_error`): no rows, and no Agree under it.
+    pub lines_error: Option<String>,
     /// An app-event card's stop on the live dial (`trg_event_N`, as the dial names it): the card
     /// is drawn from that stop, read from the taf's dial, and carries no words of Coach's.
     pub trigger: Option<String>,
@@ -816,6 +856,32 @@ impl Component {
             agrees: text_if(c, "agrees")?,
             agreeable: bool_if(c, "agreeable").ok().flatten(),
             rules: field(c, "rules").and_then(Value::as_array).map(Vec::len),
+            // Each rule read on its own, as the iPhone's: a heading that doesn't read is none.
+            rule_titles: field(c, "rules")
+                .and_then(Value::as_array)
+                .map(|r| {
+                    r.iter()
+                        .map(|x| {
+                            crate::held::drawn(
+                                x.as_object()
+                                    .and_then(|o| field(o, "title"))
+                                    .and_then(Value::as_str),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            // As the iPhone's decoder: a row key of another shape fails the card.
+            notice_cards: array_if(c, "cards", |x| {
+                let x = object(x)?;
+                Ok(NoticeCard {
+                    lines: array_if(x, "lines", strings)?.unwrap_or_default(),
+                    rule: int_if(x, "rule")?,
+                })
+            })?,
+            card_title: text_if(c, "card_title")?,
+            rows_digest: text_if(c, "rows_digest")?,
+            lines_error: text_if(c, "lines_error")?,
             trigger: text_if(c, "trigger")?,
             expires: field(c, "expires").and_then(|e| date_of(e).ok()),
         })
@@ -847,6 +913,64 @@ impl Component {
                 .count()
         });
         self.kind == Kind::Notice && self.rules.is_some_and(|n| rows >= n.max(1))
+    }
+
+    /// Whether tafs cloud served this notice with KIFF's rows (or said why it has none), as
+    /// Android reads it: then only those rows are agreed to.
+    pub fn served_rows(&self) -> bool {
+        self.notice_cards.is_some() || self.lines_error.is_some() || self.rows_digest.is_some()
+    }
+
+    /// KIFF's title as drawn; none when it draws nothing.
+    pub fn card_title_drawn(&self) -> Option<String> {
+        crate::held::drawn(self.card_title.as_deref())
+    }
+
+    /// A rules notice's rows as drawn and agreed to (`agreeableRows`, Android's `servesRows` with
+    /// `rowsByRule`): each rule's heading with KIFF's lines for the Cards under it, in the rules'
+    /// order, then the Cards under no rule (or a rule the notice lacks), with no heading. Every
+    /// Card served is drawn once. None, and no Agree, when KIFF sent no Cards, couldn't word them
+    /// (`lines_error`), left a Card with no line that draws, or tafs cloud sent no digest.
+    pub fn agreeable_rows(&self) -> Option<Vec<RuleRows>> {
+        let cards = self.notice_cards.as_ref()?;
+        if self.kind != Kind::Notice
+            || self.lines_error.is_some()
+            || self
+                .rows_digest
+                .as_deref()
+                .is_none_or(|d| d.trim().is_empty())
+            || self.rules.is_none()
+            || cards.is_empty()
+            || cards.iter().any(|c| c.drawn().is_empty())
+        {
+            return None;
+        }
+        let titles = &self.rule_titles;
+        let mut groups: Vec<RuleRows> = (0..titles.len())
+            .filter_map(|i| {
+                let rows: Vec<Vec<String>> = cards
+                    .iter()
+                    .filter(|c| c.rule == Some(i as i64))
+                    .map(NoticeCard::drawn)
+                    .collect();
+                (!rows.is_empty()).then(|| RuleRows {
+                    title: titles[i].clone(),
+                    rows,
+                })
+            })
+            .collect();
+        let loose: Vec<Vec<String>> = cards
+            .iter()
+            .filter(|c| c.rule.is_none_or(|r| r < 0 || r as usize >= titles.len()))
+            .map(NoticeCard::drawn)
+            .collect();
+        if !loose.is_empty() {
+            groups.push(RuleRows {
+                title: None,
+                rows: loose,
+            });
+        }
+        Some(groups)
     }
 
     /// The wider line's words (`widerWords`), when tafs cloud sent some.
@@ -1421,9 +1545,25 @@ impl SetupThread {
     /// Agree and names no notice ties it to no rules, so Agree isn't offered; one that offers no
     /// Agree is offered as it comes.
     pub fn agreed_notice_shown(&self, confirm: &ShownComponent) -> bool {
-        let Some(id) = confirm.component.agrees.as_deref() else {
+        if confirm.component.agrees.is_none() {
             return !confirm.component.offers_agree();
-        };
+        }
+        // Served with KIFF's rows (or why there are none), Agree stands only on those rows; served
+        // as before, on a row of its text for each rule.
+        self.agreed_notice(confirm).is_some_and(|notice| {
+            let n = &notice.component;
+            if n.served_rows() {
+                n.agreeable_rows().is_some()
+            } else {
+                n.shows_rules()
+            }
+        })
+    }
+
+    /// The notice a confirm agrees to: the newest card with its `agrees` id in the same chat, at or
+    /// before it, the later one in the thread on a tie. None when it names none.
+    pub fn agreed_notice(&self, confirm: &ShownComponent) -> Option<&ShownComponent> {
+        let id = confirm.component.agrees.as_deref()?;
         self.components
             .iter()
             .enumerate()
@@ -1433,7 +1573,16 @@ impl SetupThread {
                     && c.first_at <= confirm.first_at
             })
             .max_by(|(i, a), (j, b)| a.first_at.cmp(&b.first_at).then(i.cmp(j)))
-            .is_some_and(|(_, notice)| notice.component.shows_rules())
+            .map(|(_, notice)| notice)
+    }
+
+    /// The digest an Agree on this confirm sends: its notice's rows', only when those rows are
+    /// drawn (`agreeable_rows`); none for a notice served as before. Read when the confirm is
+    /// drawn, so an Agree sends the rows the person saw, never rows read in after.
+    pub fn drawn_digest(&self, confirm: &ShownComponent) -> Option<String> {
+        let notice = &self.agreed_notice(confirm)?.component;
+        notice.agreeable_rows()?;
+        notice.rows_digest.clone()
     }
 
     /// Whether a confirm may offer Agree, as the phones and the Mac do: its notice drawn here with
@@ -2213,5 +2362,208 @@ mod tests {
         )
         .unwrap();
         assert!(t.may_agree(&t.components[0]));
+    }
+
+    // KIFF's rows on a rules notice (kiff/tafs docs/coach.md, "The notice's rows"), as Android's
+    // RulesNoticeTest and the iPhone's SetupTests: drawn under each rule from KIFF's own lines,
+    // Agree only over rows drawn, and the Agree carries their digest.
+
+    const ROW_RULES: &str =
+        r#"[{"tool": "refund", "title": "Refunds"}, {"tool": "send_mail", "title": "Sends mail"}]"#;
+    const WORDED: &str = r#""cards": [{"id": "c1", "rule": 0, "lines": ["May refund up to 5.00 EUR a call"]},
+        {"id": "c2", "rule": 1, "lines": ["Sends mail: asks you each time"]}, {"id": "c3", "lines": ["Looks up payments"]}],
+        "card_title": "Refunds desk", "rows_digest": "d1""#;
+    const AGREEABLE: &str = r#"{"type": "confirm", "id": "rules", "agrees": "rules_list", "agreeable": true,
+        "options": [{"label": "Agree", "value": "agree"}, {"label": "Change them", "value": "change"}]}"#;
+
+    fn rows_notice(rows: &str, rules: &str) -> String {
+        let rows = if rows.is_empty() {
+            String::new()
+        } else {
+            format!(", {rows}")
+        };
+        format!(
+            r#"{{"type": "notice", "id": "rules_list", "text": "Here's what Refunds may do.", "rules": {rules}{rows}}}"#
+        )
+    }
+
+    fn rows_thread(cards: &[String]) -> Option<SetupThread> {
+        thread(
+            &serde_json::from_str(&format!(
+                r#"{{"messages": [], "components": [{}]}}"#,
+                cards.join(", ")
+            ))
+            .unwrap(),
+        )
+    }
+
+    fn notice_of(rows: &str, rules: &str) -> Component {
+        rows_thread(&[card(&rows_notice(rows, rules), "03:24", "s1")])
+            .unwrap()
+            .components[0]
+            .component
+            .clone()
+    }
+
+    fn confirm_in(t: &SetupThread) -> &ShownComponent {
+        t.components
+            .iter()
+            .find(|c| c.component.kind == Kind::Confirm)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_notices_rows_are_drawn_under_each_rule_then_the_cards_under_none() {
+        let n = notice_of(WORDED, ROW_RULES);
+        assert_eq!(n.card_title_drawn().as_deref(), Some("Refunds desk"));
+        let groups = n.agreeable_rows().unwrap();
+        let titles: Vec<_> = groups.iter().map(|g| g.title.as_deref()).collect();
+        assert_eq!(titles, [Some("Refunds"), Some("Sends mail"), None]);
+        assert_eq!(
+            groups[0].rows,
+            [vec!["May refund up to 5.00 EUR a call".to_string()]]
+        );
+        assert_eq!(groups[2].rows, [vec!["Looks up payments".to_string()]]);
+        // A Card under a rule the notice lacks goes with the loose ones.
+        let n = notice_of(&WORDED.replace(r#""rule": 1"#, r#""rule": 7"#), ROW_RULES);
+        let groups = n.agreeable_rows().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[1].rows.len(), 2);
+    }
+
+    #[test]
+    fn words_that_draw_nothing_are_dropped_and_direction_marks_taken_out() {
+        let rows = WORDED
+            .replace("Looks up payments", "\u{202E}Looks up\u{200B} payments")
+            .replace(r#""Refunds desk""#, "\"\u{200B}\"");
+        let n = notice_of(&rows, ROW_RULES);
+        assert_eq!(n.card_title_drawn(), None);
+        assert_eq!(
+            n.agreeable_rows().unwrap()[2].rows,
+            [vec!["Looks up payments".to_string()]]
+        );
+    }
+
+    /// Anything less than whole rows draws none, and offers no Agree.
+    #[test]
+    fn less_than_whole_rows_draws_none_and_offers_no_agree() {
+        let cases = [
+            (
+                "lines_error",
+                rows_notice(
+                    r#""rows_digest": "d1", "lines_error": "money_unbuilt""#,
+                    ROW_RULES,
+                ),
+            ),
+            (
+                "no digest",
+                rows_notice(&WORDED.replace(r#", "rows_digest": "d1""#, ""), ROW_RULES),
+            ),
+            (
+                "blank digest",
+                rows_notice(&WORDED.replace(r#""d1""#, r#""  ""#), ROW_RULES),
+            ),
+            (
+                "no cards",
+                rows_notice(
+                    r#""card_title": "Refunds desk", "rows_digest": "d1""#,
+                    ROW_RULES,
+                ),
+            ),
+            (
+                "empty cards",
+                rows_notice(r#""cards": [], "rows_digest": "d1""#, ROW_RULES),
+            ),
+            (
+                "a Card with no line that draws",
+                rows_notice(
+                    &WORDED.replace(r#""Looks up payments""#, "\"\u{200B} \u{2060}\""),
+                    ROW_RULES,
+                ),
+            ),
+            (
+                "no rules list",
+                format!(
+                    r#"{{"type": "notice", "id": "rules_list", "text": "Here's what Refunds may do.", {WORDED}}}"#
+                ),
+            ),
+        ];
+        for (what, notice) in cases {
+            let t = rows_thread(&[card(&notice, "03:24", "s1"), card(AGREEABLE, "03:25", "s1")])
+                .unwrap();
+            let n = &t.components[0].component;
+            assert!(n.served_rows(), "{what}");
+            assert_eq!(n.agreeable_rows(), None, "{what}");
+            assert!(!t.may_agree(confirm_in(&t)), "{what}");
+            assert_eq!(t.drawn_digest(confirm_in(&t)), None, "{what}");
+        }
+    }
+
+    #[test]
+    fn agree_stands_on_rows_drawn_and_tafs_clouds_word() {
+        let notice = card(&rows_notice(WORDED, ROW_RULES), "03:24", "s1");
+        let t = rows_thread(&[notice.clone(), card(AGREEABLE, "03:25", "s1")]).unwrap();
+        assert!(t.may_agree(confirm_in(&t)));
+        assert_eq!(t.drawn_digest(confirm_in(&t)).as_deref(), Some("d1"));
+        // The lead-in alone has fewer rows than rules: with KIFF's rows, the rows are what's agreed.
+        assert!(!t.components[0].component.shows_rules());
+        let unsaid = AGREEABLE.replace(r#""agreeable": true"#, r#""agreeable": false"#);
+        let t = rows_thread(&[notice, card(&unsaid, "03:25", "s1")]).unwrap();
+        assert!(!t.may_agree(confirm_in(&t)));
+    }
+
+    #[test]
+    fn a_notice_served_as_before_keeps_its_text_check_and_sends_no_digest() {
+        let before = notice("rules_list", TWO_RULES, 2);
+        let t =
+            rows_thread(&[card(&before, "03:24", "s1"), card(AGREEABLE, "03:25", "s1")]).unwrap();
+        assert!(!t.components[0].component.served_rows());
+        assert!(t.may_agree(confirm_in(&t)));
+        assert_eq!(t.drawn_digest(confirm_in(&t)), None);
+    }
+
+    /// The digest sent is the notice's the confirm names, in its chat, as drawn: a notice shown
+    /// again is one card, drawn as its latest version, so its digest is that version's; another
+    /// chat's, and a notice under another id, are never it.
+    #[test]
+    fn the_digest_is_the_agreed_notices_own() {
+        let n = |id: &str, d: &str, at: &str, s: &str| {
+            card(
+                &rows_notice(&WORDED.replace("d1", d), ROW_RULES).replace("rules_list", id),
+                at,
+                s,
+            )
+        };
+        let t = rows_thread(&[
+            n("rules_list", "d-earlier", "03:20", "s1"),
+            n("rules_list", "d-named", "03:22", "s1"),
+            n("rules_list", "d-other", "03:24", "s2"),
+            card(AGREEABLE, "03:25", "s1"),
+            n("rules_next", "d-next", "03:26", "s1"),
+        ])
+        .unwrap();
+        assert_eq!(t.drawn_digest(confirm_in(&t)).as_deref(), Some("d-named"));
+    }
+
+    /// As the iPhone's decoder: a row key of another shape fails the card; a rule's heading of
+    /// another shape is none.
+    #[test]
+    fn a_row_key_of_another_shape_fails_the_card() {
+        for rows in [
+            r#""cards": "two""#,
+            r#""cards": [{"lines": "May refund"}]"#,
+            r#""cards": [{"lines": ["May refund"], "rule": "0"}]"#,
+            r#""cards": [{"lines": [3]}]"#,
+            r#""rows_digest": 7"#,
+            r#""card_title": true"#,
+            r#""lines_error": {}"#,
+        ] {
+            let t = rows_thread(&[card(&rows_notice(rows, ROW_RULES), "03:24", "s1")]);
+            assert!(t.is_none_or(|t| t.components.is_empty()), "{rows}");
+        }
+        let n = notice_of(WORDED, r#"[{"tool": "refund", "title": 5}, "send_mail"]"#);
+        assert_eq!(n.rule_titles, [None, None]);
+        assert_eq!(n.rules, Some(2));
+        assert!(n.agreeable_rows().is_some());
     }
 }

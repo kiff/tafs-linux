@@ -460,10 +460,23 @@ pub fn answer_value(kind: Kind, text: &str) -> Option<AnswerValue> {
 
 /// `answerCard`'s body: the answer, and the chat the card is in when known.
 pub fn answer_body(value: &AnswerValue, session: Option<&str>) -> Vec<u8> {
+    answer_body_rows(value, session, None)
+}
+
+/// `answerCard`'s body with the digest of the rows an Agree stands on (`rows_digest`), as
+/// Android's `answerCard`: tafs cloud takes it only over those rows. Only an Agree carries one.
+pub fn answer_body_rows(
+    value: &AnswerValue,
+    session: Option<&str>,
+    rows_digest: Option<&str>,
+) -> Vec<u8> {
     let mut body = Map::new();
     body.insert("answer".into(), value.json());
     if let Some(s) = session {
         body.insert("session".into(), json!(s));
+    }
+    if let Some(d) = rows_digest.filter(|d| !d.trim().is_empty()) {
+        body.insert("rows_digest".into(), json!(d));
     }
     Value::Object(body).to_string().into_bytes()
 }
@@ -1734,6 +1747,19 @@ impl Conversation {
     /// A card answered (`answer`): its ref, the answer as data and the chat it's in, or none
     /// when the card doesn't take that answer.
     pub fn answer(&mut self, id: &str, kind: Kind, text: &str) -> Option<CardSend> {
+        self.answer_drawn(id, kind, text, None)
+    }
+
+    /// A card answered with what was drawn for it: a confirm's Agree over a notice's KIFF rows
+    /// carries the digest of the rows drawn when the confirm was (`Thread::drawn_digest`), and its
+    /// send is then signed with a fresh planque read proof. No other answer carries one.
+    pub fn answer_drawn(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        text: &str,
+        rows_digest: Option<&str>,
+    ) -> Option<CardSend> {
         self.unsent
             .retain(|u| Answer::parse(&u.text).is_none_or(|a| a.id != id));
         let setup = self.setup.clone()?;
@@ -1748,11 +1774,19 @@ impl Conversation {
             .rev()
             .find(|c| c.card_ref() == card_ref)
             .map(|c| c.session.clone());
+        let rows_digest = rows_digest
+            .filter(|d| {
+                kind == Kind::Confirm
+                    && text == crate::coach::Component::AGREE
+                    && !d.trim().is_empty()
+            })
+            .map(str::to_string);
         Some(CardSend {
             setup,
             id: id.into(),
             card_ref,
-            body: answer_body(&value, session.as_deref()),
+            body: answer_body_rows(&value, session.as_deref(), rows_digest.as_deref()),
+            rows_digest,
         })
     }
 
@@ -1856,6 +1890,8 @@ pub struct CardSend {
     pub id: String,
     pub card_ref: String,
     pub body: Vec<u8>,
+    /// The rows an Agree stands on: then it's sent with a fresh planque read proof.
+    pub rows_digest: Option<String>,
 }
 
 /// A steered message's key: its run, time and words, hashed.
@@ -2064,6 +2100,33 @@ mod tests {
         assert!(c.answer("a1", Kind::Approval, "approved").is_none());
         assert!(c.answer("s1", Kind::SignIn, "signed in").is_none());
         assert!(c.answer("a1", Kind::Approval, "declined").is_some());
+    }
+
+    #[test]
+    fn only_an_agree_on_a_confirm_carries_the_rows_digest() {
+        let mut c = Conversation {
+            setup: Some("coach".into()),
+            ..Default::default()
+        };
+        let agree = c
+            .answer_drawn("n1", Kind::Confirm, "agree", Some("d-rows"))
+            .unwrap();
+        assert_eq!(agree.rows_digest.as_deref(), Some("d-rows"));
+        let body: Value = serde_json::from_slice(&agree.body).unwrap();
+        assert_eq!(body["rows_digest"], json!("d-rows"));
+        // Any other answer, or a blank digest, is sent without one.
+        for (kind, text, digest) in [
+            (Kind::Confirm, "disagree", Some("d-rows")),
+            (Kind::Confirm, "live", Some("d-rows")),
+            (Kind::Approval, "declined", Some("d-rows")),
+            (Kind::Confirm, "agree", Some("  ")),
+            (Kind::Confirm, "agree", None),
+        ] {
+            let sent = c.answer_drawn("n1", kind, text, digest).unwrap();
+            assert_eq!(sent.rows_digest, None, "{kind:?} {text}");
+            let body: Value = serde_json::from_slice(&sent.body).unwrap();
+            assert!(body.get("rows_digest").is_none(), "{kind:?} {text}");
+        }
     }
 
     #[test]
