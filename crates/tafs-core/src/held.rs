@@ -315,6 +315,15 @@ pub fn shown(text: Option<&str>) -> Option<&str> {
     })
 }
 
+/// Served words as a rules notice draws them (a row, a rule's heading, KIFF's title), as Android's
+/// `shownRow` and the iPhone's `Handling.shown`: on one line (`one_line`), every character that
+/// draws nothing out, trimmed; none when nothing is left.
+pub fn drawn(text: Option<&str>) -> Option<String> {
+    let kept: String = one_line(text?).chars().filter(|c| !hidden(*c)).collect();
+    let kept = kept.trim();
+    shown(Some(kept)).map(str::to_string)
+}
+
 /// Whether served words show something once drawn (`shown`): blank words, or only direction marks,
 /// controls and characters that draw nothing, say nothing (the held-shown table's B2 rows).
 pub fn has_words(text: &str) -> bool {
@@ -1145,6 +1154,25 @@ pub fn read_gone_on(status: u16, body: &[u8]) -> GoneOn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawn_row_keeps_what_draws_inside_a_word() {
+        // A variation selector shapes the character before it: it's kept, as the iPhone, Android
+        // and Windows keep it (the held-shown table's B1h); only what draws nothing goes.
+        assert_eq!(
+            drawn(Some("Refunds \u{2764}\u{FE0F}")).as_deref(),
+            Some("Refunds \u{2764}\u{FE0F}")
+        );
+        assert_eq!(
+            drawn(Some("1\u{FE0F}\u{20E3} step")).as_deref(),
+            Some("1\u{FE0F}\u{20E3} step")
+        );
+        assert_eq!(
+            drawn(Some("\u{200E}Refunds\u{00AD}\n  only")).as_deref(),
+            Some("Refunds   only")
+        );
+        assert_eq!(drawn(Some("\u{200B}\u{2060}")), None);
+    }
 
     #[test]
     fn an_answered_call_goes_on_at_tafs_clouds_own_path() {

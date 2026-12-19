@@ -1756,12 +1756,22 @@ impl Page {
     /// followed; a card that doesn't wait any more (409) is read again, and any other failure
     /// says so under the card.
     fn answer(self: &Rc<Self>, id: &str, kind: Kind, words: &str) {
+        self.answer_drawn(id, kind, words, None);
+    }
+
+    /// A card answered with what was drawn for it (`answer`): a confirm's Agree over a notice's
+    /// KIFF rows carries their digest, and goes with this computer's planque read proof signed for
+    /// it then (`Planque-Device-Signature`, never the thread read's), from which tafs cloud builds
+    /// the rows again. The card is marked as answering before the proof is signed, so a second
+    /// click sends nothing. Without a proof, tafs cloud answers 409 `rows_none` and the thread is
+    /// read again.
+    fn answer_drawn(self: &Rc<Self>, id: &str, kind: Kind, words: &str, rows_digest: Option<&str>) {
         if matches!(self.source, CoachSource::File { .. }) {
             return;
         }
         let (Some(send), generation) = ({
             let mut c = self.conv.borrow_mut();
-            (c.answer(id, kind, words), c.generation)
+            (c.answer_drawn(id, kind, words, rows_digest), c.generation)
         }) else {
             return;
         };
@@ -1769,11 +1779,37 @@ impl Page {
         let p = self.clone();
         glib::spawn_future_local(async move {
             let CardSend {
-                setup, id, body, ..
+                setup,
+                id,
+                body,
+                rows_digest,
+                ..
             } = send.clone();
-            let Some(answer) = p.post(coach_send::answer_path(&setup, &id), body).await else {
-                return;
+            let path = coach_send::answer_path(&setup, &id);
+            let answer = match (rows_digest, &p.source) {
+                (
+                    Some(_),
+                    CoachSource::Cloud {
+                        kept, languages, ..
+                    },
+                ) => {
+                    let device = p.device.borrow().clone();
+                    let (k, l, w) = (kept.clone(), languages.clone(), (*p.w).clone());
+                    gtk::gio::spawn_blocking(move || {
+                        let device = device.or_else(|| this_device(&k, &l));
+                        let proof = device.as_deref().and_then(|d| proof(&k, d));
+                        crate::kiff::cloud_send_proof(&k.token, &l, &path, &body, proof.as_deref())
+                            .map_err(|e| e.words(&w).unwrap_or_default())
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err(String::new()))
+                }
+                _ => match p.post(path, body).await {
+                    Some(a) => a,
+                    None => return,
+                },
             };
+
             if p.conv.borrow().generation != generation {
                 return;
             }
@@ -3744,6 +3780,8 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             title,
             text: words,
             tone,
+            card_title,
+            rows,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
             v.add_css_class("tafs-notice");
@@ -3757,6 +3795,28 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                 v.append(&text(t, 14, 600, &[tone_class(*tone)]));
             }
             v.append(&text(words, 14, 400, &["tafs-ink"]));
+            // Served with KIFF's rows, the text is only the lead-in: KIFF's title, then each rule's
+            // heading with KIFF's lines for its Cards, then the Cards under no rule. Every word is
+            // KIFF's or the rule's, as on Android, the iPhone and the Mac.
+            if let Some(t) = card_title {
+                let head = text(t, 14, 600, &["tafs-ink"]);
+                head.set_margin_top(6);
+                head.set_widget_name("coach-notice-card-title");
+                v.append(&head);
+            }
+            for group in rows {
+                if let Some(t) = &group.title {
+                    let rule = text(t, 14, 600, &["tafs-ink"]);
+                    rule.set_margin_top(6);
+                    rule.set_widget_name("coach-notice-rule-title");
+                    v.append(&rule);
+                }
+                for line in group.rows.iter().flatten() {
+                    let row = text(line, 14, 400, &["tafs-soft"]);
+                    row.set_widget_name("coach-notice-row");
+                    v.append(&row);
+                }
+            }
             v.upcast()
         }
         Card::Outcome(o) => outcome(o).upcast(),
@@ -3765,6 +3825,7 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             text: words,
             options,
             unseen,
+            rows_digest,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 8);
             v.append(&text(words, 15, 400, &["tafs-ink"]));
@@ -3799,9 +3860,13 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                 b.set_sensitive(!answered);
                 b.set_halign(gtk::Align::Start);
                 let (p, id, value) = (Rc::downgrade(page), id.clone(), value.clone());
+                // An Agree sends the digest of the rows drawn with this card, never rows read after.
+                let digest = rows_digest
+                    .clone()
+                    .filter(|_| value == tafs_core::coach::Component::AGREE);
                 b.connect_clicked(move |_| {
                     if let Some(p) = p.upgrade() {
-                        p.answer(&id, Kind::Confirm, &value);
+                        p.answer_drawn(&id, Kind::Confirm, &value, digest.as_deref());
                     }
                 });
                 row.insert(&b, -1);

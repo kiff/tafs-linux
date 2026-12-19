@@ -204,6 +204,21 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   must say so too (`agreeable` on the confirm). Otherwise
   it has no Agree, says the rules didn't come through (`coach.rules_not_shown`) with Try again, which reads the thread
   again, and keeps its other choices ("Change them"), which agree to nothing.
+- **KIFF's rows on a rules notice** (kiff/tafs docs/coach.md, "The notice's rows"; `Component::agreeable_rows`,
+  as the iPhone's `agreeableRows` and Android's `rowsByRule`): where tafs cloud serves the notice with `cards`, its
+  text is only the lead-in. Under it, KIFF's `card_title`, then each rule's `title` with KIFF's `lines` for the
+  Cards whose `rule` names it, then the Cards under no rule (or a rule the notice lacks), every Card drawn once.
+  Words are drawn as served words are (`held::drawn`): direction marks and characters that draw nothing out, a line
+  left empty dropped. A notice with `lines_error`, no `rows_digest`, no Cards, a Card with no line that draws, or no
+  rules list draws no rows, and its confirm offers no Agree. A row key of another shape fails the card, as the
+  iPhone's decoder does; a rule's heading of another shape is none. Over a notice served with KIFF's rows, drawn
+  means its rows are; over one served as before, a row of its text for each rule.
+- **An Agree over KIFF's rows** sends the digest of the rows drawn when the confirm was drawn
+  (`SetupThread::drawn_digest`, `rows_digest`), never rows read in after, with this computer's planque read proof
+  signed for it then (`Planque-Device-Signature`, `kiff::cloud_send_proof`): tafs cloud builds the rows again from
+  it. The card is marked as answering before the proof is signed, so a second click sends nothing. A 409
+  (`rows_changed`, `rows_none`) reads the thread again. No other answer carries a digest or the proof
+  (`Conversation::answer_drawn`).
 - **Each card by its kind:** a notice in its tone; a confirm's question and choices, answered here; a
   questions card's questions and choices, picked here with "1 of 2 answered", Something else… and
   its own-answer field, Send answers once each has an answer, and Chat about this, which puts the
