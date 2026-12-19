@@ -1783,7 +1783,10 @@ mod tests {
             done: Some(true),
             words: Some(words.into()),
         };
-        assert_eq!(done("Stripe is connected").done_words(), Some("Stripe is connected"));
+        assert_eq!(
+            done("Stripe is connected").done_words(),
+            Some("Stripe is connected")
+        );
         assert_eq!(done("\u{200B}\u{2060}").done_words(), None);
     }
 
