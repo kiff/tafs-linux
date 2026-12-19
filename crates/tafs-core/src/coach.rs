@@ -681,6 +681,10 @@ pub struct Component {
     pub wider: Option<Wider>,
     /// A confirm's notice (`agrees`): the id of the rules notice its Agree agrees to.
     pub agrees: Option<String>,
+    /// tafs cloud's word on a confirm that asks for an Agree (`agreeable`): whether the notice it
+    /// agrees to was drawn whole above it, the check it runs at Agree. A word of another shape, or
+    /// none, is no.
+    pub agreeable: Option<bool>,
     /// A notice's rules (`rules`), counted: none when it carries no list, read leniently (a card
     /// of another kind may say otherwise).
     pub rules: Option<usize>,
@@ -810,6 +814,7 @@ impl Component {
             signs,
             wider,
             agrees: text_if(c, "agrees")?,
+            agreeable: bool_if(c, "agreeable").ok().flatten(),
             rules: field(c, "rules").and_then(Value::as_array).map(Vec::len),
             trigger: text_if(c, "trigger")?,
             expires: field(c, "expires").and_then(|e| date_of(e).ok()),
@@ -1429,6 +1434,16 @@ impl SetupThread {
             })
             .max_by(|(i, a), (j, b)| a.first_at.cmp(&b.first_at).then(i.cmp(j)))
             .is_some_and(|(_, notice)| notice.component.shows_rules())
+    }
+
+    /// Whether a confirm may offer Agree, as the phones and the Mac do: its notice drawn here with
+    /// a row that shows for each rule (`agreed_notice_shown`), and tafs cloud's word that it was
+    /// drawn whole there too (`agreeable`). Both, since each reads the notice by its own rule. A
+    /// confirm that offers no Agree is offered as it comes; one tafs cloud said nothing on offers
+    /// no Agree.
+    pub fn may_agree(&self, confirm: &ShownComponent) -> bool {
+        let c = &confirm.component;
+        !c.offers_agree() || (self.agreed_notice_shown(confirm) && c.agreeable == Some(true))
     }
 
     /// The owner's latest answer to a component (`answer(to:)`): the one recorded on the card,
@@ -2137,5 +2152,66 @@ mod tests {
         )
         .unwrap();
         assert!(t.components.is_empty());
+    }
+
+    /// The confirm with tafs cloud's word on it, after these cards: whether it may offer Agree.
+    fn may(served: &str, cards: &[String]) -> bool {
+        let confirm = format!("{}{served}}}", CONFIRM.trim_end_matches('}'));
+        let all: Vec<String> = cards
+            .iter()
+            .cloned()
+            .chain([card(&confirm, "03:25", "s1")])
+            .collect();
+        let t = thread(
+            &serde_json::from_str(&format!(
+                r#"{{"messages": [], "components": [{}]}}"#,
+                all.join(", ")
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let confirm = t
+            .components
+            .iter()
+            .find(|c| c.component.kind == Kind::Confirm)
+            .unwrap();
+        t.may_agree(confirm)
+    }
+
+    /// Agree needs both: its notice drawn here with a row that shows for each rule, and tafs
+    /// cloud's yes. tafs cloud's yes never stands in for a notice this computer didn't draw, or
+    /// one whose rows show nothing (its own row count keeps those, table B, B2g/B2h).
+    #[test]
+    fn agree_needs_its_notice_drawn_here_and_tafs_clouds_yes() {
+        let yes = r#", "agreeable": true"#;
+        let n = |id: &str, text: &str, rules: usize, at: &str, s: &str| {
+            card(&notice(id, text, rules), at, s)
+        };
+        let shown = n("rules_list", TWO_RULES, 2, "03:22", "s1");
+        assert!(may(yes, std::slice::from_ref(&shown)));
+        for served in [r#", "agreeable": false"#, "", r#", "agreeable": "yes""#] {
+            assert!(!may(served, std::slice::from_ref(&shown)), "{served}");
+        }
+        // tafs cloud's yes: the notice missing, in another chat, after it, or under another id.
+        assert!(!may(yes, &[]));
+        assert!(!may(yes, &[n("rules_list", TWO_RULES, 2, "03:22", "s0")]));
+        assert!(!may(yes, &[n("rules_list", TWO_RULES, 2, "03:26", "s1")]));
+        assert!(!may(yes, &[n("rules-0", TWO_RULES, 2, "03:22", "s1")]));
+        // tafs cloud's yes over rows that show nothing: one rule under a row of U+200B, and two
+        // rules with one row that shows.
+        assert!(!may(yes, &[n("rules_list", "\u{200B}", 1, "03:22", "s1")]));
+        let one = "Read messages\n\u{2060}\u{FEFF} \u{200E}";
+        assert!(!may(yes, &[n("rules_list", one, 2, "03:22", "s1")]));
+        // A confirm without Agree is as it comes, tafs cloud's word or not.
+        let plain = r#"{"type":"confirm","id":"m","options":[{"label":"Test","value":"t"}]}"#;
+        let t = thread(
+            &serde_json::from_str(&format!(
+                r#"{{"messages": [], "components": [{}]}}"#,
+                card(plain, "03:25", "s1")
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(t.may_agree(&t.components[0]));
     }
 }
