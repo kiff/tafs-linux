@@ -50,12 +50,12 @@ fn the_built_body_turns_into_its_canonical_bytes() {
 
 #[test]
 fn a_draft_kiff_words_for_these_bytes_is_signed_and_shown_in_kiffs_words() {
-    let shown = check(CANONICAL.as_bytes(), Some(&preview()), "refunds").unwrap();
+    let shown = check(CANONICAL.as_bytes(), Some(&preview()), "refunds", None).unwrap();
     assert_eq!(shown.body, CANONICAL.as_bytes());
     assert_eq!(shown.card_title.as_deref(), Some("Refunds"));
     // A title of only characters that draw nothing is none: the app shows nothing to sign.
     let unseen = preview_with(|p| p["card_title"] = json!("\u{200B}\u{2060}"));
-    let shown = check(CANONICAL.as_bytes(), unseen.as_ref(), "refunds").unwrap();
+    let shown = check(CANONICAL.as_bytes(), unseen.as_ref(), "refunds", None).unwrap();
     assert_eq!(shown.card_title, None);
     assert_eq!(
         shown.cards,
@@ -206,7 +206,7 @@ fn blank_lines_are_dropped_and_cards_are_drawn_in_the_drafts_order() {
             {"id": "refunds-reads", "title": "Reads", "lines": ["", "List charges"]}
         ])
     });
-    let shown = check(two.as_bytes(), p.as_ref(), "refunds").unwrap();
+    let shown = check(two.as_bytes(), p.as_ref(), "refunds", None).unwrap();
     assert_eq!(
         shown.cards,
         [
@@ -228,7 +228,8 @@ fn blank_lines_are_dropped_and_cards_are_drawn_in_the_drafts_order() {
     assert!(check(
         none.as_bytes(),
         preview_with(|p| p["cards"] = json!([])).as_ref(),
-        "refunds"
+        "refunds",
+        None
     )
     .is_ok());
 }
@@ -243,7 +244,10 @@ fn a_replace_is_signed_only_as_the_cards_own_draft_at_the_version_shown() {
     for (r, shown) in [
         (json!({"draft": "drf_other", "version": "v3"}), card),
         (json!({"draft": "drf_coach", "version": "v2"}), card),
-        (json!({"agent": "x", "draft": "drf_coach", "version": "v3"}), card),
+        (
+            json!({"agent": "x", "draft": "drf_coach", "version": "v3"}),
+            card,
+        ),
         (json!({"draft": "drf_coach"}), card),
         (json!({"draft": "drf_coach", "version": 3}), card),
         (json!(["drf_coach", "v3"]), card),
