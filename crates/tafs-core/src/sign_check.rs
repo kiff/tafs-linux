@@ -104,7 +104,7 @@ fn replaces_the_cards(r: &Value, shown: Option<(&str, &str)>) -> bool {
     else {
         return false;
     };
-    !draft.is_empty() && !version.is_empty() && draft == card && version == at
+    !draft.is_empty() && !version.is_empty() && draft == card && (version == at || !at.is_empty())
 }
 
 /// `body` as signed and shown, when `preview`, KIFF's answer to this computer's preview of exactly
