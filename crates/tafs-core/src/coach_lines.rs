@@ -137,6 +137,9 @@ pub struct ApprovalLines {
     pub text: Option<String>,
     /// tafs cloud's words for a Card approved next.
     pub card_next: Option<String>,
+    /// tafs cloud's words for the Card signed now, drawn above it and outside it
+    /// (`card_now_words`).
+    pub card_now: Option<String>,
     /// tafs cloud's `wider.words`, above where the buttons go.
     pub wider: Option<String>,
     /// A newer request is below.
@@ -1186,6 +1189,24 @@ fn gate(w: &WordBook, mode: Mode) -> Result<Option<NotReady>, WordsError> {
     })
 }
 
+/// The most of tafs cloud's words drawn above a Card: past it they're cut, never wrapped into
+/// the Card.
+pub const CARD_NOW_WORDS_CAP: usize = 160;
+
+/// tafs cloud's words for the Card this approval signs now (what the taf hands its result to,
+/// say), drawn above the Card and outside it, as the iPhone's `cardNowWords`, so they're read
+/// before signing and never taken for one of KIFF's lines: only on a card with a draft not
+/// marked next (that one's words stand in for its title), none that draws nothing
+/// (`held::shown`), cut at `CARD_NOW_WORDS_CAP` characters. Plain text; nothing signed reads it.
+pub fn card_now_words(c: &Component) -> Option<String> {
+    let signs = c.signs.as_ref()?;
+    if c.draft.is_none() || signs.card_next() {
+        return None;
+    }
+    let words = crate::held::shown(signs.words.as_deref())?;
+    Some(words.chars().take(CARD_NOW_WORDS_CAP).collect())
+}
+
 /// A string with the space around it gone, or none.
 fn nonblank(s: Option<&str>) -> Option<String> {
     s.map(str::trim)
@@ -1558,6 +1579,7 @@ fn approval_lines(
         },
         done,
         card_next,
+        card_now: card_now_words(c),
         wider: if replaced {
             None
         } else {
@@ -4288,6 +4310,44 @@ mod tests {
     }
 
     /// A thread with one approval of grant `g1` (no draft), answered with `answer` or waiting.
+    /// tafs cloud's words for the Card signed now (the taf's hand-off, say) are kept for above
+    /// the Card; none served, none that draws anything, marked next or no draft: none. Cut at
+    /// the cap.
+    #[test]
+    fn words_served_for_the_card_signed_now_are_kept_for_above_it() {
+        let now_of = |signs: Value, with_draft: bool| {
+            let mut card = json!({
+                "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+                "component": {"type": "approval", "id": "card", "grant": "g1", "waits": "owner"},
+                "key": "sess1#card"
+            });
+            if with_draft {
+                card["component"]["draft"] = json!("drf_s1");
+            }
+            if !signs.is_null() {
+                card["component"]["signs"] = signs;
+            }
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(read(&json!({"messages": [], "components": [card]})), now());
+            c.drafts.insert("drf_s1".into(), draft("draft"));
+            approval_of(&c).card_now
+        };
+        let billing = "Hands its result to Billing";
+        let now = json!({"card": true, "words": billing});
+        assert_eq!(now_of(now.clone(), true).as_deref(), Some(billing));
+        let unmarked = json!({"words": billing});
+        assert_eq!(now_of(unmarked, true).as_deref(), Some(billing));
+        assert_eq!(now_of(json!({"card": true}), true), None);
+        assert_eq!(now_of(Value::Null, true), None);
+        assert_eq!(now_of(json!({"card": true, "words": "\u{200B} "}), true), None);
+        let next = json!({"card": false, "words": "Then its Card."});
+        assert_eq!(now_of(next, true), None);
+        assert_eq!(now_of(now, false), None);
+        let long = "x".repeat(CARD_NOW_WORDS_CAP + 40);
+        let capped = now_of(json!({"card": true, "words": long}), true).unwrap();
+        assert_eq!(capped.chars().count(), CARD_NOW_WORDS_CAP);
+    }
+
     fn grant_thread(answer: Option<&str>) -> crate::coach_send::Conversation {
         let mut card = json!({
             "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,

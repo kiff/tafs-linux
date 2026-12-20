@@ -4427,6 +4427,11 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         v.append(&b);
         p.append(&v);
     }
+    // tafs cloud's words for the Card signed now: above it and outside its box, read before
+    // Approve.
+    if let Some(now) = &a.card_now {
+        p.append(&text(now, 13, 400, &["tafs-soft"]));
+    }
     if let Some(d) = &a.draft {
         p.append(&draft_shown(page, d));
     }
