@@ -4339,7 +4339,10 @@ mod tests {
         assert_eq!(now_of(unmarked, true).as_deref(), Some(billing));
         assert_eq!(now_of(json!({"card": true}), true), None);
         assert_eq!(now_of(Value::Null, true), None);
-        assert_eq!(now_of(json!({"card": true, "words": "\u{200B} "}), true), None);
+        assert_eq!(
+            now_of(json!({"card": true, "words": "\u{200B} "}), true),
+            None
+        );
         let next = json!({"card": false, "words": "Then its Card."});
         assert_eq!(now_of(next, true), None);
         assert_eq!(now_of(now, false), None);
