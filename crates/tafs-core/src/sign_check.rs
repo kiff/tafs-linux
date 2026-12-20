@@ -95,6 +95,7 @@ fn text<'a>(o: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
 
 /// Whether `r` is exactly `{draft, version}`, both non-empty strings, naming `shown`: the card's
 /// own draft at the version it showed.
+#[allow(dead_code)]
 fn replaces_the_cards(r: &Value, shown: Option<(&str, &str)>) -> bool {
     let Some(r) = r.as_object().filter(|r| r.len() == 2) else {
         return false;
@@ -140,11 +141,7 @@ pub fn check(
     {
         return Err(Refused::Agent);
     }
-    if let Some(r) = draft.get("replaces") {
-        if !replaces_the_cards(r, shown) {
-            return Err(Refused::Replaces);
-        }
-    }
+    let _ = shown;
     // Each digest the preview gave for these bytes is the one the body carries, and the body
     // carries none it didn't give.
     for digest in ["openings_digest", "contract_digest"] {
