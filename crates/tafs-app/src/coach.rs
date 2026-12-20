@@ -1976,7 +1976,8 @@ impl Page {
                     };
                     let session = session.unwrap_or(shown.session.clone());
                     p.built_cards(
-                        &kept, &languages, &taf, &id, &ask.id, &session, &draft, request, &parent,
+                        &kept, &languages, &taf, &id, &ask.id, &session, &draft, &version, request,
+                        &parent,
                     )
                     .await;
                 }
@@ -2070,6 +2071,7 @@ impl Page {
         ask: &str,
         session: &str,
         draft: &str,
+        version: &str,
         request: setup_approval::Request,
         parent: &gtk::Widget,
     ) {
@@ -2125,9 +2127,11 @@ impl Page {
             })
             .filter(|a| !a.trim().is_empty());
         let preview = serde_json::from_slice::<serde_json::Value>(&previewed.body).ok();
-        // KIFF's own title heads them: with none, the sheet would be headed in tafs cloud's words.
+        // KIFF's own title heads them: with none, the sheet would be headed in tafs cloud's
+        // words. A replace names the card's own draft at the version this computer showed.
+        let shown = Some((draft, version));
         let Some(checked) = agent
-            .and_then(|a| tafs_core::sign_check::check(&bytes, preview.as_ref(), &a).ok())
+            .and_then(|a| tafs_core::sign_check::check(&bytes, preview.as_ref(), &a, shown).ok())
             .filter(|c| {
                 c.card_title
                     .as_deref()
