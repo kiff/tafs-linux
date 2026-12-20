@@ -14,7 +14,15 @@ fn preview() -> Value {
 }
 
 fn why(body: &str, preview: Option<Value>, agent: &str) -> Option<&'static str> {
-    check(body.as_bytes(), preview.as_ref(), agent)
+    check(body.as_bytes(), preview.as_ref(), agent, None)
+        .err()
+        .map(Refused::name)
+}
+
+/// Why the canonical body with `replaces` added is refused, for a card that shows `shown`.
+fn why_replacing(replaces: Value, shown: Option<(&str, &str)>) -> Option<&'static str> {
+    let body = with(|v| v["replaces"] = replaces);
+    check(body.as_bytes(), Some(&preview()), "refunds", shown)
         .err()
         .map(Refused::name)
 }
@@ -225,6 +233,31 @@ fn blank_lines_are_dropped_and_cards_are_drawn_in_the_drafts_order() {
     .is_ok());
 }
 
+/// A built draft that replaces the one the card shows is signed only when `replaces` is exactly
+/// `{draft, version}`, both non-empty strings, naming the card's own draft at the version shown.
+#[test]
+fn a_replace_is_signed_only_as_the_cards_own_draft_at_the_version_shown() {
+    let card = Some(("drf_coach", "v3"));
+    let mine = json!({"draft": "drf_coach", "version": "v3"});
+    assert_eq!(why_replacing(mine.clone(), card), None);
+    for (r, shown) in [
+        (json!({"draft": "drf_other", "version": "v3"}), card),
+        (json!({"draft": "drf_coach", "version": "v2"}), card),
+        (json!({"agent": "x", "draft": "drf_coach", "version": "v3"}), card),
+        (json!({"draft": "drf_coach"}), card),
+        (json!({"draft": "drf_coach", "version": 3}), card),
+        (json!(["drf_coach", "v3"]), card),
+        (json!({"draft": "", "version": ""}), Some(("", ""))),
+        (mine.clone(), None),
+        (mine, Some(("drf_coach", ""))),
+    ] {
+        let said = why_replacing(r.clone(), shown);
+        assert_eq!(said, Some("replaces"), "{r} {shown:?}");
+    }
+    // Without a replace, the card's draft changes nothing.
+    assert!(check(CANONICAL.as_bytes(), Some(&preview()), "refunds", card).is_ok());
+}
+
 /// Every row of the shared table every app's sign check reads (`shared/vectors/sign-check.json`)
 /// comes out as it says: signed with KIFF's lines Card by Card in the draft's order, or refused
 /// for the one reason it names.
@@ -242,7 +275,8 @@ fn every_row_of_the_shared_sign_check_table_comes_out_as_it_says() {
         let draft = row["draft"].as_str().unwrap().as_bytes();
         let preview = Some(&row["preview"]).filter(|p| !p.is_null());
         let agent = row["agent"].as_str().unwrap_or_default();
-        let came = check(draft, preview, agent);
+        let shown = row["card_draft"].as_str().zip(row["card_version"].as_str());
+        let came = check(draft, preview, agent, shown);
         match (&row["out"]["sign"], &row["out"]["refuse"]) {
             (Value::Array(cards), _) => {
                 let checked = came.unwrap_or_else(|why| panic!("{name}: refused {}", why.name()));

@@ -10,6 +10,9 @@
 //! - `keys`: a top-level key a draft doesn't carry;
 //! - `agent`: no step agent, or another agent, on the draft, in KIFF's answer or as a Card's
 //!   subject;
+//! - `replaces`: a `replaces` other than exactly `{draft, version}`, both non-empty strings, naming
+//!   the approval card's own draft at the version it showed (none where the step shows no draft);
+//!   KIFF decides whether the replace counts;
 //! - `digest`: a digest that isn't KIFF's for these bytes, or present on one side only;
 //! - `unworded`: a Card KIFF's preview doesn't word, or nothing to draw.
 
@@ -20,13 +23,14 @@ pub const DRAFT_PREVIEW_PATH: &str = "/v1/me/agent-drafts/preview";
 
 /// The top-level keys a draft carries (kiff/cloud `agentDraftBody`, as tafs cloud builds it):
 /// nothing else is signed.
-const DRAFT_KEYS: [&str; 6] = [
+const DRAFT_KEYS: [&str; 7] = [
     "agent_id",
     "label",
     "cards",
     "no_tools",
     "openings_digest",
     "contract_digest",
+    "replaces",
 ];
 
 /// Why a draft isn't signed.
@@ -36,6 +40,7 @@ pub enum Refused {
     Preview,
     Keys,
     Agent,
+    Replaces,
     Digest,
     Unworded,
 }
@@ -48,6 +53,7 @@ impl Refused {
             Refused::Preview => "preview",
             Refused::Keys => "keys",
             Refused::Agent => "agent",
+            Refused::Replaces => "replaces",
             Refused::Digest => "digest",
             Refused::Unworded => "unworded",
         }
@@ -87,12 +93,32 @@ fn text<'a>(o: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     o.get(key).and_then(Value::as_str)
 }
 
+/// Whether `r` is exactly `{draft, version}`, both non-empty strings, naming `shown`: the card's
+/// own draft at the version it showed.
+fn replaces_the_cards(r: &Value, shown: Option<(&str, &str)>) -> bool {
+    let Some(r) = r.as_object().filter(|r| r.len() == 2) else {
+        return false;
+    };
+    let (Some(draft), Some(version), Some((card, at))) =
+        (text(r, "draft"), text(r, "version"), shown)
+    else {
+        return false;
+    };
+    !draft.is_empty() && !version.is_empty() && draft == card && version == at
+}
+
 /// `body` as signed and shown, when `preview`, KIFF's answer to this computer's preview of exactly
 /// those bytes, words every Card it holds and nothing else, for `agent`, the step's own agent;
 /// else why not. A preview that didn't come is `None`. KIFF's lines are matched to the draft's
 /// Cards by id and drawn in the draft's order, never the preview's; a blank line is dropped, and
-/// a Card left with none is unworded.
-pub fn check(body: &[u8], preview: Option<&Value>, agent: &str) -> Result<Checked, Refused> {
+/// a Card left with none is unworded. `shown` is the draft the approval card shows and the version
+/// it showed, which a `replaces` must name; `None` where the step shows no draft.
+pub fn check(
+    body: &[u8],
+    preview: Option<&Value>,
+    agent: &str,
+    shown: Option<(&str, &str)>,
+) -> Result<Checked, Refused> {
     if agent.trim().is_empty() {
         return Err(Refused::Agent);
     }
@@ -113,6 +139,11 @@ pub fn check(body: &[u8], preview: Option<&Value>, agent: &str) -> Result<Checke
         || text(preview, "agent_id").is_some_and(|said| said != agent)
     {
         return Err(Refused::Agent);
+    }
+    if let Some(r) = draft.get("replaces") {
+        if !replaces_the_cards(r, shown) {
+            return Err(Refused::Replaces);
+        }
     }
     // Each digest the preview gave for these bytes is the one the body carries, and the body
     // carries none it didn't give.
