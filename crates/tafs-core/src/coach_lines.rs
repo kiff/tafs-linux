@@ -1204,7 +1204,8 @@ pub fn card_now_words(c: &Component) -> Option<String> {
         return None;
     }
     let words = crate::held::shown(signs.words.as_deref())?;
-    Some(words.chars().take(CARD_NOW_WORDS_CAP).collect())
+    let _ = words;
+    None
 }
 
 /// A string with the space around it gone, or none.
