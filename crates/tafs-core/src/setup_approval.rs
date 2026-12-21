@@ -362,8 +362,9 @@ pub fn offered(connected: bool, card_next: bool, draft: Option<&str>, shown: Opt
 /// - tafs cloud's checked words: a title and a text that draw something, and the draft's version
 ///   they were read at (`draft_version`), only under its mark that this approval signs the Card
 ///   (`signs.card`);
-/// - this computer's own read of KIFF's draft: the card's own, unsigned, at that very version, its
-///   Cards read and none.
+/// - this computer's own read of KIFF's draft: the card's own, still a `draft`, at that very version,
+///   its Cards read and none. Any other status (signed, discarded, or one this app doesn't know)
+///   offers nothing.
 ///
 /// Cards that weren't read (`cards` null or absent) are never taken as none, and a draft holding
 /// any Card offers nothing: tafs cloud's item Cards, which the phones approve on such a card,
@@ -382,7 +383,7 @@ pub fn no_app_approvable(c: &Component, d: Option<&AgentDraft>) -> bool {
         && words(c.text.as_deref())
         && !blank(c.draft_version.as_deref())
         && c.draft.as_deref() == Some(d.id.as_str())
-        && !d.signed()
+        && d.status == "draft"
         && c.draft_version.as_deref() == Some(d.version.as_str())
         && d.cards.as_ref().is_some_and(|cards| cards.is_empty())
 }

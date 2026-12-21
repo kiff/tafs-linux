@@ -495,3 +495,41 @@ fn every_row_of_the_shared_no_app_table_comes_out_as_it_says() {
     }
     assert_eq!(approved, 1);
 }
+
+/// Only a draft KIFF still calls `draft` is offered: a signed one, a discarded one or a status this
+/// app doesn't know isn't, on the table's own row that approves.
+#[test]
+fn a_no_app_draft_is_offered_only_while_its_status_is_draft() {
+    let path = format!(
+        "{}/../../shared/vectors/approve-offered.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let vector: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let row = vector["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["no_app_approve"] == true)
+        .unwrap();
+    let Ok(card) = Component::read(&row["card"]) else {
+        panic!("the card doesn't read");
+    };
+    for (status, want) in [
+        ("draft", true),
+        ("confirmed", false),
+        ("claimed", false),
+        ("discarded", false),
+        ("rolling_back", false),
+        ("Draft", false),
+        ("", false),
+    ] {
+        let mut draft = row["draft"].clone();
+        draft["status"] = Value::String(status.into());
+        let draft = AgentDraft::read(&serde_json::to_vec(&draft).unwrap());
+        assert_eq!(
+            no_app_approvable(&card, draft.as_ref()),
+            want,
+            "status {status:?}"
+        );
+    }
+}
