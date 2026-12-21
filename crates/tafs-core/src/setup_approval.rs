@@ -383,7 +383,6 @@ pub fn no_app_approvable(c: &Component, d: Option<&AgentDraft>) -> bool {
         && words(c.text.as_deref())
         && !blank(c.draft_version.as_deref())
         && c.draft.as_deref() == Some(d.id.as_str())
-        && d.status == "draft"
         && c.draft_version.as_deref() == Some(d.version.as_str())
         && d.cards.as_ref().is_some_and(|cards| cards.is_empty())
 }
