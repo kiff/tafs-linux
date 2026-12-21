@@ -378,7 +378,7 @@ pub fn no_app_approvable(c: &Component, d: Option<&AgentDraft>) -> bool {
     c.kind == Kind::Approval
         && blank(c.grant.as_deref())
         && !blank(c.draft.as_deref())
-        && c.signs.as_ref().and_then(|s| s.card) == Some(true)
+        && c.signs.as_ref().and_then(|s| s.card) != Some(false)
         && words(c.title.as_deref())
         && words(c.text.as_deref())
         && !blank(c.draft_version.as_deref())
