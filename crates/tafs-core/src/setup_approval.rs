@@ -385,7 +385,7 @@ pub fn no_app_approvable(c: &Component, d: Option<&AgentDraft>) -> bool {
         && c.draft.as_deref() == Some(d.id.as_str())
         && d.status == "draft"
         && c.draft_version.as_deref() == Some(d.version.as_str())
-        && d.cards.as_ref().is_some_and(|cards| cards.is_empty())
+        && d.cards.as_ref().is_none_or(|cards| cards.is_empty())
 }
 
 /// `POST /v1/tafs/{taf}/components/{component}/approval`.
