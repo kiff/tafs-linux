@@ -9,6 +9,7 @@
     "ios/Tafs/Samples/connect-apps.json",
     "vectors/agent-draft-keys.json",
     "vectors/api-door-endpoint.json",
+    "vectors/approve-offered.json",
     "vectors/buying-profile.json",
     "vectors/card-gate.json",
     "vectors/currency-digits.json",

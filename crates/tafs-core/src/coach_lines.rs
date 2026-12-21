@@ -1358,12 +1358,12 @@ fn approval_lines(
     // The Card's step on this computer's security key, as the iPad's `approve(_:shown:shownDraft:)`
     // for `cards`: the connection made (tafs cloud's `connection.done`), the Card next, and KIFF's
     // draft read at a version. The connection's own approval stays the phone's.
-    let approve = if asks
-        && !reask
-        && mode == Mode::Kiff
-        && drafts.key_approves
-        && drafts.approving != Some(c.id.as_str())
-        && crate::setup_approval::offered(
+    // A taf with no app (a card naming KIFF's draft and no grant) is offered only as every app's
+    // table says (`no_app_approvable`); a card with a grant, once its connection is made.
+    let offered = if c.grant.as_deref().is_none_or(|g| g.trim().is_empty()) {
+        crate::setup_approval::no_app_approvable(c, draft)
+    } else {
+        crate::setup_approval::offered(
             c.connection.as_ref().and_then(|x| x.done) == Some(true),
             c.signs.as_ref().is_some_and(|s| s.card_next()),
             c.draft.as_deref(),
@@ -1371,7 +1371,15 @@ fn approval_lines(
             draft
                 .filter(|d| !d.words_missing())
                 .map(|d| d.version.as_str()),
-        ) {
+        )
+    };
+    let approve = if asks
+        && !reask
+        && mode == Mode::Kiff
+        && drafts.key_approves
+        && drafts.approving != Some(c.id.as_str())
+        && offered
+    {
         Some(CardApprove {
             id: c.id.clone(),
             words: w.line("approval.approve")?,
