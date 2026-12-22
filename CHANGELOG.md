@@ -14,6 +14,10 @@ this computer with the phone ends with the session it was started on (#358).
 improved), Coach read nothing and drew nothing, so its panel stayed blank, with no box. It's drawn as it is now. v1.2.21
 has the fault.
 
+**An approval says what it asks, at once** (`coach`, `setup_shape`): planque's grants were read once for each time Coach
+opened, so a connection Coach asked for after that had a card with no words until Coach was closed and opened. They're read
+again when the approval waiting names one they don't hold. v1.2.21 has the fault. No such card offered Approve here.
+
 **Served facts, read as served** (2.8): a tool's kind choices and what's left on a Card are KIFF's (tafs-linux#329); "Allow
 this from now on" is offered where KIFF serves `allowable: true` and the call read whole (#336); a rules confirm's Agree
 needs tafs cloud's `agreeable` beside this computer's own check that its notice is drawn with a row that shows for each

@@ -121,6 +121,18 @@ pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {
     })
 }
 
+/// The grant the waiting approval names while the grants as read don't hold it: Coach asked for it
+/// after they were read, so its card has no words of what it asks until they're read again.
+pub fn grant_unread<'a>(
+    c: &'a Conversation,
+    read: &[crate::connections::Grant],
+) -> Option<&'a str> {
+    let card = &waiting(c)?.component;
+    let id = card.grant.as_deref().map(str::trim)?;
+    (card.kind == Kind::Approval && !id.is_empty() && !read.iter().any(|g| g.id == id))
+        .then_some(id)
+}
+
 impl SetupShape {
     /// `isEmpty`.
     pub fn is_empty(&self) -> bool {
@@ -468,6 +480,7 @@ pub fn lines(w: &WordBook, shape: &SetupShape) -> Result<ShapeLines, WordsError>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connections::Grant;
     use serde_json::json;
 
     fn book() -> WordBook {
@@ -512,6 +525,41 @@ mod tests {
             json!({"type": "approval", "id": "card", "title": "Refunds' Card",
                    "draft": "drf_1", "waits": "owner"}),
         )
+    }
+
+    #[test]
+    fn a_waiting_approval_names_the_grant_still_to_read() {
+        let list = |id: &str| {
+            Grant::read_list(
+                json!([{"id": id, "status": "pending", "text": "Opens kiff.dev.", "digest": "d",
+                        "request": {"server": "https://site.example", "agent": "a1", "tools": []},
+                        "events": []}])
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let asked = |grant: serde_json::Value| {
+            conv(
+                json!([]),
+                json!([card(
+                    "ask",
+                    1,
+                    json!({"type": "approval", "id": "ask", "grant": grant,
+                                             "waits": "owner"})
+                )]),
+            )
+        };
+        // Coach asked after the read: the list has another grant, or none.
+        let c = asked(json!("g2"));
+        assert_eq!(grant_unread(&c, &list("g1")), Some("g2"));
+        assert_eq!(grant_unread(&c, &[]), Some("g2"));
+        // Read: nothing more to read.
+        assert_eq!(grant_unread(&c, &list("g2")), None);
+        // A taf with no app names none, and with nothing waiting there's none to read.
+        assert_eq!(grant_unread(&asked(json!(null)), &[]), None);
+        assert_eq!(grant_unread(&asked(json!(" ")), &[]), None);
+        assert_eq!(grant_unread(&conv(json!([]), json!([])), &[]), None);
     }
 
     #[test]
