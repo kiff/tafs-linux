@@ -117,6 +117,15 @@ fn change_box(of: BoxId, change: impl FnOnce(&mut Boxes)) {
     }
 }
 
+/// A chat deleted for good: what was written and picked for it goes too. An archived one keeps them,
+/// since it can be put back.
+fn drop_box(session: &str) {
+    let gone = BOXES.with(|b| b.borrow_mut().deleted(session));
+    if let Some(gone) = gone {
+        TRAYS.with(|t| t.borrow_mut().remove(&gone));
+    }
+}
+
 /// Words a send didn't take, back in the box `from` they were written in.
 fn give_back(from: BoxId, words: &str) {
     change_box(from, |b| b.give_back(from, words));
@@ -1255,6 +1264,7 @@ impl Page {
                     coach_send::Deleted::Gone => {
                         crate::attach::clear_opened();
                         gone(&session);
+                        drop_box(&session);
                         if p.conv.borrow_mut().deleted(&session) {
                             p.redraw_from_nothing();
                         }
@@ -1669,6 +1679,11 @@ impl Page {
             if let tafs_core::stream::Event::Session { session, .. } = &e {
                 named = true;
                 change_box(from, |b| b.named(from, session));
+            }
+            // Left before the chat has its name: followed until it comes, or the stream ends without
+            // one, so what was typed after Send can always be opened again.
+            if !named && !(self.open() && here(self, generation)) {
+                continue;
             }
             if !self.open() {
                 self.conv.borrow_mut().live_gone();
@@ -5869,6 +5884,30 @@ mod tests {
         assert!(read.contains("p.read_grants_again(turn);"));
     }
 
+    /// Two conversations opened, the first one's send failing once the second is there: its words and
+    /// its files are the first one's again, whichever was opened last.
+    #[test]
+    fn a_failed_send_gives_back_to_its_own_conversation() {
+        use super::{drop_box, give_back, tray_of, BOXES};
+        use tafs_core::coach_box::Place;
+        let open = |p: Place| BOXES.with(|b| b.borrow_mut().open(p));
+        let words = |at| BOXES.with(|b| b.borrow().words(at).to_string());
+        let first = open(Place::Chat("s1".into()));
+        let (from, held) = (first, tray_of(first));
+        let second = open(Place::Improve("bookings".into()));
+        give_back(from, "Refund the last order");
+        assert_eq!(words(first), "Refund the last order");
+        assert_eq!(words(second), "");
+        assert!(std::rc::Rc::ptr_eq(&held, &tray_of(first)));
+        assert!(!std::rc::Rc::ptr_eq(&held, &tray_of(second)));
+        // Deleted for good, with what was in it: a later failure brings nothing back.
+        drop_box("s1");
+        give_back(from, "Refund the last order");
+        assert_eq!(words(first), "");
+        assert_eq!(words(open(Place::Chat("s1".into()))), "");
+        assert_eq!(words(second), "");
+    }
+
     /// What's written and picked belongs to the conversation it was written in (`coach_box`): every way
     /// to another conversation opens that one's box and files, and a send that fails gives them back
     /// where they were.
@@ -5905,7 +5944,10 @@ mod tests {
         // The answer names the box it was sent from, before asking what's on screen.
         let follow = body_of(s, "    async fn follow_stream(");
         let named = follow.find("b.named(from, session)").unwrap();
-        assert!(named < follow.find("self.open()").unwrap());
+        let left = follow
+            .find("if !named && !(self.open() && here(self, generation)) {")
+            .unwrap();
+        assert!(named < left && left < follow.find("return;").unwrap());
         assert!(body_of(s, "    fn name_box(").contains("let at = self.at.get();"));
         assert!(s.contains("held.put_back(taken);"));
     }

@@ -430,11 +430,16 @@ impl Files {
         self.uploading() || (thinking && self.ready())
     }
 
-    /// `takeFiles`: the ready files, taken for the message; ones that failed stay.
+    /// `takeFiles`: the ready files, taken for the message, as many as one carries; ones that failed,
+    /// and any over that (two trays joined), stay for the next.
     pub fn take(&mut self) -> Vec<Pending> {
-        let (ready, rest): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.files)
-            .into_iter()
-            .partition(|f| f.attachment().is_some());
+        let mut room = PER_MESSAGE;
+        let (ready, rest): (Vec<Pending>, Vec<Pending>) =
+            std::mem::take(&mut self.files).into_iter().partition(|f| {
+                let goes = room > 0 && f.attachment().is_some();
+                room -= usize::from(goes);
+                goes
+            });
         self.files = rest;
         ready
     }
@@ -664,6 +669,20 @@ mod tests {
         f.put_back(taken);
         assert_eq!(f.files[0].name, "1.txt");
         assert_eq!(f.files.last().unwrap().name, "new.txt");
+        // Two trays joined can hold more than a message carries: the rest waits for the next one.
+        let mut since = Files::default();
+        for i in 0..PER_MESSAGE {
+            let id = since
+                .add(&w, &prepared(&format!("s{i}.txt"), "text/plain", 1))
+                .unwrap()
+                .unwrap();
+            since.settle(id, State::Ready(a(&format!("s{i}"))));
+        }
+        f.take_in(since);
+        let all = f.files.len();
+        assert_eq!(f.take().len(), PER_MESSAGE);
+        assert_eq!(f.files.len(), all - PER_MESSAGE);
+        assert!(f.ready());
         assert_eq!(state_words(&w, &State::Uploading).unwrap(), "Uploading");
         assert_eq!(state_words(&w, &State::Ready(a("z"))).unwrap(), "Ready");
     }

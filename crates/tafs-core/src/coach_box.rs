@@ -27,6 +27,8 @@ enum Slot {
     },
     /// The same chat as another box, which has its words.
     Joined(usize),
+    /// Its chat was deleted for good.
+    Gone,
 }
 
 /// One conversation's box, in one sign-in's run of them: after a sign-out it names none.
@@ -66,7 +68,7 @@ impl Boxes {
         self.id(at)
     }
 
-    /// The box `id` is now, once joined with another; none after a sign-out.
+    /// The box `id` is now, once joined with another; none after a sign-out, or once its chat is deleted.
     pub fn now(&self, id: BoxId) -> Option<BoxId> {
         self.at(id).map(|at| self.id(at))
     }
@@ -135,6 +137,13 @@ impl Boxes {
         }
     }
 
+    /// The chat `session` deleted for good: its box goes with what was in it. The box it was, if any.
+    pub fn deleted(&mut self, session: &str) -> Option<BoxId> {
+        let at = self.waiting(&Place::Chat(session.to_string()), None)?;
+        self.kept[at] = Slot::Gone;
+        Some(self.id(at))
+    }
+
     /// Signed out: nothing written for the last account stays, and nothing still on its way to one of
     /// its boxes reaches the next account's.
     pub fn forget(&mut self) {
@@ -154,7 +163,7 @@ impl Boxes {
         while let Slot::Joined(to) = self.kept[at] {
             at = to;
         }
-        Some(at)
+        (!matches!(self.kept[at], Slot::Gone)).then_some(at)
     }
 
     /// The box a conversation opened at `wanted` has, `but` for one.
@@ -169,7 +178,7 @@ impl Boxes {
     fn join(&mut self, at: usize, to: usize) -> String {
         match std::mem::replace(&mut self.kept[at], Slot::Joined(to)) {
             Slot::Kept { words, .. } => words,
-            Slot::Joined(_) => String::new(),
+            Slot::Joined(_) | Slot::Gone => String::new(),
         }
     }
 }
@@ -304,6 +313,26 @@ mod tests {
             "Set up refunds\nonly up to €50\nBook the van."
         );
         assert_eq!(b.now(first), Some(second));
+    }
+
+    #[test]
+    fn a_deleted_chat_takes_its_box_with_it() {
+        let mut b = Boxes::default();
+        let latest = b.open(Place::Latest);
+        let noted = b.open(chat("s1"));
+        b.write(noted, "and the invoices");
+        b.named(latest, "s1");
+        let other = b.open(chat("s2"));
+        b.write(other, "Book the van.");
+        assert_eq!(b.deleted("s1"), Some(noted));
+        assert_eq!(b.deleted("s1"), None);
+        // By either id, and for what's still on its way to it.
+        for gone in [latest, noted] {
+            b.give_back(gone, "Refund it");
+            assert_eq!((b.now(gone), b.words(gone)), (None, ""));
+        }
+        assert_eq!(left(&mut b, chat("s1")), "");
+        assert_eq!(b.words(other), "Book the van.");
     }
 
     #[test]
