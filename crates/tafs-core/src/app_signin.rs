@@ -224,7 +224,7 @@ pub fn trade(
         return answer.map(Some);
     }
     if let Ok(session) = &answer {
-        sign_out(session);
+        let _ = session;
     }
     Ok(None)
 }
