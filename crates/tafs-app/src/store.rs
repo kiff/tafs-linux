@@ -144,6 +144,15 @@ pub fn clear() -> Result<(), StoreError> {
     })
 }
 
+/// A session kept a moment, for a sign-in the person had stopped, given up: the one it replaced is
+/// back, or none.
+pub fn give_back(replaced: Option<&KeptSession>, now: i64) -> Result<(), StoreError> {
+    match replaced {
+        Some(old) => save(old, now),
+        None => clear(),
+    }
+}
+
 /// The theme chosen in Account (`ThemePreference`, the iPad's `tafs.theme`): `light`, `dark` or
 /// `system`, kept in the user's config folder. Anything else reads as system.
 pub fn theme() -> String {

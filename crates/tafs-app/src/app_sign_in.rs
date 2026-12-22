@@ -173,15 +173,11 @@ fn redeem(
         // Stopped, it says nothing: the welcome is as the person left it.
         let stopped = stop.load(Ordering::SeqCst);
         match done {
-            // Stopped as it was being kept: forgotten here, and ended at KIFF.
-            Ok(Some(kept)) if stopped => {
-                let _ = gio::spawn_blocking(move || {
-                    let _ = crate::store::clear();
-                    let _ = Kiff::new(vec![]).sign_out(&kept.token);
-                })
-                .await;
+            Ok(Some(kept)) => {
+                if let Some(kept) = landed(kept, None, stopped).await {
+                    (ends.signed_in)(kept)
+                }
             }
-            Ok(Some(kept)) => (ends.signed_in)(kept),
             Ok(None) => {}
             Err(_) if stopped => {}
             Err(Outcome::TermsChanged) => {
@@ -191,6 +187,34 @@ fn redeem(
             Err(other) => (ends.ended)(other),
         }
     });
+}
+
+/// The last step both ways in share, the browser's and the phone's, once a session is kept. It runs on
+/// the window's thread, where every stop is set, so none falls between this and the window moving on.
+/// Stopped meanwhile, the session is given up: the one it replaced is back here, and it ends at KIFF.
+/// Else it stays, and the one it replaced ends at KIFF.
+pub async fn landed(
+    kept: KeptSession,
+    replaced: Option<KeptSession>,
+    stopped: bool,
+) -> Option<KeptSession> {
+    if stopped {
+        let _ = gio::spawn_blocking(move || {
+            let now = chrono::Utc::now().timestamp();
+            if let Err(refused) = crate::store::give_back(replaced.as_ref(), now) {
+                eprintln!("the keyring didn't give the session up: {}", refused.0);
+            }
+            let _ = Kiff::new(vec![]).sign_out(&kept.token);
+        })
+        .await;
+        return None;
+    }
+    if let Some(old) = replaced.filter(|old| old.token != kept.token) {
+        drop(gio::spawn_blocking(move || {
+            let _ = Kiff::new(vec![]).sign_out(&old.token);
+        }));
+    }
+    Some(kept)
 }
 
 /// A session KIFF just handed over, kept (on a worker thread): a session it replaces signs itself
@@ -298,6 +322,21 @@ mod tests {
         assert_eq!(code.matches("app_signin::trade(").count(), 1);
         assert_eq!(code.matches("app_signin::token(").count(), 0);
         let line = code.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(line.contains("Ok(Some(kept)) if stopped => {"));
+        assert!(line.contains(
+            "if let Some(kept) = landed(kept, None, stopped).await { (ends.signed_in)(kept) }"
+        ));
+        assert_eq!(code.matches("(ends.signed_in)(").count(), 1);
+        assert!(line.contains("if stopped { let _ = gio::spawn_blocking("));
+        // The phone's way ends in the same step, and its older session goes only there.
+        let phone = include_str!("pairing.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let line = phone.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(line.contains(
+            "let stopped = cancelled.load(Ordering::SeqCst); if let Ok(kept) = finished { if let Some(kept) = app_sign_in::landed(kept, replaced, stopped).await { done(kept) } return; } if stopped { return; }"
+        ));
+        assert_eq!(phone.matches("app_sign_in::landed(").count(), 1);
+        assert_eq!(phone.matches("old.token").count(), 0);
     }
 }

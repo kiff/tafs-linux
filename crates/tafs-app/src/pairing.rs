@@ -25,6 +25,7 @@ use tafs_core::session::KeptSession;
 use tafs_core::signin::{self, KiffError};
 use tafs_core::words::WordBook;
 
+use crate::app_sign_in;
 use crate::kiff::Kiff;
 use crate::widgets::{outline, primary, text};
 
@@ -571,21 +572,22 @@ pub fn body(
                         let _ = Kiff::new(vec![]).sign_out(&token.access_token);
                         return Err(Ended::Keyring);
                     }
-                    // Then the view-only session it replaces ends at KIFF, with its own key.
-                    if let Some(old) = replaced {
-                        if old.token != kept.token {
-                            let _ = Kiff::new(vec![]).sign_out(&old.token);
-                        }
-                    }
                     Ok::<KeptSession, Ended>(kept)
                 })
                 .await
                 .unwrap_or(Err(Ended::Stopped(Stopped::Failed(KiffError::Unreadable))));
-                if cancelled.load(Ordering::SeqCst) {
+                let stopped = cancelled.load(Ordering::SeqCst);
+                if let Ok(kept) = finished {
+                    if let Some(kept) = app_sign_in::landed(kept, replaced, stopped).await {
+                        done(kept)
+                    }
+                    return;
+                }
+                if stopped {
                     return;
                 }
                 match finished {
-                    Ok(kept) => done(kept),
+                    Ok(_) => {}
                     Err(Ended::Stopped(Stopped::Cancelled)) => {}
                     Err(Ended::Stopped(Stopped::Failed(KiffError::Expired))) => {
                         show(&ui, &w, &Step::Expired)
