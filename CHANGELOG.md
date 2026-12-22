@@ -6,7 +6,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 ## Unreleased
 
 - **A file goes up again by itself when the network comes back,** in every conversation, on screen or not. One still on its way at that moment goes once more if it fails: no other change of network would say so.
-- **A sent file that this computer can't open says why,** in the desktop's own words: no app for that kind of file, or one that didn't start. Before, nothing was said, and the tap looked dead.
+- **A sent file that this computer can't open says so:** no app for that kind of file, or one that didn't start. Before, nothing was said, and the tap looked dead.
 
 ## v1.2.22
 

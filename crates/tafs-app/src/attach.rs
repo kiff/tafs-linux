@@ -462,12 +462,12 @@ impl Attach {
                     let opened = gtk::FileLauncher::new(Some(&gio::File::for_path(&path)))
                         .launch_future(window.as_ref())
                         .await;
-                    // Closing the desktop's "Open with" is the person's own answer; anything else is said, in the
-                    // desktop's words: no app for this kind of file, or one that didn't start.
-                    if let Err(e) = opened {
-                        if !e.matches(gtk::DialogError::Dismissed) {
-                            me.not_opened(&file.name, e.message());
-                        }
+                    // Closing the desktop's "Open with" is the person's own answer; anything else is said: no app for
+                    // this kind of file, or one that didn't start. The desktop's own reason is in English whatever
+                    // the app's language, so it isn't shown.
+                    if opened.is_err_and(|e| !e.matches(gtk::DialogError::Dismissed)) {
+                        me.held()
+                            .refuse(me.w.line("chat.file.could_not_open").unwrap_or_default());
                     }
                 }
                 Err(why) => {
