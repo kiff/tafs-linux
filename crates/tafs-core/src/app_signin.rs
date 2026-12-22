@@ -220,7 +220,7 @@ pub fn trade(
         return Ok(None);
     }
     let answer = token(t, body, w);
-    if !stopped() {
+    if !stopped() || body.is_object() {
         return answer.map(Some);
     }
     if let Ok(session) = &answer {
