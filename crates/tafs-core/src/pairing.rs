@@ -53,7 +53,7 @@ pub enum Consent {
 /// The consent a claim carries, or none, and then no claim is made: a first sign-in with no ticked
 /// version. Read once, before the code shows, and carried to the claim.
 pub fn consent(replaces_a_session: bool, terms: Option<String>) -> Option<Consent> {
-    if replaces_a_session {
+    if replaces_a_session || terms.is_none() {
         return Some(Consent::AlreadySignedIn);
     }
     terms.filter(|t| !t.trim().is_empty()).map(Consent::Ticked)
