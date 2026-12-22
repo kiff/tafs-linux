@@ -30,12 +30,17 @@ thread_local! {
     static SMALL: RefCell<HashMap<(String, i32), gdk::Texture>> = RefCell::default();
     static WAITING: RefCell<VecDeque<Box<dyn FnOnce()>>> = RefCell::default();
     static GOING: Cell<usize> = const { Cell::new(0) };
+    /// Counts the sign-outs: a photo still coming at one is the account before's, and isn't kept.
+    static ACCOUNT: Cell<u64> = const { Cell::new(0) };
+    /// `--open-photo <n>`: that photo of the thread opens once it's drawn, for a screenshot.
+    pub static OPEN_AT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// Signed out: no picture of theirs stays.
 pub fn forget() {
     SMALL.with_borrow_mut(HashMap::clear);
     WAITING.with_borrow_mut(VecDeque::clear);
+    ACCOUNT.set(ACCOUNT.get() + 1);
 }
 
 /// The window's screen, with the layer its photos open in.
@@ -146,6 +151,12 @@ fn cell(
     let frame = gtk::Overlay::new();
     let size = gtk::Box::new(gtk::Orientation::Vertical, 0);
     size.set_size_request(width, height);
+    // Under the picture: what's there until it's read, and what stays when it can't be. Opened, it says why.
+    let icon = symbol("image-x-generic-symbolic", 24);
+    icon.add_css_class("tafs-dim");
+    icon.set_vexpand(true);
+    icon.set_valign(gtk::Align::Center);
+    size.append(&icon);
     frame.set_child(Some(&size));
     frame.add_overlay(&picture);
     let open = gtk::Button::new();
@@ -184,9 +195,11 @@ fn cell(
         when_seen(&picture, move || {
             soon(Box::new(move || {
                 let Some(read) = reader(&f) else {
+                    // Nothing to read it with: the ones behind it go on.
                     GOING.set(GOING.get() - 1);
-                    return;
+                    return next();
                 };
+                let account = ACCOUNT.get();
                 glib::spawn_future_local(async move {
                     let small = gio::spawn_blocking(move || {
                         // Decoded to fill its cell: the box is twice as large each way as the cell it covers.
@@ -202,7 +215,7 @@ fn cell(
                     .ok()
                     .flatten();
                     GOING.set(GOING.get() - 1);
-                    if let Some(small) = small {
+                    if let Some(small) = small.filter(|_| account == ACCOUNT.get()) {
                         let t = small.texture();
                         SMALL.with_borrow_mut(|s| s.insert(key, t.clone()));
                         if let Some(p) = weak.upgrade() {
@@ -217,6 +230,13 @@ fn cell(
     {
         let (w, shown, reader) = (w.clone(), shown.clone(), reader.clone());
         open.connect_clicked(move |b| Viewer::open(b, &w, &shown, at, &reader));
+    }
+    if OPEN_AT.get() == Some(at) {
+        OPEN_AT.set(None);
+        let open = open.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+            open.emit_clicked()
+        });
     }
     for (b, saves) in [(copy, false), (save, true)] {
         let (w, f, reader) = (w.clone(), f.clone(), reader.clone());
@@ -281,12 +301,15 @@ async fn copy_photo(from: &gtk::Button, bytes: Vec<u8>) {
     }
 }
 
+/// Takes a photo picked and not sent yet out of its message.
+type Remove = Rc<dyn Fn(&Attachment)>;
+
 /// The photos the viewer goes through, and what's said under them.
 pub struct Shown {
     pub files: Vec<Attachment>,
     pub sent: String,
-    /// Remove, for a photo picked and not sent yet: it has no Copy.
-    pub remove: Option<Rc<dyn Fn(&Attachment)>>,
+    /// Remove, for a photo picked and not sent yet: it has neither Copy nor Download.
+    pub remove: Option<Remove>,
 }
 
 /// One photo opened over the window.
@@ -367,6 +390,8 @@ impl Viewer {
         };
         let close = act("window-close-symbolic", &l("common.close"), "photo.close");
         tools.append(&zoom);
+        // One not sent yet is still the person's own file: nothing to download.
+        save.set_visible(shown.remove.is_none());
         tools.append(&save);
         tools.append(&other);
         tools.append(&close);

@@ -45,6 +45,7 @@ pub fn page(
     let title = text(&n.title, 34, 700, &["tafs-ink"]);
     title.set_width_chars(16);
     column.append(&title);
+    column.append(&said_lately());
     // While alerts are off here, for someone who answers the account's holds, the offer first,
     // as the iPad's `AlertsCard`.
     if alerts.offers() {
@@ -151,6 +152,10 @@ pub fn page(
 }
 
 thread_local! {
+    /// What was said after an answer, and when: its card may be gone by the time it's said.
+    static SAID: RefCell<Vec<(std::time::Instant, String)>> = RefCell::default();
+    /// Where the page there is now says it.
+    static SAID_AT: RefCell<glib::WeakRef<gtk::Box>> = RefCell::default();
     /// `--page needs-you-alerts`: drawn as a computer holding the session's device key, with
     /// alerts off here, for the screenshot. Nothing is kept: the switch itself isn't touched.
     pub static ALERTS_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1466,11 +1471,48 @@ fn why(w: &WordBook, e: &tafs_core::signin::KiffError) -> String {
         .unwrap_or_else(|| "Something went wrong on our side.".to_string())
 }
 
+/// Signed out: nothing said to the last account stays.
+pub fn forget() {
+    SAID.with_borrow_mut(Vec::clear);
+}
+
+fn said_line(said: &str) -> gtk::Box {
+    let p = panel(true);
+    p.append(&text(said, 14, 400, &["tafs-no"]));
+    p
+}
+
+/// What was said after an answer in the last minutes, at the page's top.
+fn said_lately() -> gtk::Box {
+    let top = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    SAID.with_borrow_mut(|s| {
+        s.retain(|(at, _)| at.elapsed() < std::time::Duration::from_secs(120));
+        for (_, said) in s.iter() {
+            top.append(&said_line(said));
+        }
+    });
+    // Empty, it takes no room.
+    top.set_visible(top.first_child().is_some());
+    SAID_AT.with_borrow_mut(|t| *t = top.downgrade());
+    top
+}
+
 /// What `go_on` says on Needs you's card, which went once the key's answer went: drawn again in
 /// its place, with only that.
+///
+/// The answer changes what waits, so the page can be drawn again meanwhile and the card gone: the
+/// line is kept, and the page there is now says it at its top.
 fn say_on_card(card: glib::WeakRef<gtk::Box>) -> Rc<dyn Fn(&str)> {
     Rc::new(move |said| {
-        if let Some(card) = card.upgrade() {
+        SAID.with_borrow_mut(|s| s.push((std::time::Instant::now(), said.to_string())));
+        let there = card.upgrade().filter(|c| c.root().is_some());
+        if there.is_none() {
+            if let Some(top) = SAID_AT.with_borrow(|t| t.upgrade()) {
+                top.append(&said_line(said));
+                top.set_visible(true);
+            }
+        }
+        if let Some(card) = there {
             while let Some(child) = card.first_child() {
                 card.remove(&child);
             }

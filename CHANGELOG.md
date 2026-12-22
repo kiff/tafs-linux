@@ -7,9 +7,25 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 - **A file goes up again by itself when the network comes back,** in every conversation, on screen or not. One still on its way at that moment goes once more if it fails: no other change of network would say so.
 - **A photo in a chat is the picture itself,** one alone or two across, in Coach's chat and a taf's. A click opens it large over the window, with Zoom, Download, Copy and Close, its name and when it was sent, and arrows to the message's others. One picked and not sent yet opens too, with Remove. Each is read when it comes into view and never before. Linux's desktops have no share sheet, so Copy puts the photo itself on the clipboard.
-- **What's picked for a taf stays in its chat,** as its words did: a photo not sent yet was gone after a visit to another taf, and nothing said so.
 - **The window's bar keeps the app's colour** where a desktop's theme painted over it, and menus have no black corners on a desktop with no window effects.
+- **A page drawn again by itself stays where you were reading,** and a line said after an answer (why nothing ran) is no longer lost with the card it was said on: Needs you keeps it at its top for two minutes.
+- **In the dark, the message box no longer glows:** its shadow took the text's colour, which is white there.
+- **A long taf name no longer pushes Coach past the window's edge,** where its send button and menu were cut.
 - **A sent file that this computer can't open says so:** no app for that kind of file, or one that didn't start. Before, nothing was said, and the tap looked dead.
+
+## v1.2.23
+
+**Every page says what the account says now** (`shell`, `main`, `coach`): what each page draws was made once, at sign-in, and
+only the sidebar was drawn again. So until the app was closed and opened, Needs you could say nothing was waiting with a call
+waiting, a held call's card was gone from its chat after leaving it, and a taf made since opened on an empty page. The window
+holds one copy of what was last read (`shell::Now`), every page opens on it, and the Overview, Needs you and a taf that wasn't
+there are drawn again when it changes. Home is read again when a held call comes or is answered anywhere, when Coach's
+conversation moves by itself, and when the window is looked at again, at most once a minute. No timer is added.
+`tools/home-read-check.sh` compares each page with the one a fresh window makes. v1.2.22 has the fault.
+
+**A photo picked for a taf stays in its chat** (`taf_chat`): its words stayed and its files didn't, so a photo not sent yet was
+gone after a visit to another taf, and nothing said so. Each taf has its own tray, as each of Coach's conversations has. v1.2.22
+has the fault.
 
 ## v1.2.22
 

@@ -588,14 +588,13 @@ impl Attach {
                 Some(k) => Some(Box::new(move || Ok(k.data.clone()))),
                 None => sent(f),
             });
-            let (gone, id) = (Rc::downgrade(&me), f.id);
+            // The tray it was opened from: another conversation on screen by then keeps its own files.
+            let (tray, id) = (me.held(), f.id);
             let shown = Rc::new(crate::photos::Shown {
                 files: vec![file],
                 sent: String::new(),
                 remove: Some(Rc::new(move |_| {
-                    if let Some(p) = gone.upgrade() {
-                        p.held().change(|files| files.remove(id));
-                    }
+                    tray.now().change(|files| files.remove(id));
                 })),
             });
             crate::photos::Viewer::open(b, &me.w, &shown, 0, &reader);
@@ -916,6 +915,63 @@ mod opened_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One rule for every chat, and for one made later: a chat's page is made again at each visit, so the
+    /// files picked in it are kept outside the page, shown again as it opens, and forgotten at sign-out.
+    #[test]
+    fn every_chat_keeps_the_files_picked_in_it() {
+        let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut chats = vec![];
+        for entry in std::fs::read_dir(src).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") || path.ends_with("attach.rs") {
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).unwrap();
+            let code = code.split("\n#[cfg(test)]\n").next().unwrap();
+            if !code.contains("attach::Attach::new(") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(code.contains("    static TRAYS: "), "{name} keeps no files");
+            assert!(
+                code.contains("attach.show("),
+                "{name} doesn't show them again"
+            );
+            let forget = &code[code.find("\npub fn forget() {").expect(&name)..];
+            let forget = &forget[..forget.find("\n}\n").unwrap()];
+            assert!(
+                forget.contains("TRAYS.with(|t| t.borrow_mut().clear());"),
+                "{name} keeps them past sign-out"
+            );
+            chats.push(name);
+        }
+        chats.sort();
+        assert_eq!(chats, ["coach.rs", "taf_chat.rs"]);
+    }
+
+    /// Remove, in a photo opened from the tray, takes it out of the message it was opened from, whichever
+    /// conversation is on screen by then.
+    #[test]
+    fn remove_takes_the_photo_from_the_tray_it_was_opened_from() {
+        let code = include_str!("attach.rs")
+            .split("\n#[cfg(test)]\n")
+            .next()
+            .unwrap();
+        let picked = &code[code.find("    fn picked(").unwrap()..];
+        let picked = &picked[..picked.find("\n    }\n").unwrap()];
+        assert!(picked.contains("let (tray, id) = (me.held(), f.id);"));
+        assert!(picked.contains("tray.now().change(|files| files.remove(id));"));
+        let (one, other) = (Rc::<Tray>::default(), Rc::<Tray>::default());
+        let (a, b) = (pick(&one, "first.jpg"), pick(&other, "second.jpg"));
+        assert_ne!(a, b, "a file's number is its own, in every tray");
+        // Asked of the other conversation's tray, nothing goes: the photo would be sent all the same.
+        other.now().change(|f| f.remove(a));
+        assert_eq!(one.files.borrow().files.len(), 1);
+        one.now().change(|f| f.remove(a));
+        assert!(one.files.borrow().files.is_empty());
+        assert_eq!(other.files.borrow().files.len(), 1);
+    }
 
     fn pick(t: &Rc<Tray>, name: &str) -> u64 {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();

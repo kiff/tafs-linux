@@ -442,8 +442,8 @@ As the iPad's `streamingItems`, `anchorHeld` and `placed` (kiff/tafs#206):
   so the card is there without the window being drawn again: its pin and scroll stay.
 - **Home is read again too** (`refresh`), when a call is held and when a stream ends, in a taf's
   chat and in Coach: the sidebar's rows, Needs you's count and NEEDS YOU are drawn anew in place,
-  what's chosen stays chosen, and the screen beside it isn't drawn again (`shell.rs` ›
-  `redraw_sidebar`, `main.rs` › `reread_home`).
+  what's chosen stays chosen, and the chat beside it isn't drawn again; every page opened next has
+  what was read (`shell.rs` › `home_read`, `main.rs` › `reread_home`).
 - **Once the answer is recorded,** each held call stays after the recorded words it came after, or
   after the owner's message when it came first (`anchors`, kept while the app runs).
 - **Answered,** its card becomes what became of it, in the same row (both are keyed by its Record

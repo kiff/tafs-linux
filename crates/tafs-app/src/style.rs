@@ -121,9 +121,9 @@ button.tafs-link { background: none; box-shadow: none; border: none; color: @taf
 /* Over a thread (`NeedsYouPill`, ↓): the pill on the panel in a capsule edged in the amber at 60%,
    and ↓ a 38 circle on the panel, edged in the line, its dot the amber, both with a soft shadow. */
 button.tafs-needs-pill { background-color: @tafs_panel; border: 1px solid alpha(@tafs_amber, 0.6); border-radius: 999px;
-  padding: 10px 14px; box-shadow: 0 2px 6px alpha(@tafs_ink, 0.12); }
+  padding: 10px 14px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12); }
 button.tafs-jump { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 999px;
-  min-width: 38px; min-height: 38px; padding: 0; box-shadow: 0 2px 6px alpha(@tafs_ink, 0.12); }
+  min-width: 38px; min-height: 38px; padding: 0; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12); }
 .tafs-jump-dot { background-color: @tafs_amber; border-radius: 999px; min-width: 10px; min-height: 10px; }
 /* What a conversation on a taf is about (`startSwitch`): a capsule on the panel, edged in the line;
    its choices 14 semibold in Coach's blue, the chosen one on it in the fill's colour. An
@@ -215,7 +215,7 @@ button.tafs-unsent-act.tafs-bar-text { color: @tafs_amber_text; }
 button.tafs-unsent-act.strong { color: @tafs_ink; font-weight: 600; }
 /* The composer: the bar on the background with a soft shadow above it (`barBackground`), the field on the panel with a 1-point edge, corners of 20;
    Send the coach colour, Stop the ink, each a 40-point circle. */
-.tafs-composer-bar { background-color: @tafs_background; box-shadow: 0 -2px 6px alpha(@tafs_ink, 0.06); }
+.tafs-composer-bar { background-color: @tafs_background; box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.06); }
 .tafs-composer { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 20px; }
 textview.tafs-composer-text, textview.tafs-composer-text text { background: none; color: @tafs_ink; font-size: 16px; }
 .tafs-composer scrolledwindow { background: none; }
@@ -661,6 +661,21 @@ pub fn install(display: &gtk::gdk::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shadow is dark in both appearances: in the text's colour it would glow round a box in the dark.
+    #[test]
+    fn a_shadow_never_takes_the_texts_colour() {
+        for dark in [false, true] {
+            for line in super::css(dark)
+                .lines()
+                .filter(|l| l.contains("box-shadow:"))
+            {
+                let shadow = line.split("box-shadow:").nth(1).unwrap();
+                let shadow = shadow.split(';').next().unwrap();
+                assert!(!shadow.contains("tafs_ink"), "{line}");
+            }
+        }
+    }
 
     #[test]
     fn a_tints_rule_names_only_the_apps_own_widgets() {

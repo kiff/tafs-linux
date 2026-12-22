@@ -171,6 +171,11 @@ struct Options {
     /// With `--view-only`: a computer already added with the phone.
     paired: bool,
     home: Option<String>,
+    /// With `--home`: Home and KIFF's held calls as a later read has them, handed to the open window
+    /// as any read is, for `tools/home-read-check.sh`; `--later-page` is then opened.
+    later_home: Option<String>,
+    later_held: Option<String>,
+    later_page: Option<String>,
     /// Synthetic answers for Plan & usage signed in with KIFF, for its screenshots.
     usage: Option<String>,
     /// Synthetic answers for People & groups signed in with KIFF, for its screenshot.
@@ -309,6 +314,9 @@ fn options() -> Result<Options, String> {
             "--page" => o.page = Some(value()?),
             "--screenshot" => o.screenshot = Some(value()?),
             "--home" => o.home = Some(value()?),
+            "--later-home" => o.later_home = Some(value()?),
+            "--later-held" => o.later_held = Some(value()?),
+            "--later-page" => o.later_page = Some(value()?),
             "--usage" => o.usage = Some(value()?),
             "--people" => o.people = Some(value()?),
             "--files" => o.files = Some(value()?),
@@ -335,6 +343,7 @@ fn options() -> Result<Options, String> {
             "--account-reads" => o.account_reads = Some(value()?),
             "--me" => o.me = Some(value()?),
             "--attach" => o.attach = Some(value()?),
+            "--open-photo" => photos::OPEN_AT.set(value()?.parse().ok()),
             "--photos" => attach::SAMPLE_PHOTOS.set(Some(value()?.into())),
             "--held" => o.held = Some(value()?),
             "--versions" => o.versions = Some(value()?),
@@ -761,6 +770,7 @@ fn activate(app: &adw::Application, o: &Options) {
         })),
         account_reads: Cell::new(0),
         home_rereads: Cell::new(0),
+        home_read_at: Cell::new(None),
         home_pulling: Cell::new(false),
         words,
         languages,
@@ -873,6 +883,19 @@ fn activate(app: &adw::Application, o: &Options) {
                 })
             }),
     });
+    // The window looked at again: what changed elsewhere meanwhile is read, at most once a minute.
+    if !screenshot {
+        let me = Rc::downgrade(&app_state);
+        window.connect_is_active_notify(move |w| {
+            let Some(me) = me.upgrade().filter(|_| w.is_active()) else {
+                return;
+            };
+            let lately = |at: std::time::Instant| at.elapsed() < std::time::Duration::from_secs(60);
+            if !me.home_read_at.get().is_some_and(lately) {
+                me.reread_home();
+            }
+        });
+    }
     if let Some(id) = o
         .page
         .as_deref()
@@ -1059,10 +1082,10 @@ fn activate(app: &adw::Application, o: &Options) {
     if kept.is_none() && !screenshot && !o.sample {
         attach::clear_opened();
     }
-    let from_file = o.home.as_deref().map(|path| match read_contract(path) {
+    let cloud_of = |path: &str, held: Option<&str>| match read_contract(path) {
         Some(home) => Rc::new(Cloud {
             home,
-            held: held_file(o.held.as_deref()),
+            held: held_file(held),
             // A screenshot's held file is read whole, or not at all: none left out to count.
             held_unread: 0,
             // A screenshot reads no connection from planque.
@@ -1113,7 +1136,8 @@ fn activate(app: &adw::Application, o: &Options) {
             eprintln!("{path} isn't Home as tafs cloud answers it");
             std::process::exit(2);
         }
-    });
+    };
+    let from_file = o.home.as_deref().map(|p| cloud_of(p, o.held.as_deref()));
     // `--page coach-improve:<key>`: Coach on a new conversation on that taf (`improveTaf`).
     if let (Some(key), Some(c)) = (
         o.page
@@ -1129,6 +1153,17 @@ fn activate(app: &adw::Application, o: &Options) {
         _ if o.sample => app_state.open_shell(Mode::Sample, false, None),
         _ if from_file.is_some() => {
             app_state.open_shell(Mode::Kiff, o.view_only, from_file.clone());
+            if let Some(path) = o.later_home.as_deref() {
+                let (me, view_only) = (app_state.clone(), o.view_only);
+                let later = cloud_of(path, o.later_held.as_deref());
+                let page = o.later_page.as_deref().map(|p| selection_of(Some(p)));
+                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                    me.home_was_read(later, view_only);
+                    if let (Some(page), Some(shell)) = (page, me.shell.borrow().as_ref()) {
+                        shell.open(page);
+                    }
+                });
+            }
             // `--page connected`: the celebration after signing in, over the shell.
             if o.page.as_deref() == Some("connected") {
                 connected::present(&app_state.window, &app_state.words);
@@ -1306,6 +1341,8 @@ struct App {
     /// Each in-place reread of Home, numbered: only the newest's answer is drawn, so two that
     /// overlap (a stream's end, then a held call) can't leave the older one on screen.
     home_rereads: Cell<u64>,
+    /// When Home was last asked for, so coming back to the window asks again at most once a minute.
+    home_read_at: Cell<Option<std::time::Instant>>,
     /// A pull of the sidebar is on its way: another asks nothing more. Any read of Home that
     /// ends lets the next pull through, so it can't stay stuck.
     home_pulling: Cell<bool>,
@@ -1459,6 +1496,7 @@ impl App {
         taf_chat::forget();
         voice_consent::forget();
         crate::doors::forget();
+        needs_you::forget();
         // Signed out: no account, so this computer's zone.
         tafs_core::account_time::use_zone(None);
         // Signed out: the minute's read ends, and the last account's notifications never stay.
@@ -1796,15 +1834,7 @@ impl App {
                             *me.first.borrow_mut() = open;
                         }
                     }
-                    // KIFF's word for how the session approves is what counts (contract §1.2).
-                    let view_only = match cloud
-                        .account
-                        .as_ref()
-                        .and_then(|a| a.approval_mode.as_deref())
-                    {
-                        Some(word) => ApprovalMode::from_kiff(Some(word)).is_view_only(),
-                        None => view_only,
-                    };
+                    let view_only = view_only_as_read(&cloud, view_only);
                     let cloud = Rc::new(*cloud);
                     me.open_shell(Mode::Kiff, view_only, Some(cloud.clone()));
                     // `loadAIConsent`: not given, its screen, unless Not now was answered.
@@ -2474,14 +2504,6 @@ impl App {
         let Some(token) = self.kept.borrow().as_ref().map(|k| k.token.clone()) else {
             return;
         };
-        // Names for the alerts: `others` whole, as it repeats the tafs being set up.
-        let tafs: Vec<(String, String)> = cloud
-            .home
-            .tafs
-            .iter()
-            .chain(&cloud.home.others)
-            .map(|t| (t.kiff_agent.clone(), t.name.clone()))
-            .collect();
         let (me, languages) = (self.clone(), self.languages.clone());
         glib::spawn_future_local(async move {
             loop {
@@ -2518,6 +2540,10 @@ impl App {
                     continue;
                 };
                 let seen = me.held_seen.borrow().clone();
+                // One came, or was answered on another device: every screen says so.
+                if seen != Some(holds.iter().map(|h| h.id.clone()).collect()) {
+                    me.reread_home();
+                }
                 for hold in hold_alert::gone(seen.as_ref(), &holds) {
                     app.withdraw_notification(&hold_alert::tag(&hold));
                 }
@@ -2526,11 +2552,19 @@ impl App {
                     tafs_core::alerts::announce(store::alerts_on(), store::alert_sound());
                 if let (true, Some(sound)) = (notifies, announce) {
                     let mut rang = false;
+                    // Names for the alerts, as Home was last read: `others` whole, as it repeats
+                    // the tafs being set up.
+                    let home = me.cloud.borrow().clone();
+                    let tafs: Vec<_> = home
+                        .iter()
+                        .flat_map(|c| c.home.tafs.iter().chain(&c.home.others))
+                        .collect();
                     for hold in hold_alert::fresh(seen.as_ref(), &holds, chrono::Utc::now()) {
                         let named = hold_alert::named(
                             &me.words,
                             hold,
-                            tafs.iter().map(|(a, n)| (a.as_str(), n.as_str())),
+                            tafs.iter()
+                                .map(|t| (t.kiff_agent.as_str(), t.name.as_str())),
                         )
                         .ok()
                         .flatten();
@@ -2746,6 +2780,7 @@ impl App {
         let generation = self.account_reads.get();
         let reread = self.home_rereads.get() + 1;
         self.home_rereads.set(reread);
+        self.home_read_at.set(Some(std::time::Instant::now()));
         let (me, languages, reading) = (self.clone(), self.languages.clone(), kept.clone());
         let words: WordBook = (*self.words).clone();
         glib::spawn_future_local(async move {
@@ -2759,13 +2794,8 @@ impl App {
             }
             match read {
                 Read::Cloud(cloud) => {
-                    let cloud = Rc::new(*cloud);
-                    *me.cloud.borrow_mut() = Some(cloud.clone());
-                    let (model, _, _) =
-                        me.sidebar_model(Mode::Kiff, Some(&cloud), chrono::Local::now());
-                    if let Some(shell) = me.shell.borrow().as_ref() {
-                        shell.redraw_sidebar(&model);
-                    }
+                    let view_only = view_only_as_read(&cloud, kept.approval_mode.is_view_only());
+                    me.home_was_read(Rc::new(*cloud), view_only);
                 }
                 Read::SignedOut => me.signed_out_by_kiff(),
                 Read::Unreachable(why) if pulled => {
@@ -2776,6 +2806,14 @@ impl App {
                 Read::Unreachable(_) => {}
             }
         });
+    }
+
+    /// Home read again, handed to the open window whole.
+    fn home_was_read(self: &Rc<Self>, cloud: Rc<Cloud>, view_only: bool) {
+        let (model, screens) = self.screens(Mode::Kiff, view_only, Some(cloud));
+        if let Some(shell) = self.shell.borrow().as_ref() {
+            shell.home_read(&model, screens);
+        }
     }
 
     fn open_shell(self: &Rc<Self>, mode: Mode, view_only: bool, cloud: Option<Rc<Cloud>>) {
@@ -2795,10 +2833,9 @@ impl App {
                 let me = Rc::downgrade(self);
                 Some(Rc::new(move || {
                     if let Some(me) = me.upgrade() {
-                        let (model, _, _) =
-                            me.sidebar_model(Mode::Sample, None, chrono::Local::now());
+                        let (model, screens) = me.screens(Mode::Sample, false, None);
                         if let Some(shell) = me.shell.borrow().as_ref() {
-                            shell.redraw_sidebar(&model);
+                            shell.home_read(&model, screens);
                         }
                     }
                 }))
@@ -2817,6 +2854,39 @@ impl App {
             }
             _ => None,
         });
+        let (model, screens) = self.screens(mode, view_only, cloud);
+        // View-only: before it's paired, the notice's "Add this computer" pairs it, replacing the
+        // session it has; once paired, the notice says approvals go to the phone.
+        let paired = self.paired || self.kept.borrow().as_ref().is_some_and(|kept| kept.paired);
+        let add = view_only.then(|| {
+            if paired {
+                shell::ViewOnly::Paired
+            } else {
+                let me = self.clone();
+                shell::ViewOnly::CanPair(Rc::new(move || me.present_pairing(false)))
+            }
+        });
+        let shell = shell::build(
+            words.clone(),
+            &model,
+            screens,
+            add,
+            self.first.borrow().clone(),
+        );
+        self.window
+            .set_content(Some(&widgets::windowed(&photos::layered(&shell.root))));
+        *self.shell.borrow_mut() = Some(shell);
+    }
+
+    /// Every screen's words and sources from what was read: for the window as it opens, and again
+    /// each time Home is read (`Shell::home_read`), so no screen keeps what was so at sign-in.
+    fn screens(
+        self: &Rc<Self>,
+        mode: Mode,
+        view_only: bool,
+        cloud: Option<Rc<Cloud>>,
+    ) -> (tafs_core::sidebar::SidebarModel, shell::Screens) {
+        let words = &self.words;
         *self.cloud.borrow_mut() = cloud.clone();
         // `AccountTime.use`: signed in with KIFF, every time in the account's zone (UTC when
         // KIFF says none); the sample, or no account read yet, this computer's.
@@ -3429,27 +3499,7 @@ impl App {
             tafs,
             actions,
         };
-        // View-only: before it's paired, the notice's "Add this computer" pairs it, replacing the
-        // session it has; once paired, the notice says approvals go to the phone.
-        let paired = self.paired || self.kept.borrow().as_ref().is_some_and(|kept| kept.paired);
-        let add = view_only.then(|| {
-            if paired {
-                shell::ViewOnly::Paired
-            } else {
-                let me = self.clone();
-                shell::ViewOnly::CanPair(Rc::new(move || me.present_pairing(false)))
-            }
-        });
-        let shell = shell::build(
-            words.clone(),
-            &model,
-            screens,
-            add,
-            self.first.borrow().clone(),
-        );
-        self.window
-            .set_content(Some(&widgets::windowed(&photos::layered(&shell.root))));
-        *self.shell.borrow_mut() = Some(shell);
+        (model, screens)
     }
 
     /// A language picked in Account › Language (`AppLanguage.choose`): kept for the next launch,
@@ -4151,6 +4201,19 @@ fn save_screenshot(window: &gtk::Window, path: &str) -> Result<(), String> {
     texture.save_to_png(path).map_err(|e| e.to_string())
 }
 
+/// Whether this session only looks: KIFF's word for how it approves is what counts (contract §1.2),
+/// else what the kept session said.
+fn view_only_as_read(cloud: &Cloud, kept: bool) -> bool {
+    match cloud
+        .account
+        .as_ref()
+        .and_then(|a| a.approval_mode.as_deref())
+    {
+        Some(word) => ApprovalMode::from_kiff(Some(word)).is_view_only(),
+        None => kept,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// The Overview's report read, from its source: the report of a run that started keeps why
@@ -4163,6 +4226,36 @@ mod tests {
         let read = &read[..read.find("\n}\n").unwrap()];
         assert!(read.contains("Ok(tafs_core::access::reported(&runs, report.text))"));
         assert!(!read.contains("error: None"));
+    }
+
+    /// What a read of Home changes reaches every page, and by one way: the window's own read, the
+    /// check's (`tools/home-read-check.sh`) and the first one all make the screens in `screens`. It's
+    /// asked for when something moved on another device.
+    #[test]
+    fn a_read_of_home_reaches_every_page_whichever_device_moved() {
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        assert_eq!(
+            main.matches("= shell::Screens {\n").count(),
+            1,
+            "made in one place"
+        );
+        assert_eq!(
+            main.matches("me.home_was_read(").count(),
+            2,
+            "a read, and the check"
+        );
+        let watch = &main[main.find("    fn watch_holds(").unwrap()..];
+        let watch = &watch[..watch.find("\n    }\n").unwrap()];
+        assert!(
+            watch.contains("me.reread_home();"),
+            "a held call came or was answered"
+        );
+        let coach = include_str!("coach.rs");
+        let follow = &coach[coach.find("    async fn follow_setup(").unwrap()..];
+        let follow = &follow[..follow.find("\n    }\n").unwrap()];
+        assert!(follow
+            .contains("if thread != before {\n                    crate::shell::reread_home();"));
     }
 
     /// KIFF's held calls this app couldn't read reach Needs you as a count (`with_unread`), never

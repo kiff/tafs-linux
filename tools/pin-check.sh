@@ -28,3 +28,5 @@ run "Coach" --home shared/contracts/home.json --me crates/tafs-app/fixtures/me-m
   --coach shared/contracts/coach-conversation.json --coach-stream crates/tafs-app/fixtures/coach-stream.txt \
   --page coach
 echo "The pin held in a taf's chat and in Coach."
+# Then what every page says after a later read of Home, in the same window and under the same display.
+TAFS=$app tools/home-read-check.sh
