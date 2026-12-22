@@ -20,7 +20,9 @@ a test (`no_way_in_goes_round_the_terms_tick`) refuses one coming back. Only the
 take the version from the tick itself, and the pages below that show it ticked draw it for a screenshot alone
 (`only_the_person_ticks_the_terms`). Taking it back, or Cancel, stops the attempt wherever it is: a code
 isn't sent, and a session KIFF hands over meanwhile ends there and is never kept (`app_signin::trade`). Both ways in, the browser's and the phone's, end in the same step
-(`app_sign_in::landed`), which gives up a session the person stopped as it was being kept.
+(`app_sign_in::landed`), which gives up a session the person stopped as it was being kept. Adding this
+computer with the phone rests on the session it was started on: it ends with it (`pairing::session_ended`), and that's read
+again as its own session lands (`pairing::stands`).
 
 ## After either way
 

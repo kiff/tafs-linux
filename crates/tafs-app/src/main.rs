@@ -3537,6 +3537,8 @@ impl App {
 /// the log by its fixed word; the token it keeps is one KIFF has ended, so the next launch's
 /// reads get a 401 and forget it again. This computer's device key stays (`store::device_key`).
 fn forget_kept() {
+    // What was started on it ends with it: adding this computer with the phone.
+    pairing::session_ended();
     // The files opened from the account's chats go with it.
     attach::clear_opened();
     // A session an older build kept holds this computer's only copy of its sign-in's key: it

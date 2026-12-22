@@ -59,6 +59,14 @@ pub fn consent(replaces_a_session: bool, terms: Option<String>) -> Option<Consen
     terms.filter(|t| !t.trim().is_empty()).map(Consent::Ticked)
 }
 
+/// Whether a pairing still stands as its session lands. One started signed in already rests on the
+/// session it replaces, by its token: once that one is no longer the kept one (signed out here, or
+/// ended by KIFF), it would be a first sign-in, with no terms ticked for it. One started under the
+/// tick rests on that alone.
+pub fn stands(replaced: Option<&str>, kept: Option<&str>) -> bool {
+    replaced.is_none_or(|old| kept == Some(old))
+}
+
 /// The payload's version (`PairingPayload.v`).
 pub const VERSION: &str = "kiff.pair.v1";
 /// The platform the code names.
@@ -843,5 +851,15 @@ mod tests {
         );
         assert_eq!(body["credential_proof"]["client_data_json"], "a");
         assert_eq!(body["terms_version"], "2026-11-14");
+    }
+
+    /// Added with the phone while signed in: once that session ended, or another took its place,
+    /// the pairing is a first sign-in nobody ticked the terms for.
+    #[test]
+    fn a_pairing_stands_only_on_the_session_it_was_started_on() {
+        assert!(stands(None, None));
+        assert!(stands(Some("a"), Some("a")));
+        assert!(!stands(Some("a"), None));
+        assert!(!stands(Some("a"), Some("b")));
     }
 }

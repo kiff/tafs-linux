@@ -551,15 +551,21 @@ pub fn body(
                 };
                 let words: WordBook = (*w).clone();
                 let gone = cancelled.clone();
+                let on = replaced.as_ref().map(|old| old.token.clone());
                 let finished = gio::spawn_blocking(move || {
                     let token = pairing::wait(&Kiff::new(languages), &clock, &body, Some(&words))
                         .map_err(Ended::Stopped)?;
-                    // Closed while KIFF handed it over: nobody holds it here, so it ends at KIFF.
-                    if gone.load(Ordering::SeqCst) {
+                    let now = chrono::Utc::now().timestamp();
+                    // Closed while KIFF handed it over, or the session it was started on has
+                    // ended: nobody holds it here, so it ends at KIFF.
+                    let stands = on.is_none() || {
+                        let here = crate::store::load(now).map(|k| k.token);
+                        pairing::stands(on.as_deref(), here.as_deref())
+                    };
+                    if gone.load(Ordering::SeqCst) || !stands {
                         let _ = Kiff::new(vec![]).sign_out(&token.access_token);
                         return Err(Ended::Stopped(Stopped::Cancelled));
                     }
-                    let now = chrono::Utc::now().timestamp();
                     // The new session and its key are kept first, view-only: a software key
                     // approves nothing (`pairing::kept`); with a security key, its credential,
                     // only when KIFF granted passkey (`kept_with_key`).
@@ -738,6 +744,9 @@ thread_local! {
     /// KIFF says they changed (close, untick, say why). None from anywhere else.
     static AFTER_TICK: std::cell::RefCell<Option<Ticked>> =
         const { std::cell::RefCell::new(None) };
+    /// Adding this computer over what's open, while it is: the dialog, whose closing stops it.
+    static ADDING: std::cell::RefCell<Option<glib::WeakRef<adw::Dialog>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The next pairing comes from the welcome's tick: its claim carries `terms`, and `changed` runs
@@ -749,6 +758,15 @@ pub fn after_tick(terms: String, changed: Rc<dyn Fn()>) {
 /// However the pairing ends, the ticked version goes with it: the next one reads a fresh one.
 pub fn forget_tick() {
     AFTER_TICK.with(|t| *t.borrow_mut() = None);
+}
+
+/// The session this computer was signed in with is over: adding it with the phone, started on that
+/// session, stops and closes. The welcome's own code isn't a dialog, and waits on its tick.
+pub fn session_ended() {
+    let open = ADDING.with(|a| a.borrow_mut().take());
+    if let Some(dialog) = open.and_then(|d| d.upgrade()) {
+        dialog.force_close();
+    }
 }
 
 fn ticked_terms() -> Option<String> {
@@ -833,6 +851,7 @@ pub fn present(
         let pairing = pairing.clone();
         dialog.connect_closed(move |_| pairing.stop());
     }
+    ADDING.with(|a| *a.borrow_mut() = Some(dialog.downgrade()));
     dialog.present(Some(parent));
 }
 

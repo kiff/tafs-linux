@@ -201,7 +201,7 @@ pub async fn landed(
     if stopped {
         let _ = gio::spawn_blocking(move || {
             let now = chrono::Utc::now().timestamp();
-            if let Err(refused) = crate::store::give_back(replaced.as_ref(), now) {
+            if let Err(refused) = crate::store::give_back(&kept, replaced.as_ref(), now) {
                 eprintln!("the keyring didn't give the session up: {}", refused.0);
             }
             let _ = Kiff::new(vec![]).sign_out(&kept.token);
@@ -337,6 +337,16 @@ mod tests {
             "let stopped = cancelled.load(Ordering::SeqCst); if let Ok(kept) = finished { if let Some(kept) = app_sign_in::landed(kept, replaced, stopped).await { done(kept) } return; } if stopped { return; }"
         ));
         assert_eq!(phone.matches("app_sign_in::landed(").count(), 1);
-        assert_eq!(phone.matches("old.token").count(), 0);
+        // Adding this computer ends with the session it was started on, and is read again as it lands.
+        assert!(line.contains("pairing::stands(on.as_deref(), here.as_deref()) }; if gone.load(Ordering::SeqCst) || !stands {"));
+        assert!(line.contains("ADDING.with(|a| *a.borrow_mut() = Some(dialog.downgrade()));"));
+        let main = include_str!("main.rs");
+        let forgets = &main[main.find("fn forget_kept()").unwrap()..];
+        assert!(
+            forgets.find("pairing::session_ended();").unwrap()
+                < forgets.find("store::clear()").unwrap()
+        );
+        // And nothing in the app forgets a session another way.
+        assert_eq!(main.matches("store::clear()").count(), 2);
     }
 }
