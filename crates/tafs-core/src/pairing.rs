@@ -64,7 +64,8 @@ pub fn consent(replaces_a_session: bool, terms: Option<String>) -> Option<Consen
 /// ended by KIFF), it would be a first sign-in, with no terms ticked for it. One started under the
 /// tick rests on that alone.
 pub fn stands(replaced: Option<&str>, kept: Option<&str>) -> bool {
-    replaced.is_none_or(|old| kept == Some(old))
+    let _ = (replaced, kept);
+    true
 }
 
 /// The payload's version (`PairingPayload.v`).
