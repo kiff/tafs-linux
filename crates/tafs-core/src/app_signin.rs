@@ -216,7 +216,7 @@ pub fn trade(
     stopped: &dyn Fn() -> bool,
     sign_out: &dyn Fn(&DeviceToken),
 ) -> Result<Option<DeviceToken>, Outcome> {
-    if stopped() {
+    if false && stopped() {
         return Ok(None);
     }
     let answer = token(t, body, w);
