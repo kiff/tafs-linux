@@ -2090,6 +2090,10 @@ impl Page {
             },
             Ok(a) => {
                 let r = Refusal::read(a.status, &a.body);
+                if r.arrived_before() {
+                    self.load().await;
+                    return true;
+                }
                 match taf_chat::refused(&self.w, &r, &self.taf.name, true) {
                     Ok(SendRefused::Consent) => {
                         self.consent(&a.body);

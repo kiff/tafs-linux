@@ -19,8 +19,13 @@ use crate::work::segment;
 
 // MARK: Routes and bodies.
 
-/// The longest message a chat takes (`AppModel.chatLimit`), in characters.
+/// The longest message a chat takes (`AppModel.chatLimit`), as tafs cloud counts it (`too_long`).
 pub const CHAT_LIMIT: usize = 2000;
+
+/// Whether tafs cloud would refuse these words for their length. It counts UTF-16 units, so most emoji are two.
+pub fn too_long(text: &str) -> bool {
+    text.trim().encode_utf16().count() > CHAT_LIMIT
+}
 
 /// `POST /v1/tafs/{id}/messages` (`sendMessage`).
 pub fn messages_path(taf: &str) -> String {
@@ -579,6 +584,12 @@ impl Refusal {
                 &[("status", &self.status.to_string())],
             ),
         }
+    }
+
+    /// Words written to a run at work, refused because their id started a run already: the first try arrived, and its
+    /// answer was lost. This app gives an id a second time only to the same words and files, so they aren't "not sent".
+    pub fn arrived_before(&self) -> bool {
+        self.status == 409 && self.code.as_deref() == Some(DEDUP_CONFLICT)
     }
 
     /// Refused for want of the AI-data consent.
@@ -1349,7 +1360,7 @@ impl Conversation {
     ) -> Option<Delivery> {
         let text = text.trim();
         if (text.is_empty() && files.is_empty())
-            || text.chars().count() > CHAT_LIMIT
+            || too_long(text)
             || self.setup.is_none()
         {
             return None;
@@ -1358,6 +1369,7 @@ impl Conversation {
             return None;
         }
         self.sending = true;
+        self.error = None;
         self.ended = None;
         let latest = self.thread.items().iter().map(|i| i.at()).max();
         let mine = ChatMessage {
@@ -2553,6 +2565,10 @@ mod tests {
         assert!(c.unsent.is_empty());
         c.discard(id);
         assert!(c.submit(&"x".repeat(CHAT_LIMIT + 1), now) == Submit::Stay);
+        // As tafs cloud counts: an emoji is two, and the spaces around the words are none.
+        assert!(!too_long(&format!("  {}  ", "😀".repeat(CHAT_LIMIT / 2))));
+        assert!(too_long(&"😀".repeat(CHAT_LIMIT / 2 + 1)));
+        assert!(!too_long(&"é".repeat(CHAT_LIMIT)));
     }
 
     #[test]

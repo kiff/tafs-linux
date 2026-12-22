@@ -1480,6 +1480,15 @@ impl Page {
             return;
         }
         let words = self.draft();
+        // Too long for tafs cloud: it stays in the box, with why above it.
+        if tafs_core::coach_send::too_long(&words) {
+            self.conv.borrow_mut().error = self
+                .w
+                .count("chat.too_long", tafs_core::coach_send::CHAT_LIMIT as i64, &[])
+                .ok();
+            self.draw();
+            return;
+        }
         // Where the words and files are from: back there if the message doesn't go.
         let (from, held) = (self.at.get(), self.attach.held());
         // A message with files goes as a message of its own (`deliverSetup(text, files:)`);
@@ -1852,6 +1861,10 @@ impl Page {
             },
             Ok(a) => {
                 let r = Refusal::read(a.status, &a.body);
+                if r.arrived_before() {
+                    self.load_thread().await;
+                    return true;
+                }
                 if r.code.as_deref() == Some("held_full") {
                     // More than tafs cloud holds: nothing is cut, the words stay, with its why.
                     self.conv.borrow_mut().error = Some(
