@@ -3,6 +3,20 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.23
+
+**Every page says what the account says now** (`shell`, `main`, `coach`): what each page draws was made once, at sign-in, and
+only the sidebar was drawn again. So until the app was closed and opened, Needs you could say nothing was waiting with a call
+waiting, a held call's card was gone from its chat after leaving it, and a taf made since opened on an empty page. The window
+holds one copy of what was last read (`shell::Now`), every page opens on it, and the Overview, Needs you and a taf that wasn't
+there are drawn again when it changes. Home is read again when a held call comes or is answered anywhere, when Coach's
+conversation moves by itself, and when the window is looked at again, at most once a minute. No timer is added.
+`tools/home-read-check.sh` compares each page with the one a fresh window makes. v1.2.22 has the fault.
+
+**A photo picked for a taf stays in its chat** (`taf_chat`): its words stayed and its files didn't, so a photo not sent yet was
+gone after a visit to another taf, and nothing said so. Each taf has its own tray, as each of Coach's conversations has. v1.2.22
+has the fault.
+
 ## v1.2.22
 
 **One sign-in window** (`welcome`, `pairing`, `app_sign_in`): signing in with KIFF in the browser and with the phone are the
