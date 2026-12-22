@@ -617,7 +617,8 @@ impl Page {
     }
 
     /// `loadSetupThread`: Coach's newest chat when none is chosen, this device's proof, then the
-    /// conversation with it. A new conversation has nothing to read until its first message.
+    /// conversation with it. A new conversation has nothing to read until its first message, so it's
+    /// drawn as it is: Coach opened on one (a new taf, a job, a taf improved) has its box at once.
     async fn load_thread(self: &Rc<Self>) {
         let CoachSource::Cloud {
             kept, languages, ..
@@ -625,11 +626,11 @@ impl Page {
         else {
             return;
         };
+        if self.conv.borrow().fresh {
+            return self.draw();
+        }
         let (setup, chat, generation) = {
             let c = self.conv.borrow();
-            if c.fresh {
-                return;
-            }
             let Some(setup) = c.setup.clone() else { return };
             (setup, c.chat.clone(), c.generation)
         };
@@ -5686,6 +5687,21 @@ mod tests {
     fn body_of<'a>(s: &'a str, start: &str) -> &'a str {
         let f = &s[s.find(start).unwrap()..];
         &f[..f.find("\n    }\n").unwrap()]
+    }
+
+    /// Coach opened on a new conversation (a new taf in the person's own words, a job, a taf
+    /// improved) reads nothing, and is drawn all the same: its box is hidden until a first draw,
+    /// so without one the panel stays blank, with nowhere to write.
+    #[test]
+    fn a_new_conversation_is_drawn_though_nothing_is_read() {
+        let s = src();
+        let load = body_of(s, "    async fn load_thread(");
+        let fresh = load.find("if self.conv.borrow().fresh {\n            return self.draw();");
+        assert!(fresh.is_some_and(|f| f < load.find("read_thread(").unwrap()));
+        // The box starts hidden, and a draw is what shows it.
+        assert!(s.contains("composer.bar.set_visible(false);"));
+        assert!(body_of(s, "    fn draw(self: &Rc<Self>) {").contains("self.composer_state();"));
+        assert!(body_of(s, "    fn composer_state(").contains(".set_visible(c.setup.is_some()"));
     }
 
     /// Delete is drawn only in tafs cloud's words, on both lists, and asks in them; what it does
