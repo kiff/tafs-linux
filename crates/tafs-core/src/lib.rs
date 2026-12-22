@@ -28,6 +28,7 @@ pub mod chat_time;
 pub mod chrome;
 pub mod chrome_shots;
 pub mod coach;
+pub mod coach_box;
 pub mod coach_lines;
 pub mod coach_mode;
 pub mod coach_send;
