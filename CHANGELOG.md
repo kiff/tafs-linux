@@ -3,7 +3,7 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
-## Unreleased
+## v1.2.24
 
 - **A file goes up again by itself when the network comes back,** in every conversation, on screen or not. One still on its way at that moment goes once more if it fails: no other change of network would say so.
 - **A photo in a chat is the picture itself,** one alone or two across, in Coach's chat and a taf's. A click opens it large over the window, with Zoom, Download, Copy and Close, its name and when it was sent, and arrows to the message's others. One picked and not sent yet opens too, with Remove. Each is read when it comes into view and never before. Linux's desktops have no share sheet, so Copy puts the photo itself on the clipboard.
