@@ -206,6 +206,29 @@ pub fn token(
     })
 }
 
+/// The code traded for a session, unless the person stopped this attempt (the tick taken back, Cancel,
+/// the window gone): `None`, and nothing is said. Stopped before it's sent, nothing goes; stopped while
+/// KIFF answers, the session it handed over ends there (`sign_out`) and is never given back to keep.
+pub fn trade(
+    t: &dyn Transport,
+    body: &Value,
+    w: Option<&WordBook>,
+    stopped: &dyn Fn() -> bool,
+    sign_out: &dyn Fn(&DeviceToken),
+) -> Result<Option<DeviceToken>, Outcome> {
+    if stopped() {
+        return Ok(None);
+    }
+    let answer = token(t, body, w);
+    if !stopped() {
+        return answer.map(Some);
+    }
+    if let Ok(session) = &answer {
+        sign_out(session);
+    }
+    Ok(None)
+}
+
 /// `GET /v1/auth/app/terms`, read: the terms version in force.
 pub fn terms_version(answer: &Answer) -> Option<String> {
     if !(200..300).contains(&answer.status) {
@@ -353,5 +376,59 @@ mod tests {
         );
         assert_eq!(terms_version(&a(200, r#"{"terms_version":""}"#)), None);
         assert_eq!(terms_version(&a(500, r#"{"terms_version":"x"}"#)), None);
+    }
+
+    /// Stopped at each wait: before the code is sent, nothing is; while KIFF answers, its session is ended there
+    /// and none comes back, and a refusal says nothing. Not stopped, the answer is the token's own.
+    #[test]
+    fn a_stopped_attempt_sends_nothing_or_ends_the_session_it_was_given() {
+        struct Kiff<'a> {
+            sent: RefCell<u32>,
+            stop: &'a RefCell<bool>,
+            stops_meanwhile: bool,
+            answer: Answer,
+        }
+        impl Transport for Kiff<'_> {
+            fn post(&self, _: &str, _: &[u8]) -> Result<Answer, KiffError> {
+                *self.sent.borrow_mut() += 1;
+                if self.stops_meanwhile {
+                    *self.stop.borrow_mut() = true;
+                }
+                Ok(Answer {
+                    status: self.answer.status,
+                    body: self.answer.body.clone(),
+                })
+            }
+        }
+        let session = br#"{"access_token":"tok","expires_in":1}"#.to_vec();
+        let refused = br#"{"error":"terms_outdated"}"#.to_vec();
+        // (stopped before, stopped meanwhile, status, body) → (sent, ended at KIFF, came back)
+        for (before, meanwhile, status, body, sent, ended, back) in [
+            (true, false, 200, &session, 0, 0, false),
+            (false, true, 200, &session, 1, 1, false),
+            (false, true, 409, &refused, 1, 0, false),
+            (false, false, 200, &session, 1, 0, true),
+        ] {
+            let stop = RefCell::new(before);
+            let kiff = Kiff {
+                sent: RefCell::new(0),
+                stop: &stop,
+                stops_meanwhile: meanwhile,
+                answer: Answer {
+                    status,
+                    body: body.clone(),
+                },
+            };
+            let out = RefCell::new(0);
+            let got = trade(&kiff, &json!({}), None, &|| *stop.borrow(), &|t| {
+                assert_eq!(t.access_token, "tok");
+                *out.borrow_mut() += 1;
+            })
+            .unwrap();
+            assert_eq!(
+                (*kiff.sent.borrow(), *out.borrow(), got.is_some()),
+                (sent, ended, back)
+            );
+        }
     }
 }

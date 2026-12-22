@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -33,8 +34,12 @@ pub struct Ends {
     pub ended: Rc<dyn Fn(Outcome)>,
 }
 
+/// Whether an attempt was stopped, for the work already started for it.
+type Stop = Arc<AtomicBool>;
+
 struct Waiting {
     attempt: Attempt,
+    stop: Stop,
     /// KIFF's page for this attempt, to open again.
     link: String,
     terms: String,
@@ -44,6 +49,8 @@ struct Waiting {
 }
 
 thread_local! {
+    /// The latest attempt's stop, still its own once its link is back and `WAITING` holds none.
+    static STOP: RefCell<Stop> = RefCell::default();
     static WAITING: RefCell<Option<Waiting>> = const { RefCell::new(None) };
     /// A code from an attempt KIFF answered `terms_outdated`, with the attempt it belongs to.
     static KEPT: RefCell<Option<(Attempt, String, Instant)>> = const { RefCell::new(None) };
@@ -58,10 +65,13 @@ pub fn begin(
     terms: String,
     ends: Rc<Ends>,
 ) {
+    stop();
+    let stop = Stop::default();
+    STOP.with(|s| *s.borrow_mut() = stop.clone());
     let kept = KEPT.with(|k| k.borrow_mut().take());
     if let Some((attempt, code, at)) = kept {
         if at.elapsed() < KEPT_CODE {
-            redeem(attempt, code, terms, w, languages, ends);
+            redeem(attempt, stop, code, terms, w, languages, ends);
             return;
         }
     }
@@ -70,6 +80,7 @@ pub fn begin(
     WAITING.with(|wt| {
         *wt.borrow_mut() = Some(Waiting {
             attempt,
+            stop,
             link: link.clone(),
             terms,
             words: w,
@@ -89,9 +100,17 @@ pub fn open_again(window: &gtk::Window) {
     }
 }
 
-/// The welcome is gone, or the person started over: the attempt's link back is never used.
-pub fn forget() {
+/// The tick taken back: the attempt stops wherever it is. Its link back is never used, a code on its
+/// way isn't sent, and a session KIFF hands over meanwhile ends there, never kept. A code kept because
+/// the terms changed stays, for the new tick.
+pub fn stop() {
+    STOP.with(|s| s.borrow().store(true, Ordering::SeqCst));
     WAITING.with(|w| *w.borrow_mut() = None);
+}
+
+/// The welcome is gone, or the person started over: the attempt stops, and no code is kept.
+pub fn forget() {
+    stop();
     KEPT.with(|k| *k.borrow_mut() = None);
 }
 
@@ -109,6 +128,7 @@ pub fn link(uri: &str) {
         Back::Refused(error) => (waiting.ends.ended)(app_signin::back_refused(&error)),
         Back::Code(code) => redeem(
             waiting.attempt,
+            waiting.stop,
             code,
             waiting.terms,
             waiting.words,
@@ -119,8 +139,10 @@ pub fn link(uri: &str) {
 }
 
 /// The code, with this attempt's verifier and the ticked terms, for a session kept here.
+#[allow(clippy::too_many_arguments)]
 fn redeem(
     attempt: Attempt,
+    stop: Stop,
     code: String,
     terms: String,
     w: Rc<WordBook>,
@@ -130,19 +152,38 @@ fn redeem(
     glib::spawn_future_local(async move {
         let name = signin::device_name(&w).unwrap_or_else(|e| panic!("{e}"));
         let words: WordBook = (*w).clone();
-        let (a, c) = (attempt.clone(), code.clone());
+        let (a, c, stopping) = (attempt.clone(), code.clone(), stop.clone());
         let done = gio::spawn_blocking(move || {
             // This computer's device key, made the first time: the same device to KIFF each time.
             let key = Arc::new(crate::store::device_key().unwrap_or_else(DeviceKey::generate));
             let device = signin::start_body(&key.public_spki_b64(), &name);
             let body = a.token_body(&c, &terms, &device);
-            let token = app_signin::token(&Kiff::new(languages), &body, Some(&words))?;
-            keep(&token, &key).map_err(Outcome::Failed)
+            let sign_out = |t: &signin::DeviceToken| {
+                let _ = Kiff::new(vec![]).sign_out(&t.access_token);
+            };
+            let stopped = || stopping.load(Ordering::SeqCst);
+            let kiff = Kiff::new(languages);
+            match app_signin::trade(&kiff, &body, Some(&words), &stopped, &sign_out)? {
+                Some(token) => keep(&token, &key).map(Some).map_err(Outcome::Failed),
+                None => Ok(None),
+            }
         })
         .await
         .unwrap_or(Err(Outcome::Failed(KiffError::Unreadable)));
+        // Stopped, it says nothing: the welcome is as the person left it.
+        let stopped = stop.load(Ordering::SeqCst);
         match done {
-            Ok(kept) => (ends.signed_in)(kept),
+            // Stopped as it was being kept: forgotten here, and ended at KIFF.
+            Ok(Some(kept)) if stopped => {
+                let _ = gio::spawn_blocking(move || {
+                    let _ = crate::store::clear();
+                    let _ = Kiff::new(vec![]).sign_out(&kept.token);
+                })
+                .await;
+            }
+            Ok(Some(kept)) => (ends.signed_in)(kept),
+            Ok(None) => {}
+            Err(_) if stopped => {}
             Err(Outcome::TermsChanged) => {
                 KEPT.with(|k| *k.borrow_mut() = Some((attempt, code, Instant::now())));
                 (ends.ended)(Outcome::TermsChanged)
@@ -231,5 +272,32 @@ mod tests {
             a.answer(&file.uri()),
             Some(Back::Refused("access_denied".into()))
         );
+    }
+
+    /// Taking the tick back stops the attempt for the work already started, its link back never used,
+    /// and keeps the code KIFF gave before saying the terms changed, for the new tick. Leaving, or
+    /// starting over, drops that too. The code is traded only through the core's `trade`.
+    #[test]
+    fn a_stop_reaches_the_work_already_started() {
+        use super::{forget, stop, Stop, KEPT, STOP};
+        use std::sync::atomic::Ordering;
+        let running = Stop::default();
+        STOP.with(|s| *s.borrow_mut() = running.clone());
+        KEPT.with(|k| {
+            *k.borrow_mut() = Some((Attempt::new(), "c".into(), std::time::Instant::now()))
+        });
+        stop();
+        assert!(running.load(Ordering::SeqCst));
+        assert!(KEPT.with(|k| k.borrow().is_some()));
+        forget();
+        assert!(KEPT.with(|k| k.borrow().is_none()));
+        let code = include_str!("app_sign_in.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert_eq!(code.matches("app_signin::trade(").count(), 1);
+        assert_eq!(code.matches("app_signin::token(").count(), 0);
+        let line = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(line.contains("Ok(Some(kept)) if stopped => {"));
     }
 }

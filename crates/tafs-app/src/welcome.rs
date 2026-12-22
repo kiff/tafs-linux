@@ -325,7 +325,7 @@ mod tests {
         assert!(ticked < version && version < at("pairing::after_tick("));
         assert!(at("pairing::after_tick(") < at("pairing::body("));
         assert_eq!(body.matches("pairing::body(").count(), 1);
-        at("} else { // The tick taken back: nothing waits on terms no longer agreed to. stop_phone(); app_sign_in::forget(); ui.wait_for_browser(false); }");
+        at("} else { // The tick taken back: nothing waits on terms no longer agreed to. stop_phone(); app_sign_in::stop(); ui.wait_for_browser(false); }");
     }
 
     /// Continue puts the phone's code aside and says it waits before the browser opens; Cancel and

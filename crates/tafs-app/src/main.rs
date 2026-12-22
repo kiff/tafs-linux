@@ -1619,7 +1619,7 @@ impl App {
                 } else {
                     // The tick taken back: nothing waits on terms no longer agreed to.
                     stop_phone();
-                    app_sign_in::forget();
+                    app_sign_in::stop();
                     ui.wait_for_browser(false);
                 }
             });
