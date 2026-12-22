@@ -2931,7 +2931,10 @@ impl Page {
         self.composer_state();
         let c = self.conv.borrow();
         // What didn't go waits with the conversation's box, so another one opened in between, or Coach left, loses none.
-        BOXES.with(|b| b.borrow_mut().keep_unsent(self.at.get(), &c.unsent));
+        // Only the page on screen says what that is: one that was left, drawing late, has an older copy.
+        if ON_SCREEN.with(|p| p.borrow().ptr_eq(&Rc::downgrade(self))) {
+            BOXES.with(|b| b.borrow_mut().keep_unsent(self.at.get(), &c.unsent));
+        }
         match &c.error {
             Some(why) => {
                 self.error.set_label(why);

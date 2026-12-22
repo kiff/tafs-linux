@@ -592,12 +592,13 @@ impl Refusal {
         self.status == 409 && self.code.as_deref() == Some(DEDUP_CONFLICT)
     }
 
-    /// What to say under a card whose answer was refused: tafs cloud's own words or error, whatever it refused for. With
-    /// neither, nothing for a card that doesn't wait any more (409: the thread is read again), else `fixed`, this app's line.
+    /// What to say under a card whose answer was refused: tafs cloud's words for the person, whatever it refused for. Never
+    /// its `error`, which is English written for a program. With no words, nothing for a card that doesn't wait any more
+    /// (409: the thread is read again), else `fixed`, this app's line.
     pub fn under_card(&self, fixed: Option<String>) -> Option<String> {
-        let said = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
-        said(&self.words)
-            .or_else(|| said(&self.error))
+        self.words
+            .clone()
+            .filter(|s| !s.trim().is_empty())
             .or(if self.status == 409 { None } else { fixed })
     }
 
@@ -1674,6 +1675,8 @@ impl Conversation {
 
     /// Written to the run while Coach works (`steer`): shown at once, as the run now holds it.
     pub fn steered(&mut self, run: &str, text: &str, steered: &Steered, now: DateTime<Utc>) {
+        // What kept an earlier message back is over: this one went.
+        self.error = None;
         let current = self.thread.steering.take();
         self.thread.steering = Some(steered_into(current, run, text, steered, now));
         if matches!(steered, Steered::Kept { sent: Some(_), .. }) {
@@ -2670,20 +2673,31 @@ mod tests {
         for (status, body, says) in [
             (
                 409,
-                r#"{"error":"Choose a plan to start it.","code":"no_plan"}"#,
-                Some("Choose a plan to start it."),
+                r#"{"error":"Choose a plan to start it.","code":"no_plan","words":"Choisissez une formule."}"#,
+                Some("Choisissez une formule."),
             ),
             (
                 409,
-                r#"{"error":"Refunds has changed since this card.","code":"start_changed"}"#,
-                Some("Refunds has changed since this card."),
+                r#"{"error":"changed","code":"start_changed","words":"Refunds a changé."}"#,
+                Some("Refunds a changé."),
             ),
             (
                 403,
-                r#"{"error":"view_only","words":"Start it on your phone.","code":"view_only"}"#,
-                Some("Start it on your phone."),
+                r#"{"error":"view_only","code":"view_only","words":"Démarrez-le sur votre téléphone."}"#,
+                Some("Démarrez-le sur votre téléphone."),
             ),
-            (409, r#"{"error":" "}"#, None),
+            // tafs cloud's error is for a program: never under a card.
+            (
+                409,
+                r#"{"error":"the card doesn't wait for an answer any more: read the conversation","code":"card_not_waiting"}"#,
+                None,
+            ),
+            (
+                500,
+                r#"{"error":"something went wrong on tafs cloud"}"#,
+                Some("Tap it again."),
+            ),
+            (409, r#"{"words":" "}"#, None),
             (409, "", None),
             (500, "<html>", Some("Tap it again.")),
         ] {

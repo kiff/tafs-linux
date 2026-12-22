@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(step.groups[0].tools[0].name, "See your tafs");
         assert_eq!(
             t.connect.as_ref().unwrap()[0],
-            "See your tafs, their versions and their runs"
+            "See how your tafs are set up, their versions and their runs"
         );
         assert_eq!(
             row(&w, Some(&t)).unwrap().as_deref(),
