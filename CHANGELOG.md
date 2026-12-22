@@ -30,6 +30,10 @@ deleted, or sign-out. A file that didn't upload held nothing back, so the messag
 file has Try again. A first message too long to go stays in the box, where it was emptied before its length was read. Length is
 counted as tafs cloud counts it. v1.2.21 has these faults.
 
+**A tap that's refused says why** (`coach_send::Refusal::under_card`, `coach`): a card's answer tafs cloud refused said "Your answer
+didn't reach Setup. Tap it again.", or nothing at all for one that changed meanwhile or needs a plan. Its own words are under the
+card now, whatever it refused for. This app's line is for a refusal that says nothing. v1.2.21 has the fault.
+
 **An approval says what it asks, at once** (`coach`, `setup_shape`): planque's grants were read once for each time Coach
 opened, so a connection Coach asked for after that had a card with no words until Coach was closed and opened. They're read
 again when the approval waiting names one they don't hold (#371), and tried again after a wait where a read fails

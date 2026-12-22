@@ -1972,8 +1972,8 @@ impl Page {
     }
 
     /// A card answered as data (`answer`): marked here at once, then the run it let go on is
-    /// followed; a card that doesn't wait any more (409) is read again, and any other failure
-    /// says so under the card.
+    /// followed; one refused says why under the card, in tafs cloud's words (`Refusal::under_card`),
+    /// and the thread is read again.
     fn answer(self: &Rc<Self>, id: &str, kind: Kind, words: &str) {
         self.answer_drawn(id, kind, words, None);
     }
@@ -2043,7 +2043,6 @@ impl Page {
                         None => p.conv.borrow_mut().answer_not_taken(&send, note),
                     }
                 }
-                Ok(a) if a.status == 409 => p.conv.borrow_mut().answer_not_taken(&send, None),
                 Ok(a) => {
                     let r = Refusal::read(a.status, &a.body);
                     if r.wants_consent() {
@@ -2051,7 +2050,9 @@ impl Page {
                         p.conv.borrow_mut().answer_not_taken(&send, None);
                         p.consent(&a.body);
                     } else {
-                        p.conv.borrow_mut().answer_not_taken(&send, note);
+                        p.conv
+                            .borrow_mut()
+                            .answer_not_taken(&send, r.under_card(note));
                     }
                 }
                 Err(_) => p.conv.borrow_mut().answer_not_taken(&send, note),

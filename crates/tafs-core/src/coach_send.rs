@@ -592,6 +592,15 @@ impl Refusal {
         self.status == 409 && self.code.as_deref() == Some(DEDUP_CONFLICT)
     }
 
+    /// What to say under a card whose answer was refused: tafs cloud's own words or error, whatever it refused for. With
+    /// neither, nothing for a card that doesn't wait any more (409: the thread is read again), else `fixed`, this app's line.
+    pub fn under_card(&self, fixed: Option<String>) -> Option<String> {
+        let said = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
+        said(&self.words)
+            .or_else(|| said(&self.error))
+            .or(if self.status == 409 { None } else { fixed })
+    }
+
     /// Refused for want of the AI-data consent.
     pub fn wants_consent(&self) -> bool {
         self.code.as_deref() == Some(AI_CONSENT_REQUIRED)
@@ -2651,6 +2660,36 @@ mod tests {
         assert_eq!(c.chat.as_deref(), Some("sess10"));
         assert_eq!(c.generation, g + 1);
         assert_eq!(c.thread.messages.len(), 1);
+    }
+
+    /// A Start with no plan, on a taf that changed, or on a computer that only views: each says why, in tafs cloud's words.
+    /// This app's own line is for a refusal that says nothing.
+    #[test]
+    fn a_refused_card_says_what_tafs_cloud_said() {
+        let fixed = || Some("Tap it again.".to_string());
+        for (status, body, says) in [
+            (
+                409,
+                r#"{"error":"Choose a plan to start it.","code":"no_plan"}"#,
+                Some("Choose a plan to start it."),
+            ),
+            (
+                409,
+                r#"{"error":"Refunds has changed since this card.","code":"start_changed"}"#,
+                Some("Refunds has changed since this card."),
+            ),
+            (
+                403,
+                r#"{"error":"view_only","words":"Start it on your phone.","code":"view_only"}"#,
+                Some("Start it on your phone."),
+            ),
+            (409, r#"{"error":" "}"#, None),
+            (409, "", None),
+            (500, "<html>", Some("Tap it again.")),
+        ] {
+            let r = Refusal::read(status, body.as_bytes());
+            assert_eq!(r.under_card(fixed()).as_deref(), says, "{status} {body}");
+        }
     }
 
     #[test]
