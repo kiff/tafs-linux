@@ -41,6 +41,48 @@ pub struct Tray {
     /// The tray its files went to, once both turned out to be the same chat's: what's still going up
     /// ends there.
     joined: RefCell<Option<Rc<Tray>>>,
+    /// How its files go up, from the first that does: the words and the chat it's for.
+    up: RefCell<Option<(Rc<WordBook>, Target)>>,
+}
+
+thread_local! {
+    /// Every tray a file has gone up from, while its conversation keeps it.
+    static GOING: RefCell<Vec<std::rc::Weak<Tray>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The network is back: the files that didn't go up go now, in every conversation, on screen or not.
+fn network_back() {
+    let mut trays: Vec<Rc<Tray>> = vec![];
+    GOING.with_borrow_mut(|g| {
+        g.retain(|t| t.strong_count() > 0);
+        for t in g.iter().filter_map(std::rc::Weak::upgrade) {
+            let now = t.now();
+            if !trays.iter().any(|k| Rc::ptr_eq(k, &now)) {
+                trays.push(now);
+            }
+        }
+    });
+    for t in trays {
+        let Some((w, to)) = t.up.borrow().clone() else {
+            continue;
+        };
+        for (id, file) in t.change(Files::network_back) {
+            let (t, w, to) = (t.clone(), w.clone(), to.clone());
+            glib::spawn_future_local(async move { t.go_up(&w, &to, id, file).await });
+        }
+    }
+}
+
+/// Asked once, at the first file.
+fn watch_network() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        gio::NetworkMonitor::default().connect_network_changed(|_, there| {
+            if there {
+                network_back();
+            }
+        });
+    });
 }
 
 impl Tray {
@@ -73,12 +115,38 @@ impl Tray {
         }
         let files = from.files.take();
         *from.joined.borrow_mut() = Some(to.clone());
+        let up = from.up.take();
+        if let Some((w, target)) = up {
+            to.goes_up_by(&w, &target);
+        }
         to.change(|f| f.take_in(files));
     }
 
     /// `refuseFile`: said in the tray, never uploaded.
     fn refuse(self: &Rc<Self>, why: String) {
         self.change(|f| f.refuse(why));
+    }
+
+    /// How this tray's files go up, kept with it the first time, so the network's return finds it.
+    fn goes_up_by(self: &Rc<Self>, w: &Rc<WordBook>, to: &Target) {
+        if self.up.borrow().is_some() {
+            return;
+        }
+        self.up.replace(Some((w.clone(), to.clone())));
+        GOING.with_borrow_mut(|g| g.push(Rc::downgrade(self)));
+        watch_network();
+    }
+
+    /// One file's bytes on their way, and how it went; once more when it failed and the network came back meanwhile.
+    async fn go_up(self: &Rc<Self>, w: &Rc<WordBook>, to: &Target, id: u64, file: Arc<Prepared>) {
+        let mut next = Some(file);
+        while let Some(file) = next {
+            let (words, to) = ((**w).clone(), to.clone());
+            let state = gio::spawn_blocking(move || upload(&words, &to, &file))
+                .await
+                .unwrap_or_else(|_| State::Failed(String::new()));
+            next = self.change(|f| f.settle(id, state));
+        }
     }
 
     fn change<T>(self: &Rc<Self>, change: impl FnOnce(&mut Files) -> T) -> T {
@@ -324,17 +392,24 @@ impl Attach {
         glib::spawn_future_local(async move { p.go_up(&held, id, file).await });
     }
 
-    /// One tray file's bytes on their way, and how it went.
+    /// One tray file's bytes on their way, to this chat.
     async fn go_up(self: &Rc<Self>, held: &Rc<Tray>, id: u64, file: Arc<Prepared>) {
         let Some(t) = self.target.borrow().clone() else {
             // A screenshot's: nothing is sent, so it stays going up.
             return;
         };
-        let w = (*self.w).clone();
-        let state = gio::spawn_blocking(move || upload(&w, &t, &file))
-            .await
-            .unwrap_or_else(|_| State::Failed(String::new()));
-        held.change(|f| f.settle(id, state));
+        let tray = held.now();
+        tray.goes_up_by(&self.w, &t);
+        tray.go_up(&self.w, &t, id, file).await;
+    }
+
+    /// A sent file that didn't open, and why, said in the tray.
+    fn not_opened(&self, name: &str, why: &str) {
+        let words = self
+            .w
+            .get("chat.file.not_opened", &[("file", name), ("why", why)])
+            .unwrap_or_default();
+        self.held().refuse(words);
     }
 
     /// `openFile`: a file sent in this chat, read from tafs cloud (only the person's own), saved
@@ -384,20 +459,19 @@ impl Attach {
             match saved {
                 Ok(path) => {
                     let window = chip.root().and_downcast::<gtk::Window>();
-                    gtk::FileLauncher::new(Some(&gio::File::for_path(&path))).launch(
-                        window.as_ref(),
-                        gio::Cancellable::NONE,
-                        |_| {},
-                    );
+                    let opened = gtk::FileLauncher::new(Some(&gio::File::for_path(&path)))
+                        .launch_future(window.as_ref())
+                        .await;
+                    // Closing the desktop's "Open with" is the person's own answer; anything else is said, in the
+                    // desktop's words: no app for this kind of file, or one that didn't start.
+                    if let Err(e) = opened {
+                        if !e.matches(gtk::DialogError::Dismissed) {
+                            me.not_opened(&file.name, e.message());
+                        }
+                    }
                 }
                 Err(why) => {
-                    let words =
-                        me.w.get(
-                            "chat.file.not_opened",
-                            &[("file", &file.name), ("why", &why)],
-                        )
-                        .unwrap_or_default();
-                    me.held().refuse(words);
+                    me.not_opened(&file.name, &why);
                 }
             }
         });

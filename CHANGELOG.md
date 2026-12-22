@@ -3,6 +3,11 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## Unreleased
+
+- **A file goes up again by itself when the network comes back,** in every conversation, on screen or not. One still on its way at that moment goes once more if it fails: no other change of network would say so.
+- **A sent file that this computer can't open says why,** in the desktop's own words: no app for that kind of file, or one that didn't start. Before, nothing was said, and the tap looked dead.
+
 ## v1.2.22
 
 **One sign-in window** (`welcome`, `pairing`, `app_sign_in`): signing in with KIFF in the browser and with the phone are the

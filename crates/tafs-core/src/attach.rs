@@ -344,6 +344,8 @@ pub struct Pending {
     pub state: State,
     /// The file itself, until it's up: one that didn't go up can go again.
     pub kept: Option<Arc<Prepared>>,
+    /// The network came back while it was going up: if it fails, it goes once more.
+    pub once_more: bool,
 }
 
 impl Pending {
@@ -389,18 +391,40 @@ impl Files {
             thumbnail: file.thumbnail.clone(),
             state: State::Uploading,
             kept: Some(Arc::new(file.clone())),
+            once_more: false,
         });
         Ok(Some(id))
     }
 
-    /// The upload's end: ready, or why not. A file removed meanwhile stays removed.
-    pub fn settle(&mut self, id: u64, state: State) {
-        if let Some(f) = self.files.iter_mut().find(|f| f.id == id) {
-            if matches!(state, State::Ready(_)) {
-                f.kept = None;
-            }
-            f.state = state;
+    /// The upload's end: ready, or why not. A file removed meanwhile stays removed. The file to send again, when it failed
+    /// and the network came back on its way: once, since the mark goes with it.
+    pub fn settle(&mut self, id: u64, state: State) -> Option<Arc<Prepared>> {
+        let f = self.files.iter_mut().find(|f| f.id == id)?;
+        let once_more = std::mem::take(&mut f.once_more);
+        match state {
+            State::Ready(_) => f.kept = None,
+            State::Failed(_) if once_more && f.kept.is_some() => return f.kept.clone(),
+            _ => {}
         }
+        f.state = state;
+        None
+    }
+
+    /// The network is back: every file that didn't go up and may yet, going up again, to send. One still going up may have
+    /// started without a network, and nothing else will say so: it goes once more if it fails (`settle`).
+    pub fn network_back(&mut self) -> Vec<(u64, Arc<Prepared>)> {
+        let mut going = vec![];
+        for f in &mut self.files {
+            match (&f.state, &f.kept) {
+                (State::Uploading, Some(_)) => f.once_more = true,
+                (State::Failed(_), Some(file)) => {
+                    going.push((f.id, file.clone()));
+                    f.state = State::Uploading;
+                }
+                _ => {}
+            }
+        }
+        going
     }
 
     /// Try again on one that didn't go up: going up once more, and the file to send. None for any other.
@@ -725,5 +749,51 @@ mod tests {
         assert!(f.ready());
         assert_eq!(state_words(&w, &State::Uploading).unwrap(), "Uploading");
         assert_eq!(state_words(&w, &State::Ready(a("z"))).unwrap(), "Ready");
+    }
+
+    /// A photo picked in a tunnel: the network is back before its upload has failed, and no other change of network says so.
+    #[test]
+    fn a_file_goes_once_more_when_the_network_comes_back() {
+        let w = book();
+        let file = |n: &str| Prepared {
+            name: n.into(),
+            media_type: "image/jpeg".into(),
+            data: vec![1],
+            thumbnail: None,
+        };
+        let no = || State::Failed("no network".into());
+        let mut f = Files::default();
+        let ids: Vec<u64> = ["failed", "going", "up"]
+            .iter()
+            .map(|n| f.add(&w, &file(n)).unwrap().unwrap())
+            .collect();
+        assert!(f.settle(ids[0], no()).is_none(), "no network yet: it waits");
+        let up = Attachment {
+            id: "f1".into(),
+            kind: "image".into(),
+            name: "up".into(),
+            media_type: "image/jpeg".into(),
+            size: 1,
+        };
+        assert!(f.settle(ids[2], State::Ready(up)).is_none());
+        // Back: the one that failed goes, the one on its way is remembered, the one that's up is left alone.
+        let going = f.network_back();
+        assert_eq!(going.iter().map(|g| g.0).collect::<Vec<_>>(), [ids[0]]);
+        assert_eq!(f.files[0].state, State::Uploading);
+        assert_eq!(f.settle(ids[1], no()).unwrap().name, "going");
+        assert_eq!(
+            f.files[1].state,
+            State::Uploading,
+            "still going up, and never said to have failed"
+        );
+        // Once: failing again, it waits and says why. So does the other, which had no change on its way.
+        assert!(f.settle(ids[1], no()).is_none());
+        assert!(f.settle(ids[0], no()).is_none());
+        assert_eq!((&f.files[0].state, &f.files[1].state), (&no(), &no()));
+        // Taken away while it goes: nothing is sent again.
+        f.network_back();
+        f.network_back();
+        f.remove(ids[0]);
+        assert!(f.settle(ids[0], no()).is_none());
     }
 }
