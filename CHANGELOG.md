@@ -5,6 +5,11 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.22
 
+**One sign-in window** (`welcome`, `pairing`, `app_sign_in`): signing in with KIFF in the browser and with the phone are the
+two halves of the first window, both waiting on its one tick for the Terms. The older dialog and its device code are gone.
+A tick taken back, or Cancel, stops the sign-in wherever it is, and a session KIFF hands over meanwhile ends there. Adding
+this computer with the phone ends with the session it was started on (#358).
+
 **Served facts, read as served** (2.8): a tool's kind choices and what's left on a Card are KIFF's (tafs-linux#329); "Allow
 this from now on" is offered where KIFF serves `allowable: true` and the call read whole (#336); a rules confirm's Agree
 needs tafs cloud's `agreeable` beside this computer's own check that its notice is drawn with a row that shows for each
@@ -18,6 +23,10 @@ cloud counts as drawing nothing are no words too, B2i (#338).
 **Coach and the approvals:** Coach's approval card asks the phone for a connection's approve (#326); the Cards tafs cloud
 built are signed only to the agreed bar (#330), and the built set only when this tap asked for it (#331); a draft's lines
 and a hold's reason are KIFF's own words (#325), now that tafs cloud serves KIFF's Card lines to every account.
+
+An approval card draws tafs cloud's words for the Card signed now, above it and apart (#348), and takes `replaces` only as
+the card's own draft at the version it showed (#347). A taf with no app can be approved on this computer with a security
+key (#353); the notes don't say it until it has been seen on the live server.
 
 **The Overview:** a taf whose work needs looking at says so on the Overview, its rows and its runs line (#328).
 
