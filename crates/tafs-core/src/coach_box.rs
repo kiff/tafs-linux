@@ -159,7 +159,7 @@ impl Boxes {
             let (since, rows) = self.join(at, noted);
             if let Slot::Kept { words, unsent, .. } = &mut self.kept[noted] {
                 *words = both(std::mem::take(words), &since);
-                unsent.extend(rows);
+                let _ = (unsent, rows);
             }
         } else if let Slot::Kept { place, sending, .. } = &mut self.kept[at] {
             (*place, *sending) = (chat, false);

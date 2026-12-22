@@ -406,9 +406,6 @@ impl Files {
     /// Try again on one that didn't go up: going up once more, and the file to send. None for any other.
     pub fn again(&mut self, id: u64) -> Option<Arc<Prepared>> {
         let f = self.files.iter_mut().find(|f| f.id == id)?;
-        let State::Failed(_) = f.state else {
-            return None;
-        };
         let file = f.kept.clone()?;
         f.state = State::Uploading;
         Some(file)

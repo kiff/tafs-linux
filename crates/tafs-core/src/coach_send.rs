@@ -599,6 +599,7 @@ impl Refusal {
         self.words
             .clone()
             .filter(|s| !s.trim().is_empty())
+            .or(self.error.clone())
             .or(if self.status == 409 { None } else { fixed })
     }
 
