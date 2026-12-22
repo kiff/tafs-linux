@@ -17,6 +17,7 @@ use adw::prelude::*;
 use gtk::glib;
 use tafs_core::chat_links::LinkFrom;
 use tafs_core::coach::{self, Kind, SetupThread};
+use tafs_core::coach_box::{BoxId, Boxes, Place};
 use tafs_core::coach_lines::{
     ApprovalLines, Card, CoachLines, ComposerLines, DraftShown, EndedLines, Line, Listed, Mark,
     Outcome, PlanLines, PlanStep, ResultLines, SignInLines, Tone, UnsentLines,
@@ -65,9 +66,13 @@ pub enum CoachSource {
 thread_local! {
     /// A screenshot opens Coach's tools step over the conversation.
     pub static OPEN_TOOLS: Cell<bool> = const { Cell::new(false) };
-    /// What the owner is typing to Coach, not sent yet (`setupDraft`): kept while the app runs, so
-    /// leaving Coach and coming back keeps it. Signing out forgets it.
-    static DRAFT: RefCell<String> = const { RefCell::new(String::new()) };
+    /// What the owner is typing to Coach, not sent yet (`setupDraft`), one box for each conversation:
+    /// kept while the app runs, so leaving Coach and coming back keeps it. Signing out forgets them.
+    static BOXES: RefCell<Boxes> = RefCell::default();
+    /// The files picked for each, by its box.
+    static TRAYS: RefCell<HashMap<BoxId, Rc<crate::attach::Tray>>> = RefCell::default();
+    /// Words an opener brings, for the box of the conversation Coach opens on.
+    static BROUGHT: RefCell<Option<String>> = const { RefCell::new(None) };
     /// tafs cloud's recipes as the account's read had them (`model.recipes`), for the empty chat.
     static RECIPES: RefCell<Option<Rc<tafs_core::recipes::Recipes>>> = const { RefCell::new(None) };
 }
@@ -77,15 +82,22 @@ pub fn set_recipes(recipes: Option<tafs_core::recipes::Recipes>) {
     RECIPES.with(|r| *r.borrow_mut() = recipes.map(Rc::new));
 }
 
+/// The files picked for the conversation in box `at`.
+fn tray_of(at: BoxId) -> Rc<crate::attach::Tray> {
+    TRAYS.with(|t| t.borrow_mut().entry(at).or_default().clone())
+}
+
 /// Words put in Coach's box before it opens (`setupDraft = …; coachOpen = true`): the brief's
 /// next move, or a mission's name from its log.
 pub fn set_draft(words: &str) {
-    DRAFT.with(|d| *d.borrow_mut() = words.to_string());
+    BROUGHT.with(|b| *b.borrow_mut() = Some(words.to_string()));
 }
 
 /// Signed out: nothing written for the last account stays.
 pub fn forget() {
-    DRAFT.with(|d| d.borrow_mut().clear());
+    BOXES.with(|b| b.borrow_mut().forget());
+    TRAYS.with(|t| t.borrow_mut().clear());
+    BROUGHT.with(|b| b.borrow_mut().take());
 }
 
 /// A read or a send that didn't go: tafs cloud ended the session, or why, in words.
@@ -158,11 +170,7 @@ struct Page {
     /// planque's grants, for the tools "Taking shape" connects and what each approval asks: read once
     /// Coach's conversation is there, and again for a grant Coach asks for after that.
     grants: RefCell<Vec<tafs_core::connections::Grant>>,
-    grants_read: Cell<bool>,
-    /// The grants read again for, each once, so a read without it never loops.
-    grants_sought: RefCell<HashSet<String>>,
-    /// The latest read's number: an older one that lands after it changes nothing.
-    grants_turn: Cell<u64>,
+    grant_reads: RefCell<tafs_core::grant_reads::GrantReads>,
 }
 
 /// What a draw shows, to compare with the last.
@@ -350,12 +358,11 @@ pub fn page(
         shape,
         shape_drawn: RefCell::new(None),
         grants: RefCell::new(Vec::new()),
-        grants_read: Cell::new(false),
-        grants_sought: RefCell::default(),
-        grants_turn: Cell::new(0),
+        grant_reads: RefCell::default(),
     });
     // Opened for a new taf, a job handed over or a setup to finish: that conversation.
     crate::coach_start::apply(&mut page.conv.borrow_mut());
+    page.open_box();
     wire_composer(&page);
     {
         let p = Rc::downgrade(&page);
@@ -506,12 +513,11 @@ pub fn page(
 fn wire_composer(page: &Rc<Page>) {
     let c = &page.composer;
     let buffer = c.view.buffer();
-    DRAFT.with(|d| buffer.set_text(&d.borrow()));
     {
         let p = Rc::downgrade(page);
         buffer.connect_changed(move |b| {
             let words = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
-            DRAFT.with(|d| *d.borrow_mut() = words);
+            BOXES.with(|x| x.borrow_mut().write(&words));
             if let Some(p) = p.upgrade() {
                 p.composer_state();
             }
@@ -567,6 +573,63 @@ impl Page {
 
     fn set_draft(&self, words: &str) {
         self.composer.set_draft(words);
+    }
+
+    /// The conversation on screen changed by the person's choice: its own box and files, with the
+    /// words an opener brought for it.
+    fn open_box(&self) {
+        let place = {
+            let c = self.conv.borrow();
+            match (&c.improving, &c.chat) {
+                (Some(i), _) => Place::Improve(i.id.clone()),
+                (None, _) if c.fresh => Place::New,
+                (None, Some(session)) => Place::Chat(session.clone()),
+                (None, None) => Place::Latest,
+            }
+        };
+        let brought = BROUGHT.with(|b| b.borrow_mut().take());
+        let (at, words) = BOXES.with(|b| {
+            let mut b = b.borrow_mut();
+            b.open(place);
+            if let Some(words) = brought {
+                b.write(&words);
+            }
+            (b.shown(), b.words().to_string())
+        });
+        self.set_draft(&words);
+        self.attach.show(tray_of(at));
+    }
+
+    /// The conversation on screen as tafs cloud knows it now: its box and its files stay, noted
+    /// under its session. Words and files left under that session before fill what's still empty.
+    fn name_box(&self) {
+        let Some(session) = self.conv.borrow().chat.clone() else {
+            return;
+        };
+        let (at, older, words) = BOXES.with(|b| {
+            let mut b = b.borrow_mut();
+            let at = b.shown();
+            let older = b.named(at, &session);
+            (at, older, b.words().to_string())
+        });
+        let Some(older) = older else { return };
+        if self.draft() != words {
+            self.set_draft(&words);
+        }
+        tray_of(at).take_in(&tray_of(older));
+    }
+
+    /// Words a send didn't take, back in the box `from` they were written in, unless something has
+    /// been written there since.
+    fn give_back(&self, from: BoxId, words: &str) {
+        let shown = BOXES.with(|b| {
+            let mut b = b.borrow_mut();
+            b.give_back(from, words);
+            (b.shown() == from).then(|| b.words().to_string())
+        });
+        if let Some(words) = shown.filter(|w| *w != self.draft()) {
+            self.set_draft(&words);
+        }
     }
 
     /// `loadSetup`: Coach's taf, then its thread.
@@ -1252,6 +1315,7 @@ impl Page {
             return;
         };
         self.starting.set(true);
+        let from = BOXES.with(|b| b.borrow().shown());
         self.set_draft("");
         self.conv.borrow_mut().error = None;
         self.composer_state();
@@ -1276,11 +1340,7 @@ impl Page {
             .await
             .unwrap_or(Talked::Failed(lost));
             p.starting.set(false);
-            let put_back = |p: &Rc<Page>| {
-                if p.draft().is_empty() {
-                    p.set_draft(&words);
-                }
-            };
+            let put_back = |p: &Rc<Page>| p.give_back(from, &words);
             match talked {
                 Talked::Started => {
                     // Coach read as any Coach is, then the words go to it as a first message.
@@ -1337,6 +1397,8 @@ impl Page {
             return;
         }
         let words = self.draft();
+        // Where the words and files are from: back there if the message doesn't go.
+        let (from, held) = (BOXES.with(|b| b.borrow().shown()), self.attach.held());
         // A message with files goes as a message of its own (`deliverSetup(text, files:)`);
         // while Coach improves a taf, they wait for the next message.
         let improving = self.conv.borrow().improving.is_some();
@@ -1365,10 +1427,8 @@ impl Page {
             let p = self.clone();
             glib::spawn_future_local(async move {
                 if !p.deliver(d).await {
-                    if p.draft().is_empty() {
-                        p.set_draft(&words);
-                    }
-                    p.attach.put_back(taken);
+                    p.give_back(from, &words);
+                    held.put_back(taken);
                 }
             });
             return;
@@ -1383,8 +1443,8 @@ impl Page {
                 self.draw();
                 let p = self.clone();
                 glib::spawn_future_local(async move {
-                    if !p.deliver(d).await && p.draft().is_empty() {
-                        p.set_draft(&words);
+                    if !p.deliver(d).await {
+                        p.give_back(from, &words);
                     }
                 });
             }
@@ -1397,8 +1457,8 @@ impl Page {
                 self.set_draft("");
                 let p = self.clone();
                 glib::spawn_future_local(async move {
-                    if !p.steer(&run, &text, &client_id).await && p.draft().is_empty() {
-                        p.set_draft(&words);
+                    if !p.steer(&run, &text, &client_id).await {
+                        p.give_back(from, &words);
                     }
                 });
             }
@@ -2408,7 +2468,7 @@ impl Page {
         // An improvement's first message carries no files (`improvementHoldsFiles`): the words go
         // alone, the files wait for the next message, and the paperclip isn't offered meanwhile.
         let improving = c.improving.is_some();
-        let files_wait = improving && !self.attach.files.borrow().is_empty();
+        let files_wait = improving && !self.attach.held().is_empty();
         self.files_wait.set_visible(files_wait);
         // No files before Coach is there: they'd have no taf to go to.
         self.attach
@@ -2628,13 +2688,16 @@ impl Page {
         if self.conv.borrow().setup.is_none() {
             return;
         }
-        let unread =
-            tafs_core::setup_shape::grant_unread(&self.conv.borrow(), &self.grants.borrow())
-                .map(str::to_string);
-        let sought = unread.is_some_and(|id| self.grants_sought.borrow_mut().insert(id));
-        if !self.grants_read.replace(true) || sought {
+        let unread = self.grant_unread();
+        if self.grant_reads.borrow_mut().wanted(unread.as_deref()) {
             self.read_grants();
         }
+    }
+
+    /// The grant the waiting approval names that planque's grants, as read, don't hold.
+    fn grant_unread(&self) -> Option<String> {
+        tafs_core::setup_shape::grant_unread(&self.conv.borrow(), &self.grants.borrow())
+            .map(str::to_string)
     }
 
     /// planque's grants, read with this computer's device key, for "Taking shape"'s tools
@@ -2645,21 +2708,41 @@ impl Page {
             return;
         };
         let p = self.clone();
-        let turn = self.grants_turn.get() + 1;
-        self.grants_turn.set(turn);
+        let turn = self.grant_reads.borrow_mut().begin();
         glib::spawn_future_local(async move {
-            let Ok(grants) = gtk::gio::spawn_blocking(move || crate::chrome::grants(&source)).await
-            else {
+            // A read that failed is an empty list, as none is ever empty while an approval names one.
+            let grants = gtk::gio::spawn_blocking(move || crate::chrome::grants(&source))
+                .await
+                .unwrap_or_default();
+            let kept = !grants.is_empty() && p.grant_reads.borrow_mut().land(turn);
+            if kept {
+                p.conv.borrow_mut().grants = Some(grants.clone());
+                *p.grants.borrow_mut() = grants;
+                p.draw_shape();
+                p.draw();
+            }
+            p.read_grants_again(turn);
+            if kept {
+                p.read_setup_reads().await;
+            }
+        });
+    }
+
+    /// The approval waiting still has no words after read `turn`: read again after a wait, while Coach
+    /// is on screen.
+    fn read_grants_again(self: &Rc<Self>, turn: u64) {
+        let Some(unread) = self.grant_unread() else {
+            return;
+        };
+        let wait = self.grant_reads.borrow_mut().wait_for(turn, &unread);
+        let Some(wait) = wait else { return };
+        let p = Rc::downgrade(self);
+        glib::timeout_add_local_once(wait, move || {
+            let Some(p) = p.upgrade().filter(|p| p.open()) else {
                 return;
             };
-            if grants.is_empty() || p.grants_turn.get() != turn {
-                return;
-            }
-            p.conv.borrow_mut().grants = Some(grants.clone());
-            *p.grants.borrow_mut() = grants;
-            p.draw_shape();
-            p.draw();
-            p.read_setup_reads().await;
+            p.grant_reads.borrow_mut().waited(&unread);
+            p.keep_grants_read();
         });
     }
 
@@ -2692,6 +2775,7 @@ impl Page {
 
     /// Draws what the conversation holds now, unless it's what's drawn already.
     fn draw(self: &Rc<Self>) {
+        self.name_box();
         self.composer_state();
         let c = self.conv.borrow();
         match &c.error {
@@ -3192,6 +3276,7 @@ fn on_screen_switch(page: &Rc<Page>, id: &str, name: &str) -> gtk::Widget {
         improve.connect_clicked(move |_| {
             if let Some(p) = p.upgrade() {
                 p.conv.borrow_mut().improve(&id, &name);
+                p.open_box();
                 p.draw();
             }
         });
@@ -5024,6 +5109,7 @@ impl Page {
 
     /// Forgets what was drawn and picked: another conversation is drawn from nothing.
     fn redraw_from_nothing(self: &Rc<Self>) {
+        self.open_box();
         self.jump.reland();
         self.selections.borrow_mut().clear();
         self.chatting.borrow_mut().clear();
@@ -5718,11 +5804,43 @@ mod tests {
         let s = src();
         assert!(body_of(s, "    fn draw(self: &Rc<Self>) {").contains("self.keep_grants_read();"));
         let keep = body_of(s, "    fn keep_grants_read(");
-        assert!(keep.contains("setup_shape::grant_unread("));
-        assert!(keep.contains("grants_sought.borrow_mut().insert(id)"));
-        assert!(keep.contains("if !self.grants_read.replace(true) || sought {"));
-        // An older read that lands last changes nothing.
-        assert!(body_of(s, "    fn read_grants(").contains("p.grants_turn.get() != turn"));
+        assert!(keep.contains("grant_reads.borrow_mut().wanted(unread.as_deref())"));
+        // Kept by its number, and tried again while the card still has no words (`grant_reads`).
+        let read = body_of(s, "    fn read_grants(");
+        assert!(read.contains("grant_reads.borrow_mut().land(turn)"));
+        assert!(read.contains("p.read_grants_again(turn);"));
+    }
+
+    /// What's written and picked belongs to the conversation it was written in (`coach_box`): every way
+    /// to another conversation opens that one's box and files, and a send that fails gives them back
+    /// where they were.
+    #[test]
+    fn every_conversation_has_its_own_box_and_files() {
+        let s = src();
+        assert!(s.contains("page.open_box();\n    wire_composer(&page);"));
+        assert!(body_of(s, "    fn redraw_from_nothing(").contains("self.open_box();"));
+        // Each choice that changes the conversation opens a box before anything is drawn.
+        for (choice, then) in [
+            (".new_chat();", "self.redraw_from_nothing();"),
+            (".open_chat(session);", "self.redraw_from_nothing();"),
+            (".deleted(&session) {", "p.redraw_from_nothing();"),
+            (".archived(&session) {", "p.redraw_from_nothing();"),
+            (".improve(&id, &name);", "p.open_box();"),
+        ] {
+            for at in s.match_indices(&format!("conv.borrow_mut(){choice}")) {
+                let next = s[at.0..].lines().nth(1).unwrap().trim();
+                assert_eq!(next, then, "after {choice}");
+            }
+            assert!(
+                s.contains(&format!("conv.borrow_mut(){choice}")),
+                "{choice}"
+            );
+        }
+        assert!(body_of(s, "    fn draw(self: &Rc<Self>) {").contains("self.name_box();"));
+        // A failed send never writes in whichever box is on screen.
+        assert!(!s.contains("p.draft().is_empty()"));
+        assert_eq!(s.matches("p.give_back(from, &words)").count(), 4);
+        assert!(s.contains("held.put_back(taken);"));
     }
 
     /// Coach opened on a new conversation (a new taf in the person's own words, a job, a taf

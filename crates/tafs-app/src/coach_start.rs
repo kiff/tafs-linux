@@ -62,7 +62,7 @@ pub fn opens() -> bool {
     OPEN.with(|o| o.borrow().is_some())
 }
 
-/// `startNewTaf`: Coach in a new conversation, on no taf; what's in its box stays.
+/// `startNewTaf`: Coach in a new conversation, on no taf, with what was left in its own box.
 pub fn new_taf() {
     open(Start::New, None);
 }

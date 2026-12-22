@@ -47,6 +47,7 @@ pub mod export_chats;
 pub mod files;
 pub mod first_welcome;
 pub mod follow;
+pub mod grant_reads;
 pub mod halt;
 pub mod handling;
 pub mod hands;
