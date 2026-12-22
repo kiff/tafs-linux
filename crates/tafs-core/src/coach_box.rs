@@ -4,6 +4,19 @@
 //! holds its `BoxId`: none of this knows which box is on screen. Two boxes that turn out to be the
 //! same chat's become one, and an id of either finds it.
 
+use crate::coach::Attachment;
+
+/// A message whose words came back, as it was sent. It may have arrived all the same (a connection
+/// lost before the answer), so the same words and files go again under its own id, which tafs cloud
+/// acts on once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameBack {
+    pub text: String,
+    pub files: Vec<Attachment>,
+    /// Its `client_message_id`.
+    pub id: String,
+}
+
 /// Where a box was opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
@@ -24,6 +37,8 @@ enum Slot {
         /// Its first message is on its way: the next new conversation is another one.
         sending: bool,
         words: String,
+        /// The message these words are, until they're edited.
+        came_back: Option<CameBack>,
     },
     /// The same chat as another box, which has its words.
     Joined(usize),
@@ -62,6 +77,7 @@ impl Boxes {
                 place,
                 sending: false,
                 words: String::new(),
+                came_back: None,
             });
             self.kept.len() - 1
         });
@@ -80,10 +96,27 @@ impl Boxes {
         }
     }
 
-    /// What the person typed, or an opener's words for it.
+    /// What the person typed, or an opener's words for it: once edited, a new message.
     pub fn write(&mut self, id: BoxId, to: &str) {
-        if let Some(Slot::Kept { words, .. }) = self.at(id).map(|at| &mut self.kept[at]) {
+        if let Some(Slot::Kept {
+            words, came_back, ..
+        }) = self.at(id).map(|at| &mut self.kept[at])
+        {
+            if words != to {
+                *came_back = None;
+            }
             *words = to.to_string();
+        }
+    }
+
+    /// The id to send `text` and `files` under, where they're a message that came back to box `id` and
+    /// wasn't touched since.
+    pub fn again(&self, id: BoxId, text: &str, files: &[Attachment]) -> Option<String> {
+        match self.at(id).map(|at| &self.kept[at]) {
+            Some(Slot::Kept {
+                came_back: Some(m), ..
+            }) if m.text == text.trim() && m.files == files => Some(m.id.clone()),
+            _ => None,
         }
     }
 
@@ -131,9 +164,14 @@ impl Boxes {
     }
 
     /// The words a send didn't take, back in the box they came from, before what's been written since.
-    pub fn give_back(&mut self, id: BoxId, sent: &str) {
-        if let Some(Slot::Kept { words, .. }) = self.at(id).map(|at| &mut self.kept[at]) {
+    /// `message`: what it was, where it was tried.
+    pub fn give_back(&mut self, id: BoxId, sent: &str, message: Option<CameBack>) {
+        if let Some(Slot::Kept {
+            words, came_back, ..
+        }) = self.at(id).map(|at| &mut self.kept[at])
+        {
             *words = both(sent.to_string(), words);
+            *came_back = message;
         }
     }
 
@@ -289,12 +327,12 @@ mod tests {
         b.sending(from);
         let other = b.open(improve("refunds"));
         b.not_sent(from);
-        b.give_back(from, "Move Tuesday's booking");
+        b.give_back(from, "Move Tuesday's booking", None);
         assert_eq!(b.words(other), "");
         assert_eq!(left(&mut b, improve("bookings")), "Move Tuesday's booking");
         // Something written since is kept too, after them.
         b.write(from, "and tell them");
-        b.give_back(from, "Move it");
+        b.give_back(from, "Move it", None);
         assert_eq!(b.words(from), "Move it\nand tell them");
     }
 
@@ -307,12 +345,49 @@ mod tests {
         let second = b.open(Place::New);
         b.write(second, "Book the van.");
         b.not_sent(first);
-        b.give_back(first, "Set up refunds");
+        b.give_back(first, "Set up refunds", None);
         assert_eq!(
             b.words(second),
             "Set up refunds\nonly up to €50\nBook the van."
         );
         assert_eq!(b.now(first), Some(second));
+    }
+
+    #[test]
+    fn words_that_came_back_go_again_as_the_same_message_until_theyre_edited() {
+        let message = |text: &str| CameBack {
+            text: text.into(),
+            files: vec![],
+            id: "m1".into(),
+        };
+        let mut b = Boxes::default();
+        let from = b.open(chat("s1"));
+        b.give_back(
+            from,
+            " Refund the last order ",
+            Some(message("Refund the last order")),
+        );
+        let again = |b: &Boxes, text: &str| b.again(from, text, &[]);
+        // Shown again as they are: still that message, and only with the same words and files.
+        b.write(from, " Refund the last order ");
+        assert_eq!(again(&b, " Refund the last order "), Some("m1".into()));
+        assert_eq!(again(&b, "Refund the last two"), None);
+        let file = Attachment {
+            id: "f1".into(),
+            kind: "file".into(),
+            name: "a.txt".into(),
+            media_type: "text/plain".into(),
+            size: 1,
+        };
+        assert_eq!(b.again(from, "Refund the last order", &[file]), None);
+        // Emptied, then the same words typed: the person asks for it once more.
+        b.write(from, "");
+        b.write(from, "Refund the last order");
+        assert_eq!(again(&b, "Refund the last order"), None);
+        // Come back in front of something typed since: another message.
+        b.write(from, "and the next");
+        b.give_back(from, "Refund it", Some(message("Refund it")));
+        assert_eq!(again(&b, "Refund it\nand the next"), None);
     }
 
     #[test]
@@ -328,7 +403,7 @@ mod tests {
         assert_eq!(b.deleted("s1"), None);
         // By either id, and for what's still on its way to it.
         for gone in [latest, noted] {
-            b.give_back(gone, "Refund it");
+            b.give_back(gone, "Refund it", None);
             assert_eq!((b.now(gone), b.words(gone)), (None, ""));
         }
         assert_eq!(left(&mut b, chat("s1")), "");
@@ -346,7 +421,7 @@ mod tests {
         assert_eq!(b.words(next), "");
         // The last account's send ends after the next one signed in.
         b.not_sent(from);
-        b.give_back(from, "Set up refunds");
+        b.give_back(from, "Set up refunds", None);
         b.named(from, "s1");
         b.write(from, "refunds");
         assert_eq!(b.now(from), None);

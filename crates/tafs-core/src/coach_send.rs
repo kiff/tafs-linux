@@ -1618,6 +1618,11 @@ impl Conversation {
     }
 
     /// The id the next message goes under: a Retry's, else a new one.
+    /// The next message is one tried before, under `id`; none, one of its own.
+    pub fn same_message(&mut self, id: Option<String>) {
+        self.reuse_id = id;
+    }
+
     fn message_id(&mut self) -> String {
         self.reuse_id.take().unwrap_or_else(new_message_id)
     }
@@ -1959,6 +1964,25 @@ mod tests {
         );
         let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         file["answer"].clone()
+    }
+
+    #[test]
+    fn a_message_tried_before_goes_again_under_its_own_id_and_the_next_has_another() {
+        let mut c = Conversation {
+            setup: Some("coach".into()),
+            ..Conversation::default()
+        };
+        let mut sent = |id: Option<&str>| {
+            c.new_chat();
+            c.same_message(id.map(str::to_string));
+            match c.submit("Refund the last order", Utc::now()) {
+                Submit::Send(d) => d.client_id,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(sent(Some("m1")), "m1");
+        let (next, after) = (sent(None), sent(None));
+        assert!(next != "m1" && next != after);
     }
 
     #[test]

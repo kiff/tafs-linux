@@ -17,7 +17,7 @@ use adw::prelude::*;
 use gtk::glib;
 use tafs_core::chat_links::LinkFrom;
 use tafs_core::coach::{self, Kind, SetupThread};
-use tafs_core::coach_box::{BoxId, Boxes, Place};
+use tafs_core::coach_box::{BoxId, Boxes, CameBack, Place};
 use tafs_core::coach_lines::{
     ApprovalLines, Card, CoachLines, ComposerLines, DraftShown, EndedLines, Line, Listed, Mark,
     Outcome, PlanLines, PlanStep, ResultLines, SignInLines, Tone, UnsentLines,
@@ -126,9 +126,19 @@ fn drop_box(session: &str) {
     }
 }
 
-/// Words a send didn't take, back in the box `from` they were written in.
-fn give_back(from: BoxId, words: &str) {
-    change_box(from, |b| b.give_back(from, words));
+/// The message `d` as it was sent, for its words if they come back.
+fn came_back(d: &Delivery) -> CameBack {
+    CameBack {
+        text: d.text.clone(),
+        files: d.files.clone(),
+        id: d.client_id.clone(),
+    }
+}
+
+/// Words a send didn't take, back in the box `from` they were written in, as the `message` they were
+/// where it was tried.
+fn give_back(from: BoxId, words: &str, message: Option<CameBack>) {
+    change_box(from, |b| b.give_back(from, words, message));
 }
 
 /// Words put in Coach's box before it opens (`setupDraft = …; coachOpen = true`): the brief's
@@ -179,6 +189,8 @@ struct Page {
     /// Read, and the account has no Coach yet: starting it is signed, on the phone.
     /// This page's own box, whichever page is on screen.
     at: Cell<BoxId>,
+    /// The box is being drawn from what's kept: nothing is typed.
+    showing: Cell<bool>,
     no_coach: Cell<bool>,
     /// With no Coach yet, tafs cloud's talks-first start, for a session that may send it
     /// (`talks_first::may_talk_first`): the box shows at once, and Send starts Coach.
@@ -385,6 +397,7 @@ pub fn page(
         talks_first: RefCell::new(None),
         starting: Cell::new(false),
         at: Cell::default(),
+        showing: Cell::new(false),
         polls: RefCell::new(coach_send::polls()),
         follow: Cell::new(true),
         root: root.clone(),
@@ -566,7 +579,9 @@ fn wire_composer(page: &Rc<Page>) {
         buffer.connect_changed(move |b| {
             let words = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
             if let Some(p) = p.upgrade() {
-                BOXES.with(|x| x.borrow_mut().write(p.at.get(), &words));
+                if !p.showing.get() {
+                    BOXES.with(|x| x.borrow_mut().write(p.at.get(), &words));
+                }
                 p.composer_state();
             }
         });
@@ -653,7 +668,9 @@ impl Page {
         let at = self.at.get();
         let words = BOXES.with(|b| b.borrow().words(at).to_string());
         if self.draft() != words {
+            self.showing.set(true);
             self.set_draft(&words);
+            self.showing.set(false);
         }
         // Its files are drawn by the page on screen alone.
         let on_screen = ON_SCREEN.with(|p| p.borrow().ptr_eq(&Rc::downgrade(self)));
@@ -1387,7 +1404,7 @@ impl Page {
             .await
             .unwrap_or(Talked::Failed(lost));
             p.starting.set(false);
-            let put_back = || give_back(from, &words);
+            let put_back = || give_back(from, &words, None);
             match talked {
                 Talked::Started => {
                     // Coach read as any Coach is, then the words go to it as a first message.
@@ -1433,6 +1450,13 @@ impl Page {
         }
     }
 
+    /// Words and files that came back, untouched since, go under the id they had: tafs cloud may have
+    /// them already, and acts on them once.
+    fn as_it_came_back(&self, from: BoxId, words: &str, files: &[tafs_core::coach::Attachment]) {
+        let id = BOXES.with(|b| b.borrow().again(from, words, files));
+        self.conv.borrow_mut().same_message(id);
+    }
+
     /// Send (`send`, `submitSetup`): the words leave the box; a message goes now, or, while Coach
     /// works, to its run. Words that weren't taken go back in the box.
     fn send(self: &Rc<Self>) {
@@ -1459,10 +1483,12 @@ impl Page {
                 .iter()
                 .filter_map(|f| f.attachment().cloned())
                 .collect();
+            self.as_it_came_back(from, &words, &refs);
             let delivery = self
                 .conv
                 .borrow_mut()
                 .deliver_with(&words, refs, chrono::Utc::now());
+            self.conv.borrow_mut().same_message(None);
             let Some(d) = delivery else {
                 self.attach.put_back(taken);
                 return;
@@ -1472,15 +1498,18 @@ impl Page {
             self.follow.set(true);
             self.draw();
             let p = self.clone();
+            let message = came_back(&d);
             glib::spawn_future_local(async move {
                 if !p.deliver(d, from).await {
-                    give_back(from, &words);
+                    give_back(from, &words, Some(message));
                     held.put_back(taken);
                 }
             });
             return;
         }
+        self.as_it_came_back(from, &words, &[]);
         let submit = self.conv.borrow_mut().submit(&words, chrono::Utc::now());
+        self.conv.borrow_mut().same_message(None);
         match submit {
             Submit::Stay => {}
             Submit::Send(d) => {
@@ -1488,10 +1517,10 @@ impl Page {
                 self.set_draft("");
                 self.follow.set(true);
                 self.draw();
-                let p = self.clone();
+                let (p, message) = (self.clone(), came_back(&d));
                 glib::spawn_future_local(async move {
                     if !p.deliver(d, from).await {
-                        give_back(from, &words);
+                        give_back(from, &words, Some(message));
                     }
                 });
             }
@@ -1505,7 +1534,12 @@ impl Page {
                 let p = self.clone();
                 glib::spawn_future_local(async move {
                     if !p.steer(&run, &text, &client_id).await {
-                        give_back(from, &words);
+                        let message = CameBack {
+                            text,
+                            files: Vec::new(),
+                            id: client_id,
+                        };
+                        give_back(from, &words, Some(message));
                     }
                 });
             }
@@ -5895,14 +5929,14 @@ mod tests {
         let first = open(Place::Chat("s1".into()));
         let (from, held) = (first, tray_of(first));
         let second = open(Place::Improve("bookings".into()));
-        give_back(from, "Refund the last order");
+        give_back(from, "Refund the last order", None);
         assert_eq!(words(first), "Refund the last order");
         assert_eq!(words(second), "");
         assert!(std::rc::Rc::ptr_eq(&held, &tray_of(first)));
         assert!(!std::rc::Rc::ptr_eq(&held, &tray_of(second)));
         // Deleted for good, with what was in it: a later failure brings nothing back.
         drop_box("s1");
-        give_back(from, "Refund the last order");
+        give_back(from, "Refund the last order", None);
         assert_eq!(words(first), "");
         assert_eq!(words(open(Place::Chat("s1".into()))), "");
         assert_eq!(words(second), "");
@@ -5937,7 +5971,14 @@ mod tests {
         // A send gives back to the box it left, and only what tafs cloud didn't take: whether its
         // conversation is still on screen never decides that.
         assert!(!s.contains("p.draft().is_empty()"));
-        assert_eq!(s.matches("give_back(from, &words)").count(), 4);
+        assert_eq!(s.matches("give_back(from, &words, None)").count(), 1);
+        // One that was tried comes back as the message it was, and goes again as that one.
+        assert_eq!(
+            s.matches("give_back(from, &words, Some(message))").count(),
+            3
+        );
+        assert_eq!(s.matches("self.as_it_came_back(from, &words, ").count(), 2);
+        assert!(body_of(s, "    fn show_box(").contains("self.showing.set(true);"));
         let deliver = body_of(s, "    async fn deliver(");
         assert!(deliver.contains("return went != Went::NotTaken;"));
         assert_eq!(deliver.matches("self.here(d.generation)").count(), 2);
