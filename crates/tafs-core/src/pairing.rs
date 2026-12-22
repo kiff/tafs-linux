@@ -56,7 +56,12 @@ pub fn consent(replaces_a_session: bool, terms: Option<String>) -> Option<Consen
     if replaces_a_session {
         return Some(Consent::AlreadySignedIn);
     }
-    terms.filter(|t| !t.trim().is_empty()).map(Consent::Ticked)
+    Some(
+        terms
+            .filter(|t| !t.trim().is_empty())
+            .map(Consent::Ticked)
+            .unwrap_or(Consent::AlreadySignedIn),
+    )
 }
 
 /// The payload's version (`PairingPayload.v`).
