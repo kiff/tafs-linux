@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -311,6 +312,20 @@ impl Attach {
     async fn attach(self: &Rc<Self>, held: &Rc<Tray>, file: Prepared) {
         let added = held.change(|f| f.add(&self.w, &file));
         let Ok(Some(id)) = added else { return };
+        self.go_up(held, id, Arc::new(file)).await;
+    }
+
+    /// Try again on a file that didn't go up.
+    fn again(self: &Rc<Self>, held: Rc<Tray>, id: u64) {
+        let Some(file) = held.change(|f| f.again(id)) else {
+            return;
+        };
+        let p = self.clone();
+        glib::spawn_future_local(async move { p.go_up(&held, id, file).await });
+    }
+
+    /// One tray file's bytes on their way, and how it went.
+    async fn go_up(self: &Rc<Self>, held: &Rc<Tray>, id: u64, file: Arc<Prepared>) {
         let Some(t) = self.target.borrow().clone() else {
             // A screenshot's: nothing is sent, so it stays going up.
             return;
@@ -396,6 +411,8 @@ impl Attach {
         let held = files.holds_send(thinking).then(|| {
             if files.uploading() {
                 self.w.line("chat.send_once_files_up").unwrap_or_default()
+            } else if let Some(why) = files.failed() {
+                why.to_string()
             } else {
                 send.to_string()
             }
@@ -486,11 +503,25 @@ impl Attach {
             }
             State::Ready(_) => words.append(&text(&state, 12, 400, &["tafs-dim"])),
             State::Failed(_) => {
+                // Whole, never cut: it says what to do.
                 let l = text(&state, 12, 400, &["tafs-no"]);
-                l.set_lines(2);
-                l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                l.set_max_width_chars(22);
+                l.set_max_width_chars(28);
                 words.append(&l);
+                if f.kept.is_some() {
+                    let again = gtk::Button::with_label(
+                        &self.w.line("common.try_again").unwrap_or_default(),
+                    );
+                    again.add_css_class("tafs-plain");
+                    again.add_css_class("tafs-unsent-act");
+                    again.set_halign(gtk::Align::Start);
+                    let (p, id) = (Rc::downgrade(self), f.id);
+                    again.connect_clicked(move |_| {
+                        if let Some(p) = p.upgrade() {
+                            p.again(p.held(), id);
+                        }
+                    });
+                    words.append(&again);
+                }
             }
         }
         chip.append(&words);

@@ -674,7 +674,11 @@ impl Page {
     /// This page's box and files as they're kept.
     fn show_box(self: &Rc<Self>) {
         let at = self.at.get();
-        let words = BOXES.with(|b| b.borrow().words(at).to_string());
+        let (words, unsent) = BOXES.with(|b| {
+            let b = b.borrow();
+            (b.words(at).to_string(), b.unsent(at).to_vec())
+        });
+        self.conv.borrow_mut().unsent_back(&unsent);
         if self.draft() != words {
             self.showing.set(true);
             self.set_draft(&words);
@@ -1443,9 +1447,14 @@ impl Page {
         });
     }
 
+    /// Words sent with no box of their own (a first message once Coach started, an example): those that can't go now
+    /// are put in the box, never dropped.
     fn send_now(self: &Rc<Self>, words: &str) {
-        if matches!(self.source, CoachSource::File { .. }) || self.conv.borrow().sending {
+        if matches!(self.source, CoachSource::File { .. }) {
             return;
+        }
+        if self.conv.borrow().sending {
+            return give_back(self.at.get(), words, None);
         }
         let submit = self.conv.borrow_mut().submit(words, chrono::Utc::now());
         if let Submit::Send(d) = submit {
@@ -1459,6 +1468,8 @@ impl Page {
                     give_back(from, &words, Some(message));
                 }
             });
+        } else {
+            give_back(self.at.get(), words, None);
         }
     }
 
@@ -1475,11 +1486,24 @@ impl Page {
         if matches!(self.source, CoachSource::File { .. }) {
             return;
         }
+        let words = self.draft();
+        // Too long for tafs cloud: it stays in the box, with why above it, a first message too.
+        if tafs_core::coach_send::too_long(&words) {
+            self.conv.borrow_mut().error = self
+                .w
+                .count(
+                    "chat.too_long",
+                    tafs_core::coach_send::CHAT_LIMIT as i64,
+                    &[],
+                )
+                .ok();
+            self.draw();
+            return;
+        }
         if self.talks_first_box() {
             self.start_talking();
             return;
         }
-        let words = self.draft();
         // Where the words and files are from: back there if the message doesn't go.
         let (from, held) = (self.at.get(), self.attach.held());
         // A message with files goes as a message of its own (`deliverSetup(text, files:)`);
@@ -1852,6 +1876,10 @@ impl Page {
             },
             Ok(a) => {
                 let r = Refusal::read(a.status, &a.body);
+                if r.arrived_before() {
+                    self.load_thread().await;
+                    return true;
+                }
                 if r.code.as_deref() == Some("held_full") {
                     // More than tafs cloud holds: nothing is cut, the words stay, with its why.
                     self.conv.borrow_mut().error = Some(
@@ -1944,8 +1972,8 @@ impl Page {
     }
 
     /// A card answered as data (`answer`): marked here at once, then the run it let go on is
-    /// followed; a card that doesn't wait any more (409) is read again, and any other failure
-    /// says so under the card.
+    /// followed; one refused says why under the card, in tafs cloud's words (`Refusal::under_card`),
+    /// and the thread is read again.
     fn answer(self: &Rc<Self>, id: &str, kind: Kind, words: &str) {
         self.answer_drawn(id, kind, words, None);
     }
@@ -2015,7 +2043,6 @@ impl Page {
                         None => p.conv.borrow_mut().answer_not_taken(&send, note),
                     }
                 }
-                Ok(a) if a.status == 409 => p.conv.borrow_mut().answer_not_taken(&send, None),
                 Ok(a) => {
                     let r = Refusal::read(a.status, &a.body);
                     if r.wants_consent() {
@@ -2023,7 +2050,9 @@ impl Page {
                         p.conv.borrow_mut().answer_not_taken(&send, None);
                         p.consent(&a.body);
                     } else {
-                        p.conv.borrow_mut().answer_not_taken(&send, note);
+                        p.conv
+                            .borrow_mut()
+                            .answer_not_taken(&send, r.under_card(note));
                     }
                 }
                 Err(_) => p.conv.borrow_mut().answer_not_taken(&send, note),
@@ -2901,6 +2930,11 @@ impl Page {
         self.name_box();
         self.composer_state();
         let c = self.conv.borrow();
+        // What didn't go waits with the conversation's box, so another one opened in between, or Coach left, loses none.
+        // Only the page on screen says what that is: one that was left, drawing late, has an older copy.
+        if ON_SCREEN.with(|p| p.borrow().ptr_eq(&Rc::downgrade(self))) {
+            BOXES.with(|b| b.borrow_mut().keep_unsent(self.at.get(), &c.unsent));
+        }
         match &c.error {
             Some(why) => {
                 self.error.set_label(why);
@@ -4695,37 +4729,7 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     if let Some(d) = &a.decline {
         p.append(&refuse_button(page, d));
     }
-    // A connection's card this computer can't approve: a session that may ask its phone asks it
-    // for planque's approve (3.1) in the gate's place; any other keeps the gate's line.
-    let phone_ask = match (&a.phone_ask, &page.source) {
-        (
-            Some(ask),
-            CoachSource::Cloud {
-                kept, languages, ..
-            },
-        ) if crate::ask_phone::offers(Some(kept)) => {
-            let done: Rc<dyn Fn()> = {
-                let p = Rc::downgrade(page);
-                Rc::new(move || {
-                    if let Some(p) = p.upgrade() {
-                        glib::spawn_future_local(async move { p.read_thread_now().await });
-                    }
-                })
-            };
-            Some(crate::ask_phone::grant_box(
-                &page.w,
-                ask.clone(),
-                done,
-                languages.iter().map(|l| l.to_string()).collect(),
-            ))
-        }
-        _ => None,
-    };
-    match (phone_ask, &a.gate) {
-        (Some(ask), _) => p.append(&ask),
-        (None, Some(g)) => p.append(&crate::approval::not_ready(g)),
-        (None, None) => {}
-    }
+    connection_ask(page, &p, a.phone_ask.as_ref(), a.gate.as_ref());
     if let Some(approve) = &a.approve {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is
         // made, and the Card is what's left to approve. The connection's own approval stays the
@@ -4824,8 +4828,47 @@ fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Bu
     b
 }
 
-/// A vendor's sign-in, read only: its words, the wider line, and why this computer can't do it
-/// in its button's place.
+/// A connection's card this computer can't approve: a session that may ask its phone asks it for planque's approve (3.1)
+/// in the gate's place; any other keeps the gate's line.
+fn connection_ask(
+    page: &Rc<Page>,
+    card: &gtk::Box,
+    ask: Option<&tafs_core::coach_lines::GrantAsk>,
+    gate: Option<&tafs_core::approval::NotReady>,
+) {
+    let asks = match (ask, &page.source) {
+        (
+            Some(ask),
+            CoachSource::Cloud {
+                kept, languages, ..
+            },
+        ) if crate::ask_phone::offers(Some(kept)) => {
+            let done: Rc<dyn Fn()> = {
+                let p = Rc::downgrade(page);
+                Rc::new(move || {
+                    if let Some(p) = p.upgrade() {
+                        glib::spawn_future_local(async move { p.read_thread_now().await });
+                    }
+                })
+            };
+            Some(crate::ask_phone::grant_box(
+                &page.w,
+                ask.clone(),
+                done,
+                languages.iter().map(|l| l.to_string()).collect(),
+            ))
+        }
+        _ => None,
+    };
+    match (asks, gate) {
+        (Some(ask), _) => card.append(&ask),
+        (None, Some(g)) => card.append(&crate::approval::not_ready(g)),
+        (None, None) => {}
+    }
+}
+
+/// A vendor's sign-in: its words, the wider line, and, in its button's place, the ask of the phone, which approves the
+/// connection and signs in there, or why this computer can't.
 fn sign_in(page: &Rc<Page>, s: &SignInLines) -> gtk::Widget {
     let p = card_panel(s.stroke);
     p.append(&eyebrow_in(&s.eyebrow, s.eyebrow_tone));
@@ -4840,9 +4883,7 @@ fn sign_in(page: &Rc<Page>, s: &SignInLines) -> gtk::Widget {
     if let Some(n) = &s.not_now {
         p.append(&refuse_button(page, n));
     }
-    if let Some(g) = &s.gate {
-        p.append(&crate::approval::not_ready(g));
-    }
+    connection_ask(page, &p, s.phone_ask.as_ref(), s.gate.as_ref());
     p.upcast()
 }
 
@@ -5997,6 +6038,10 @@ mod tests {
         );
         assert_eq!(s.matches("self.as_it_came_back(from, &words, ").count(), 2);
         assert!(body_of(s, "    fn show_box(").contains("self.showing.set(true);"));
+        // A message that didn't go is kept with the box at each draw, and comes back as the box is shown.
+        assert!(body_of(s, "    fn draw(self: &Rc<Self>) {")
+            .contains("keep_unsent(self.at.get(), &c.unsent)"));
+        assert!(body_of(s, "    fn show_box(").contains("unsent_back(&unsent);"));
         let deliver = body_of(s, "    async fn deliver(");
         assert!(deliver.contains("return went != Went::NotTaken;"));
         assert_eq!(deliver.matches("self.here(d.generation)").count(), 2);
@@ -6023,6 +6068,35 @@ mod tests {
         assert!(named < left && left < follow.find("return;").unwrap());
         assert!(body_of(s, "    fn name_box(").contains("let at = self.at.get();"));
         assert!(s.contains("held.put_back(taken);"));
+        // A chat deleted for good takes its box, before the page is drawn again.
+        let (dropped, drawn) = (
+            s.find("drop_box(&session);"),
+            s.find(".deleted(&session) {"),
+        );
+        assert!(dropped.unwrap() < drawn.unwrap());
+    }
+
+    /// A message that can't go says why and stays in the box: it's read for its length before the box is emptied, a
+    /// first one too, and what a tap sends goes in the box when it can't leave.
+    #[test]
+    fn a_message_that_cant_go_is_never_dropped() {
+        let s = src();
+        let send = body_of(s, "    fn send(self: &Rc<Self>) {");
+        let long = send.find("too_long(&words)").unwrap();
+        assert!(long < send.find("self.start_talking();").unwrap());
+        assert!(long < send.find("self.set_draft(\"\");").unwrap());
+        assert!(send[long..].contains("\"chat.too_long\""));
+        let now = body_of(s, "    fn send_now(");
+        assert_eq!(
+            now.matches("give_back(self.at.get(), words, None)").count(),
+            2
+        );
+        // The first try of a steer arrived: the chat is read again, with no row that says it didn't go.
+        let steer = body_of(s, "    async fn steer(");
+        let arrived = steer.find("if r.arrived_before() {").unwrap();
+        assert!(steer[arrived..].starts_with(
+            "if r.arrived_before() {\n                    self.load_thread().await;\n                    return true;"
+        ));
     }
 
     /// Coach opened on a new conversation (a new taf in the person's own words, a job, a taf

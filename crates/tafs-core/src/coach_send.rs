@@ -19,8 +19,13 @@ use crate::work::segment;
 
 // MARK: Routes and bodies.
 
-/// The longest message a chat takes (`AppModel.chatLimit`), in characters.
+/// The longest message a chat takes (`AppModel.chatLimit`), as tafs cloud counts it (`too_long`).
 pub const CHAT_LIMIT: usize = 2000;
+
+/// Whether tafs cloud would refuse these words for their length. It counts UTF-16 units, so most emoji are two.
+pub fn too_long(text: &str) -> bool {
+    text.trim().encode_utf16().count() > CHAT_LIMIT
+}
 
 /// `POST /v1/tafs/{id}/messages` (`sendMessage`).
 pub fn messages_path(taf: &str) -> String {
@@ -581,6 +586,22 @@ impl Refusal {
         }
     }
 
+    /// Words written to a run at work, refused because their id started a run already: the first try arrived, and its
+    /// answer was lost. This app gives an id a second time only to the same words and files, so they aren't "not sent".
+    pub fn arrived_before(&self) -> bool {
+        self.status == 409 && self.code.as_deref() == Some(DEDUP_CONFLICT)
+    }
+
+    /// What to say under a card whose answer was refused: tafs cloud's words for the person, whatever it refused for. Never
+    /// its `error`, which is English written for a program. With no words, nothing for a card that doesn't wait any more
+    /// (409: the thread is read again), else `fixed`, this app's line.
+    pub fn under_card(&self, fixed: Option<String>) -> Option<String> {
+        self.words
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or(if self.status == 409 { None } else { fixed })
+    }
+
     /// Refused for want of the AI-data consent.
     pub fn wants_consent(&self) -> bool {
         self.code.as_deref() == Some(AI_CONSENT_REQUIRED)
@@ -786,6 +807,12 @@ pub struct Unsent {
     pub client_id: Option<String>,
 }
 
+/// The next unsent message's id: one of its own in every conversation, so rows kept from two never pass for each other.
+fn next_unsent() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
 /// A message on its way: the local copy's id, its words and where it goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
@@ -830,7 +857,6 @@ pub struct Conversation {
     pub sending: bool,
     pub ended: Option<Ended>,
     pub unsent: Vec<Unsent>,
-    next_unsent: u64,
     /// A Retry's id, for the send it starts.
     reuse_id: Option<String>,
     settled: HashSet<String>,
@@ -1297,9 +1323,8 @@ impl Conversation {
         settle: Option<String>,
         now: DateTime<Utc>,
     ) {
-        self.next_unsent += 1;
         self.unsent.push(Unsent {
-            id: self.next_unsent,
+            id: next_unsent(),
             text: text.into(),
             why: why.into(),
             at: now,
@@ -1308,6 +1333,22 @@ impl Conversation {
             busy: false,
             client_id: None,
         });
+    }
+
+    /// The messages this conversation's box kept as not sent (`coach_box`), back under its thread, in the order they were
+    /// written; one it shows already stays once.
+    pub fn unsent_back(&mut self, kept: &[Unsent]) {
+        for u in kept {
+            if self.unsent.iter().any(|x| x.id == u.id) {
+                continue;
+            }
+            // Read again from the thread, it isn't a second row.
+            if let Some(key) = &u.settle {
+                self.settled.insert(key.clone());
+            }
+            self.unsent.push(u.clone());
+        }
+        self.unsent.sort_by_key(|u| u.at);
     }
 
     /// The composer's Send (`submitSetup`): a message now, or, while Coach works, to its run.
@@ -1348,16 +1389,14 @@ impl Conversation {
         now: DateTime<Utc>,
     ) -> Option<Delivery> {
         let text = text.trim();
-        if (text.is_empty() && files.is_empty())
-            || text.chars().count() > CHAT_LIMIT
-            || self.setup.is_none()
-        {
+        if (text.is_empty() && files.is_empty()) || too_long(text) || self.setup.is_none() {
             return None;
         }
         if self.sending {
             return None;
         }
         self.sending = true;
+        self.error = None;
         self.ended = None;
         let latest = self.thread.items().iter().map(|i| i.at()).max();
         let mine = ChatMessage {
@@ -1636,6 +1675,8 @@ impl Conversation {
 
     /// Written to the run while Coach works (`steer`): shown at once, as the run now holds it.
     pub fn steered(&mut self, run: &str, text: &str, steered: &Steered, now: DateTime<Utc>) {
+        // What kept an earlier message back is over: this one went.
+        self.error = None;
         let current = self.thread.steering.take();
         self.thread.steering = Some(steered_into(current, run, text, steered, now));
         if matches!(steered, Steered::Kept { sent: Some(_), .. }) {
@@ -2553,6 +2594,10 @@ mod tests {
         assert!(c.unsent.is_empty());
         c.discard(id);
         assert!(c.submit(&"x".repeat(CHAT_LIMIT + 1), now) == Submit::Stay);
+        // As tafs cloud counts: an emoji is two, and the spaces around the words are none.
+        assert!(!too_long(&format!("  {}  ", "😀".repeat(CHAT_LIMIT / 2))));
+        assert!(too_long(&"😀".repeat(CHAT_LIMIT / 2 + 1)));
+        assert!(!too_long(&"é".repeat(CHAT_LIMIT)));
     }
 
     #[test]
@@ -2618,6 +2663,47 @@ mod tests {
         assert_eq!(c.chat.as_deref(), Some("sess10"));
         assert_eq!(c.generation, g + 1);
         assert_eq!(c.thread.messages.len(), 1);
+    }
+
+    /// A Start with no plan, on a taf that changed, or on a computer that only views: each says why, in tafs cloud's words.
+    /// This app's own line is for a refusal that says nothing.
+    #[test]
+    fn a_refused_card_says_what_tafs_cloud_said() {
+        let fixed = || Some("Tap it again.".to_string());
+        for (status, body, says) in [
+            (
+                409,
+                r#"{"error":"Choose a plan to start it.","code":"no_plan","words":"Choisissez une formule."}"#,
+                Some("Choisissez une formule."),
+            ),
+            (
+                409,
+                r#"{"error":"changed","code":"start_changed","words":"Refunds a changé."}"#,
+                Some("Refunds a changé."),
+            ),
+            (
+                403,
+                r#"{"error":"view_only","code":"view_only","words":"Démarrez-le sur votre téléphone."}"#,
+                Some("Démarrez-le sur votre téléphone."),
+            ),
+            // tafs cloud's error is for a program: never under a card.
+            (
+                409,
+                r#"{"error":"the card doesn't wait for an answer any more: read the conversation","code":"card_not_waiting"}"#,
+                None,
+            ),
+            (
+                500,
+                r#"{"error":"something went wrong on tafs cloud"}"#,
+                Some("Tap it again."),
+            ),
+            (409, r#"{"words":" "}"#, None),
+            (409, "", None),
+            (500, "<html>", Some("Tap it again.")),
+        ] {
+            let r = Refusal::read(status, body.as_bytes());
+            assert_eq!(r.under_card(fixed()).as_deref(), says, "{status} {body}");
+        }
     }
 
     #[test]

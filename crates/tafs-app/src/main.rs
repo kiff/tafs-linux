@@ -1471,7 +1471,8 @@ impl App {
         *self.sign_out_error.borrow_mut() = None;
         *self.first.borrow_mut() = Selection::Overview;
         let welcome = welcome::build(&self.words);
-        self.window.set_content(Some(&welcome.root));
+        self.window
+            .set_content(Some(&widgets::windowed_over(&welcome.root)));
         *self.problem.borrow_mut() = Some(welcome.problem.clone());
         // The terms version in force, read as the tick shows: the one sent with the sign-in is
         // the one the person saw. Read again when KIFF says it changed.
@@ -3444,7 +3445,8 @@ impl App {
             add,
             self.first.borrow().clone(),
         );
-        self.window.set_content(Some(&shell.root));
+        self.window
+            .set_content(Some(&widgets::windowed(&shell.root)));
         *self.shell.borrow_mut() = Some(shell);
     }
 

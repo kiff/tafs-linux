@@ -19,8 +19,8 @@ use crate::coach::{
 };
 use crate::coach_lines::WorkLines;
 use crate::coach_send::{
-    already_recorded, merge, stamp, steered_into, ChatTarget, Delivery, Ended, Loaded, Refusal,
-    Sent, Steered, Submit, Then, Unsent, CHAT_LIMIT,
+    already_recorded, merge, stamp, steered_into, too_long, ChatTarget, Delivery, Ended, Loaded,
+    Refusal, Sent, Steered, Submit, Then, Unsent, CHAT_LIMIT,
 };
 use crate::sidebar::Mode;
 use crate::stream::{DoneCall, Event, LiveAnswer, LiveState, ReplyPart, StepStatus};
@@ -637,6 +637,11 @@ impl TafChat {
         if text.is_empty() || self.taf.is_none() {
             return Ok(Submit::Stay);
         }
+        // While the taf works too: its run takes no longer a message than its chat.
+        if too_long(text) {
+            self.error = Some(w.count("chat.too_long", CHAT_LIMIT as i64, &[])?);
+            return Ok(Submit::Stay);
+        }
         if self.thinking() || self.sending {
             // The message that starts it is still on its way: no run yet, so it stays in the box.
             return Ok(match self.thread.working_run.clone() {
@@ -647,10 +652,6 @@ impl TafChat {
                 },
                 None => Submit::Stay,
             });
-        }
-        if text.chars().count() > CHAT_LIMIT {
-            self.error = Some(w.count("chat.too_long", CHAT_LIMIT as i64, &[])?);
-            return Ok(Submit::Stay);
         }
         Ok(match self.deliver(text, now) {
             Some(d) => Submit::Send(d),
@@ -672,10 +673,7 @@ impl TafChat {
         now: DateTime<Utc>,
     ) -> Option<Delivery> {
         let text = text.trim();
-        if (text.is_empty() && files.is_empty())
-            || text.chars().count() > CHAT_LIMIT
-            || self.taf.is_none()
-        {
+        if (text.is_empty() && files.is_empty()) || too_long(text) || self.taf.is_none() {
             return None;
         }
         if self.sending {

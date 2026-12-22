@@ -5,6 +5,8 @@
 //! go, straight to storage (`Upload`); and the files waiting for the chat's next message
 //! (`PendingFile`, `chatFiles`). Nothing here is signed: the declaration is the session's.
 
+use std::sync::Arc;
+
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -340,6 +342,8 @@ pub struct Pending {
     pub media_type: String,
     pub thumbnail: Option<Vec<u8>>,
     pub state: State,
+    /// The file itself, until it's up: one that didn't go up can go again.
+    pub kept: Option<Arc<Prepared>>,
 }
 
 impl Pending {
@@ -384,6 +388,7 @@ impl Files {
             media_type: file.media_type.clone(),
             thumbnail: file.thumbnail.clone(),
             state: State::Uploading,
+            kept: Some(Arc::new(file.clone())),
         });
         Ok(Some(id))
     }
@@ -391,8 +396,30 @@ impl Files {
     /// The upload's end: ready, or why not. A file removed meanwhile stays removed.
     pub fn settle(&mut self, id: u64, state: State) {
         if let Some(f) = self.files.iter_mut().find(|f| f.id == id) {
+            if matches!(state, State::Ready(_)) {
+                f.kept = None;
+            }
             f.state = state;
         }
+    }
+
+    /// Try again on one that didn't go up: going up once more, and the file to send. None for any other.
+    pub fn again(&mut self, id: u64) -> Option<Arc<Prepared>> {
+        let f = self.files.iter_mut().find(|f| f.id == id)?;
+        let State::Failed(_) = f.state else {
+            return None;
+        };
+        let file = f.kept.clone()?;
+        f.state = State::Uploading;
+        Some(file)
+    }
+
+    /// Why Send waits for a file that didn't go up, in its own words.
+    pub fn failed(&self) -> Option<&str> {
+        self.files.iter().find_map(|f| match &f.state {
+            State::Failed(why) => Some(why.as_str()),
+            _ => None,
+        })
     }
 
     /// `refuseFile`: said in the tray, never uploaded.
@@ -424,10 +451,11 @@ impl Files {
         self.files.iter().any(|f| f.attachment().is_some())
     }
 
-    /// `holdsSend`: Send waits while a file is still going up, and while files are ready but
-    /// the chat's agent is at work: files go with a message of their own.
+    /// `holdsSend`: Send waits while a file is still going up or didn't go up, so a message never
+    /// goes without a file the person sees in its tray; and while files are ready but the chat's
+    /// agent is at work: files go with a message of their own.
     pub fn holds_send(&self, thinking: bool) -> bool {
-        self.uploading() || (thinking && self.ready())
+        self.uploading() || self.failed().is_some() || (thinking && self.ready())
     }
 
     /// `takeFiles`: the ready files, taken for the message, as many as one carries; ones that failed,
@@ -658,7 +686,19 @@ mod tests {
                 },
             );
         }
-        assert!(!f.holds_send(false));
+        // One that didn't go up holds the message, and says why; tried again, it's going up, and once.
+        assert!(f.holds_send(false));
+        assert_eq!(f.failed(), Some("no"));
+        assert_eq!(f.again(ids[4]).unwrap().name, f.files[4].name);
+        assert!(f.uploading() && f.failed().is_none());
+        assert!(f.again(ids[4]).is_none() && f.again(ids[0]).is_none());
+        f.settle(ids[4], State::Failed("no".into()));
+        // Up, its bytes aren't kept.
+        assert!(f.files[0].kept.is_none() && f.files[4].kept.is_some());
+        // Taken out, the message goes without it: the person's choice.
+        let mut without = f.clone();
+        without.remove(ids[4]);
+        assert!(!without.holds_send(false));
         // While the agent works, ready files wait for a message of their own.
         assert!(f.holds_send(true));
         f.remove(ids[0]);

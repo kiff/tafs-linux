@@ -367,6 +367,33 @@ pub fn ground<W: IsA<gtk::Widget>>(w: &W) {
     w.add_css_class("tafs-ground");
 }
 
+/// A whole screen of the app's window, under the bar that moves and closes it. An `adw::ApplicationWindow` draws no title
+/// bar of its own, and the desktop adds none to it: a screen put straight in has nothing to close, minimise or drag the
+/// window by. The buttons are the desktop's own, on its own side.
+pub fn windowed<W: IsA<gtk::Widget>>(screen: &W) -> adw::ToolbarView {
+    let bar = adw::HeaderBar::new();
+    bar.set_show_title(false);
+    under(&bar, screen)
+}
+
+/// `windowed`, for a screen with colours of its own up to the window's top and nothing to press there: the bar is over it.
+pub fn windowed_over<W: IsA<gtk::Widget>>(screen: &W) -> adw::ToolbarView {
+    let bar = adw::HeaderBar::new();
+    bar.set_show_title(false);
+    bar.add_css_class("tafs-over");
+    let view = under(&bar, screen);
+    view.set_extend_content_to_top_edge(true);
+    view
+}
+
+fn under<W: IsA<gtk::Widget>>(bar: &adw::HeaderBar, screen: &W) -> adw::ToolbarView {
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(bar);
+    view.set_content(Some(screen));
+    ground(&view);
+    view
+}
+
 /// Each time the app's window comes back to the front while `widget` is on screen, `again`:
 /// a step taken in the browser shows once the person is back. Held only while `widget` is
 /// mapped, so `again` should hold `widget` weakly.
@@ -720,4 +747,23 @@ pub fn page_column<W: IsA<gtk::Widget>>(child: &W, column: PageColumn) -> adw::C
     clamp.set_valign(gtk::Align::Start);
     clamp.set_child(Some(child));
     clamp
+}
+
+#[cfg(test)]
+mod window_bar_tests {
+    /// Every screen the app's window is given goes under its bar, so none is left with no way to close it by hand.
+    #[test]
+    fn every_screen_of_the_window_has_its_bar() {
+        let main = include_str!("main.rs");
+        let screens: Vec<&str> = main.split(".set_content(").skip(1).collect();
+        assert!(screens.len() >= 2, "signed out and signed in");
+        for screen in screens {
+            assert!(
+                screen.starts_with("Some(&widgets::windowed(")
+                    || screen.starts_with("Some(&widgets::windowed_over("),
+                "a screen with no bar: {}",
+                screen.lines().next().unwrap_or_default()
+            );
+        }
+    }
 }

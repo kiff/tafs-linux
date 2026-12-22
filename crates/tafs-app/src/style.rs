@@ -443,6 +443,8 @@ button.tafs-link.tafs-no { color: @tafs_no; }
 spinner { color: @tafs_amber; }
 headerbar { background-color: @tafs_background; box-shadow: none; color: @tafs_ink; }
 headerbar button { color: @tafs_amber_text; }
+/* Over a screen whose own colours reach the window's top: the first window's two halves. */
+headerbar.tafs-over { background: none; }
 link, label link { color: @tafs_amber_text; }
 /* A taf's knocks: the panel's edge in amber at 45%; a stranger's knock on amber at 7%, a
    paired sender's calmly; Do it in amber, Pair outlined, Ignore plain. */
