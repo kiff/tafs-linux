@@ -12,7 +12,7 @@ KIFF records a person's consent from the terms version a sign-in carries, so eac
 ticked:
 - **the browser's:** `app_signin::Attempt::token_body` takes the version, and Continue starts nothing
   while none is read;
-- **the phone's:** `pairing::may_claim` makes no claim for a first sign-in with no version. A computer
+- **the phone's:** `pairing::consent` makes no claim for a first sign-in with no version. A computer
   that's signed in already, view-only, and adds itself with the phone replaces its own session.
 
 KIFF's device code, a code typed on KIFF's page, records no consent, so this app has no such way in, and
@@ -102,7 +102,7 @@ kiff/cloud's `api/internal/appsignin/README.md`.
      back.
    - **The link back** asks the desktop to bring the window that waits to the front.
 6. **The phone's way** carries the same terms version on its claim (`terms_version` on
-   `/v1/pair/claim`, `pairing::claim_body_with_terms`). Terms that changed close the pairing and
+   `/v1/pair/claim`, `pairing::claim_body`). Terms that changed close the pairing and
    untick the box, as Continue does.
 
 ## The first Home

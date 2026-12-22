@@ -468,10 +468,10 @@ pub fn body(
         );
         Rc::new(move || {
             attempt.borrow().store(true, Ordering::SeqCst);
-            // No code for a first sign-in the terms weren't ticked for (`may_claim`).
-            if !pairing::may_claim(replaced.is_some(), ticked_terms().as_deref()) {
+            // No code for a first sign-in the terms weren't ticked for (`pairing::consent`).
+            let Some(consent) = pairing::consent(replaced.is_some(), ticked_terms()) else {
                 return show(&ui, &w, &Step::Paused);
-            }
+            };
             let cancelled = Arc::new(AtomicBool::new(false));
             *attempt.borrow_mut() = cancelled.clone();
             show(&ui, &w, &Step::Starting);
@@ -533,18 +533,15 @@ pub fn body(
                 };
                 show(&ui, &w, &Step::Code(code));
                 let proof = pairing::claim_proof(&key, &nonce);
-                let body = match (&added, ticked_terms()) {
-                    (Some(a), terms) => pairing::claim_body_with_key(
+                let body = match &added {
+                    Some(a) => pairing::claim_body_with_key(
                         &nonce,
                         &payload.pub_key,
                         &proof,
                         a.proof.clone(),
-                        terms.as_deref(),
+                        &consent,
                     ),
-                    (None, Some(terms)) => {
-                        pairing::claim_body_with_terms(&nonce, &payload.pub_key, &proof, &terms)
-                    }
-                    (None, None) => pairing::claim_body(&nonce, &payload.pub_key, &proof),
+                    None => pairing::claim_body(&nonce, &payload.pub_key, &proof, &consent),
                 };
                 let credential = added.map(|a| a.credential);
                 let clock = Waiting {
@@ -851,7 +848,8 @@ mod tests {
             .unwrap();
         let begin = &this[this.find("let begin: Rc<dyn Fn()> = {").unwrap()..];
         let at = |what: &str| begin.find(what).unwrap_or_else(|| panic!("{what}"));
-        let asked = at("if !pairing::may_claim(replaced.is_some(), ticked_terms().as_deref()) {");
+        let asked =
+            at("let Some(consent) = pairing::consent(replaced.is_some(), ticked_terms()) else {");
         assert!(asked < at("&Step::Starting") && asked < at("pairing::Payload::new("));
         assert_eq!(
             this.matches("pairing::wait(").count(),

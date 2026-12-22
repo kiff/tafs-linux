@@ -12,7 +12,7 @@ signs this computer's key. The iPad has no computer side to port (it has the pho
 - **The first window's right half** (`PairSignInView(embedded: true)`), its code shown once the terms
   are ticked, in the half's own words ([sign-in](sign-in.md#the-welcome)). Continue on the other half
   puts it aside (`Pairing::pause`): its claim stops and **Show the code** starts a new one. A first
-  sign-in with no ticked version makes no code (`pairing::may_claim`).
+  sign-in with no ticked version makes no code (`pairing::consent`).
 - **The view-only notice** beside the sidebar: **Add this computer**. The pairing replaces the
   view-only session (below). Once paired, the notice has no button and says approvals go to the
   phone ([home](home.md)).

@@ -213,7 +213,7 @@ mod tests {
 
     /// A session is minted only by the two ways that carry the terms version the person ticked: the
     /// app token (`app_signin::Attempt::token_body` takes it) and the pairing claim
-    /// (`pairing::may_claim`). KIFF's device-code routes record no consent, so nothing here names
+    /// (`pairing::Consent`). KIFF's device-code routes record no consent, so nothing here names
     /// them.
     #[test]
     fn no_way_in_goes_round_the_terms_tick() {
