@@ -533,3 +533,24 @@ fn a_no_app_draft_is_offered_only_while_its_status_is_draft() {
         );
     }
 }
+
+/// A new app's approval signs no Card here: tafs cloud asks an app for the tools and the Card under one
+/// signature (`tools_and_cards`, `key_and_cards`) only when its `can` names that step, and this
+/// computer's never does. It's asked the connection alone, which it doesn't sign, and signs the Card at
+/// its own step once the app is connected.
+#[test]
+fn a_new_apps_approval_never_offers_a_step_that_signs_two_things() {
+    for built in [false, true] {
+        let body: Value =
+            serde_json::from_slice(&ask_body("g1", "drf_1", "v7", Some("s1"), built)).unwrap();
+        let can = body.get("can").cloned().unwrap_or(serde_json::json!([]));
+        assert_eq!(
+            can,
+            if built {
+                serde_json::json!(["built_cards"])
+            } else {
+                serde_json::json!([])
+            }
+        );
+    }
+}

@@ -20,11 +20,12 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use gtk::{gio, glib};
 use tafs_core::keys::DeviceKey;
-use tafs_core::pairing::{self, QrModules};
+use tafs_core::pairing::{self, Cancelled, Clock, QrModules, Stopped};
 use tafs_core::session::KeptSession;
-use tafs_core::signin::{self, Cancelled, Clock, KiffError, Stopped};
+use tafs_core::signin::{self, KiffError};
 use tafs_core::words::WordBook;
 
+use crate::app_sign_in;
 use crate::kiff::Kiff;
 use crate::widgets::{outline, primary, text};
 
@@ -291,9 +292,8 @@ impl Pairing {
 }
 
 /// The pairing, started. Alone (`present`): the title, the QR, where to scan it, the check code,
-/// the wait. `embedded`: the sign-in's right half (`PairSignInView(embedded: true)`), the QR first,
-/// "Sign in with your phone", "Scan with tafs", then where to scan it and the check code in its
-/// panel. `done` gets the kept session; whoever holds the pairing closes.
+/// the wait. `embedded`: the sign-in's right half, as the Mac's `phoneHalf`: "Sign in with your phone",
+/// the QR, "Scan with tafs", then where to scan it, and the check code and the wait in its panel. `done` gets the kept session; whoever holds the pairing closes.
 pub fn body(
     w: Rc<WordBook>,
     languages: Vec<&'static str>,
@@ -348,7 +348,16 @@ pub fn body(
     let check_line_label = text("", 13, 400, &["tafs-dim"]);
 
     if embedded {
-        // The QR first, on its white card, then the half's title and how to scan it.
+        // The half's title beside its drawing, the QR on its white card, then how to scan it.
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        head.set_halign(gtk::Align::Center);
+        head.append(&crate::connected::phone_art(64));
+        let title = text(&l("sign_in.with_phone"), 24, 700, &["tafs-ink"]);
+        title.set_valign(gtk::Align::Center);
+        // On one line where there's room; a longer language still wraps.
+        title.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
+        head.append(&title);
+        content.append(&head);
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("tafs-qr-card");
         card.set_halign(gtk::Align::Center);
@@ -357,12 +366,6 @@ pub fn body(
         content.append(&code_box);
         starting.set_size_request(-1, SIDE + 2 * MARGIN);
         content.append(&starting);
-        content.append(&centred(text(
-            &l("sign_in.with_phone"),
-            30,
-            700,
-            &["tafs-ink"],
-        )));
         let scan = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         scan.set_halign(gtk::Align::Center);
         scan.append(&crate::widgets::symbol("tafs-viewfinder-symbolic", 17));
@@ -372,7 +375,7 @@ pub fn body(
         let lines = gtk::Box::new(gtk::Orientation::Vertical, 14);
         lines.set_halign(gtk::Align::Center);
         lines.set_size_request(380, -1);
-        lines.append(&text(
+        lines.append(&centred(text(
             &w.get(
                 "sign_in.pair_how",
                 &[
@@ -385,15 +388,21 @@ pub fn body(
             14,
             400,
             &["tafs-dim"],
-        ));
+        )));
         let p = crate::widgets::panel(true);
-        p.append(&crate::widgets::eyebrow(&l("sign_in.your_code"), false));
-        check.set_xalign(0.0);
+        p.append(&centred(crate::widgets::eyebrow(
+            &l("sign_in.your_code"),
+            false,
+        )));
+        check.set_xalign(0.5);
         p.append(&check);
+        check_line_label.set_xalign(0.5);
+        check_line_label.set_justify(gtk::Justification::Center);
         p.append(&check_line_label);
-        lines.append(&p);
+        wait_row.set_halign(gtk::Align::Center);
         wait_row.append(&text(&l("sign_in.pair_waiting"), 14, 400, &["tafs-soft"]));
-        lines.append(&wait_row);
+        p.append(&wait_row);
+        lines.append(&p);
         // Shown with the QR, once there's a code.
         code_box
             .bind_property("visible", &lines, "visible")
@@ -460,6 +469,10 @@ pub fn body(
         );
         Rc::new(move || {
             attempt.borrow().store(true, Ordering::SeqCst);
+            // No code for a first sign-in the terms weren't ticked for (`pairing::consent`).
+            let Some(consent) = pairing::consent(replaced.is_some(), ticked_terms()) else {
+                return show(&ui, &w, &Step::Paused);
+            };
             let cancelled = Arc::new(AtomicBool::new(false));
             *attempt.borrow_mut() = cancelled.clone();
             show(&ui, &w, &Step::Starting);
@@ -521,18 +534,15 @@ pub fn body(
                 };
                 show(&ui, &w, &Step::Code(code));
                 let proof = pairing::claim_proof(&key, &nonce);
-                let body = match (&added, ticked_terms()) {
-                    (Some(a), terms) => pairing::claim_body_with_key(
+                let body = match &added {
+                    Some(a) => pairing::claim_body_with_key(
                         &nonce,
                         &payload.pub_key,
                         &proof,
                         a.proof.clone(),
-                        terms.as_deref(),
+                        &consent,
                     ),
-                    (None, Some(terms)) => {
-                        pairing::claim_body_with_terms(&nonce, &payload.pub_key, &proof, &terms)
-                    }
-                    (None, None) => pairing::claim_body(&nonce, &payload.pub_key, &proof),
+                    None => pairing::claim_body(&nonce, &payload.pub_key, &proof, &consent),
                 };
                 let credential = added.map(|a| a.credential);
                 let clock = Waiting {
@@ -541,15 +551,21 @@ pub fn body(
                 };
                 let words: WordBook = (*w).clone();
                 let gone = cancelled.clone();
+                let on = replaced.as_ref().map(|old| old.token.clone());
                 let finished = gio::spawn_blocking(move || {
                     let token = pairing::wait(&Kiff::new(languages), &clock, &body, Some(&words))
                         .map_err(Ended::Stopped)?;
-                    // Closed while KIFF handed it over: nobody holds it here, so it ends at KIFF.
-                    if gone.load(Ordering::SeqCst) {
+                    let now = chrono::Utc::now().timestamp();
+                    // Closed while KIFF handed it over, or the session it was started on has
+                    // ended: nobody holds it here, so it ends at KIFF.
+                    let stands = on.is_none() || {
+                        let here = crate::store::load(now).map(|k| k.token);
+                        pairing::stands(on.as_deref(), here.as_deref())
+                    };
+                    if gone.load(Ordering::SeqCst) || !stands {
                         let _ = Kiff::new(vec![]).sign_out(&token.access_token);
                         return Err(Ended::Stopped(Stopped::Cancelled));
                     }
-                    let now = chrono::Utc::now().timestamp();
                     // The new session and its key are kept first, view-only: a software key
                     // approves nothing (`pairing::kept`); with a security key, its credential,
                     // only when KIFF granted passkey (`kept_with_key`).
@@ -562,21 +578,22 @@ pub fn body(
                         let _ = Kiff::new(vec![]).sign_out(&token.access_token);
                         return Err(Ended::Keyring);
                     }
-                    // Then the view-only session it replaces ends at KIFF, with its own key.
-                    if let Some(old) = replaced {
-                        if old.token != kept.token {
-                            let _ = Kiff::new(vec![]).sign_out(&old.token);
-                        }
-                    }
                     Ok::<KeptSession, Ended>(kept)
                 })
                 .await
                 .unwrap_or(Err(Ended::Stopped(Stopped::Failed(KiffError::Unreadable))));
-                if cancelled.load(Ordering::SeqCst) {
+                let stopped = cancelled.load(Ordering::SeqCst);
+                if let Ok(kept) = finished {
+                    if let Some(kept) = app_sign_in::landed(kept, replaced, stopped).await {
+                        done(kept)
+                    }
+                    return;
+                }
+                if stopped {
                     return;
                 }
                 match finished {
-                    Ok(kept) => done(kept),
+                    Ok(_) => {}
                     Err(Ended::Stopped(Stopped::Cancelled)) => {}
                     Err(Ended::Stopped(Stopped::Failed(KiffError::Expired))) => {
                         show(&ui, &w, &Step::Expired)
@@ -727,6 +744,9 @@ thread_local! {
     /// KIFF says they changed (close, untick, say why). None from anywhere else.
     static AFTER_TICK: std::cell::RefCell<Option<Ticked>> =
         const { std::cell::RefCell::new(None) };
+    /// Adding this computer over what's open, while it is: the dialog, whose closing stops it.
+    static ADDING: std::cell::RefCell<Option<glib::WeakRef<adw::Dialog>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The next pairing comes from the welcome's tick: its claim carries `terms`, and `changed` runs
@@ -738,6 +758,15 @@ pub fn after_tick(terms: String, changed: Rc<dyn Fn()>) {
 /// However the pairing ends, the ticked version goes with it: the next one reads a fresh one.
 pub fn forget_tick() {
     AFTER_TICK.with(|t| *t.borrow_mut() = None);
+}
+
+/// The session this computer was signed in with is over: adding it with the phone, started on that
+/// session, stops and closes. The welcome's own code isn't a dialog, and waits on its tick.
+pub fn session_ended() {
+    let open = ADDING.with(|a| a.borrow_mut().take());
+    if let Some(dialog) = open.and_then(|d| d.upgrade()) {
+        dialog.force_close();
+    }
 }
 
 fn ticked_terms() -> Option<String> {
@@ -822,12 +851,33 @@ pub fn present(
         let pairing = pairing.clone();
         dialog.connect_closed(move |_| pairing.stop());
     }
+    ADDING.with(|a| *a.borrow_mut() = Some(dialog.downgrade()));
     dialog.present(Some(parent));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rule is asked before a code is made, each time one starts: the first, a new one after it
+    /// runs out, and Try again.
+    #[test]
+    fn a_code_starts_only_where_a_claim_may_be_made() {
+        let this = include_str!("pairing.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let begin = &this[this.find("let begin: Rc<dyn Fn()> = {").unwrap()..];
+        let at = |what: &str| begin.find(what).unwrap_or_else(|| panic!("{what}"));
+        let asked =
+            at("let Some(consent) = pairing::consent(replaced.is_some(), ticked_terms()) else {");
+        assert!(asked < at("&Step::Starting") && asked < at("pairing::Payload::new("));
+        assert_eq!(
+            this.matches("pairing::wait(").count(),
+            1,
+            "one claim, behind it"
+        );
+    }
 
     /// The keyring's refusal is drawn alone: its line already says to show a new code and try
     /// again, so the note never says it twice, in any language at the pin.

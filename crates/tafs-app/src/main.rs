@@ -67,7 +67,6 @@ mod setup_pane;
 mod share;
 mod sheet;
 mod shell;
-mod sign_in;
 mod speech;
 mod starts_when;
 mod store;
@@ -296,7 +295,7 @@ struct Options {
 }
 
 const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]]
-     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
+     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|welcome-ticked|welcome-waiting|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
     let mut o = Options::default();
@@ -462,6 +461,10 @@ fn main() -> glib::ExitCode {
         // new window waits for, so it's dropped.
         if app.active_window().is_none() {
             activate(app, &options);
+        }
+        // The browser is in front: the window that waits for the link comes forward.
+        if let Some(window) = app.active_window() {
+            window.present();
         }
         for f in files {
             let uri = f.uri();
@@ -1194,29 +1197,23 @@ fn activate(app: &adw::Application, o: &Options) {
             Some("welcome")
             | Some("welcome-ticked")
             | Some("welcome-terms-changed")
-            | Some("sign-in")
-            | Some("sign-in-code")
+            | Some("welcome-waiting")
             | Some("pair"),
             _,
         )
         | (_, None) => {
             app_state.show_welcome();
-            match o.page.as_deref() {
-                Some("welcome-ticked") => welcome::show_as(true, false),
-                Some("welcome-terms-changed") => welcome::show_as(false, true),
-                _ => {}
-            }
-            // `--page sign-in-code`: Continue already tapped, the code on screen.
-            if o.page.as_deref() == Some("sign-in-code") {
-                sign_in::CONTINUED.with(|c| c.set(true));
-            }
-            if matches!(o.page.as_deref(), Some("sign-in") | Some("sign-in-code")) {
-                // A screenshot shows a code without reaching KIFF.
-                app_state.present_sign_in(screenshot.then(|| sign_in::preview(lang)));
-            }
-            if o.page.as_deref() == Some("pair") {
-                // A screenshot shows a code made here, never claimed.
-                app_state.present_pairing(screenshot);
+            // A screenshot's alone: nothing on the command line ticks the terms for the person, or
+            // starts a way in. Otherwise each opens the first window as it is, unticked.
+            if screenshot {
+                match o.page.as_deref() {
+                    Some("welcome-ticked") => welcome::show_as(true, false),
+                    Some("welcome-terms-changed") => welcome::show_as(false, true),
+                    Some("welcome-waiting") => welcome::show_waiting(),
+                    // A code made here, never claimed.
+                    Some("pair") => app_state.present_pairing(true),
+                    _ => {}
+                }
             }
         }
         (_, Some(kept)) => app_state.open_account(kept),
@@ -1474,22 +1471,26 @@ impl App {
         *self.sign_out_error.borrow_mut() = None;
         *self.first.borrow_mut() = Selection::Overview;
         let welcome = welcome::build(&self.words);
-        // The welcome scrolls in a short window: the tick and the phone's way stay reachable.
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
-        scroller.set_child(Some(&welcome.root));
-        crate::widgets::ground(&scroller);
-        self.window.set_content(Some(&scroller));
+        self.window.set_content(Some(&welcome.root));
         *self.problem.borrow_mut() = Some(welcome.problem.clone());
         // The terms version in force, read as the tick shows: the one sent with the sign-in is
         // the one the person saw. Read again when KIFF says it changed.
         let terms: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        // The phone's code, shown once the box is ticked and the version it agreed to is read.
+        type ShowCode = Rc<dyn Fn()>;
+        let show_code: Rc<RefCell<Option<ShowCode>>> = Rc::new(RefCell::new(None));
         let read_terms = {
             let (terms, languages) = (terms.clone(), self.languages.clone());
+            let show_code = show_code.clone();
             Rc::new(move || {
                 let (terms, languages) = (terms.clone(), languages.clone());
+                let show_code = show_code.clone();
                 glib::spawn_future_local(async move {
                     *terms.borrow_mut() = app_sign_in::terms_version(languages).await;
+                    let show = show_code.borrow().clone();
+                    if let Some(show) = show {
+                        show();
+                    }
                 });
             })
         };
@@ -1502,6 +1503,7 @@ impl App {
             let (ui, w, read_terms) = (ui.clone(), self.words.clone(), read_terms.clone());
             Rc::new(move |outcome| {
                 ui.sign_in.set_sensitive(ui.tick.is_active());
+                ui.wait_for_browser(false);
                 let say = |line: Option<String>| {
                     ui.problem.set_visible(line.is_some());
                     ui.problem.set_text(&line.unwrap_or_default());
@@ -1521,24 +1523,140 @@ impl App {
                 }
             })
         };
-        let me = self.clone();
-        let signed_in: Rc<dyn Fn(KeptSession)> = Rc::new(move |kept| me.connected(kept));
+        // The phone's code on screen, if there's one: one way to sign in at a time.
+        let pairing: Rc<RefCell<Option<pairing::Pairing>>> = Rc::new(RefCell::new(None));
+        let stop_phone: Rc<dyn Fn()> = {
+            let (ui, pairing) = (ui.clone(), pairing.clone());
+            Rc::new(move || {
+                let shown = pairing.borrow_mut().take();
+                if let Some(p) = shown {
+                    p.stop();
+                    ui.phone.remove(&p.root);
+                }
+                pairing::forget_tick();
+                ui.phone.set_visible(false);
+                ui.phone_waits.set_visible(true);
+            })
+        };
+        let signed_in: Rc<dyn Fn(KeptSession)> = {
+            let (me, stop_phone) = (self.clone(), stop_phone.clone());
+            Rc::new(move |kept| {
+                stop_phone();
+                me.connected(kept);
+            })
+        };
         let ends = Rc::new(app_sign_in::Ends {
-            signed_in,
+            signed_in: signed_in.clone(),
             ended: ended.clone(),
         });
+        // The terms version the person agrees to now: the tick itself is read, whatever a button looks
+        // like, and both ways in take the version from here.
+        let agreed: Rc<dyn Fn() -> Option<String>> = {
+            let (ui, terms) = (ui.clone(), terms.clone());
+            Rc::new(move || {
+                if !ui.tick.is_active() {
+                    return None;
+                }
+                terms.borrow().clone()
+            })
+        };
+        // "Sign in with your phone": its claim carries the version the tick agreed to; terms that
+        // changed stop it and untick the box, as Continue does.
+        let show: ShowCode = {
+            let (me, ui, agreed, pairing) =
+                (self.clone(), ui.clone(), agreed.clone(), pairing.clone());
+            Rc::new(move || {
+                if !ui.tick.is_active() || pairing.borrow().is_some() {
+                    return;
+                }
+                if !me.screenshot {
+                    let Some(version) = agreed() else {
+                        return;
+                    };
+                    let ended = ended.clone();
+                    pairing::after_tick(
+                        version,
+                        Rc::new(move || ended(app_sign_in::Outcome::TermsChanged)),
+                    );
+                }
+                let p = pairing::body(
+                    me.words.clone(),
+                    me.languages.clone(),
+                    None,
+                    signed_in.clone(),
+                    // A screenshot shows a code made here, never claimed.
+                    me.screenshot,
+                    true,
+                );
+                let u = ui.clone();
+                p.connect_restarted(move || {
+                    app_sign_in::forget();
+                    u.wait_for_browser(false);
+                });
+                ui.phone.append(&p.root);
+                ui.phone_waits.set_visible(false);
+                ui.phone.set_visible(true);
+                *pairing.borrow_mut() = Some(p);
+            })
+        };
+        // Shown by itself, but never when that would ask a plugged-in security key first: its PIN
+        // sheet is a prompt, so the person asks for the code (`SignInPlan.showsCode`).
+        let show_alone: ShowCode = {
+            let show = show.clone();
+            Rc::new(move || {
+                let asks_key = tafs_core::passkey::ENABLED && fido_key::plugged() == Ok(1);
+                if !asks_key {
+                    show();
+                }
+            })
+        };
+        *show_code.borrow_mut() = Some(show_alone.clone());
         {
-            let (me, ui, terms) = (self.clone(), ui.clone(), terms.clone());
+            let (show, stop_phone, ui) = (show_alone, stop_phone.clone(), ui.clone());
+            ui.clone().tick.connect_toggled(move |t| {
+                if t.is_active() {
+                    show();
+                } else {
+                    // The tick taken back: nothing waits on terms no longer agreed to.
+                    stop_phone();
+                    app_sign_in::stop();
+                    ui.wait_for_browser(false);
+                }
+            });
+        }
+        let no_terms = {
+            let (me, ui) = (self.clone(), ui.clone());
+            move || {
+                ui.problem
+                    .set_text(&me.words.line("sign_in.didnt_work").unwrap_or_default());
+                ui.problem.set_visible(true);
+            }
+        };
+        {
+            let (me, ui, no_terms) = (self.clone(), ui.clone(), no_terms.clone());
+            let read_terms = read_terms.clone();
             ui.clone().sign_in.connect_clicked(move |_| {
                 ui.problem.set_visible(false);
                 ui.terms_changed.set_visible(false);
-                // No version, no sign-in: consent is never skipped.
-                let Some(version) = terms.borrow().clone() else {
-                    ui.problem
-                        .set_text(&me.words.line("sign_in.didnt_work").unwrap_or_default());
-                    ui.problem.set_visible(true);
+                // A screenshot of the wait: nothing opens and nothing is sent.
+                if me.screenshot {
+                    if let Some(p) = pairing.borrow().as_ref() {
+                        p.pause();
+                    }
+                    return ui.wait_for_browser(true);
+                }
+                // No tick, nothing starts; no version, no sign-in: consent is never skipped.
+                if !ui.tick.is_active() {
                     return;
+                }
+                let Some(version) = agreed() else {
+                    read_terms();
+                    return no_terms();
                 };
+                if let Some(p) = pairing.borrow().as_ref() {
+                    p.pause();
+                }
+                ui.wait_for_browser(true);
                 app_sign_in::begin(
                     me.window.upcast_ref(),
                     me.words.clone(),
@@ -1548,30 +1666,35 @@ impl App {
                 );
             });
         }
-        let me = self.clone();
-        ui.sample.connect_clicked(move |_| {
-            app_sign_in::forget();
-            me.open_shell(Mode::Sample, false, None)
-        });
         {
-            // "Sign in with your phone": its claim carries the version the tick agreed to; terms
-            // that changed close it and untick the box, as Continue does.
-            let (me, ui, terms) = (self.clone(), ui.clone(), terms.clone());
-            ui.clone().pair.connect_clicked(move |_| {
-                let Some(version) = terms.borrow().clone() else {
-                    ui.problem
-                        .set_text(&me.words.line("sign_in.didnt_work").unwrap_or_default());
-                    ui.problem.set_visible(true);
-                    return;
-                };
-                let ended = ended.clone();
-                pairing::after_tick(
-                    version,
-                    Rc::new(move || ended(app_sign_in::Outcome::TermsChanged)),
-                );
-                me.present_pairing(false);
+            let me = self.clone();
+            ui.open_again
+                .connect_clicked(move |_| app_sign_in::open_again(me.window.upcast_ref()));
+        }
+        {
+            let u = ui.clone();
+            ui.cancel.connect_clicked(move |_| {
+                app_sign_in::forget();
+                u.wait_for_browser(false);
             });
         }
+        {
+            let me = self.clone();
+            ui.sample.connect_clicked(move |_| {
+                app_sign_in::forget();
+                stop_phone();
+                me.open_shell(Mode::Sample, false, None)
+            });
+        }
+        ui.pair.connect_clicked(move |_| {
+            // Off until the tick; still here once ticked only when the version isn't read yet, or a
+            // security key is plugged in.
+            if terms.borrow().is_none() {
+                read_terms();
+                return no_terms();
+            }
+            show();
+        });
     }
 
     /// Adding this computer with a phone, over what's open. A session kept here (view-only) is
@@ -1584,20 +1707,6 @@ impl App {
             self.words.clone(),
             self.languages.clone(),
             self.kept.borrow().clone(),
-            done,
-            preview,
-        );
-    }
-
-    /// Sign in with KIFF over what's open.
-    fn present_sign_in(self: &Rc<Self>, preview: Option<tafs_core::signin::DeviceStart>) {
-        let me = self.clone();
-        let done: Rc<dyn Fn(KeptSession)> = Rc::new(move |kept| me.connected(kept));
-        sign_in::present(
-            &self.window,
-            self.window.upcast_ref(),
-            self.words.clone(),
-            self.languages.clone(),
             done,
             preview,
         );
@@ -3359,9 +3468,9 @@ impl App {
     /// Account's actions: sign in from the sample, clear the sample, or sign out of KIFF.
     fn act(self: &Rc<Self>, action: AccountAction, mode: Mode, view_only: bool) {
         match action {
-            AccountAction::SignIn => self.present_sign_in(None),
-            // The sample is forgotten, and the welcome opens.
-            AccountAction::ClearSample => self.show_welcome(),
+            // The sample is forgotten, and the first window opens: the one place to sign in, with the
+            // one tick.
+            AccountAction::SignIn | AccountAction::ClearSample => self.show_welcome(),
             // Account opens its picker itself.
             AccountAction::ChangeLanguage => {}
             AccountAction::UseLanguage(code) => self.use_language(code),
@@ -3428,6 +3537,8 @@ impl App {
 /// the log by its fixed word; the token it keeps is one KIFF has ended, so the next launch's
 /// reads get a 401 and forget it again. This computer's device key stays (`store::device_key`).
 fn forget_kept() {
+    // What was started on it ends with it: adding this computer with the phone.
+    pairing::session_ended();
     // The files opened from the account's chats go with it.
     attach::clear_opened();
     // A session an older build kept holds this computer's only copy of its sign-in's key: it

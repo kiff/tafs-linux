@@ -24,7 +24,7 @@
 /crates/tafs-app/src/kiff.rs @kiff-qa @agentgabo
 /crates/tafs-app/src/store.rs @kiff-qa @agentgabo
 /crates/tafs-app/src/pairing.rs @kiff-qa @agentgabo
-/crates/tafs-app/src/sign_in.rs @kiff-qa @agentgabo
+/crates/tafs-app/src/welcome.rs @kiff-qa @agentgabo
 /crates/tafs-app/src/app_sign_in.rs @kiff-qa @agentgabo
 /crates/tafs-app/src/code_sign_in.rs @kiff-qa @agentgabo
 /crates/tafs-app/src/scheme.rs @kiff-qa @agentgabo

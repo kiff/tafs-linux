@@ -19,8 +19,53 @@ use sha2::{Digest, Sha256};
 
 use crate::keys::DeviceKey;
 use crate::session::{ApprovalMode, KeptSession};
-use crate::signin::{refusal, Cancelled, Clock, DeviceToken, KiffError, Stopped, Transport};
+use crate::signin::{refusal, DeviceToken, KiffError, Transport};
 use crate::words::WordBook;
+
+/// The wait's clock, so tests run it at once.
+pub trait Clock {
+    /// How long since the pairing started.
+    fn elapsed(&self) -> Duration;
+    /// Waits `d`. `Err` when the pairing was cancelled.
+    fn wait(&self, d: Duration) -> Result<(), Cancelled>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cancelled;
+
+/// Why the wait stopped without a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stopped {
+    Cancelled,
+    Failed(KiffError),
+}
+
+/// What a claim says of the person's consent, as the Mac's `PairingConsent`: every claim's body takes
+/// one, so none can be written that leaves it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Consent {
+    /// A first sign-in: the terms version the person ticked, which KIFF records with the session.
+    Ticked(String),
+    /// A computer that's signed in already and replaces its own session, whose consent went with it.
+    AlreadySignedIn,
+}
+
+/// The consent a claim carries, or none, and then no claim is made: a first sign-in with no ticked
+/// version. Read once, before the code shows, and carried to the claim.
+pub fn consent(replaces_a_session: bool, terms: Option<String>) -> Option<Consent> {
+    if replaces_a_session {
+        return Some(Consent::AlreadySignedIn);
+    }
+    terms.filter(|t| !t.trim().is_empty()).map(Consent::Ticked)
+}
+
+/// Whether a pairing still stands as its session lands. One started signed in already rests on the
+/// session it replaces, by its token: once that one is no longer the kept one (signed out here, or
+/// ended by KIFF), it would be a first sign-in, with no terms ticked for it. One started under the
+/// tick rests on that alone.
+pub fn stands(replaced: Option<&str>, kept: Option<&str>) -> bool {
+    replaced.is_none_or(|old| kept == Some(old))
+}
 
 /// The payload's version (`PairingPayload.v`).
 pub const VERSION: &str = "kiff.pair.v1";
@@ -198,17 +243,16 @@ pub fn qr(text: &str) -> Option<QrModules> {
     })
 }
 
-/// The claim's body (`KIFFClient.claimPairing`): the nonce, the key as the code wrote it, and
-/// the proof.
-pub fn claim_body(nonce: &str, pub_key: &str, proof: &str) -> Value {
-    json!({ "nonce": nonce, "pub": pub_key, "proof": proof })
-}
-
-/// The claim's body from the welcome, after its tick: it also carries the terms version the tick
-/// agreed to, so KIFF records the consent for this computer with the session (kiff/cloud#24). KIFF
-/// checks it before anything is claimed: 409 `terms_outdated` (`is_terms_outdated`).
-pub fn claim_body_with_terms(nonce: &str, pub_key: &str, proof: &str, terms: &str) -> Value {
-    json!({ "nonce": nonce, "pub": pub_key, "proof": proof, "terms_version": terms })
+/// The claim's body (`KIFFClient.claimPairing`): the nonce, the key as the code wrote it, the proof,
+/// and on a first sign-in the terms version ticked, so KIFF records the consent with the session
+/// (kiff/cloud#24). KIFF checks it before anything is claimed: 409 `terms_outdated`
+/// (`is_terms_outdated`).
+pub fn claim_body(nonce: &str, pub_key: &str, proof: &str, consent: &Consent) -> Value {
+    let mut body = json!({ "nonce": nonce, "pub": pub_key, "proof": proof });
+    if let Consent::Ticked(terms) = consent {
+        body["terms_version"] = json!(terms);
+    }
+    body
 }
 
 /// Whether KIFF refused a claim because the terms changed since the tick.
@@ -254,12 +298,9 @@ pub fn claim_body_with_key(
     pub_key: &str,
     proof: &str,
     credential_proof: Value,
-    terms: Option<&str>,
+    consent: &Consent,
 ) -> Value {
-    let mut body = match terms {
-        Some(t) => claim_body_with_terms(nonce, pub_key, proof, t),
-        None => claim_body(nonce, pub_key, proof),
-    };
+    let mut body = claim_body(nonce, pub_key, proof, consent);
     body["credential_proof"] = credential_proof;
     body
 }
@@ -412,6 +453,20 @@ mod tests {
     }
 
     #[test]
+    fn a_first_sign_in_makes_no_claim_without_the_terms_version() {
+        let ticked = Some("2026-12-13".to_string());
+        assert_eq!(
+            consent(false, ticked.clone()),
+            Some(Consent::Ticked("2026-12-13".into()))
+        );
+        assert_eq!(consent(false, None), None);
+        assert_eq!(consent(false, Some(" ".into())), None);
+        assert_eq!(consent(true, None), Some(Consent::AlreadySignedIn));
+        let first = claim_body("n", "p", "pr", &consent(false, ticked).unwrap());
+        assert_eq!(first["terms_version"], "2026-12-13");
+    }
+
+    #[test]
     fn base32_is_rfc_4648_with_no_padding() {
         // RFC 4648 §10's vectors, padding dropped.
         assert_eq!(base32(b""), "");
@@ -542,7 +597,12 @@ mod tests {
     #[test]
     fn a_claim_sends_the_nonce_the_key_and_the_proof() {
         let t = Script::new(vec![session()]);
-        let token = claim(&t, &claim_body("n", "PUB", "PROOF"), None).unwrap();
+        let token = claim(
+            &t,
+            &claim_body("n", "PUB", "PROOF", &Consent::AlreadySignedIn),
+            None,
+        )
+        .unwrap();
         assert_eq!(token.access_token, "tok");
         assert_eq!(token.tenant.as_deref(), Some("t_1"));
         assert_eq!(token.subject.as_deref(), Some("u_1"));
@@ -571,7 +631,12 @@ mod tests {
                 status: 200,
                 body: body.into_bytes(),
             })]);
-            let token = claim(&t, &claim_body("n", "p", "q"), None).unwrap();
+            let token = claim(
+                &t,
+                &claim_body("n", "p", "q", &Consent::AlreadySignedIn),
+                None,
+            )
+            .unwrap();
             assert_eq!(token.approval_mode.as_deref(), mode);
             let session = kept(&token, &key, 1_000);
             assert_eq!(session.approval_mode, ApprovalMode::View, "{mode:?}");
@@ -594,7 +659,12 @@ mod tests {
             status: 200,
             body: br#"{"access_token":"tok","expires_in":60,"approval_mode":"phone"}"#.to_vec(),
         })]);
-        let token = claim(&t, &claim_body("n", "p", "q"), None).unwrap();
+        let token = claim(
+            &t,
+            &claim_body("n", "p", "q", &Consent::AlreadySignedIn),
+            None,
+        )
+        .unwrap();
         let session = kept(&token, &key, 1_000);
         assert_eq!(session.approval_mode, ApprovalMode::Phone);
         assert!(session.approval_mode.is_view_only());
@@ -605,7 +675,7 @@ mod tests {
 
     #[test]
     fn every_answer_the_contract_names() {
-        let body = claim_body("n", "p", "q");
+        let body = claim_body("n", "p", "q", &Consent::AlreadySignedIn);
         let one = |answer| claim(&Script::new(vec![answer]), &body, None);
         assert_eq!(
             one(refused(400, "authorization_pending")),
@@ -646,7 +716,13 @@ mod tests {
             session(),
         ]);
         let clock = Ticks::new();
-        let token = wait(&t, &clock, &claim_body("n", "p", "q"), None).unwrap();
+        let token = wait(
+            &t,
+            &clock,
+            &claim_body("n", "p", "q", &Consent::AlreadySignedIn),
+            None,
+        )
+        .unwrap();
         assert_eq!(token.access_token, "tok");
         let s = Duration::from_secs;
         // One interval before the first claim; slow down adds 5 s for the rest.
@@ -661,7 +737,12 @@ mod tests {
             .collect();
         let t = Script::new(pending);
         let clock = Ticks::new();
-        let got = wait(&t, &clock, &claim_body("n", "p", "q"), None);
+        let got = wait(
+            &t,
+            &clock,
+            &claim_body("n", "p", "q", &Consent::AlreadySignedIn),
+            None,
+        );
         assert_eq!(got, Err(Stopped::Failed(KiffError::Expired)));
         // 100 claims of 3 s is the 5 minutes; none after.
         assert_eq!(t.sent.borrow().len(), 100);
@@ -674,7 +755,12 @@ mod tests {
             refused(400, "authorization_pending"),
             refused(403, "invalid_proof"),
         ]);
-        let got = wait(&t, &Ticks::new(), &claim_body("n", "p", "q"), None);
+        let got = wait(
+            &t,
+            &Ticks::new(),
+            &claim_body("n", "p", "q", &Consent::AlreadySignedIn),
+            None,
+        );
         assert_eq!(
             got,
             Err(Stopped::Failed(KiffError::Server {
@@ -684,14 +770,24 @@ mod tests {
         );
         let t = Script::new(vec![Err(KiffError::Offline)]);
         assert_eq!(
-            wait(&t, &Ticks::new(), &claim_body("n", "p", "q"), None),
+            wait(
+                &t,
+                &Ticks::new(),
+                &claim_body("n", "p", "q", &Consent::AlreadySignedIn),
+                None
+            ),
             Err(Stopped::Failed(KiffError::Offline))
         );
         let t = Script::new(vec![refused(400, "authorization_pending")]);
         let clock = Ticks::new();
         clock.cancel_after.set(Some(1));
         assert_eq!(
-            wait(&t, &clock, &claim_body("n", "p", "q"), None),
+            wait(
+                &t,
+                &clock,
+                &claim_body("n", "p", "q", &Consent::AlreadySignedIn),
+                None
+            ),
             Err(Stopped::Cancelled)
         );
         assert_eq!(t.sent.borrow().len(), 1);
@@ -699,10 +795,12 @@ mod tests {
 
     #[test]
     fn a_claim_after_the_tick_carries_the_terms() {
-        let b = claim_body_with_terms("n", "p", "pr", "2026-11-14");
+        let b = claim_body("n", "p", "pr", &Consent::Ticked("2026-11-14".into()));
         assert_eq!(b["terms_version"], "2026-11-14");
         assert_eq!(b["nonce"], "n");
-        assert!(claim_body("n", "p", "pr").get("terms_version").is_none());
+        assert!(claim_body("n", "p", "pr", &Consent::AlreadySignedIn)
+            .get("terms_version")
+            .is_none());
         assert!(is_terms_outdated(&KiffError::Server {
             status: 409,
             message: "terms_outdated".into()
@@ -749,9 +847,19 @@ mod tests {
             "p",
             "pr",
             json!({"client_data_json":"a"}),
-            Some("2026-11-14"),
+            &Consent::Ticked("2026-11-14".into()),
         );
         assert_eq!(body["credential_proof"]["client_data_json"], "a");
         assert_eq!(body["terms_version"], "2026-11-14");
+    }
+
+    /// Added with the phone while signed in: once that session ended, or another took its place,
+    /// the pairing is a first sign-in nobody ticked the terms for.
+    #[test]
+    fn a_pairing_stands_only_on_the_session_it_was_started_on() {
+        assert!(stands(None, None));
+        assert!(stands(Some("a"), Some("a")));
+        assert!(!stands(Some("a"), None));
+        assert!(!stands(Some("a"), Some("b")));
     }
 }

@@ -144,6 +144,23 @@ pub fn clear() -> Result<(), StoreError> {
     })
 }
 
+/// `kept` was kept a moment, for a sign-in the person had stopped, and is given up: the one it
+/// replaced is back, or none. When it's no longer the one here (signed out meanwhile), nothing is
+/// put back: a session that ended stays ended.
+pub fn give_back(
+    kept: &KeptSession,
+    replaced: Option<&KeptSession>,
+    now: i64,
+) -> Result<(), StoreError> {
+    if !load(now).is_some_and(|here| here.token == kept.token) {
+        return Ok(());
+    }
+    match replaced {
+        Some(old) => save(old, now),
+        None => clear(),
+    }
+}
+
 /// The theme chosen in Account (`ThemePreference`, the iPad's `tafs.theme`): `light`, `dark` or
 /// `system`, kept in the user's config folder. Anything else reads as system.
 pub fn theme() -> String {

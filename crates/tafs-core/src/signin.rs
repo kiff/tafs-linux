@@ -1,11 +1,8 @@
-//! Signing this computer in with KIFF: the device authorization flow the iPad uses
-//! (`KIFFClient.startDeviceSignIn`, `pollDeviceToken`, `AppModel.startSignIn`, `finishSignIn`),
-//! and KIFF's desktop client contract §1.1.
+//! What both ways of signing this computer in share: KIFF's answers and errors, the session it hands
+//! over, and how this computer names its key. The ways themselves are `app_signin` (KIFF's page in
+//! the browser) and `pairing` (the phone), and each carries the terms version the person ticked.
 //!
-//! This is the flow's logic only: what is sent, how each answer reads, and when to poll again.
-//! The app does the HTTP, through [`Transport`], so the whole flow is tested here without KIFF.
-
-use std::time::Duration;
+//! The app does the HTTP, through [`Transport`], so both are tested here without KIFF.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -21,45 +18,8 @@ pub const PLATFORM: &str = "linux";
 /// What KIFF records the device as (`ThisDevice.kiffKind`): a computer is `other`.
 pub const KIFF_KIND: &str = "other";
 
-/// The answer to `POST /v1/auth/device/start` (`KIFFClient.DeviceStart`).
-#[derive(Clone, PartialEq, Eq, Deserialize)]
-pub struct DeviceStart {
-    pub device_code: String,
-    pub user_code: String,
-    pub verification_uri: String,
-    pub verification_uri_complete: String,
-    pub expires_in: i64,
-    pub interval: i64,
-}
-
-impl std::fmt::Debug for DeviceStart {
-    // The device code is a secret until it's used: never printed.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DeviceStart")
-            .field("user_code", &self.user_code)
-            .field("verification_uri_complete", &self.verification_uri_complete)
-            .field("expires_in", &self.expires_in)
-            .field("interval", &self.interval)
-            .finish_non_exhaustive()
-    }
-}
-
-impl DeviceStart {
-    /// The approval page's link in the app's language (`lang`), so KIFF's page speaks it
-    /// whatever the browser's; a link that already names one keeps it (`inAppLanguage`).
-    pub fn in_app_language(mut self, language: &str) -> DeviceStart {
-        let link = &self.verification_uri_complete;
-        let names_one = link.contains("?lang=") || link.contains("&lang=");
-        if !link.is_empty() && !names_one {
-            let sep = if link.contains('?') { '&' } else { '?' };
-            let code = crate::language::kiff_code(language);
-            self.verification_uri_complete = format!("{link}{sep}lang={code}");
-        }
-        self
-    }
-}
-
-/// The answer to `POST /v1/auth/device/token` once approved (`KIFFClient.DeviceToken`).
+/// The session KIFF hands over, whichever way in (`KIFFClient.DeviceToken`): the app token's answer
+/// (`app_signin`) and the pairing claim's (`pairing`).
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct DeviceToken {
     pub access_token: String,
@@ -220,200 +180,18 @@ pub fn is_kiff_link(link: &str) -> bool {
     }
 }
 
-/// `POST /v1/auth/device/start`, read: the code, its link in the app's language.
-pub fn start(
-    t: &dyn Transport,
-    body: &Value,
-    language: &str,
-    w: Option<&WordBook>,
-) -> Result<DeviceStart, KiffError> {
-    let bytes = serde_json::to_vec(body).map_err(|_| KiffError::Unreadable)?;
-    let answer = t.post("/v1/auth/device/start", &bytes)?;
-    if !(200..300).contains(&answer.status) {
-        return Err(refusal(&answer, w));
-    }
-    let start: DeviceStart =
-        serde_json::from_slice(&answer.body).map_err(|_| KiffError::Unreadable)?;
-    if !is_kiff_link(&start.verification_uri_complete) || !is_kiff_link(&start.verification_uri) {
-        return Err(KiffError::Unreadable);
-    }
-    Ok(start.in_app_language(language))
-}
-
-/// One poll (`pollDeviceToken`): the session, or why not yet.
-pub fn poll(
-    t: &dyn Transport,
-    device_code: &str,
-    w: Option<&WordBook>,
-) -> Result<DeviceToken, KiffError> {
-    let bytes = serde_json::to_vec(&json!({ "device_code": device_code }))
-        .map_err(|_| KiffError::Unreadable)?;
-    let answer = t.post("/v1/auth/device/token", &bytes)?;
-    if (200..300).contains(&answer.status) {
-        return serde_json::from_slice(&answer.body).map_err(|_| KiffError::Unreadable);
-    }
-    match refusal(&answer, w) {
-        KiffError::Server {
-            status: 400,
-            message,
-        } => match message.as_str() {
-            "authorization_pending" => Err(KiffError::AuthorizationPending),
-            "slow_down" => Err(KiffError::SlowDown),
-            "expired_token" => Err(KiffError::Expired),
-            _ => Err(KiffError::Server {
-                status: 400,
-                message,
-            }),
-        },
-        other => Err(other),
-    }
-}
-
-/// The least time between two polls, whatever KIFF advertises (`signInMinimumInterval`).
-pub const MINIMUM_INTERVAL: Duration = Duration::from_secs(2);
-
-/// What `slow_down` adds to the wait (`finishSignIn`).
-pub const SLOW_DOWN: Duration = Duration::from_secs(5);
-
-/// The poll's clock and its wait, so tests run it at once.
-pub trait Clock {
-    /// Seconds since the sign-in started.
-    fn elapsed(&self) -> Duration;
-    /// Waits `d`, or less when the person comes back from the browser (`nudgeSignIn`).
-    /// `Err` when the sign-in was cancelled.
-    fn wait(&self, d: Duration) -> Result<(), Cancelled>;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cancelled;
-
-/// Why polling stopped without a session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Stopped {
-    Cancelled,
-    Failed(KiffError),
-}
-
-/// `finishSignIn`: polls until the person approves, waiting the interval (at least 2 s) before
-/// each try and 5 s more on `slow_down`. A dropped connection or a 5xx/429 asks again; the code
-/// running out, or any other refusal, stops it.
-pub fn finish(
-    t: &dyn Transport,
-    clock: &dyn Clock,
-    start: &DeviceStart,
-    w: Option<&WordBook>,
-) -> Result<DeviceToken, Stopped> {
-    let mut interval = Duration::from_secs(start.interval.max(0) as u64).max(MINIMUM_INTERVAL);
-    let deadline = Duration::from_secs(start.expires_in.max(0) as u64);
-    while clock.elapsed() < deadline {
-        clock.wait(interval).map_err(|_| Stopped::Cancelled)?;
-        match poll(t, &start.device_code, w) {
-            Ok(token) => return Ok(token),
-            Err(KiffError::AuthorizationPending) => continue,
-            Err(KiffError::SlowDown) => interval += SLOW_DOWN,
-            Err(e) if e.transient() => continue,
-            Err(e) => return Err(Stopped::Failed(e)),
-        }
-    }
-    Err(Stopped::Failed(KiffError::Expired))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
-
-    struct Script {
-        answers: RefCell<Vec<Result<Answer, KiffError>>>,
-        sent: RefCell<Vec<(String, Value)>>,
-    }
-
-    impl Script {
-        fn new(answers: Vec<Result<Answer, KiffError>>) -> Script {
-            Script {
-                answers: RefCell::new(answers),
-                sent: RefCell::new(vec![]),
-            }
-        }
-    }
-
-    impl Transport for Script {
-        fn post(&self, path: &str, body: &[u8]) -> Result<Answer, KiffError> {
-            self.sent
-                .borrow_mut()
-                .push((path.to_string(), serde_json::from_slice(body).unwrap()));
-            self.answers.borrow_mut().remove(0)
-        }
-    }
-
-    struct Fake {
-        now: Cell<u64>,
-        waits: RefCell<Vec<u64>>,
-    }
-
-    impl Clock for Fake {
-        fn elapsed(&self) -> Duration {
-            Duration::from_secs(self.now.get())
-        }
-        fn wait(&self, d: Duration) -> Result<(), Cancelled> {
-            self.now.set(self.now.get() + d.as_secs());
-            self.waits.borrow_mut().push(d.as_secs());
-            Ok(())
-        }
-    }
-
-    fn ok(v: Value) -> Result<Answer, KiffError> {
-        Ok(Answer {
-            status: 200,
-            body: serde_json::to_vec(&v).unwrap(),
-        })
-    }
-
-    fn err(status: u16, error: &str) -> Result<Answer, KiffError> {
-        Ok(Answer {
-            status,
-            body: serde_json::to_vec(&json!({ "error": error })).unwrap(),
-        })
-    }
-
-    fn started() -> Value {
-        json!({
-            "device_code": "secret-device-code",
-            "user_code": "ABCD-EFGH",
-            "verification_uri": "https://app.kiff.dev/device",
-            "verification_uri_complete": "https://app.kiff.dev/device?code=ABCD-EFGH",
-            "expires_in": 600,
-            "interval": 5
-        })
-    }
 
     #[test]
-    fn start_sends_a_passkey_only_software_key_linux_start() {
+    fn this_computers_key_is_named_as_a_passkey_only_software_key() {
         let body = start_body("KEY", "tafs on this computer");
         assert_eq!(body["platform"], "linux");
         assert_eq!(body["kind"], "other");
         assert_eq!(body["approval"], "passkey");
         assert_eq!(body["key_store"], "software");
         assert!(body.get("approval_public_key").is_none());
-        let t = Script::new(vec![ok(started())]);
-        let s = start(&t, &body, "fr", None).unwrap();
-        assert_eq!(t.sent.borrow()[0].0, "/v1/auth/device/start");
-        assert_eq!(
-            s.verification_uri_complete,
-            "https://app.kiff.dev/device?code=ABCD-EFGH&lang=fr"
-        );
-        assert!(!format!("{s:?}").contains("secret-device-code"));
-    }
-
-    #[test]
-    fn a_link_that_names_a_language_keeps_it() {
-        let mut v = started();
-        v["verification_uri_complete"] = json!("https://app.kiff.dev/device?code=X&lang=de");
-        let s: DeviceStart = serde_json::from_value(v).unwrap();
-        assert_eq!(
-            s.in_app_language("fr").verification_uri_complete,
-            "https://app.kiff.dev/device?code=X&lang=de"
-        );
     }
 
     #[test]
@@ -431,108 +209,36 @@ mod tests {
         ] {
             assert!(!is_kiff_link(bad), "{bad}");
         }
-        let mut v = started();
-        v["verification_uri_complete"] = json!("https://evilkiff.dev/device");
-        let t = Script::new(vec![ok(v)]);
-        assert_eq!(
-            start(&t, &start_body("K", "n"), "en", None),
-            Err(KiffError::Unreadable)
-        );
     }
 
+    /// A session is minted only by the two ways that carry the terms version the person ticked: the
+    /// app token (`app_signin::Attempt::token_body` takes it) and the pairing claim
+    /// (`pairing::Consent`). KIFF's device-code routes record no consent, so nothing here names
+    /// them.
     #[test]
-    fn a_refused_start_is_kiffs_status_and_code() {
-        let t = Script::new(vec![err(400, "invalid_device_name")]);
-        assert_eq!(
-            start(&t, &start_body("K", ""), "en", None),
-            Err(KiffError::Server {
-                status: 400,
-                message: "invalid_device_name".into()
-            })
-        );
-    }
-
-    #[test]
-    fn polls_until_approved_slowing_down_when_asked() {
-        let token = json!({ "access_token": "tok", "token_type": "Bearer", "expires_in": 7776000, "tenant": "t1", "subject": "s", "approval_mode": "view" });
-        let t = Script::new(vec![
-            err(400, "authorization_pending"),
-            err(400, "slow_down"),
-            err(503, "unavailable"),
-            Err(KiffError::Offline),
-            ok(token),
-        ]);
-        let clock = Fake {
-            now: Cell::new(0),
-            waits: RefCell::new(vec![]),
-        };
-        let s: DeviceStart = serde_json::from_value(started()).unwrap();
-        let got = finish(&t, &clock, &s, None).unwrap();
-        assert_eq!(got.approval_mode.as_deref(), Some("view"));
-        assert_eq!(*clock.waits.borrow(), vec![5, 5, 10, 10, 10]);
-        assert!(
-            t.sent
-                .borrow()
-                .iter()
-                .all(|(p, b)| p == "/v1/auth/device/token"
-                    && b["device_code"] == "secret-device-code")
-        );
-        assert!(!format!("{got:?}").contains("tok"));
-    }
-
-    #[test]
-    fn the_interval_is_at_least_two_seconds() {
-        let mut v = started();
-        v["interval"] = json!(0);
-        let s: DeviceStart = serde_json::from_value(v).unwrap();
-        let t = Script::new(vec![ok(json!({ "access_token": "x" }))]);
-        let clock = Fake {
-            now: Cell::new(0),
-            waits: RefCell::new(vec![]),
-        };
-        finish(&t, &clock, &s, None).unwrap();
-        assert_eq!(*clock.waits.borrow(), vec![2]);
-    }
-
-    #[test]
-    fn stops_on_expiry_and_on_a_refusal() {
-        let s: DeviceStart = serde_json::from_value(started()).unwrap();
-        let t = Script::new(vec![err(400, "expired_token")]);
-        let clock = Fake {
-            now: Cell::new(0),
-            waits: RefCell::new(vec![]),
-        };
-        assert_eq!(
-            finish(&t, &clock, &s, None),
-            Err(Stopped::Failed(KiffError::Expired))
-        );
-
-        let t = Script::new(vec![err(403, "denied")]);
-        let clock = Fake {
-            now: Cell::new(0),
-            waits: RefCell::new(vec![]),
-        };
-        assert_eq!(
-            finish(&t, &clock, &s, None),
-            Err(Stopped::Failed(KiffError::Server {
-                status: 403,
-                message: "denied".into()
-            }))
-        );
-
-        // The 10 minutes run out while it's pending.
-        let answers = (0..200)
-            .map(|_| err(400, "authorization_pending"))
-            .collect();
-        let t = Script::new(answers);
-        let clock = Fake {
-            now: Cell::new(0),
-            waits: RefCell::new(vec![]),
-        };
-        assert_eq!(
-            finish(&t, &clock, &s, None),
-            Err(Stopped::Failed(KiffError::Expired))
-        );
-        assert_eq!(clock.waits.borrow().len(), 120);
+    fn no_way_in_goes_round_the_terms_tick() {
+        // Its sign-out (`/v1/auth/device/logout`) ends a session, and stays.
+        let routes = ["start", "token"].map(|r| ["/v1/auth/device", r].join("/"));
+        let root = env!("CARGO_MANIFEST_DIR");
+        let mut stack: Vec<std::path::PathBuf> = vec![
+            format!("{root}/src").into(),
+            format!("{root}/../tafs-app/src").into(),
+        ];
+        let mut read = 0;
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let code = std::fs::read_to_string(&path).unwrap();
+                    for route in &routes {
+                        assert!(!code.contains(route), "{route}: {}", path.display());
+                    }
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 100, "both crates' files were read: {read}");
     }
 }

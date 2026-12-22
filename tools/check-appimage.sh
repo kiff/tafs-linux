@@ -83,7 +83,7 @@ shot() { # name, then the app's arguments: its screenshot, and what GTK said whi
   test -s "$out/$name.png"
 }
 shot first-screen
-shot sign-in --page sign-in
+shot welcome-ticked --page welcome-ticked
 shot sample --sample --signed-in
 if grep -h "Failed to load icon" "$work"/*.log | sort -u | grep . >&2; then
   echo "GTK couldn't load those icons." >&2
