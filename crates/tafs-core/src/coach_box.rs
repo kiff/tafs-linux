@@ -1,6 +1,8 @@
 //! What's written in Coach's box, kept for the conversation it was written in. A conversation has
 //! one box from the moment it opens; the id tafs cloud gives it later is noted beside the box and
-//! never moves it, so words typed after Send, or while the latest chat is still being read, stay.
+//! never moves it, so words typed after Send stay. Whoever holds a box, a page or a send on its way,
+//! holds its `BoxId`: none of this knows which box is on screen. Two boxes that turn out to be the
+//! same chat's become one, and an id of either finds it.
 
 /// Where a box was opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,61 +18,120 @@ pub enum Place {
 }
 
 #[derive(Debug, Clone)]
-struct Kept {
-    place: Place,
-    words: String,
+enum Slot {
+    Kept {
+        place: Place,
+        /// Its first message is on its way: the next new conversation is another one.
+        sending: bool,
+        words: String,
+    },
+    /// The same chat as another box, which has its words.
+    Joined(usize),
 }
 
 /// One conversation's box, in one sign-in's run of them: after a sign-out it names none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct BoxId {
     run: u64,
     at: usize,
 }
 
-/// Coach's boxes while a person is signed in, and which one is on screen.
-#[derive(Debug, Clone)]
+/// Coach's boxes while a person is signed in.
+#[derive(Debug, Clone, Default)]
 pub struct Boxes {
     run: u64,
-    kept: Vec<Kept>,
-    shown: usize,
+    kept: Vec<Slot>,
 }
 
-impl Default for Boxes {
-    fn default() -> Boxes {
-        Boxes {
-            run: 0,
-            kept: vec![Kept {
-                place: Place::Latest,
-                words: String::new(),
-            }],
-            shown: 0,
-        }
+/// Both, the first written first: nothing the person wrote goes without them seeing it.
+fn both(first: String, then: &str) -> String {
+    match (first.trim().is_empty(), then.trim().is_empty()) {
+        (true, _) => then.to_string(),
+        (_, true) => first,
+        _ => format!("{first}\n{then}"),
     }
 }
 
 impl Boxes {
-    /// Opens the conversation at `place`: its own box as it was left, or an empty one.
-    pub fn open(&mut self, place: Place) -> &str {
-        self.shown = match self.kept.iter().position(|k| k.place == place) {
-            Some(at) => at,
-            None => {
-                self.kept.push(Kept {
-                    place,
-                    words: String::new(),
-                });
-                self.kept.len() - 1
-            }
-        };
-        self.words()
+    /// The conversation opened at `place`: its own box as it was left, or an empty one.
+    pub fn open(&mut self, place: Place) -> BoxId {
+        let at = self.waiting(&place, None).unwrap_or_else(|| {
+            self.kept.push(Slot::Kept {
+                place,
+                sending: false,
+                words: String::new(),
+            });
+            self.kept.len() - 1
+        });
+        self.id(at)
     }
 
-    /// The box on screen, to give words back to later: a send that fails after the person has gone
-    /// to another conversation puts them where they were written.
-    pub fn shown(&self) -> BoxId {
-        BoxId {
-            run: self.run,
-            at: self.shown,
+    /// The box `id` is now, once joined with another; none after a sign-out.
+    pub fn now(&self, id: BoxId) -> Option<BoxId> {
+        self.at(id).map(|at| self.id(at))
+    }
+
+    pub fn words(&self, id: BoxId) -> &str {
+        match self.at(id).map(|at| &self.kept[at]) {
+            Some(Slot::Kept { words, .. }) => words,
+            _ => "",
+        }
+    }
+
+    /// What the person typed, or an opener's words for it.
+    pub fn write(&mut self, id: BoxId, to: &str) {
+        if let Some(Slot::Kept { words, .. }) = self.at(id).map(|at| &mut self.kept[at]) {
+            *words = to.to_string();
+        }
+    }
+
+    /// A message leaves box `id`: what's typed there now is this conversation's, and the next new one
+    /// has a box of its own.
+    pub fn sending(&mut self, id: BoxId) {
+        let Some(at) = self.at(id) else { return };
+        if let Slot::Kept { place, sending, .. } = &mut self.kept[at] {
+            *sending = matches!(place, Place::New | Place::Improve(_));
+        }
+    }
+
+    /// The conversation in box `id` is tafs cloud's chat `session`. Where that chat has a box already,
+    /// it's the one that stays: what was written here since goes after what it held.
+    pub fn named(&mut self, id: BoxId, session: &str) {
+        let Some(at) = self.at(id) else { return };
+        let chat = Place::Chat(session.to_string());
+        if let Some(noted) = self.waiting(&chat, Some(at)) {
+            let since = self.join(at, noted);
+            if let Slot::Kept { words, .. } = &mut self.kept[noted] {
+                *words = both(std::mem::take(words), &since);
+            }
+        } else if let Slot::Kept { place, sending, .. } = &mut self.kept[at] {
+            (*place, *sending) = (chat, false);
+        }
+    }
+
+    /// The message that left box `id` made no chat: the box is again where it was opened, before what's
+    /// in one opened there since.
+    pub fn not_sent(&mut self, id: BoxId) {
+        let Some(at) = self.at(id) else { return };
+        let place = match &mut self.kept[at] {
+            Slot::Kept { place, sending, .. } if *sending => {
+                *sending = false;
+                place.clone()
+            }
+            _ => return,
+        };
+        if let Some(since) = self.waiting(&place, Some(at)) {
+            let before = self.join(at, since);
+            if let Slot::Kept { words, .. } = &mut self.kept[since] {
+                *words = both(before, words);
+            }
+        }
+    }
+
+    /// The words a send didn't take, back in the box they came from, before what's been written since.
+    pub fn give_back(&mut self, id: BoxId, sent: &str) {
+        if let Some(Slot::Kept { words, .. }) = self.at(id).map(|at| &mut self.kept[at]) {
+            *words = both(sent.to_string(), words);
         }
     }
 
@@ -79,53 +140,36 @@ impl Boxes {
     pub fn forget(&mut self) {
         *self = Boxes {
             run: self.run + 1,
-            ..Boxes::default()
+            kept: Vec::new(),
         };
+    }
+
+    fn id(&self, at: usize) -> BoxId {
+        BoxId { run: self.run, at }
     }
 
     /// Where box `id` is kept, while its sign-in lasts.
     fn at(&self, id: BoxId) -> Option<usize> {
-        (id.run == self.run && id.at < self.kept.len()).then_some(id.at)
-    }
-
-    pub fn words(&self) -> &str {
-        &self.kept[self.shown].words
-    }
-
-    /// What the person typed, or an opener's words for it.
-    pub fn write(&mut self, words: &str) {
-        self.kept[self.shown].words = words.to_string();
-    }
-
-    /// The conversation in box `of` is tafs cloud's chat `session`. Its box stays its own. Where
-    /// that chat had one already (read as the latest after it was opened by name), the words typed
-    /// now stand, and the older ones fill a box still empty: that older box, for its files to follow.
-    pub fn named(&mut self, of: BoxId, session: &str) -> Option<BoxId> {
-        let of = self.at(of)?;
-        let place = Place::Chat(session.to_string());
-        if self.kept[of].place == place {
-            return None;
+        let mut at = (id.run == self.run && id.at < self.kept.len()).then_some(id.at)?;
+        while let Slot::Joined(to) = self.kept[at] {
+            at = to;
         }
-        let older = self.kept.iter().position(|k| k.place == place);
-        if let Some(older) = older {
-            let words = std::mem::take(&mut self.kept[older].words);
-            if self.kept[of].words.is_empty() {
-                self.kept[of].words = words;
-            }
-            // Left with no conversation: `Latest` is only ever the first box of a run.
-            self.kept[older].place = Place::Latest;
-        }
-        self.kept[of].place = place;
-        older.map(|at| BoxId { run: self.run, at })
+        Some(at)
     }
 
-    /// The words a send didn't take, back in the box they came from, unless something has been
-    /// written there since.
-    pub fn give_back(&mut self, to: BoxId, words: &str) {
-        let Some(to) = self.at(to) else { return };
-        let k = &mut self.kept[to];
-        if k.words.is_empty() {
-            k.words = words.to_string();
+    /// The box a conversation opened at `wanted` has, `but` for one.
+    fn waiting(&self, wanted: &Place, but: Option<usize>) -> Option<usize> {
+        self.kept.iter().enumerate().position(|(at, s)| {
+            Some(at) != but
+                && matches!(s, Slot::Kept { place, sending: false, .. } if place == wanted)
+        })
+    }
+
+    /// Box `at` is box `to` from now on; the words it held.
+    fn join(&mut self, at: usize, to: usize) -> String {
+        match std::mem::replace(&mut self.kept[at], Slot::Joined(to)) {
+            Slot::Kept { words, .. } => words,
+            Slot::Joined(_) => String::new(),
         }
     }
 }
@@ -138,88 +182,146 @@ mod tests {
         Place::Improve(id.into())
     }
 
+    fn chat(id: &str) -> Place {
+        Place::Chat(id.into())
+    }
+
+    fn left(b: &mut Boxes, place: Place) -> String {
+        let at = b.open(place);
+        b.words(at).to_string()
+    }
+
     #[test]
     fn a_job_written_for_one_taf_never_waits_for_another() {
         let mut b = Boxes::default();
-        b.open(Place::New);
-        b.write("Chase late invoices.");
-        assert_eq!(b.open(improve("bookings")), "");
-        b.write("Ask me first.");
-        assert_eq!(b.open(improve("refunds")), "");
+        let new = b.open(Place::New);
+        b.write(new, "Chase late invoices.");
+        let bookings = b.open(improve("bookings"));
+        assert_eq!(b.words(bookings), "");
+        b.write(bookings, "Ask me first.");
+        assert_eq!(left(&mut b, improve("refunds")), "");
         // Back to each: what was written is there.
-        assert_eq!(b.open(Place::New), "Chase late invoices.");
-        assert_eq!(b.open(improve("bookings")), "Ask me first.");
+        assert_eq!(left(&mut b, Place::New), "Chase late invoices.");
+        assert_eq!(left(&mut b, improve("bookings")), "Ask me first.");
     }
 
     #[test]
     fn words_typed_before_the_chat_has_its_id_stay() {
         let mut b = Boxes::default();
-        b.open(Place::New);
-        let sent_from = b.shown();
-        b.write("");
-        b.write("only up to €50");
-        assert_eq!(b.named(sent_from, "s1"), None);
-        assert_eq!(b.words(), "only up to €50");
+        let new = b.open(Place::New);
+        b.sending(new);
+        b.write(new, "only up to €50");
+        b.named(new, "s1");
+        assert_eq!(b.words(new), "only up to €50");
         // The next new conversation is empty, and the chat opened by its id has its words.
-        assert_eq!(b.open(Place::New), "");
-        assert_eq!(b.open(Place::Chat("s1".into())), "only up to €50");
+        assert_eq!(left(&mut b, Place::New), "");
+        assert_eq!(left(&mut b, chat("s1")), "only up to €50");
     }
 
     #[test]
-    fn words_typed_while_the_latest_chat_is_read_stay() {
+    fn a_new_conversation_left_before_its_answer_keeps_its_words_from_the_next() {
         let mut b = Boxes::default();
-        b.write("How is it going?");
-        b.named(b.shown(), "s1");
-        assert_eq!(b.words(), "How is it going?");
-        b.open(Place::New);
-        assert_eq!(b.open(Place::Chat("s1".into())), "How is it going?");
+        let first = b.open(Place::New);
+        b.sending(first);
+        b.write(first, "only up to €50");
+        let second = b.open(Place::New);
+        assert_eq!(b.words(second), "");
+        b.write(second, "Book the van.");
+        // The first one's answer names the first one's box, whichever is on screen.
+        b.named(first, "s1");
+        assert_eq!(b.words(second), "Book the van.");
+        assert_eq!(left(&mut b, Place::New), "Book the van.");
+        assert_eq!(left(&mut b, chat("s1")), "only up to €50");
     }
 
     #[test]
-    fn an_older_box_of_the_same_chat_is_never_lost_nor_put_over_newer_words() {
-        for (typed, shows) in [("", "older"), ("newer", "newer")] {
+    fn a_late_answer_names_its_own_box_and_leaves_the_one_on_screen() {
+        let mut b = Boxes::default();
+        let first = b.open(chat("s1"));
+        b.write(first, "and the invoices");
+        // Coach closed, and opened again to improve a taf: another page, another box.
+        let second = b.open(improve("bookings"));
+        b.write(second, "Ask me first.");
+        b.named(first, "s1");
+        assert_eq!(b.words(second), "Ask me first.");
+        assert_eq!(left(&mut b, improve("bookings")), "Ask me first.");
+        assert_eq!(left(&mut b, chat("s1")), "and the invoices");
+    }
+
+    #[test]
+    fn the_latest_chat_keeps_its_older_box_and_what_was_typed_while_it_was_read() {
+        for (older, typed, shows) in [
+            ("", "", ""),
+            ("older", "", "older"),
+            ("", "newer", "newer"),
+            ("older", "newer", "older\nnewer"),
+        ] {
             let mut b = Boxes::default();
-            b.open(Place::Chat("s1".into()));
-            let older = b.shown();
-            b.write("older");
-            b.open(Place::New);
-            b.write(typed);
-            assert_eq!(b.named(b.shown(), "s1"), Some(older));
-            assert_eq!(b.words(), shows);
-            assert_eq!(b.open(Place::Chat("s1".into())), shows);
+            let noted = b.open(chat("s1"));
+            b.write(noted, older);
+            let latest = b.open(Place::Latest);
+            b.write(latest, typed);
+            b.named(latest, "s1");
+            assert_eq!(b.now(latest), Some(noted));
+            assert_eq!(b.words(latest), shows);
+            // One box from here on, by either id, and the next opening waits on a box of its own.
+            b.write(latest, "both");
+            assert_eq!(b.words(noted), "both");
+            assert_eq!(left(&mut b, Place::Latest), "");
+            assert_eq!(left(&mut b, chat("s1")), "both");
         }
+    }
+
+    #[test]
+    fn a_failed_send_gives_its_words_back_where_they_were_written() {
+        let mut b = Boxes::default();
+        let from = b.open(improve("bookings"));
+        b.write(from, "");
+        b.sending(from);
+        let other = b.open(improve("refunds"));
+        b.not_sent(from);
+        b.give_back(from, "Move Tuesday's booking");
+        assert_eq!(b.words(other), "");
+        assert_eq!(left(&mut b, improve("bookings")), "Move Tuesday's booking");
+        // Something written since is kept too, after them.
+        b.write(from, "and tell them");
+        b.give_back(from, "Move it");
+        assert_eq!(b.words(from), "Move it\nand tell them");
+    }
+
+    #[test]
+    fn a_new_conversation_that_was_never_made_joins_the_one_opened_since() {
+        let mut b = Boxes::default();
+        let first = b.open(Place::New);
+        b.sending(first);
+        b.write(first, "only up to €50");
+        let second = b.open(Place::New);
+        b.write(second, "Book the van.");
+        b.not_sent(first);
+        b.give_back(first, "Set up refunds");
+        assert_eq!(
+            b.words(second),
+            "Set up refunds\nonly up to €50\nBook the van."
+        );
+        assert_eq!(b.now(first), Some(second));
     }
 
     #[test]
     fn nothing_of_one_account_reaches_the_next() {
         let mut b = Boxes::default();
-        b.open(Place::New);
-        b.write("Set up refunds");
-        let from = b.shown();
+        let from = b.open(Place::New);
+        b.write(from, "Set up refunds");
+        b.sending(from);
         b.forget();
-        assert_eq!(b.words(), "");
-        assert_eq!(b.open(Place::New), "");
-        // The last account's send fails after the next one signed in.
+        let next = b.open(Place::New);
+        assert_eq!(b.words(next), "");
+        // The last account's send ends after the next one signed in.
+        b.not_sent(from);
         b.give_back(from, "Set up refunds");
-        assert_eq!(b.named(from, "s1"), None);
-        assert_eq!(b.words(), "");
-        assert_eq!(b.open(Place::Chat("s1".into())), "");
-    }
-
-    #[test]
-    fn a_failed_send_gives_the_words_back_where_they_were_written() {
-        let mut b = Boxes::default();
-        b.open(Place::New);
-        b.write("Set up refunds");
-        let from = b.shown();
-        b.write("");
-        b.open(improve("bookings"));
-        b.give_back(from, "Set up refunds");
-        assert_eq!(b.words(), "");
-        assert_eq!(b.open(Place::New), "Set up refunds");
-        // Written since: the newer words stand.
-        b.write("Something else");
-        b.give_back(from, "Set up refunds");
-        assert_eq!(b.words(), "Something else");
+        b.named(from, "s1");
+        b.write(from, "refunds");
+        assert_eq!(b.now(from), None);
+        assert_eq!(b.words(next), "");
+        assert_eq!(left(&mut b, chat("s1")), "");
     }
 }

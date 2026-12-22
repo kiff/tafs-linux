@@ -37,30 +37,54 @@ pub struct Tray {
     files: RefCell<Files>,
     /// The paperclip that shows it, told when it changes.
     shown_by: RefCell<std::rc::Weak<Attach>>,
+    /// The tray its files went to, once both turned out to be the same chat's: what's still going up
+    /// ends there.
+    joined: RefCell<Option<Rc<Tray>>>,
 }
 
 impl Tray {
-    pub fn is_empty(&self) -> bool {
-        self.files.borrow().is_empty()
+    /// The tray this one is now.
+    fn now(self: &Rc<Self>) -> Rc<Tray> {
+        let mut t = self.clone();
+        loop {
+            let to = t.joined.borrow().clone();
+            match to {
+                Some(to) => t = to,
+                None => return t,
+            }
+        }
+    }
+
+    pub fn is_empty(self: &Rc<Self>) -> bool {
+        self.now().files.borrow().is_empty()
     }
 
     /// The files a message didn't take, back where they were picked.
-    pub fn put_back(&self, taken: Vec<Pending>) {
-        self.files.borrow_mut().put_back(taken);
-        self.changed();
+    pub fn put_back(self: &Rc<Self>, taken: Vec<Pending>) {
+        self.change(|f| f.put_back(taken));
     }
 
-    /// `older`'s files into this tray, for the same conversation.
-    pub fn take_in(&self, older: &Tray) {
-        let files = std::mem::take(&mut older.files.borrow_mut().files);
-        self.files.borrow_mut().put_back(files);
-        self.changed();
+    /// These files are `to`'s from now on, after the ones it has.
+    pub fn join(self: &Rc<Self>, to: &Rc<Tray>) {
+        let (from, to) = (self.now(), to.now());
+        if Rc::ptr_eq(&from, &to) {
+            return;
+        }
+        let files = from.files.take();
+        *from.joined.borrow_mut() = Some(to.clone());
+        to.change(|f| f.take_in(files));
     }
 
     /// `refuseFile`: said in the tray, never uploaded.
-    fn refuse(&self, why: String) {
-        self.files.borrow_mut().refuse(why);
-        self.changed();
+    fn refuse(self: &Rc<Self>, why: String) {
+        self.change(|f| f.refuse(why));
+    }
+
+    fn change<T>(self: &Rc<Self>, change: impl FnOnce(&mut Files) -> T) -> T {
+        let t = self.now();
+        let out = change(&mut t.files.borrow_mut());
+        t.changed();
+        out
     }
 
     fn changed(&self) {
@@ -153,7 +177,11 @@ impl Attach {
 
     /// The tray on screen: what an upload or a send holds from its start.
     pub fn held(&self) -> Rc<Tray> {
-        self.files.borrow().clone()
+        self.files.borrow().now()
+    }
+
+    pub fn shows(&self, tray: &Rc<Tray>) -> bool {
+        Rc::ptr_eq(&self.files.borrow(), tray)
     }
 
     /// Shows a conversation's own tray in place of the one on screen, which keeps its files.
@@ -201,7 +229,7 @@ impl Attach {
         let (p, held) = (self.clone(), self.held());
         dialog.open_multiple(window.as_ref(), gio::Cancellable::NONE, move |picked| {
             let Ok(list) = picked else { return };
-            let room = held.files.borrow().room();
+            let room = held.now().files.borrow().room();
             let files: Vec<gio::File> = (0..list.n_items())
                 .filter_map(|i| list.item(i).and_downcast::<gio::File>())
                 .take(room.max(1))
@@ -214,7 +242,7 @@ impl Attach {
     }
 
     /// One file picked: read, made ready, added to the tray and sent up.
-    async fn add_file(self: &Rc<Self>, held: &Tray, file: gio::File, photo: bool, n: usize) {
+    async fn add_file(self: &Rc<Self>, held: &Rc<Tray>, file: gio::File, photo: bool, n: usize) {
         let w = &self.w;
         let name = file
             .basename()
@@ -280,9 +308,8 @@ impl Attach {
 
     /// `attach`: in the tray at once, going up; declared to tafs cloud, then its bytes to
     /// storage. One that can't go says why, and is left out of the message.
-    async fn attach(self: &Rc<Self>, held: &Tray, file: Prepared) {
-        let added = held.files.borrow_mut().add(&self.w, &file);
-        held.changed();
+    async fn attach(self: &Rc<Self>, held: &Rc<Tray>, file: Prepared) {
+        let added = held.change(|f| f.add(&self.w, &file));
         let Ok(Some(id)) = added else { return };
         let Some(t) = self.target.borrow().clone() else {
             // A screenshot's: nothing is sent, so it stays going up.
@@ -292,8 +319,7 @@ impl Attach {
         let state = gio::spawn_blocking(move || upload(&w, &t, &file))
             .await
             .unwrap_or_else(|_| State::Failed(String::new()));
-        held.files.borrow_mut().settle(id, state);
-        held.changed();
+        held.change(|f| f.settle(id, state));
     }
 
     /// `openFile`: a file sent in this chat, read from tafs cloud (only the person's own), saved
@@ -707,5 +733,51 @@ mod opened_tests {
         assert!(!dir.exists());
         clear_opened_in(&dir);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick(t: &Rc<Tray>, name: &str) -> u64 {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let file = Prepared {
+            name: name.into(),
+            media_type: "image/jpeg".into(),
+            data: vec![1],
+            thumbnail: None,
+        };
+        t.change(|f| f.add(&w, &file)).unwrap().unwrap()
+    }
+
+    fn states(t: &Rc<Tray>) -> Vec<(String, bool)> {
+        let t = t.now();
+        let files = t.files.borrow();
+        let state = |f: &Pending| (f.name.clone(), f.state == State::Uploading);
+        files.files.iter().map(state).collect()
+    }
+
+    /// Coach opened again on its latest chat: two trays turn out to be the same chat's.
+    #[test]
+    fn a_file_still_going_up_ends_in_the_tray_its_chat_kept() {
+        let (kept, since): (Rc<Tray>, Rc<Tray>) = Default::default();
+        let invoice = pick(&kept, "invoice.jpg");
+        let photo = pick(&since, "photo.jpg");
+        assert_ne!(invoice, photo);
+        since.join(&kept);
+        // Each upload holds the tray it began in, and settles its own file alone.
+        since.change(|f| f.settle(photo, State::Failed("no".into())));
+        let both = |i, p| vec![("invoice.jpg".to_string(), i), ("photo.jpg".to_string(), p)];
+        assert_eq!(states(&kept), both(true, false));
+        kept.change(|f| f.settle(invoice, State::Failed("no".into())));
+        assert_eq!(states(&since), both(false, false));
+        // One picked since is a file of its own, by either tray.
+        let third = pick(&since, "third.jpg");
+        kept.change(|f| f.remove(third));
+        assert_eq!(states(&since), both(false, false));
+        // Joined once is joined for good, and never with itself.
+        kept.join(&since);
+        assert_eq!(states(&kept), both(false, false));
     }
 }
