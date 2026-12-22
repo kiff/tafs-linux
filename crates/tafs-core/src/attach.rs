@@ -357,7 +357,12 @@ pub struct Files {
     pub files: Vec<Pending>,
     /// Why a file wasn't added, or a message with files didn't go.
     pub notice: Option<String>,
-    next: u64,
+}
+
+/// A file's number, one count for the app: a file moved to another tray never shares one.
+fn next_id() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
 impl Files {
@@ -372,15 +377,15 @@ impl Files {
             )?);
             return Ok(None);
         }
-        self.next += 1;
+        let id = next_id();
         self.files.push(Pending {
-            id: self.next,
+            id,
             name: file.name.clone(),
             media_type: file.media_type.clone(),
             thumbnail: file.thumbnail.clone(),
             state: State::Uploading,
         });
-        Ok(Some(self.next))
+        Ok(Some(id))
     }
 
     /// The upload's end: ready, or why not. A file removed meanwhile stays removed.
@@ -441,6 +446,12 @@ impl Files {
         }
         let since = std::mem::take(&mut self.files);
         self.files = taken.into_iter().chain(since).collect();
+    }
+
+    /// Another tray's files, picked for the same conversation, after these.
+    pub fn take_in(&mut self, since: Files) {
+        self.files.extend(since.files);
+        self.notice = since.notice.or(self.notice.take());
     }
 }
 

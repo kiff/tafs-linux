@@ -283,6 +283,22 @@ pub fn sent(body: &[u8]) -> Option<Sent> {
     .ok()
 }
 
+/// Whether tafs cloud took a message, whatever is on screen by then: the chat it went into where the
+/// answer says, or none when it wasn't taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Went {
+    Taken(Option<String>),
+    NotTaken,
+}
+
+pub fn went(status: u16, body: &[u8]) -> Went {
+    if (200..300).contains(&status) {
+        Went::Taken(sent(body).map(|s| s.session))
+    } else {
+        Went::NotTaken
+    }
+}
+
 /// What tafs cloud did with words written to the run at work (`Steered`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Steered {
@@ -1943,6 +1959,17 @@ mod tests {
         );
         let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         file["answer"].clone()
+    }
+
+    #[test]
+    fn a_message_tafs_cloud_answered_is_taken_even_when_its_answer_cant_be_read() {
+        let body = br#"{"session":"s1","new_session":true}"#;
+        assert_eq!(went(200, body), Went::Taken(Some("s1".into())));
+        // Taken all the same: given back, its words would be sent twice.
+        assert_eq!(went(202, b"{}"), Went::Taken(None));
+        for refused in [401, 402, 429, 500] {
+            assert_eq!(went(refused, body), Went::NotTaken);
+        }
     }
 
     #[test]

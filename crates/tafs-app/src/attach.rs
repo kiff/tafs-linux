@@ -30,12 +30,78 @@ pub struct Target {
     pub taf: String,
 }
 
+/// The files picked for one conversation's next message. An upload or a send holds the tray it began
+/// in, so what ends after the person has gone to another conversation lands where it was picked.
+#[derive(Default)]
+pub struct Tray {
+    files: RefCell<Files>,
+    /// The paperclip that shows it, told when it changes.
+    shown_by: RefCell<std::rc::Weak<Attach>>,
+    /// The tray its files went to, once both turned out to be the same chat's: what's still going up
+    /// ends there.
+    joined: RefCell<Option<Rc<Tray>>>,
+}
+
+impl Tray {
+    /// The tray this one is now.
+    fn now(self: &Rc<Self>) -> Rc<Tray> {
+        let mut t = self.clone();
+        loop {
+            let to = t.joined.borrow().clone();
+            match to {
+                Some(to) => t = to,
+                None => return t,
+            }
+        }
+    }
+
+    pub fn is_empty(self: &Rc<Self>) -> bool {
+        self.now().files.borrow().is_empty()
+    }
+
+    /// The files a message didn't take, back where they were picked.
+    pub fn put_back(self: &Rc<Self>, taken: Vec<Pending>) {
+        self.change(|f| f.put_back(taken));
+    }
+
+    /// These files are `to`'s from now on, after the ones it has.
+    pub fn join(self: &Rc<Self>, to: &Rc<Tray>) {
+        let (from, to) = (self.now(), to.now());
+        if Rc::ptr_eq(&from, &to) {
+            return;
+        }
+        let files = from.files.take();
+        *from.joined.borrow_mut() = Some(to.clone());
+        to.change(|f| f.take_in(files));
+    }
+
+    /// `refuseFile`: said in the tray, never uploaded.
+    fn refuse(self: &Rc<Self>, why: String) {
+        self.change(|f| f.refuse(why));
+    }
+
+    fn change<T>(self: &Rc<Self>, change: impl FnOnce(&mut Files) -> T) -> T {
+        let t = self.now();
+        let out = change(&mut t.files.borrow_mut());
+        t.changed();
+        out
+    }
+
+    fn changed(&self) {
+        let shown_by = self.shown_by.borrow().upgrade();
+        if let Some(a) = shown_by {
+            a.changed();
+        }
+    }
+}
+
 /// One chat's paperclip, tray and files.
 pub struct Attach {
     w: Rc<WordBook>,
     /// None: a screenshot's, which sends nothing, or a chat whose taf isn't read yet.
     target: RefCell<Option<Target>>,
-    pub files: RefCell<Files>,
+    /// The tray on screen.
+    files: RefCell<Rc<Tray>>,
     pub button: gtk::MenuButton,
     pub tray: gtk::Box,
     /// The composer's state follows the files.
@@ -58,11 +124,12 @@ impl Attach {
         let a = Rc::new(Attach {
             w,
             target: RefCell::new(target),
-            files: RefCell::new(Files::default()),
+            files: RefCell::default(),
             button,
             tray,
             changed: RefCell::new(None),
         });
+        *a.held().shown_by.borrow_mut() = Rc::downgrade(&a);
         // Choose photos, or choose a file: there's no camera to take one with here.
         let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let popover = gtk::Popover::new();
@@ -108,6 +175,25 @@ impl Attach {
         *self.target.borrow_mut() = target;
     }
 
+    /// The tray on screen: what an upload or a send holds from its start.
+    pub fn held(&self) -> Rc<Tray> {
+        self.files.borrow().now()
+    }
+
+    pub fn shows(&self, tray: &Rc<Tray>) -> bool {
+        Rc::ptr_eq(&self.files.borrow(), tray)
+    }
+
+    /// Shows a conversation's own tray in place of the one on screen, which keeps its files.
+    pub fn show(self: &Rc<Self>, tray: Rc<Tray>) {
+        *tray.shown_by.borrow_mut() = Rc::downgrade(self);
+        let left = self.files.replace(tray.clone());
+        if !Rc::ptr_eq(&left, &tray) {
+            *left.shown_by.borrow_mut() = std::rc::Weak::new();
+        }
+        self.changed();
+    }
+
     /// What follows a change of the files: the composer's Send.
     pub fn on_change(&self, f: Rc<dyn Fn()>) {
         *self.changed.borrow_mut() = Some(f);
@@ -139,23 +225,24 @@ impl Attach {
         dialog.set_filters(Some(&filters));
         dialog.set_default_filter(Some(&filter));
         let window = self.button.root().and_downcast::<gtk::Window>();
-        let p = self.clone();
+        // The conversation the chooser was opened from, whichever is on screen once files are picked.
+        let (p, held) = (self.clone(), self.held());
         dialog.open_multiple(window.as_ref(), gio::Cancellable::NONE, move |picked| {
             let Ok(list) = picked else { return };
-            let room = p.files.borrow().room();
+            let room = held.now().files.borrow().room();
             let files: Vec<gio::File> = (0..list.n_items())
                 .filter_map(|i| list.item(i).and_downcast::<gio::File>())
                 .take(room.max(1))
                 .collect();
             for (n, file) in files.into_iter().enumerate() {
-                let p = p.clone();
-                glib::spawn_future_local(async move { p.add_file(file, photos, n).await });
+                let (p, held) = (p.clone(), held.clone());
+                glib::spawn_future_local(async move { p.add_file(&held, file, photos, n).await });
             }
         });
     }
 
     /// One file picked: read, made ready, added to the tray and sent up.
-    async fn add_file(self: &Rc<Self>, file: gio::File, photo: bool, n: usize) {
+    async fn add_file(self: &Rc<Self>, held: &Rc<Tray>, file: gio::File, photo: bool, n: usize) {
         let w = &self.w;
         let name = file
             .basename()
@@ -180,7 +267,7 @@ impl Attach {
         };
         // Over every limit, or of a kind tafs doesn't take: refused before it's read.
         match attach::before_reading(w, &name, size, &content_type) {
-            Ok(Some(why)) => return self.refuse(why),
+            Ok(Some(why)) => return held.refuse(why),
             Err(_) => return,
             Ok(None) => {}
         }
@@ -190,7 +277,7 @@ impl Attach {
             } else {
                 w.get("chat.attach.unreadable", &[("name", &name)])
             };
-            return self.refuse(why.unwrap_or_default());
+            return held.refuse(why.unwrap_or_default());
         };
         let prepared = if attach::is_image(&content_type) {
             let shown = if photo && name.is_empty() {
@@ -214,25 +301,16 @@ impl Attach {
             }
         };
         match prepared {
-            Ok(p) => self.attach(p).await,
-            Err(why) => self.refuse(why),
+            Ok(p) => self.attach(held, p).await,
+            Err(why) => held.refuse(why),
         }
-    }
-
-    /// `refuseFile`: said in the tray, never uploaded.
-    fn refuse(self: &Rc<Self>, why: String) {
-        self.files.borrow_mut().refuse(why);
-        self.changed();
     }
 
     /// `attach`: in the tray at once, going up; declared to tafs cloud, then its bytes to
     /// storage. One that can't go says why, and is left out of the message.
-    async fn attach(self: &Rc<Self>, file: Prepared) {
-        let id = match self.files.borrow_mut().add(&self.w, &file) {
-            Ok(Some(id)) => id,
-            _ => return self.changed(),
-        };
-        self.changed();
+    async fn attach(self: &Rc<Self>, held: &Rc<Tray>, file: Prepared) {
+        let added = held.change(|f| f.add(&self.w, &file));
+        let Ok(Some(id)) = added else { return };
         let Some(t) = self.target.borrow().clone() else {
             // A screenshot's: nothing is sent, so it stays going up.
             return;
@@ -241,8 +319,7 @@ impl Attach {
         let state = gio::spawn_blocking(move || upload(&w, &t, &file))
             .await
             .unwrap_or_else(|_| State::Failed(String::new()));
-        self.files.borrow_mut().settle(id, state);
-        self.changed();
+        held.change(|f| f.settle(id, state));
     }
 
     /// `openFile`: a file sent in this chat, read from tafs cloud (only the person's own), saved
@@ -305,7 +382,7 @@ impl Attach {
                             &[("file", &file.name), ("why", &why)],
                         )
                         .unwrap_or_default();
-                    me.refuse(words);
+                    me.held().refuse(words);
                 }
             }
         });
@@ -314,7 +391,8 @@ impl Attach {
     /// What Send does with the files: whether some are ready to go, and, while Send waits for
     /// them (`holdsSend`), what it says.
     pub fn send_state(&self, send: &str, thinking: bool) -> (bool, Option<String>) {
-        let files = self.files.borrow();
+        let held = self.held();
+        let files = held.files.borrow();
         let held = files.holds_send(thinking).then(|| {
             if files.uploading() {
                 self.w.line("chat.send_once_files_up").unwrap_or_default()
@@ -333,14 +411,14 @@ impl Attach {
 
     /// The ready files, taken for the message being sent.
     pub fn take(self: &Rc<Self>) -> Vec<Pending> {
-        let taken = self.files.borrow_mut().take();
+        let taken = self.held().files.borrow_mut().take();
         self.changed();
         taken
     }
 
     /// The files a message didn't take, back in the tray.
     pub fn put_back(self: &Rc<Self>, taken: Vec<Pending>) {
-        self.files.borrow_mut().put_back(taken);
+        self.held().files.borrow_mut().put_back(taken);
         self.changed();
     }
 
@@ -350,7 +428,8 @@ impl Attach {
         while let Some(c) = self.tray.first_child() {
             self.tray.remove(&c);
         }
-        let files = self.files.borrow();
+        let held = self.held();
+        let files = held.files.borrow();
         let room = files.room();
         let label = if room == 0 {
             self.w
@@ -427,7 +506,7 @@ impl Attach {
         let (p, id) = (Rc::downgrade(self), f.id);
         remove.connect_clicked(move |_| {
             if let Some(p) = p.upgrade() {
-                p.files.borrow_mut().remove(id);
+                p.held().files.borrow_mut().remove(id);
                 p.changed();
             }
         });
@@ -447,7 +526,8 @@ impl Attach {
             std::process::exit(2);
         };
         {
-            let mut files = self.files.borrow_mut();
+            let held = self.held();
+            let mut files = held.files.borrow_mut();
             for f in list {
                 let s = |k: &str| {
                     f.get(k)
@@ -653,5 +733,51 @@ mod opened_tests {
         assert!(!dir.exists());
         clear_opened_in(&dir);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick(t: &Rc<Tray>, name: &str) -> u64 {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let file = Prepared {
+            name: name.into(),
+            media_type: "image/jpeg".into(),
+            data: vec![1],
+            thumbnail: None,
+        };
+        t.change(|f| f.add(&w, &file)).unwrap().unwrap()
+    }
+
+    fn states(t: &Rc<Tray>) -> Vec<(String, bool)> {
+        let t = t.now();
+        let files = t.files.borrow();
+        let state = |f: &Pending| (f.name.clone(), f.state == State::Uploading);
+        files.files.iter().map(state).collect()
+    }
+
+    /// Coach opened again on its latest chat: two trays turn out to be the same chat's.
+    #[test]
+    fn a_file_still_going_up_ends_in_the_tray_its_chat_kept() {
+        let (kept, since): (Rc<Tray>, Rc<Tray>) = Default::default();
+        let invoice = pick(&kept, "invoice.jpg");
+        let photo = pick(&since, "photo.jpg");
+        assert_ne!(invoice, photo);
+        since.join(&kept);
+        // Each upload holds the tray it began in, and settles its own file alone.
+        since.change(|f| f.settle(photo, State::Failed("no".into())));
+        let both = |i, p| vec![("invoice.jpg".to_string(), i), ("photo.jpg".to_string(), p)];
+        assert_eq!(states(&kept), both(true, false));
+        kept.change(|f| f.settle(invoice, State::Failed("no".into())));
+        assert_eq!(states(&since), both(false, false));
+        // One picked since is a file of its own, by either tray.
+        let third = pick(&since, "third.jpg");
+        kept.change(|f| f.remove(third));
+        assert_eq!(states(&since), both(false, false));
+        // Joined once is joined for good, and never with itself.
+        kept.join(&since);
+        assert_eq!(states(&kept), both(false, false));
     }
 }
