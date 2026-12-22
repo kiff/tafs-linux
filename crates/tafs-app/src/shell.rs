@@ -48,14 +48,19 @@ pub fn set_home_pull(pull: Option<Rc<dyn Fn()>>) {
     HOME_PULL.with(|h| *h.borrow_mut() = pull);
 }
 
+/// What takes a read of Home: the sidebar's model and every screen.
+type HomeRead = Rc<dyn Fn(&SidebarModel, Screens)>;
+
 pub struct Shell {
     pub root: gtk::Box,
     /// What's open beside the sidebar, for a redraw to open it again.
     pub selection: Rc<RefCell<Option<Selection>>>,
     /// Where the Unreachable line goes, at the sidebar's foot.
     unreachable: Rc<RefCell<gtk::Box>>,
-    /// The sidebar drawn again from Home read again, in place: what's open beside it stays.
-    redraw: Rc<dyn Fn(&SidebarModel)>,
+    /// Opens a screen, as its row in the sidebar does.
+    route: Rc<dyn Fn(Selection)>,
+    /// Home read again: every screen's words, and the sidebar in place.
+    redraw: HomeRead,
 }
 
 impl Shell {
@@ -65,10 +70,15 @@ impl Shell {
         unreachable_line(&self.unreachable.borrow(), line);
     }
 
+    pub fn open(&self, s: Selection) {
+        (self.route)(s);
+    }
+
     /// Home read again (`refresh`): the sidebar's rows, counts and NEEDS YOU drawn anew, its
-    /// choice kept; what's open beside it isn't drawn again.
-    pub fn redraw_sidebar(&self, model: &SidebarModel) {
-        (self.redraw)(model);
+    /// choice kept, and each screen opens on what was read. What's open beside it is drawn again
+    /// only where it would say something that's no longer so (`Now::outdates`).
+    pub fn home_read(&self, model: &SidebarModel, screens: Screens) {
+        (self.redraw)(model, screens);
     }
 }
 
@@ -157,6 +167,54 @@ pub struct Screens {
     pub ready: Option<crate::ready::ReadySource>,
 }
 
+/// What every screen opens on, as the account was last read: one copy for the whole window, replaced
+/// whenever Home is read again. No screen keeps its own.
+struct Now {
+    screens: Screens,
+    lines: SidebarLines,
+    /// Each taf's name by its key, for a screen's title.
+    names: Vec<(String, String)>,
+    /// The record's lines, for a taf's page.
+    entries: Rc<Vec<tafs_core::record::Entry>>,
+}
+
+impl Now {
+    fn of(model: &SidebarModel, lines: SidebarLines, screens: Screens) -> Rc<Now> {
+        Rc::new(Now {
+            names: model
+                .tafs
+                .iter()
+                .map(|(t, _)| (t.key.clone(), t.name.clone()))
+                .collect(),
+            entries: Rc::new(screens.record.entries.clone()),
+            lines,
+            screens,
+        })
+    }
+
+    fn lists(&self, key: &str) -> bool {
+        self.screens.tafs.iter().any(|t| t.key == key)
+    }
+
+    /// Whether a screen opened on `was` says something this read says otherwise: the Overview, what
+    /// waits for the person, and a taf that wasn't there. The others read for themselves, or keep
+    /// what the person is doing in them.
+    fn outdates(&self, was: &Now, open: &Selection) -> bool {
+        let (now, was_) = (&self.screens, &was.screens);
+        let brief = |s: &Screens| s.brief.as_ref().map(|b| b.brief.clone());
+        match open {
+            Selection::Overview => {
+                now.overview != was_.overview || now.recipes.is_some() != was_.recipes.is_some()
+            }
+            Selection::NeedsYou => now.needs_you != was_.needs_you || brief(now) != brief(was_),
+            Selection::Taf(key) | Selection::Held { taf: key, .. } => {
+                self.lists(key) && !was.lists(key)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Builds the shell. `view_only` shows the notice that this computer can't approve yet.
 pub fn build(
     w: Rc<WordBook>,
@@ -166,48 +224,23 @@ pub fn build(
     first: Selection,
 ) -> Shell {
     let sample = model.mode == tafs_core::sidebar::Mode::Sample;
+    let lines = model.lines(&w).unwrap_or_else(|e| panic!("{e}"));
+    let now = Rc::new(RefCell::new(Now::of(model, lines, screens)));
+    let first_read = now.borrow().clone();
+    let lines = &first_read.lines;
     let Screens {
-        overview,
-        needs_you,
-        account,
         account_reads,
-        record,
-        tafs,
-        actions,
-        usage,
-        cloud_names,
-        connect,
-        devices,
-        alerts,
-        buying,
-        calendar,
-        calendar_first,
-        people,
-        people_known,
-        zones,
-        files,
         chrome,
-        recipes,
-        gallery,
-        halt,
-        export,
         coach,
-        coach_listed,
-        brief,
-        share,
-        share_agents,
-        account_email,
-        set_aside,
-        ready,
-    } = screens;
+        gallery,
+        ..
+    } = &first_read.screens;
     // How tafs works reads whether Chrome and code sign-in apply, wherever it opens.
     crate::onboarding::help_reads(crate::onboarding::HelpReads {
         chrome: chrome.clone(),
         code: account_reads.as_ref().map(|r| r.source.clone()),
     });
     let has_coach = !matches!(coach, crate::coach::CoachSource::None);
-    let entries = Rc::new(record.entries.clone());
-    let lines = model.lines(&w).unwrap_or_else(|e| panic!("{e}"));
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     crate::widgets::ground(&root);
     let screens = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -234,7 +267,7 @@ pub fn build(
     let rows: Rc<RefCell<Vec<(gtk::ListBoxRow, Selection)>>> = Rc::new(RefCell::new(Vec::new()));
     let has_tafs = !model.tafs.is_empty();
     let finishes: Rc<RefCell<Vec<(gtk::ListBoxRow, String)>>> = Rc::default();
-    let foot = sidebar(&w, &lines, &rows, &finishes, gallery.as_ref(), has_tafs);
+    let foot = sidebar(&w, lines, &rows, &finishes, gallery.as_ref(), has_tafs);
     let Foot {
         pane: sidebar,
         list,
@@ -264,52 +297,67 @@ pub fn build(
         })
     };
     {
-        let (w, coach, coach_listed, open) =
-            (w.clone(), coach.clone(), coach_listed.clone(), open.clone());
+        let (w, now, open) = (w.clone(), now.clone(), open.clone());
         mode.set_page(Rc::new(move |chrome| {
+            let at = now.borrow().clone();
             crate::coach::page(
                 w.clone(),
-                coach.clone(),
-                coach_listed.clone(),
+                at.screens.coach.clone(),
+                at.screens.coach_listed.clone(),
                 open.clone(),
                 Some(chrome),
             )
         }));
     }
-    let overview = Rc::new(overview);
-    let needs_you = Rc::new(needs_you);
-    let account = Rc::new(account);
     let select: Rc<dyn Fn(Selection)> = {
-        let (open, overview, needs_you, account, actions, record) = (
-            open.clone(),
-            overview.clone(),
-            needs_you.clone(),
-            account.clone(),
-            actions.clone(),
-            record.clone(),
-        );
-        let (tafs, entries) = (tafs.clone(), entries.clone());
-        let set_aside = set_aside.clone();
-        let (w, stack, selection, rows, lines) = (
-            w.clone(),
-            stack.clone(),
-            selection.clone(),
-            rows.clone(),
-            lines.clone(),
-        );
+        let (open, now) = (open.clone(), now.clone());
+        let (w, stack, selection, rows) =
+            (w.clone(), stack.clone(), selection.clone(), rows.clone());
         let (list_now, icon_now) = (list_now.clone(), icon_now.clone());
-        let model_tafs: Vec<(String, String)> = model
-            .tafs
-            .iter()
-            .map(|(t, _)| (t.key.clone(), t.name.clone()))
-            .collect();
         Rc::new(move |s: Selection| {
             if selection.borrow().as_ref() == Some(&s) {
                 return;
             }
             *selection.borrow_mut() = Some(s.clone());
             mark_chosen(&rows, &list_now.borrow(), &icon_now.borrow(), &s);
-            let title = title_of(&w, &lines, &model_tafs, &s);
+            // As the account was last read, not as it was at sign-in.
+            let at = now.borrow().clone();
+            let Screens {
+                overview,
+                needs_you,
+                account,
+                account_reads,
+                record,
+                tafs,
+                actions,
+                usage,
+                cloud_names,
+                connect,
+                devices,
+                alerts,
+                buying,
+                calendar,
+                calendar_first,
+                people,
+                people_known,
+                zones,
+                files,
+                chrome,
+                recipes,
+                halt,
+                export,
+                coach,
+                coach_listed,
+                brief,
+                share,
+                share_agents,
+                account_email,
+                set_aside,
+                ready,
+                ..
+            } = &at.screens;
+            let entries = &at.entries;
+            let title = title_of(&w, &at.lines, &at.names, &s);
             // `tafOnScreen`: none, unless a taf's page this person manages is built below.
             crate::coach_start::on_screen(None);
             let page = match s {
@@ -319,7 +367,7 @@ pub fn build(
                     match &recipes {
                         Some(pane) => crate::recipes::page(pane.clone(), top.upcast_ref()),
                         None => crate::overview::page(
-                            &overview,
+                            overview,
                             open.clone(),
                             w.clone(),
                             top.upcast_ref(),
@@ -536,7 +584,7 @@ pub fn build(
                             };
                             let (o1, o2, o3, o4) =
                                 (open.clone(), open.clone(), open.clone(), open.clone());
-                            let files_entry = match (&files, &t.cloud_id) {
+                            let files_entry = match (files, &t.cloud_id) {
                                 (crate::files::FilesSource::None, _) | (_, None) => None,
                                 (source, Some(id)) => {
                                     let (open, id) = (open.clone(), id.clone());
@@ -617,7 +665,7 @@ pub fn build(
                     let open = open.clone();
                     let (sheet_over, sheet_words) = (stack.clone(), w.clone());
                     crate::account::page(
-                        &account,
+                        account,
                         &crate::account::Actions {
                             export: export.clone(),
                             chrome: chrome.clone(),
@@ -757,7 +805,8 @@ pub fn build(
         coach_button.as_ref(),
         plan_button.as_ref(),
     );
-    let redraw: Rc<dyn Fn(&SidebarModel)> = {
+    let redraw: HomeRead = {
+        let (select, now) = (select.clone(), now.clone());
         let (w, rows, finishes, selection) =
             (w.clone(), rows.clone(), finishes.clone(), selection.clone());
         let (side, list_now, icon_now, unreachable, screens) = (
@@ -767,11 +816,13 @@ pub fn build(
             unreachable.clone(),
             screens.clone(),
         );
-        let gallery = gallery.clone();
-        Rc::new(move |model: &SidebarModel| {
+        Rc::new(move |model: &SidebarModel, read: Screens| {
             let Ok(lines) = model.lines(&w) else {
                 return;
             };
+            let at = Now::of(model, lines, read);
+            let was = now.replace(at.clone());
+            let (lines, gallery) = (&at.lines, &at.screens.gallery);
             // What the Unreachable line said stays, until the window says otherwise.
             let line = unreachable.borrow().first_child();
             // Whether the focus was in the sidebar: it goes back there once it's drawn again, so
@@ -784,7 +835,7 @@ pub fn build(
             finishes.borrow_mut().clear();
             let foot = self::sidebar(
                 &w,
-                &lines,
+                lines,
                 &rows,
                 &finishes,
                 gallery.as_ref(),
@@ -816,6 +867,13 @@ pub fn build(
                     None => list.grab_focus(),
                 };
             }
+            // Coach's results open the tafs there are now.
+            crate::coach::home_read(at.screens.coach_listed.clone());
+            let open = selection.borrow().clone();
+            if let Some(open) = open.filter(|s| at.outdates(&was, s)) {
+                selection.borrow_mut().take();
+                select(open);
+            }
         })
     };
     *holder.borrow_mut() = Some(route.clone());
@@ -838,6 +896,7 @@ pub fn build(
         root,
         selection,
         unreachable,
+        route,
         redraw,
     }
 }

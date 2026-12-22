@@ -85,6 +85,17 @@ pub fn set_recipes(recipes: Option<tafs_core::recipes::Recipes>) {
     RECIPES.with(|r| *r.borrow_mut() = recipes.map(Rc::new));
 }
 
+/// Home read again: the page on screen knows the tafs there are now, so what it set up opens.
+pub fn home_read(listed: Rc<Vec<Listed>>) {
+    let Some(page) = ON_SCREEN.with(|p| p.borrow().upgrade()) else {
+        return;
+    };
+    if page.open() && *page.listed.borrow() != listed {
+        *page.listed.borrow_mut() = listed;
+        page.draw();
+    }
+}
+
 /// The files picked for the conversation in box `at`.
 fn tray_of(at: BoxId) -> Rc<crate::attach::Tray> {
     let at = BOXES.with(|b| b.borrow().now(at)).unwrap_or(at);
@@ -180,7 +191,8 @@ struct Page {
     reveals: RefCell<HashMap<String, crate::chat::Shown>>,
     w: Rc<WordBook>,
     source: CoachSource,
-    listed: Rc<Vec<Listed>>,
+    /// The account's tafs a result can open, as Home was last read (`home_read`).
+    listed: RefCell<Rc<Vec<Listed>>>,
     open: Rc<dyn Fn(Selection)>,
     conv: RefCell<Conversation>,
     /// This computer's id in KIFF, once read, for the proof.
@@ -392,7 +404,7 @@ pub fn page(
         reveals: RefCell::new(HashMap::new()),
         w,
         source,
-        listed,
+        listed: RefCell::new(listed),
         open,
         conv: RefCell::new(Conversation::default()),
         device: RefCell::new(None),
@@ -1174,8 +1186,13 @@ impl Page {
                     .borrow_mut()
                     .tick(tafs_core::follow::TICK, owner, glib::random_double());
             if due {
+                let before = self.conv.borrow().thread.clone();
                 self.load_thread().await;
                 let thread = self.conv.borrow().thread.clone();
+                // It moved with nothing sent from here: an approval given on the phone, a taf made.
+                if thread != before {
+                    crate::shell::reread_home();
+                }
                 self.polls.borrow_mut().read(&thread, glib::random_double());
             }
         }
@@ -2946,7 +2963,7 @@ impl Page {
         let lines = tafs_core::coach_lines::conversation_lines(
             w,
             &c,
-            &self.listed,
+            &self.listed.borrow(),
             Mode::Kiff,
             chrono::Utc::now(),
         )
@@ -3456,7 +3473,7 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
             v.append(&on_screen_switch(page, &id, &name));
         }
         // Board 7, Coach with no taf or one yet: room for more.
-        if page.listed.len() <= 1 {
+        if page.listed.borrow().len() <= 1 {
             v.append(&crate::illustrations::coach_first().leading());
         }
         v.append(&text(title, 26, 700, &["tafs-ink"]));

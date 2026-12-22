@@ -771,6 +771,40 @@ mod opened_tests {
 mod tests {
     use super::*;
 
+    /// One rule for every chat, and for one made later: a chat's page is made again at each visit, so the
+    /// files picked in it are kept outside the page, shown again as it opens, and forgotten at sign-out.
+    #[test]
+    fn every_chat_keeps_the_files_picked_in_it() {
+        let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut chats = vec![];
+        for entry in std::fs::read_dir(src).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") || path.ends_with("attach.rs") {
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).unwrap();
+            let code = code.split("\n#[cfg(test)]\n").next().unwrap();
+            if !code.contains("attach::Attach::new(") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(code.contains("    static TRAYS: "), "{name} keeps no files");
+            assert!(
+                code.contains("attach.show("),
+                "{name} doesn't show them again"
+            );
+            let forget = &code[code.find("\npub fn forget() {").expect(&name)..];
+            let forget = &forget[..forget.find("\n}\n").unwrap()];
+            assert!(
+                forget.contains("TRAYS.with(|t| t.borrow_mut().clear());"),
+                "{name} keeps them past sign-out"
+            );
+            chats.push(name);
+        }
+        chats.sort();
+        assert_eq!(chats, ["coach.rs", "taf_chat.rs"]);
+    }
+
     fn pick(t: &Rc<Tray>, name: &str) -> u64 {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let file = Prepared {

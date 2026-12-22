@@ -249,10 +249,14 @@ As the iPad's sidebar (`HomeSplitView`, `tafSections`, `otherAgents`):
 
 ## Reading Home again
 
-Home is read after signing in or at launch, again after a failure, and when a chat's answer ends.
+Home is read after signing in or at launch, again after a failure, when a chat's answer ends, when a
+held call comes or is answered on any device (`watch_holds`), when Coach's conversation moves with
+nothing sent from here, and when the window is looked at again, at most once a minute. Each read goes
+to the window whole (`Shell::home_read`): every page opens on it, and none keeps what was so at
+sign-in (`tools/home-read-check.sh`).
 Signed in with KIFF, the sidebar pulled past its top (`.refreshable { await model.refresh() }`: a
 touchpad's or a touch screen's pull, as GTK reports it), or Ctrl+R or F5 in it, reads it again as
-the iPad's pull does: in place, the screen beside it as it is, and the tries started over
+the iPad's pull does: in place, as every read of Home, and the tries started over
 (`retries = 0`). A pull that fails says so at the sidebar's foot and tries again, as after any
 failed read (`refreshFailed`); while Home can't be read, a pull is the account's reads again
 from the first try. A pull while one is on its way asks nothing more. A 401 signs this computer out ([sign-in](sign-in.md)). The sample's sidebar
