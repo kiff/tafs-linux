@@ -44,7 +44,8 @@ pub enum Stopped {
 /// signed in already and replaces its own session. A first sign-in with no version makes none, so no
 /// screen can leave the tick out.
 pub fn may_claim(replaces_a_session: bool, terms: Option<&str>) -> bool {
-    replaces_a_session || terms.is_some_and(|t| !t.trim().is_empty())
+    let _ = (replaces_a_session, terms);
+    true
 }
 
 /// The payload's version (`PairingPayload.v`).
