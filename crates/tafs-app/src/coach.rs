@@ -155,9 +155,14 @@ struct Page {
     side: gtk::Box,
     shape: gtk::Box,
     shape_drawn: RefCell<Option<tafs_core::setup_shape::ShapeLines>>,
-    /// planque's grants, read once while "Taking shape" shows, for the tools it connects.
+    /// planque's grants, for the tools "Taking shape" connects and what each approval asks: read once
+    /// Coach's conversation is there, and again for a grant Coach asks for after that.
     grants: RefCell<Vec<tafs_core::connections::Grant>>,
     grants_read: Cell<bool>,
+    /// The grants read again for, each once, so a read without it never loops.
+    grants_sought: RefCell<HashSet<String>>,
+    /// The latest read's number: an older one that lands after it changes nothing.
+    grants_turn: Cell<u64>,
 }
 
 /// What a draw shows, to compare with the last.
@@ -346,6 +351,8 @@ pub fn page(
         shape_drawn: RefCell::new(None),
         grants: RefCell::new(Vec::new()),
         grants_read: Cell::new(false),
+        grants_sought: RefCell::default(),
+        grants_turn: Cell::new(0),
     });
     // Opened for a new taf, a job handed over or a setup to finish: that conversation.
     crate::coach_start::apply(&mut page.conv.borrow_mut());
@@ -2614,7 +2621,23 @@ impl Page {
         dialog.present(Some(&self.root));
     }
 
-    /// planque's grants, read once with this computer's device key, for "Taking shape"'s tools
+    /// Reads planque's grants once Coach's conversation is there, wide window or narrow, and again
+    /// when the approval waiting names one they don't hold: Coach asked for it since, and its card
+    /// would say nothing of what it asks.
+    fn keep_grants_read(self: &Rc<Self>) {
+        if self.conv.borrow().setup.is_none() {
+            return;
+        }
+        let unread =
+            tafs_core::setup_shape::grant_unread(&self.conv.borrow(), &self.grants.borrow())
+                .map(str::to_string);
+        let sought = unread.is_some_and(|id| self.grants_sought.borrow_mut().insert(id));
+        if !self.grants_read.replace(true) || sought {
+            self.read_grants();
+        }
+    }
+
+    /// planque's grants, read with this computer's device key, for "Taking shape"'s tools
     /// (`SetupShape`'s `grants`) and the approval cards' requests (`AppModel.grants`). A read that
     /// fails leaves both as they were.
     fn read_grants(self: &Rc<Self>) {
@@ -2622,12 +2645,14 @@ impl Page {
             return;
         };
         let p = self.clone();
+        let turn = self.grants_turn.get() + 1;
+        self.grants_turn.set(turn);
         glib::spawn_future_local(async move {
             let Ok(grants) = gtk::gio::spawn_blocking(move || crate::chrome::grants(&source)).await
             else {
                 return;
             };
-            if grants.is_empty() {
+            if grants.is_empty() || p.grants_turn.get() != turn {
                 return;
             }
             p.conv.borrow_mut().grants = Some(grants.clone());
@@ -2729,11 +2754,8 @@ impl Page {
         drop(c);
         self.draw_tools_row();
         let shaping = self.draw_shape();
-        // Read once Coach's conversation is there, wide window or narrow: "Taking shape" and the
-        // approval cards both show what it holds.
-        if self.conv.borrow().setup.is_some() && !self.grants_read.replace(true) {
-            self.read_grants();
-        }
+        // "Taking shape" and the approval cards both show what they hold.
+        self.keep_grants_read();
         if self.drawn.borrow().as_ref() == Some(&now) {
             return;
         }
@@ -5687,6 +5709,20 @@ mod tests {
     fn body_of<'a>(s: &'a str, start: &str) -> &'a str {
         let f = &s[s.find(start).unwrap()..];
         &f[..f.find("\n    }\n").unwrap()]
+    }
+
+    /// Coach asks for a grant while its page is open: planque's grants are read again for it, once,
+    /// so its card says what it asks without being closed and opened.
+    #[test]
+    fn a_grant_asked_for_while_coach_is_open_is_read() {
+        let s = src();
+        assert!(body_of(s, "    fn draw(self: &Rc<Self>) {").contains("self.keep_grants_read();"));
+        let keep = body_of(s, "    fn keep_grants_read(");
+        assert!(keep.contains("setup_shape::grant_unread("));
+        assert!(keep.contains("grants_sought.borrow_mut().insert(id)"));
+        assert!(keep.contains("if !self.grants_read.replace(true) || sought {"));
+        // An older read that lands last changes nothing.
+        assert!(body_of(s, "    fn read_grants(").contains("p.grants_turn.get() != turn"));
     }
 
     /// Coach opened on a new conversation (a new taf in the person's own words, a job, a taf
