@@ -42,7 +42,7 @@ impl Welcome {
 
 thread_local! {
     /// The welcome on screen's tick and "terms changed" line, for a screenshot that shows them.
-    static LAST: std::cell::RefCell<Option<(gtk::CheckButton, gtk::Label)>> =
+    static LAST: std::cell::RefCell<Option<(gtk::CheckButton, gtk::Label, gtk::Button)>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -50,11 +50,20 @@ thread_local! {
 /// terms changed (`--page welcome-terms-changed`).
 pub fn show_as(ticked: bool, terms_changed: bool) {
     LAST.with(|l| {
-        if let Some((tick, changed)) = l.borrow().as_ref() {
+        if let Some((tick, changed, _)) = l.borrow().as_ref() {
             tick.set_active(ticked);
             changed.set_visible(terms_changed);
         }
     });
+}
+
+/// For a screenshot: ticked and Continue pressed (`--page welcome-waiting`), with nothing opened.
+pub fn show_waiting() {
+    show_as(true, false);
+    let sign_in = LAST.with(|l| l.borrow().as_ref().map(|(_, _, b)| b.clone()));
+    if let Some(b) = sign_in {
+        b.emit_clicked();
+    }
 }
 
 pub fn build(w: &WordBook) -> Welcome {
@@ -256,7 +265,7 @@ pub fn build(w: &WordBook) -> Welcome {
     );
     narrow.add_setter(&halves, "homogeneous", Some(&false.to_value()));
     root.add_breakpoint(narrow);
-    LAST.with(|l| *l.borrow_mut() = Some((tick.clone(), terms_changed.clone())));
+    LAST.with(|l| *l.borrow_mut() = Some((tick.clone(), terms_changed.clone(), sign_in.clone())));
     Welcome {
         problem,
         terms_changed,

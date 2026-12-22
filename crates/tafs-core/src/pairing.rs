@@ -19,8 +19,33 @@ use sha2::{Digest, Sha256};
 
 use crate::keys::DeviceKey;
 use crate::session::{ApprovalMode, KeptSession};
-use crate::signin::{refusal, Cancelled, Clock, DeviceToken, KiffError, Stopped, Transport};
+use crate::signin::{refusal, DeviceToken, KiffError, Transport};
 use crate::words::WordBook;
+
+/// The wait's clock, so tests run it at once.
+pub trait Clock {
+    /// How long since the pairing started.
+    fn elapsed(&self) -> Duration;
+    /// Waits `d`. `Err` when the pairing was cancelled.
+    fn wait(&self, d: Duration) -> Result<(), Cancelled>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cancelled;
+
+/// Why the wait stopped without a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stopped {
+    Cancelled,
+    Failed(KiffError),
+}
+
+/// Whether a claim may be made: with the terms version the person ticked, or for a computer that's
+/// signed in already and replaces its own session. A first sign-in with no version makes none, so no
+/// screen can leave the tick out.
+pub fn may_claim(replaces_a_session: bool, terms: Option<&str>) -> bool {
+    replaces_a_session || terms.is_some_and(|t| !t.trim().is_empty())
+}
 
 /// The payload's version (`PairingPayload.v`).
 pub const VERSION: &str = "kiff.pair.v1";
@@ -409,6 +434,14 @@ mod tests {
             status: 200,
             body: br#"{"access_token":"tok","expires_in":7776000,"tenant":"t_1","subject":"u_1","device_id":"dev_9"}"#.to_vec(),
         })
+    }
+
+    #[test]
+    fn a_first_sign_in_makes_no_claim_without_the_terms_version() {
+        assert!(may_claim(false, Some("2026-12-13")));
+        assert!(!may_claim(false, None));
+        assert!(!may_claim(false, Some(" ")));
+        assert!(may_claim(true, None));
     }
 
     #[test]

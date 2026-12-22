@@ -67,7 +67,6 @@ mod setup_pane;
 mod share;
 mod sheet;
 mod shell;
-mod sign_in;
 mod speech;
 mod starts_when;
 mod store;
@@ -296,7 +295,7 @@ struct Options {
 }
 
 const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]]
-     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|sign-in|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|sign-in-code|mascot[:<state>]] [--screenshot out.png]";
+     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|welcome-ticked|welcome-waiting|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
     let mut o = Options::default();
@@ -1198,8 +1197,7 @@ fn activate(app: &adw::Application, o: &Options) {
             Some("welcome")
             | Some("welcome-ticked")
             | Some("welcome-terms-changed")
-            | Some("sign-in")
-            | Some("sign-in-code")
+            | Some("welcome-waiting")
             | Some("pair"),
             _,
         )
@@ -1208,19 +1206,12 @@ fn activate(app: &adw::Application, o: &Options) {
             match o.page.as_deref() {
                 Some("welcome-ticked") => welcome::show_as(true, false),
                 Some("welcome-terms-changed") => welcome::show_as(false, true),
+                Some("welcome-waiting") => welcome::show_waiting(),
                 _ => {}
             }
-            // `--page sign-in-code`: Continue already tapped, the code on screen.
-            if o.page.as_deref() == Some("sign-in-code") {
-                sign_in::CONTINUED.with(|c| c.set(true));
-            }
-            if matches!(o.page.as_deref(), Some("sign-in") | Some("sign-in-code")) {
-                // A screenshot shows a code without reaching KIFF.
-                app_state.present_sign_in(screenshot.then(|| sign_in::preview(lang)));
-            }
-            if o.page.as_deref() == Some("pair") {
-                // A screenshot shows a code made here, never claimed.
-                app_state.present_pairing(screenshot);
+            if o.page.as_deref() == Some("pair") && screenshot {
+                // A code made here, never claimed.
+                app_state.present_pairing(true);
             }
         }
         (_, Some(kept)) => app_state.open_account(kept),
@@ -1635,6 +1626,13 @@ impl App {
             ui.clone().sign_in.connect_clicked(move |_| {
                 ui.problem.set_visible(false);
                 ui.terms_changed.set_visible(false);
+                // A screenshot of the wait: nothing opens and nothing is sent.
+                if me.screenshot {
+                    if let Some(p) = pairing.borrow().as_ref() {
+                        p.pause();
+                    }
+                    return ui.wait_for_browser(true);
+                }
                 // No version, no sign-in: consent is never skipped.
                 let Some(version) = terms.borrow().clone() else {
                     read_terms();
@@ -1694,20 +1692,6 @@ impl App {
             self.words.clone(),
             self.languages.clone(),
             self.kept.borrow().clone(),
-            done,
-            preview,
-        );
-    }
-
-    /// Sign in with KIFF over what's open.
-    fn present_sign_in(self: &Rc<Self>, preview: Option<tafs_core::signin::DeviceStart>) {
-        let me = self.clone();
-        let done: Rc<dyn Fn(KeptSession)> = Rc::new(move |kept| me.connected(kept));
-        sign_in::present(
-            &self.window,
-            self.window.upcast_ref(),
-            self.words.clone(),
-            self.languages.clone(),
             done,
             preview,
         );
@@ -3469,9 +3453,9 @@ impl App {
     /// Account's actions: sign in from the sample, clear the sample, or sign out of KIFF.
     fn act(self: &Rc<Self>, action: AccountAction, mode: Mode, view_only: bool) {
         match action {
-            AccountAction::SignIn => self.present_sign_in(None),
-            // The sample is forgotten, and the welcome opens.
-            AccountAction::ClearSample => self.show_welcome(),
+            // The sample is forgotten, and the first window opens: the one place to sign in, with the
+            // one tick.
+            AccountAction::SignIn | AccountAction::ClearSample => self.show_welcome(),
             // Account opens its picker itself.
             AccountAction::ChangeLanguage => {}
             AccountAction::UseLanguage(code) => self.use_language(code),

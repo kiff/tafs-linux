@@ -9,10 +9,10 @@ signs this computer's key. The iPad has no computer side to port (it has the pho
 
 ## Where it opens
 
-- **The sign-in's right half** (`PairSignInView(embedded: true)`), its QR shown as soon as the
-  sign-in opens, in the half's own words ([sign-in](sign-in.md)). Continue on the other half puts
-  it aside (`Pairing::pause`): its claim stops and **Show the code** starts a new one.
-- **The first window's right half** ([sign-in](sign-in.md#the-welcome)), once the Terms are ticked.
+- **The first window's right half** (`PairSignInView(embedded: true)`), its code shown once the terms
+  are ticked, in the half's own words ([sign-in](sign-in.md#the-welcome)). Continue on the other half
+  puts it aside (`Pairing::pause`): its claim stops and **Show the code** starts a new one. A first
+  sign-in with no ticked version makes no code (`pairing::may_claim`).
 - **The view-only notice** beside the sidebar: **Add this computer**. The pairing replaces the
   view-only session (below). Once paired, the notice has no button and says approvals go to the
   phone ([home](home.md)).

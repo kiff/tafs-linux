@@ -479,7 +479,6 @@ mod tests {
             ("doors.rs", "code"),
             ("receipt_sheet.rs", "t"),
             ("record.rs", "time"),
-            ("sign_in.rs", "link"),
             ("taf.rs", "time"),
         ];
         let mut seen = 0;

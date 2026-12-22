@@ -127,7 +127,7 @@ impl Attempt {
     }
 
     /// `POST /v1/auth/app/token`'s body: the code, this attempt's verifier, the terms version
-    /// the tick agreed to, and the device exactly as `/v1/auth/device/start` sends it.
+    /// the tick agreed to, and this computer's key and name (`signin::start_body`).
     pub fn token_body(&self, code: &str, terms_version: &str, device: &Value) -> Value {
         let mut body = json!({
             "client_id": CLIENT_ID,

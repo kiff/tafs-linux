@@ -20,9 +20,9 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use gtk::{gio, glib};
 use tafs_core::keys::DeviceKey;
-use tafs_core::pairing::{self, QrModules};
+use tafs_core::pairing::{self, Cancelled, Clock, QrModules, Stopped};
 use tafs_core::session::KeptSession;
-use tafs_core::signin::{self, Cancelled, Clock, KiffError, Stopped};
+use tafs_core::signin::{self, KiffError};
 use tafs_core::words::WordBook;
 
 use crate::kiff::Kiff;
@@ -468,6 +468,10 @@ pub fn body(
         );
         Rc::new(move || {
             attempt.borrow().store(true, Ordering::SeqCst);
+            // No code for a first sign-in the terms weren't ticked for (`may_claim`).
+            if !pairing::may_claim(replaced.is_some(), ticked_terms().as_deref()) {
+                return show(&ui, &w, &Step::Paused);
+            }
             let cancelled = Arc::new(AtomicBool::new(false));
             *attempt.borrow_mut() = cancelled.clone();
             show(&ui, &w, &Step::Starting);
@@ -836,6 +840,25 @@ pub fn present(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rule is asked before a code is made, each time one starts: the first, a new one after it
+    /// runs out, and Try again.
+    #[test]
+    fn a_code_starts_only_where_a_claim_may_be_made() {
+        let this = include_str!("pairing.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let begin = &this[this.find("let begin: Rc<dyn Fn()> = {").unwrap()..];
+        let at = |what: &str| begin.find(what).unwrap_or_else(|| panic!("{what}"));
+        let asked = at("if !pairing::may_claim(replaced.is_some(), ticked_terms().as_deref()) {");
+        assert!(asked < at("&Step::Starting") && asked < at("pairing::Payload::new("));
+        assert_eq!(
+            this.matches("pairing::wait(").count(),
+            1,
+            "one claim, behind it"
+        );
+    }
 
     /// The keyring's refusal is drawn alone: its line already says to show a new code and try
     /// again, so the note never says it twice, in any language at the pin.

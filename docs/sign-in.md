@@ -1,39 +1,34 @@
 # Signing this computer in
 
-The iPad's sign-in, on Linux: its welcome (`OnboardingView`), and Sign in with KIFF (`SignInView`)
-over it as a dialog, the iPad's sheet. The flow is KIFF's device authorization, the one the phones
-use (KIFF's desktop client contract §1.1). The logic is in `tafs-core/src/signin.rs` and tested
-there; the screen is `crates/tafs-app/src/sign_in.rs`.
+One signed-out window, as the Mac's: **Sign in with KIFF** in the person's browser, and **Sign in
+with your phone** by its code, both behind one tick for the terms ([the first window](#the-welcome),
+`welcome.rs`). It's the only place a sign-in starts: Account › Sign in with KIFF, in the sample,
+forgets the sample and opens it. What the two ways share is in `tafs-core/src/signin.rs`; the ways
+themselves are `app_signin.rs` and `pairing.rs`, tested there.
 
-## The sign-in: two halves
+## No sign-in without the tick
 
-The approved redesign (tafs#1240's `SignInView` for an iPad or a Mac), a dialog 1000 wide:
+KIFF records a person's consent from the terms version a sign-in carries, so each way carries the one
+ticked:
+- **the browser's:** `app_signin::Attempt::token_body` takes the version, and Continue starts nothing
+  while none is read;
+- **the phone's:** `pairing::may_claim` makes no claim for a first sign-in with no version. A computer
+  that's signed in already, view-only, and adds itself with the phone replaces its own session.
 
-- **On the left, the usual way** (`kiffHalf`): board 1 (first run: a card opening, sparkles round
-  it, `illustrations.rs`), as on every app's sign-in, "Sign in with KIFF" (30
-  bold), and **Continue** (the brand's button, 320 wide). Continue starts the flow below, and its
-  code and its steps show in its place, at most 420 wide. The terms line is under it.
-- **On the right, the other way** (`phoneHalf`), on the raised colour: this computer's
-  [pairing](pairing.md), its QR shown at once, "Sign in with your phone", "Scan with tafs" with
-  a viewfinder, where to scan it (`sign_in.pair_how`), the check code in its panel with "It will
-  ask whether this computer shows {code}." (`sign_in.pair_check`), and the wait.
-- **One way at a time**, as the Mac and Windows apps: Continue stops the phone's half (its claim
-  ends, and a session KIFF hands over after that is ended at KIFF) and puts **Show the code**
-  (`sign_in.show_code`) where its QR was. Show the code, or a new code or Try again there, stops
-  KIFF's code the same way and puts Continue back. So two sign-ins never land together, for two
-  accounts, with no sign of which one won. `--page sign-in-code` shows the phone's half put aside.
-- **A narrow window** (under 920, both halves' least) stacks them, the phone's under KIFF's, and
-  scrolls.
+KIFF's device code, a code typed on KIFF's page, records no consent, so this app has no such way in, and
+a test (`no_way_in_goes_round_the_terms_tick`) refuses one coming back.
+
+## After either way
+
 - **Either way ends on the celebration** (`ConnectedView`, `crates/tafs-app/src/connected.rs`),
   over the account just opened: the computer and the phone joined, a check between them; "You're
   connected." and "Let's build great things together." (30 bold); **Let's go**, which closes it.
 - **The drawings are shapes only**, drawn here: no letter, number or word (rule 14). Every word is
   a shared key.
-- Cancel closes it, and stops both: the browser's wait and the pairing's claims.
 
-`--page sign-in` draws it with nothing reached; `--page sign-in-code` with Continue tapped and a
-made-up code; `--size 700x900` narrow; `--page connected` the celebration (CI's `sign-in`,
-`sign-in-code`, `sign-in-narrow`, `connected`).
+`--page welcome` draws it with nothing reached, `--page welcome-ticked` with the phone's code,
+`--page welcome-waiting` with Continue pressed, `--size 700x900` narrow; `--page connected` the
+celebration (CI's `welcome`, `welcome-ticked`, `welcome-waiting`, `welcome-narrow`, `connected`).
 
 ## The welcome
 
@@ -88,8 +83,8 @@ kiff/cloud's `api/internal/appsignin/README.md`.
      and asks `xdg-mime` to make it the scheme's handler (`scheme.rs`). An entry a package
      installed is left alone.
 4. **The token:** `POST /v1/auth/app/token` with the code, the verifier, the terms version and
-   the device exactly as `/v1/auth/device/start` sends it (`start_body`). The session is kept as
-   the device sign-in keeps one (`sign_in::keep`), then the celebration, then the three cards.
+   this computer's key and name (`signin::start_body`). The session is kept in the keyring
+   (`app_sign_in::keep`), then the celebration, then the three cards.
 5. **How Continue ends otherwise:**
    - declined on KIFF's page (`access_denied`): nothing is said;
    - signing in inside the app is off (`unsupported_client`): "Signing in inside the app isn't
@@ -102,7 +97,9 @@ kiff/cloud's `api/internal/appsignin/README.md`.
      stands in Continue's place, as on Windows, with **Open the browser again**
      (`connect.open_browser_again`: the same attempt's page) and **Cancel**, which puts Continue
      back. A computer has no "came back from the tab" signal, so a browser closed with no answer, or
-     a link nothing on the desktop handles, leaves that wait on screen, never silence.
+     a link nothing on the desktop handles, leaves that wait on screen, never silence. The phone's
+     half stays beside it with **Show the code**, for a computer whose browser can't hand the link
+     back.
    - **The link back** asks the desktop to bring the window that waits to the front.
 6. **The phone's way** carries the same terms version on its claim (`terms_version` on
    `/v1/pair/claim`, `pairing::claim_body_with_terms`). Terms that changed close the pairing and
@@ -152,39 +149,17 @@ paired, and without one this computer only views. Then the four legal pages, KIF
 each titled as its page is. The page scrolls when it's taller than the dialog. `--page how-it-works` with `--chromes` and
 `--account-reads` draws both (CI's `how-it-works-help`).
 
-## The flow
+## What a sign-in says about this computer
 
-1. **Start** (`startDeviceSignIn`): `POST /v1/auth/device/start`, no session:
-   - `public_key`: this computer's device key, standard base64 of SPKI DER, P-256;
-   - `"approval": "passkey"` in place of an approval key, which Linux doesn't hold, and
-     `"key_store": "software"`, since the key isn't in hardware (see [keys](keys.md));
-   - `device_name`: "tafs on this computer", in the person's language (`pair.device_name`);
-   - `platform: linux`, `kind: other`.
-2. **The code:** the answer's link must be https on KIFF's own domain (`kiff.dev` or a host under
-   it), on the default port, with no user in it; anything else refuses the whole answer. The link
-   gets the app's language (`lang=`) unless it names one (`inAppLanguage`). The device code is never
-   printed.
-3. **The browser:** Open KIFF to approve opens the link; the person signs in, checks the code and
-   approves. Copy puts the link on the clipboard, for another browser.
-4. **The session** (`finishSignIn`): `POST /v1/auth/device/token`, waiting the interval (at least
-   2 s) before each try, 5 s more on `slow_down`. A dropped connection, a 5xx or a 429 asks again;
-   coming back to the window from the browser asks at once (`nudgeSignIn`). The code running out,
-   `expired_token`, or another refusal stops it.
+Both ways name it the same (`signin::start_body`, `pairing::Payload`):
+- this computer's device key, standard base64 of SPKI DER, P-256;
+- `"approval": "passkey"` in place of an approval key, which Linux doesn't hold, and
+  `"key_store": "software"`, since the key isn't in hardware (see [keys](keys.md));
+- "tafs on this computer", in the person's language (`pair.device_name`);
+- `platform: linux`, `kind: other`.
 
 The token is handed over once and never printed. Once signed in, the window opens the sidebar,
 with the view-only notice when KIFF's `approval_mode` says `view` (or says nothing this app knows).
-
-## What the person reads
-
-| Step | Shows |
-| :- | :- |
-| Starting | a spinner |
-| Waiting | YOUR CODE in its amber-edged panel, Open KIFF to approve, the link with Copy, "Waiting for your approval…" |
-| Stopped | why, in plain words by status (`PlainError`): offline, busy, down, or "The sign-in code expired. Start again.", and Try again |
-
-Under them, the terms line, Terms and Privacy policy linked in the app's language (`kiff.dev/<lang>/tafs/terms`,
-`/<lang>/tafs/privacy` for de, es, fr, it, nl, pl and pt), and in English, saying "(in English)",
-for any other language (`kiff.dev/tafs/terms`, `/tafs/privacy`). Account's Legal rows do the same. Cancel closes it and stops the poll.
 
 ## The kept session
 

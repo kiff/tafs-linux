@@ -1,6 +1,6 @@
 //! Continue on the welcome (K5, `AppModel.signInInApp`): KIFF's sign-in in the person's browser,
 //! the way back at `dev.kiff.tafs:/oauth` (the desktop hands it to the running app, `open`), then
-//! the token with the terms version the tick agreed to, kept as today's sign-in keeps a session.
+//! the token with the terms version the tick agreed to, kept in the keyring (`keep`).
 //!
 //! One attempt at a time: a new Continue replaces the last one, whose link back is then never
 //! used. A code KIFF gave before saying the terms changed is kept for 50 of its 60 seconds, so the
@@ -137,7 +137,7 @@ fn redeem(
             let device = signin::start_body(&key.public_spki_b64(), &name);
             let body = a.token_body(&c, &terms, &device);
             let token = app_signin::token(&Kiff::new(languages), &body, Some(&words))?;
-            crate::sign_in::keep(&token, &key).map_err(Outcome::Failed)
+            keep(&token, &key).map_err(Outcome::Failed)
         })
         .await
         .unwrap_or(Err(Outcome::Failed(KiffError::Unreadable)));
@@ -150,6 +150,37 @@ fn redeem(
             Err(other) => (ends.ended)(other),
         }
     });
+}
+
+/// A session KIFF just handed over, kept (on a worker thread): a session it replaces signs itself
+/// out at KIFF first, best effort, so its device doesn't stay there out of the app's reach; then
+/// the new one is kept before the window moves on, so a relaunch opens signed in. A keyring that
+/// refuses ends the new session at KIFF at once: it would be gone at the next launch while its
+/// device stayed at KIFF.
+fn keep(token: &signin::DeviceToken, key: &DeviceKey) -> Result<KeptSession, KiffError> {
+    let now = chrono::Utc::now().timestamp();
+    if let Some(old) = crate::store::load(now) {
+        if old.token != token.access_token {
+            let _ = Kiff::new(vec![]).sign_out(&old.token);
+        }
+    }
+    let kept = KeptSession::from_token(token, key, now);
+    if let Err(refused) = crate::store::save(&kept, now) {
+        eprintln!("the keyring refused the session: {}", refused.0);
+        let _ = Kiff::new(vec![]).sign_out(&token.access_token);
+        return Err(KiffError::Unreadable);
+    }
+    // The key that signed in stays as this computer's device key, apart from the session, so a
+    // sign-out keeps it; kept already, it isn't written again. A keyring that refuses only means
+    // the next sign-in makes a new one.
+    let kept_already =
+        crate::store::device_key().is_some_and(|k| k.public_spki_der() == key.public_spki_der());
+    if !kept_already {
+        if let Err(refused) = crate::store::keep_device_key(key) {
+            eprintln!("the keyring didn't keep the device key: {}", refused.0);
+        }
+    }
+    Ok(kept)
 }
 
 /// The terms version in force, read off the main loop; None when KIFF couldn't be read.
