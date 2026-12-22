@@ -174,6 +174,8 @@ thread_local! {
     static CHATS: RefCell<HashMap<String, Rc<RefCell<TafChat>>>> = RefCell::new(HashMap::new());
     /// What the owner is typing to each taf, not sent yet.
     static DRAFTS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    /// The files picked for it, by the same key: its page is made again at each visit, and they stay.
+    static TRAYS: RefCell<HashMap<String, Rc<crate::attach::Tray>>> = RefCell::default();
     /// Each taf's chat page while it's open, to draw again when something changes it from
     /// elsewhere (an approval that landed after its run ended).
     static OPEN: RefCell<HashMap<String, std::rc::Weak<Page>>> = RefCell::new(HashMap::new());
@@ -205,6 +207,7 @@ pub fn forget() {
     SAMPLE_PAUSE_SEEN.with(|s| s.borrow_mut().clear());
     CHATS.with(|c| c.borrow_mut().clear());
     DRAFTS.with(|d| d.borrow_mut().clear());
+    TRAYS.with(|t| t.borrow_mut().clear());
     OPEN.with(|o| o.borrow_mut().clear());
 }
 
@@ -896,6 +899,9 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
             _ => None,
         },
     );
+    if matches!(source, ChatSource::Cloud { .. }) {
+        attach.show(TRAYS.with(|t| t.borrow_mut().entry(taf.key()).or_default().clone()));
+    }
     attach.place(&composer);
     // No files in the sample's chat (`filesTarget` is the session's).
     attach.button.set_visible(
@@ -2783,6 +2789,7 @@ impl Page {
                     menu,
                     pending,
                     files,
+                    at,
                     ..
                 } => self.owner_line(
                     lines,
@@ -2790,7 +2797,7 @@ impl Page {
                     answered.as_deref(),
                     stamp.as_deref(),
                     (*menu, *pending),
-                    files,
+                    (files, at),
                 ),
                 Line::Taf {
                     work,
@@ -3012,7 +3019,10 @@ impl Page {
         answered: Option<&str>,
         stamp: Option<&str>,
         (menu, pending): (bool, bool),
-        files: &[tafs_core::coach::Attachment],
+        (files, at): (
+            &[tafs_core::coach::Attachment],
+            &chrono::DateTime<chrono::Utc>,
+        ),
     ) -> gtk::Widget {
         let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
         if let Some(s) = stamp {
@@ -3061,11 +3071,11 @@ impl Page {
             v.append(&b);
         }
         if !files.is_empty() {
-            let attach = self.attach.clone();
             v.append(&crate::chat::message_files(
                 &self.w,
                 files,
-                Rc::new(move |f, chip| attach.open_sent(f, chip)),
+                at,
+                &self.attach,
             ));
         }
         v.upcast()

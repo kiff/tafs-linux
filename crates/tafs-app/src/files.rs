@@ -132,7 +132,7 @@ fn read_bytes(w: &WordBook, source: &FilesSource, id: &str) -> Result<Vec<u8>, S
 }
 
 /// A file that couldn't be written where the person picked: "Download didn't go through.", with no reason after it.
-fn not_saved(w: &WordBook) -> String {
+pub fn not_saved(w: &WordBook) -> String {
     w.get(
         "common.didnt_go_through",
         &[

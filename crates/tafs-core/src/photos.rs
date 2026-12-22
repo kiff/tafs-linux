@@ -1,7 +1,10 @@
 //! Photos in a chat, seen and opened (the page of kiff/tafs, the same in every app): which of a message's files are drawn as
 //! pictures, how large, and what the opened one's Zoom and arrows do. The drawing is the app's.
 
+use chrono::{DateTime, Datelike, TimeZone};
+
 use crate::coach::Attachment;
+use crate::words::{WordBook, WordsError};
 
 /// The kinds drawn as pictures: those this app decodes itself (`pictures`), by the kind tafs cloud keeps. Any other image
 /// stays a file, with its icon and its name.
@@ -28,6 +31,21 @@ pub fn cell(photos: usize) -> (i32, i32) {
 
 /// How many stand side by side.
 pub const ACROSS: u32 = 2;
+
+/// When a photo was sent, under it once opened, in the account's zone: the time, with its date for any other day than today.
+pub fn sent<T: TimeZone, U: TimeZone>(
+    w: &WordBook,
+    at: &DateTime<T>,
+    now: &DateTime<U>,
+) -> Result<String, WordsError> {
+    let time = crate::chat_time::time(w.language(), at);
+    let (day, today) = (crate::account_time::day(at), crate::account_time::day(now));
+    if day == today {
+        return w.get("attachment.sent_at", &[("time", &time)]);
+    }
+    let date = crate::chat_time::dated(w.language(), day, day.year() != today.year());
+    w.get("attachment.sent_on", &[("date", &date), ("time", &time)])
+}
 
 /// The opened photo's Zoom, in the menu's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,6 +115,31 @@ mod tests {
         assert_eq!(ids(&photos), ["a", "c"]);
         assert_eq!(ids(&files), ["b", "d", "e"]);
         assert!(cell(1).0 > cell(2).0 && cell(2) == cell(5));
+    }
+
+    #[test]
+    fn a_photo_from_another_day_says_its_date() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let at = |s: &str| s.parse::<DateTime<chrono::Utc>>().unwrap();
+        let sent = |day: &str| {
+            sent(
+                &w,
+                &at(&format!("{day}T12:00:00Z")),
+                &at("2026-12-22T13:00:00Z"),
+            )
+            .unwrap()
+        };
+        let today = sent("2026-12-22");
+        assert!(
+            today.starts_with("sent at ") && !today.contains("Dec"),
+            "{today}"
+        );
+        let before = sent("2026-12-21");
+        assert!(
+            before.contains("Dec 21 at ") && !before.contains("2026"),
+            "{before}"
+        );
+        assert!(sent("2025-12-21").contains("2025"));
     }
 
     #[test]

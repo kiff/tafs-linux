@@ -49,6 +49,7 @@ mod overview;
 mod pairing;
 mod payment_report_sheet;
 mod people;
+mod photos;
 mod pictures;
 mod pin_sheet;
 mod ready;
@@ -334,6 +335,7 @@ fn options() -> Result<Options, String> {
             "--account-reads" => o.account_reads = Some(value()?),
             "--me" => o.me = Some(value()?),
             "--attach" => o.attach = Some(value()?),
+            "--photos" => attach::SAMPLE_PHOTOS.set(Some(value()?.into())),
             "--held" => o.held = Some(value()?),
             "--versions" => o.versions = Some(value()?),
             "--trial" => o.trial = Some(value()?),
@@ -3446,7 +3448,7 @@ impl App {
             self.first.borrow().clone(),
         );
         self.window
-            .set_content(Some(&widgets::windowed(&shell.root)));
+            .set_content(Some(&widgets::windowed(&photos::layered(&shell.root))));
         *self.shell.borrow_mut() = Some(shell);
     }
 

@@ -3511,6 +3511,7 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                 text: words,
                 answered,
                 files,
+                at,
                 ..
             } => {
                 let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -3519,11 +3520,11 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                     v.append(&owner(words, answered.as_deref(), false));
                 }
                 if !files.is_empty() {
-                    let attach = page.attach.clone();
                     v.append(&crate::chat::message_files(
                         &page.w,
                         files,
-                        Rc::new(move |f, chip| attach.open_sent(f, chip)),
+                        at,
+                        &page.attach,
                     ));
                 }
                 v.upcast()

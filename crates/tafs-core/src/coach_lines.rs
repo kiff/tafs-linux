@@ -514,6 +514,8 @@ pub enum Line {
         files: Vec<crate::coach::Attachment>,
         /// When it was sent, small, under it (`chat_time::time`).
         sent: String,
+        /// The same moment, for its photos' own line (`photos::sent`).
+        at: DateTime<Utc>,
     },
     /// Coach's words (Markdown), under its work; tafs cloud's id for them and their chat when
     /// they can be reported.
@@ -2615,6 +2617,7 @@ fn message(
             },
             files: m.attachments.clone(),
             sent: crate::chat_time::time(w.language(), &m.at),
+            at: m.at,
         },
         // A run's start keeps its own line, with its time in it.
         From::Taf if m.kind == MessageKind::Kickoff => Line::Kickoff(w.get(
@@ -3880,6 +3883,7 @@ mod tests {
                 answered: None,
                 files: vec![],
                 sent: sent("2026-10-16T12:00:00Z"),
+                at: "2026-10-16T12:00:00Z".parse().unwrap(),
             }
         );
         let Line::Coach { work, report, .. } = &l.lines[2] else {
@@ -3919,6 +3923,7 @@ mod tests {
                 answered: Some("You wrote instead".into()),
                 files: vec![],
                 sent: sent("2026-10-16T12:00:20Z"),
+                at: "2026-10-16T12:00:20Z".parse().unwrap(),
             }
         );
         let Line::Card {
