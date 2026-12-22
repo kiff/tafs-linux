@@ -14,9 +14,16 @@ this computer with the phone ends with the session it was started on (#358).
 improved), Coach read nothing and drew nothing, so its panel stayed blank, with no box. It's drawn as it is now. v1.2.21
 has the fault.
 
+**What's written to Coach stays in its conversation** (`coach_box`, `coach`, `attach`): Coach had one box and one file tray
+for every conversation, so a job not sent yet waited under the next taf opened. Each has its own now, while the app runs and
+until sign-out (#372). A message that was taken never comes back as unsent, and one sent while Coach starts goes only from the
+conversation it was written in, where it could reach another taf opened meanwhile. Words given back after a lost connection
+go again under their own id until they're edited, so tafs cloud acts on them once (#373). v1.2.21 has these faults.
+
 **An approval says what it asks, at once** (`coach`, `setup_shape`): planque's grants were read once for each time Coach
 opened, so a connection Coach asked for after that had a card with no words until Coach was closed and opened. They're read
-again when the approval waiting names one they don't hold. v1.2.21 has the fault. No such card offered Approve here.
+again when the approval waiting names one they don't hold (#371), and tried again after a wait where a read fails
+(`grant_reads`, #372). v1.2.21 has the fault. No such card offered Approve here.
 
 **Served facts, read as served** (2.8): a tool's kind choices and what's left on a Card are KIFF's (tafs-linux#329); "Allow
 this from now on" is offered where KIFF serves `allowable: true` and the call read whole (#336); a rules confirm's Agree
