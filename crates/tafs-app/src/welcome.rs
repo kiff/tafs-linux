@@ -1,6 +1,7 @@
-//! The welcome, before anyone is signed in (`OnboardingView`): its drawing, what tafs is, the one
-//! tick for the terms with the privacy links and the age line, Continue (KIFF's sign-in in the
-//! browser, `app_sign_in`), the sample, and signing in with the phone.
+//! The first window, before anyone is signed in, in two halves of the whole window as the Mac's
+//! `SignInView`. On the left, **Sign in with KIFF**: its drawing, the one tick for the terms with
+//! the privacy links and the age line, Continue (KIFF's sign-in in the browser, `app_sign_in`) and
+//! the sample. On the right, **Sign in with your phone**, whose code waits on the same tick.
 
 use adw::prelude::*;
 use tafs_core::words::WordBook;
@@ -8,7 +9,7 @@ use tafs_core::words::WordBook;
 use crate::widgets::{outline, primary, text};
 
 pub struct Welcome {
-    pub root: gtk::Box,
+    pub root: adw::BreakpointBin,
     /// Why the welcome is open, when it's not the first time: KIFF ended the session.
     pub problem: gtk::Label,
     /// "The Terms changed since you ticked the box…", once KIFF said so.
@@ -18,8 +19,25 @@ pub struct Welcome {
     /// Continue: KIFF's sign-in in the browser. Off until the box is ticked.
     pub sign_in: gtk::Button,
     pub sample: gtk::Button,
-    /// "Already use tafs on your phone? Add this computer with it." (tafs-macos's welcome).
+    /// While the browser has the sign-in: "Waiting for your browser…", in Continue's place.
+    pub waiting: gtk::Box,
+    /// "Open the browser again": the same attempt's page.
+    pub open_again: gtk::Button,
+    pub cancel: gtk::Button,
+    /// The phone's half before there's a code: its drawing, its title and `pair`.
+    pub phone_waits: gtk::Box,
+    /// The phone's Continue: off until the tick, which shows the code by itself.
     pub pair: gtk::Button,
+    /// Where the phone's code goes, once there's one (`pairing::body`).
+    pub phone: gtk::Box,
+}
+
+impl Welcome {
+    /// Continue, or the wait for the browser in its place.
+    pub fn wait_for_browser(&self, waits: bool) {
+        self.waiting.set_visible(waits);
+        self.sign_in.set_visible(!waits);
+    }
 }
 
 thread_local! {
@@ -41,48 +59,31 @@ pub fn show_as(ticked: bool, terms_changed: bool) {
 
 pub fn build(w: &WordBook) -> Welcome {
     let l = |k: &str| w.line(k).unwrap_or_else(|e| panic!("{e}"));
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 24);
-    root.set_margin_start(24);
-    root.set_margin_end(24);
-    root.set_margin_top(48);
-    root.set_margin_bottom(24);
-    root.set_vexpand(true);
-    crate::widgets::ground(&root);
+    let centred = |label: gtk::Label| {
+        label.set_xalign(0.5);
+        label.set_justify(gtk::Justification::Center);
+        label
+    };
+    // Each half's content is centred, at most 400 wide.
+    let column = |spacing: i32| {
+        let c = gtk::Box::new(gtk::Orientation::Vertical, spacing);
+        c.set_valign(gtk::Align::Center);
+        c.set_halign(gtk::Align::Center);
+        c.set_size_request(380, -1);
+        c.set_margin_top(32);
+        c.set_margin_bottom(32);
+        c
+    };
 
-    // Board 1, first run (`Illustration.firstRun`): a card opening, above the words. It gets
-    // smaller in a short window rather than push the buttons off it.
-    root.append(&crate::illustrations::first_run().shrinking());
-
-    let head = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    head.append(&text(&l("sign_in.welcome.title"), 48, 700, &["tafs-ink"]));
-    head.append(&text(&l("sign_in.welcome.lead"), 16, 400, &["tafs-soft"]));
-    root.append(&head);
-
-    let points = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    for (lead, rest, tone) in [
-        (
-            "sign_in.welcome.inside_lead",
-            "sign_in.welcome.inside_rest",
-            "ok",
-        ),
-        (
-            "sign_in.welcome.outside_lead",
-            "sign_in.welcome.outside_rest",
-            "amber",
-        ),
-        (
-            "sign_in.welcome.revoked_lead",
-            "sign_in.welcome.revoked_rest",
-            "no",
-        ),
-    ] {
-        points.append(&point(&l(lead), &l(rest), tone));
-    }
-    root.append(&points);
-
-    let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    spacer.set_vexpand(true);
-    root.append(&spacer);
+    // Sign in with KIFF. Board 1, first run (`Illustration.firstRun`): a card opening.
+    let root = column(18);
+    root.append(&crate::illustrations::first_run());
+    root.append(&centred(text(
+        &l("sign_in.with_kiff"),
+        30,
+        700,
+        &["tafs-ink"],
+    )));
 
     // One tick for both Terms, each name a link; privacy as links below it, never ticked; and the
     // age line for this computer's country. The box is its own control, so a link opens its page
@@ -167,23 +168,60 @@ pub fn build(w: &WordBook) -> Welcome {
     problem.set_visible(false);
     root.append(&problem);
 
-    let buttons = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let sign_in = primary(&l("common.continue"));
     sign_in.set_sensitive(false);
+    root.append(&sign_in);
+    // The browser has the sign-in: said, with the page again for one opened out of sight, and
+    // Cancel. A link that never comes back leaves this, never a silent Continue.
+    let waiting = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_halign(gtk::Align::Center);
+    let spinner = gtk::Spinner::new();
+    spinner.start();
+    row.append(&spinner);
+    row.append(&text(
+        &l("needs_you.waiting_for_browser"),
+        14,
+        400,
+        &["tafs-soft"],
+    ));
+    waiting.append(&row);
+    let open_again = outline(&l("connect.open_browser_again"));
+    waiting.append(&open_again);
+    let cancel = gtk::Button::with_label(&l("common.cancel"));
+    cancel.add_css_class("tafs-link");
+    cancel.set_halign(gtk::Align::Center);
+    waiting.append(&cancel);
+    waiting.set_visible(false);
+    root.append(&waiting);
     let sample = outline(&l("sample.try_it"));
-    let device = l("device.linux");
-    let pair = gtk::Button::with_label(
-        &w.get("pair.from_sign_in", &[("device", &device)])
-            .unwrap_or_else(|e| panic!("{e}")),
-    );
-    pair.add_css_class("tafs-link");
-    pair.set_halign(gtk::Align::Start);
-    if let Some(label) = pair.child().and_downcast::<gtk::Label>() {
-        label.set_wrap(true);
-        label.set_xalign(0.0);
-    }
-    // The phone's way waits on the same tick: its claim carries the version the tick agreed to.
+    root.append(&sample);
+
+    // Sign in with your phone, on the raised colour. Its claim carries the version the tick agreed
+    // to, so its code waits on the tick; until then its Continue is off.
+    let phone_waits = column(18);
+    let art = crate::connected::phone_art(150);
+    art.set_halign(gtk::Align::Center);
+    phone_waits.append(&art);
+    phone_waits.append(&centred(text(
+        &l("sign_in.with_phone"),
+        30,
+        700,
+        &["tafs-ink"],
+    )));
+    let pair = primary(&l("common.continue"));
     pair.set_sensitive(false);
+    phone_waits.append(&pair);
+    let phone = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    phone.set_valign(gtk::Align::Center);
+    phone.set_halign(gtk::Align::Center);
+    phone.set_visible(false);
+    let phone_half = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    phone_half.add_css_class("tafs-raised");
+    phone_waits.set_vexpand(true);
+    phone.set_vexpand(true);
+    phone_half.append(&phone_waits);
+    phone_half.append(&phone);
     {
         let (sign_in, pair) = (sign_in.clone(), pair.clone());
         tick.connect_toggled(move |t| {
@@ -191,10 +229,33 @@ pub fn build(w: &WordBook) -> Welcome {
             pair.set_sensitive(t.is_active());
         });
     }
-    buttons.append(&sign_in);
-    buttons.append(&sample);
-    buttons.append(&pair);
-    root.append(&buttons);
+
+    // Side by side, each half as wide as the other and the window's whole height; a narrow window
+    // stacks them, and a short one scrolls.
+    let halves = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    halves.set_homogeneous(true);
+    halves.append(&root);
+    halves.append(&phone_half);
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+    scroller.set_child(Some(&halves));
+    crate::widgets::ground(&scroller);
+    let root = adw::BreakpointBin::new();
+    root.set_size_request(320, 400);
+    root.set_child(Some(&scroller));
+    let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        // Below both halves' least, with room to spare, as the sign-in sheet's.
+        920.0,
+        adw::LengthUnit::Px,
+    ));
+    narrow.add_setter(
+        &halves,
+        "orientation",
+        Some(&gtk::Orientation::Vertical.to_value()),
+    );
+    narrow.add_setter(&halves, "homogeneous", Some(&false.to_value()));
+    root.add_breakpoint(narrow);
     LAST.with(|l| *l.borrow_mut() = Some((tick.clone(), terms_changed.clone())));
     Welcome {
         problem,
@@ -203,7 +264,12 @@ pub fn build(w: &WordBook) -> Welcome {
         root,
         sign_in,
         sample,
+        waiting,
+        open_again,
+        cancel,
+        phone_waits,
         pair,
+        phone,
     }
 }
 
@@ -229,41 +295,45 @@ pub fn linked(line: &str, links: &[(String, String)], size: u32, classes: &[&str
     label
 }
 
-/// A dot in its colour, the lead in bold ink and the rest in the soft colour, at 15.
-fn point(lead: &str, rest: &str, tone: &str) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    dot.add_css_class("tafs-point");
-    dot.add_css_class(tone);
-    dot.set_valign(gtk::Align::Center);
-    dot.set_size_request(9, 9);
-    dot.set_accessible_role(gtk::AccessibleRole::Presentation);
-    row.append(&dot);
-    let label = gtk::Label::new(None);
-    label.set_xalign(0.0);
-    label.set_wrap(true);
-    label.set_hexpand(true);
-    // The lead in bold ink, the rest in the soft colour: the theme's, again when it changes.
-    let (lead, rest) = (lead.to_string(), rest.to_string());
-    let draw = {
-        let label = label.clone();
-        move |dark: bool| {
-            let tone = |n: &str| {
-                let t = tafs_core::theme::tone(n).expect("a palette colour");
-                (if dark { t.dark } else { t.light }).css()
-            };
-            label.set_markup(&format!(
-                "<span font=\"15px\" weight=\"bold\" foreground=\"{}\">{}</span><span font=\"15px\" foreground=\"{}\"> {}</span>",
-                tone("ink"),
-                gtk::glib::markup_escape_text(&lead),
-                tone("soft"),
-                gtk::glib::markup_escape_text(&rest)
-            ));
-        }
-    };
-    let manager = adw::StyleManager::default();
-    draw(manager.is_dark());
-    manager.connect_dark_notify(move |m| draw(m.is_dark()));
-    row.append(&label);
-    row
+#[cfg(test)]
+mod tests {
+    /// `App::show_welcome`, on one line each space, from main.rs.
+    fn wiring() -> String {
+        let main = include_str!("main.rs");
+        let start = main.find("fn show_welcome(").unwrap();
+        let body = &main[start..start + main[start..].find("\n    }\n").unwrap()];
+        body.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The phone's code is made only under the tick, with the version it agreed to, and taking the
+    /// tick back ends both ways in: no claim or link back waits on terms no longer agreed to.
+    #[test]
+    fn the_phones_code_waits_on_the_tick_and_the_terms_it_agreed_to() {
+        let body = wiring();
+        let at = |what: &str| body.find(what).unwrap_or_else(|| panic!("{what}"));
+        let ticked = at("if !ui.tick.is_active() || pairing.borrow().is_some() { return; }");
+        let version = at("let Some(version) = terms.borrow().clone() else { return; };");
+        assert!(ticked < version && version < at("pairing::after_tick("));
+        assert!(at("pairing::after_tick(") < at("pairing::body("));
+        assert_eq!(body.matches("pairing::body(").count(), 1);
+        at("} else { // The tick taken back: nothing waits on terms no longer agreed to. stop_phone(); app_sign_in::forget(); ui.wait_for_browser(false); }");
+    }
+
+    /// Continue puts the phone's code aside and says it waits before the browser opens; Cancel and
+    /// a sign-in that ended put Continue back, and Cancel's link back is never used.
+    #[test]
+    fn continue_says_it_waits_for_the_browser_and_one_way_waits_at_a_time() {
+        let body = wiring();
+        let at = |what: &str| body.find(what).unwrap_or_else(|| panic!("{what}"));
+        let (aside, waits, begins) = (
+            at("p.pause();"),
+            at("ui.wait_for_browser(true);"),
+            at("app_sign_in::begin("),
+        );
+        assert!(aside < waits && waits < begins);
+        at("ui.cancel.connect_clicked(move |_| { app_sign_in::forget(); u.wait_for_browser(false); });");
+        at("p.connect_restarted(move || { app_sign_in::forget(); u.wait_for_browser(false); });");
+        at("ui.sign_in.set_sensitive(ui.tick.is_active()); ui.wait_for_browser(false);");
+        at("app_sign_in::open_again(me.window.upcast_ref())");
+    }
 }

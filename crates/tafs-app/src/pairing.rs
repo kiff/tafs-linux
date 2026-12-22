@@ -291,9 +291,8 @@ impl Pairing {
 }
 
 /// The pairing, started. Alone (`present`): the title, the QR, where to scan it, the check code,
-/// the wait. `embedded`: the sign-in's right half (`PairSignInView(embedded: true)`), the QR first,
-/// "Sign in with your phone", "Scan with tafs", then where to scan it and the check code in its
-/// panel. `done` gets the kept session; whoever holds the pairing closes.
+/// the wait. `embedded`: the sign-in's right half, as the Mac's `phoneHalf`: "Sign in with your phone",
+/// the QR, "Scan with tafs", then where to scan it, and the check code and the wait in its panel. `done` gets the kept session; whoever holds the pairing closes.
 pub fn body(
     w: Rc<WordBook>,
     languages: Vec<&'static str>,
@@ -348,7 +347,16 @@ pub fn body(
     let check_line_label = text("", 13, 400, &["tafs-dim"]);
 
     if embedded {
-        // The QR first, on its white card, then the half's title and how to scan it.
+        // The half's title beside its drawing, the QR on its white card, then how to scan it.
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        head.set_halign(gtk::Align::Center);
+        head.append(&crate::connected::phone_art(64));
+        let title = text(&l("sign_in.with_phone"), 24, 700, &["tafs-ink"]);
+        title.set_valign(gtk::Align::Center);
+        // On one line where there's room; a longer language still wraps.
+        title.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
+        head.append(&title);
+        content.append(&head);
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("tafs-qr-card");
         card.set_halign(gtk::Align::Center);
@@ -357,12 +365,6 @@ pub fn body(
         content.append(&code_box);
         starting.set_size_request(-1, SIDE + 2 * MARGIN);
         content.append(&starting);
-        content.append(&centred(text(
-            &l("sign_in.with_phone"),
-            30,
-            700,
-            &["tafs-ink"],
-        )));
         let scan = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         scan.set_halign(gtk::Align::Center);
         scan.append(&crate::widgets::symbol("tafs-viewfinder-symbolic", 17));
@@ -372,7 +374,7 @@ pub fn body(
         let lines = gtk::Box::new(gtk::Orientation::Vertical, 14);
         lines.set_halign(gtk::Align::Center);
         lines.set_size_request(380, -1);
-        lines.append(&text(
+        lines.append(&centred(text(
             &w.get(
                 "sign_in.pair_how",
                 &[
@@ -385,15 +387,21 @@ pub fn body(
             14,
             400,
             &["tafs-dim"],
-        ));
+        )));
         let p = crate::widgets::panel(true);
-        p.append(&crate::widgets::eyebrow(&l("sign_in.your_code"), false));
-        check.set_xalign(0.0);
+        p.append(&centred(crate::widgets::eyebrow(
+            &l("sign_in.your_code"),
+            false,
+        )));
+        check.set_xalign(0.5);
         p.append(&check);
+        check_line_label.set_xalign(0.5);
+        check_line_label.set_justify(gtk::Justification::Center);
         p.append(&check_line_label);
-        lines.append(&p);
+        wait_row.set_halign(gtk::Align::Center);
         wait_row.append(&text(&l("sign_in.pair_waiting"), 14, 400, &["tafs-soft"]));
-        lines.append(&wait_row);
+        p.append(&wait_row);
+        lines.append(&p);
         // Shown with the QR, once there's a code.
         code_box
             .bind_property("visible", &lines, "visible")

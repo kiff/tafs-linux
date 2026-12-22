@@ -30,7 +30,7 @@ skips them. The sign-in's drawings (`connected.rs`) are made of the same pieces.
 
 | Board | What it shows | Where |
 | :- | :- | :- |
-| 1, first run | A card opening, sparkles round it | The welcome, above "tafs", in the mascot's place; it gets smaller in a short window rather than push the buttons off |
+| 1, first run | A card opening, sparkles round it | The first window's left half, above "Sign in with KIFF" |
 | 2, no tafs yet | An empty card's outline, a plus in it | The Overview with no taf (and no recipes listed), above the grid's "No tafs yet", in board 10's place; while the list is read, or when it couldn't be, the mascot (72) in its place, over "Loading your tafs…" or "Couldn't load your tafs." |
 | 3, the brief with nothing to decide | A calm sun over a clear page | Your brief with no decision left, where the decisions go |
 | 4, every taf halted | Cards at rest under a pause | Halt all, once every part holds it, above its panel |

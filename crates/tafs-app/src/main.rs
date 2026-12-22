@@ -463,6 +463,10 @@ fn main() -> glib::ExitCode {
         if app.active_window().is_none() {
             activate(app, &options);
         }
+        // The browser is in front: the window that waits for the link comes forward.
+        if let Some(window) = app.active_window() {
+            window.present();
+        }
         for f in files {
             let uri = f.uri();
             if tafs_core::whatsapp_signup::is_return(&uri) {
@@ -1474,22 +1478,26 @@ impl App {
         *self.sign_out_error.borrow_mut() = None;
         *self.first.borrow_mut() = Selection::Overview;
         let welcome = welcome::build(&self.words);
-        // The welcome scrolls in a short window: the tick and the phone's way stay reachable.
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
-        scroller.set_child(Some(&welcome.root));
-        crate::widgets::ground(&scroller);
-        self.window.set_content(Some(&scroller));
+        self.window.set_content(Some(&welcome.root));
         *self.problem.borrow_mut() = Some(welcome.problem.clone());
         // The terms version in force, read as the tick shows: the one sent with the sign-in is
         // the one the person saw. Read again when KIFF says it changed.
         let terms: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        // The phone's code, shown once the box is ticked and the version it agreed to is read.
+        type ShowCode = Rc<dyn Fn()>;
+        let show_code: Rc<RefCell<Option<ShowCode>>> = Rc::new(RefCell::new(None));
         let read_terms = {
             let (terms, languages) = (terms.clone(), self.languages.clone());
+            let show_code = show_code.clone();
             Rc::new(move || {
                 let (terms, languages) = (terms.clone(), languages.clone());
+                let show_code = show_code.clone();
                 glib::spawn_future_local(async move {
                     *terms.borrow_mut() = app_sign_in::terms_version(languages).await;
+                    let show = show_code.borrow().clone();
+                    if let Some(show) = show {
+                        show();
+                    }
                 });
             })
         };
@@ -1502,6 +1510,7 @@ impl App {
             let (ui, w, read_terms) = (ui.clone(), self.words.clone(), read_terms.clone());
             Rc::new(move |outcome| {
                 ui.sign_in.set_sensitive(ui.tick.is_active());
+                ui.wait_for_browser(false);
                 let say = |line: Option<String>| {
                     ui.problem.set_visible(line.is_some());
                     ui.problem.set_text(&line.unwrap_or_default());
@@ -1521,24 +1530,120 @@ impl App {
                 }
             })
         };
-        let me = self.clone();
-        let signed_in: Rc<dyn Fn(KeptSession)> = Rc::new(move |kept| me.connected(kept));
+        // The phone's code on screen, if there's one: one way to sign in at a time.
+        let pairing: Rc<RefCell<Option<pairing::Pairing>>> = Rc::new(RefCell::new(None));
+        let stop_phone: Rc<dyn Fn()> = {
+            let (ui, pairing) = (ui.clone(), pairing.clone());
+            Rc::new(move || {
+                let shown = pairing.borrow_mut().take();
+                if let Some(p) = shown {
+                    p.stop();
+                    ui.phone.remove(&p.root);
+                }
+                pairing::forget_tick();
+                ui.phone.set_visible(false);
+                ui.phone_waits.set_visible(true);
+            })
+        };
+        let signed_in: Rc<dyn Fn(KeptSession)> = {
+            let (me, stop_phone) = (self.clone(), stop_phone.clone());
+            Rc::new(move |kept| {
+                stop_phone();
+                me.connected(kept);
+            })
+        };
         let ends = Rc::new(app_sign_in::Ends {
-            signed_in,
+            signed_in: signed_in.clone(),
             ended: ended.clone(),
         });
+        // "Sign in with your phone": its claim carries the version the tick agreed to; terms that
+        // changed stop it and untick the box, as Continue does.
+        let show: ShowCode = {
+            let (me, ui, terms, pairing) =
+                (self.clone(), ui.clone(), terms.clone(), pairing.clone());
+            Rc::new(move || {
+                if !ui.tick.is_active() || pairing.borrow().is_some() {
+                    return;
+                }
+                if !me.screenshot {
+                    let Some(version) = terms.borrow().clone() else {
+                        return;
+                    };
+                    let ended = ended.clone();
+                    pairing::after_tick(
+                        version,
+                        Rc::new(move || ended(app_sign_in::Outcome::TermsChanged)),
+                    );
+                }
+                let p = pairing::body(
+                    me.words.clone(),
+                    me.languages.clone(),
+                    None,
+                    signed_in.clone(),
+                    // A screenshot shows a code made here, never claimed.
+                    me.screenshot,
+                    true,
+                );
+                let u = ui.clone();
+                p.connect_restarted(move || {
+                    app_sign_in::forget();
+                    u.wait_for_browser(false);
+                });
+                ui.phone.append(&p.root);
+                ui.phone_waits.set_visible(false);
+                ui.phone.set_visible(true);
+                *pairing.borrow_mut() = Some(p);
+            })
+        };
+        // Shown by itself, but never when that would ask a plugged-in security key first: its PIN
+        // sheet is a prompt, so the person asks for the code (`SignInPlan.showsCode`).
+        let show_alone: ShowCode = {
+            let show = show.clone();
+            Rc::new(move || {
+                let asks_key = tafs_core::passkey::ENABLED && fido_key::plugged() == Ok(1);
+                if !asks_key {
+                    show();
+                }
+            })
+        };
+        *show_code.borrow_mut() = Some(show_alone.clone());
         {
-            let (me, ui, terms) = (self.clone(), ui.clone(), terms.clone());
+            let (show, stop_phone, ui) = (show_alone, stop_phone.clone(), ui.clone());
+            ui.clone().tick.connect_toggled(move |t| {
+                if t.is_active() {
+                    show();
+                } else {
+                    // The tick taken back: nothing waits on terms no longer agreed to.
+                    stop_phone();
+                    app_sign_in::forget();
+                    ui.wait_for_browser(false);
+                }
+            });
+        }
+        let no_terms = {
+            let (me, ui) = (self.clone(), ui.clone());
+            move || {
+                ui.problem
+                    .set_text(&me.words.line("sign_in.didnt_work").unwrap_or_default());
+                ui.problem.set_visible(true);
+            }
+        };
+        {
+            let (me, ui, terms, no_terms) =
+                (self.clone(), ui.clone(), terms.clone(), no_terms.clone());
+            let read_terms = read_terms.clone();
             ui.clone().sign_in.connect_clicked(move |_| {
                 ui.problem.set_visible(false);
                 ui.terms_changed.set_visible(false);
                 // No version, no sign-in: consent is never skipped.
                 let Some(version) = terms.borrow().clone() else {
-                    ui.problem
-                        .set_text(&me.words.line("sign_in.didnt_work").unwrap_or_default());
-                    ui.problem.set_visible(true);
-                    return;
+                    read_terms();
+                    return no_terms();
                 };
+                if let Some(p) = pairing.borrow().as_ref() {
+                    p.pause();
+                }
+                ui.wait_for_browser(true);
                 app_sign_in::begin(
                     me.window.upcast_ref(),
                     me.words.clone(),
@@ -1548,30 +1653,35 @@ impl App {
                 );
             });
         }
-        let me = self.clone();
-        ui.sample.connect_clicked(move |_| {
-            app_sign_in::forget();
-            me.open_shell(Mode::Sample, false, None)
-        });
         {
-            // "Sign in with your phone": its claim carries the version the tick agreed to; terms
-            // that changed close it and untick the box, as Continue does.
-            let (me, ui, terms) = (self.clone(), ui.clone(), terms.clone());
-            ui.clone().pair.connect_clicked(move |_| {
-                let Some(version) = terms.borrow().clone() else {
-                    ui.problem
-                        .set_text(&me.words.line("sign_in.didnt_work").unwrap_or_default());
-                    ui.problem.set_visible(true);
-                    return;
-                };
-                let ended = ended.clone();
-                pairing::after_tick(
-                    version,
-                    Rc::new(move || ended(app_sign_in::Outcome::TermsChanged)),
-                );
-                me.present_pairing(false);
+            let me = self.clone();
+            ui.open_again
+                .connect_clicked(move |_| app_sign_in::open_again(me.window.upcast_ref()));
+        }
+        {
+            let u = ui.clone();
+            ui.cancel.connect_clicked(move |_| {
+                app_sign_in::forget();
+                u.wait_for_browser(false);
             });
         }
+        {
+            let me = self.clone();
+            ui.sample.connect_clicked(move |_| {
+                app_sign_in::forget();
+                stop_phone();
+                me.open_shell(Mode::Sample, false, None)
+            });
+        }
+        ui.pair.connect_clicked(move |_| {
+            // Off until the tick; still here once ticked only when the version isn't read yet, or a
+            // security key is plugged in.
+            if terms.borrow().is_none() {
+                read_terms();
+                return no_terms();
+            }
+            show();
+        });
     }
 
     /// Adding this computer with a phone, over what's open. A session kept here (view-only) is

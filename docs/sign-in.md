@@ -37,9 +37,21 @@ made-up code; `--size 700x900` narrow; `--page connected` the celebration (CI's 
 
 ## The welcome
 
-Board 1, first run (a card opening, in shapes: [illustrations](app.md#illustrations)), "tafs" (48 bold), the lead (16, soft), and its three points: Inside the Card,
-Outside it, Revoked, each with a dot in green, amber and red. The welcome scrolls in a short
-window.
+The first window, before anyone is signed in, in two halves of the whole window, as tafs-macos's
+`SignInView` (`welcome.rs`). Each half's content is centred, at most 400 wide. Under 920 wide they
+stack, the phone's under KIFF's, and a short window scrolls.
+
+- **On the left, Sign in with KIFF:** board 1, first run (a card opening, in shapes:
+  [illustrations](app.md#illustrations)), the title (30 bold), the one tick and its links (below),
+  **Continue** (the brand's button), off until the box is ticked, and Try it with sample data (the
+  outlined one), which never waits on the tick and opens the [sidebar](home.md) over the sample.
+- **On the right, Sign in with your phone,** on the raised colour. Until the tick: its drawing
+  (`connected::phone_art`), its title and a Continue that's off. Once the box is ticked and the
+  terms version is read, this computer's [pairing](pairing.md) code shows by itself. With a security
+  key plugged in it waits for Continue, since adding the key opens its PIN sheet
+  (`SignInPlan.showsCode`).
+- **One way at a time:** Continue on the left puts the phone's code aside, with **Show the code**;
+  Show the code there ends the browser's wait. Taking the tick back stops both.
 
 **The one tick** (K5, kiff/tafs `docs/onboarding.md` step 1; `OnboardingView`, `ConsentTick`):
 "I agree to KIFF's Terms of Service and the tafs Terms", each name a link to its page in the app's
@@ -48,11 +60,6 @@ privacy as two links, never ticked, and the age line: this computer's country's 
 law asks more than 16 (`onboarding::age_line`, from `ages.json` at the pin and the region of
 `LC_ALL`, `LC_MESSAGES` or `LANG`), else the line every country reads. The box is its own control,
 so a link opens its page and never ticks it.
-
-At the foot, **Continue** (the brand's button), off until the box is ticked, and Try it with
-sample data (the outlined one), which never waits on the tick and opens the [sidebar](home.md)
-over the sample. Under them, "Already use tafs on your phone? Add this computer with it.", which
-opens the [pairing](pairing.md), also waiting on the tick.
 
 ## Signing in inside the app (Continue)
 
@@ -91,8 +98,12 @@ kiff/cloud's `api/internal/appsignin/README.md`.
      changed since you ticked the box…", and the new version is read. The code is kept for 50 of
      its 60 seconds, so the new tick sends it again without opening KIFF's page twice;
    - anything else: "Signing in didn't work.", the tick kept, Continue free again.
-   - A browser closed with no answer leaves the welcome as it is, Continue free: a computer has
-     no "came back from the tab" signal.
+   - **While the browser has it,** "Waiting for your browser…" (`needs_you.waiting_for_browser`)
+     stands in Continue's place, as on Windows, with **Open the browser again**
+     (`connect.open_browser_again`: the same attempt's page) and **Cancel**, which puts Continue
+     back. A computer has no "came back from the tab" signal, so a browser closed with no answer, or
+     a link nothing on the desktop handles, leaves that wait on screen, never silence.
+   - **The link back** asks the desktop to bring the window that waits to the front.
 6. **The phone's way** carries the same terms version on its claim (`terms_version` on
    `/v1/pair/claim`, `pairing::claim_body_with_terms`). Terms that changed close the pairing and
    untick the box, as Continue does.

@@ -35,6 +35,8 @@ pub struct Ends {
 
 struct Waiting {
     attempt: Attempt,
+    /// KIFF's page for this attempt, to open again.
+    link: String,
     terms: String,
     words: Rc<WordBook>,
     languages: Vec<&'static str>,
@@ -68,6 +70,7 @@ pub fn begin(
     WAITING.with(|wt| {
         *wt.borrow_mut() = Some(Waiting {
             attempt,
+            link: link.clone(),
             terms,
             words: w,
             languages,
@@ -75,6 +78,15 @@ pub fn begin(
         })
     });
     gtk::UriLauncher::new(&link).launch(Some(window), gio::Cancellable::NONE, |_| {});
+}
+
+/// "Open the browser again": the same attempt's page, for a browser that opened it out of sight or
+/// was closed. Nothing opens when no attempt waits.
+pub fn open_again(window: &gtk::Window) {
+    let link = WAITING.with(|w| w.borrow().as_ref().map(|w| w.link.clone()));
+    if let Some(link) = link {
+        gtk::UriLauncher::new(&link).launch(Some(window), gio::Cancellable::NONE, |_| {});
+    }
 }
 
 /// The welcome is gone, or the person started over: the attempt's link back is never used.
