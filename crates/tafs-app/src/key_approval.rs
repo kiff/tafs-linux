@@ -797,6 +797,26 @@ mod tests {
     }
 
     #[test]
+    fn a_no_app_approve_is_held_to_the_rule_again_at_the_click() {
+        // The card was drawn from an earlier read: with no grant, the draft as read now must still
+        // pass every app's rule (`no_app_approvable`), or tafs cloud isn't asked and nothing is
+        // signed.
+        let code = std::fs::read_to_string(format!("{}/src/coach.rs", env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
+        let start = code.find("fn approve_card(").unwrap();
+        let body = &code[start..start + code[start..].find("\n    }\n").unwrap()];
+        let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        let held = "if grant.is_none() && !setup_approval::no_app_approvable(&shown.component, Some(&read)) { return; }";
+        let held = flat.find(held).expect("the rule, asked again at the click");
+        let read = flat.find("c.drafts.get(d)").expect("the draft as read now");
+        let asked = flat
+            .find("setup_approval::ask_body_no_app(")
+            .expect("the ask with no grant");
+        assert!(read < held && held < asked);
+        assert_eq!(flat.matches("ask_body_no_app(").count(), 1);
+    }
+
+    #[test]
     fn a_card_steps_report_is_signed_only_after_the_key_answered() {
         // The Card step (`setup_approval`): the ask is checked before anything is signed, the
         // draft is confirmed on the security key, and only the key's answer starts the report,

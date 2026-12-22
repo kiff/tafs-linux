@@ -461,3 +461,75 @@ fn the_draft_kiff_made_is_reported_only_when_it_went() {
         br#"{"result":"failed","session":"s_1","why":"no"}"#
     );
 }
+
+/// Every row of the shared table every app's no-app Approve reads
+/// (`shared/vectors/approve-offered.json`) comes out as it says, as the iPad's
+/// `ApproveOfferedVectorTests`, Windows' and the Mac's: the approval as tafs cloud sends it, KIFF's
+/// draft as this computer read it (null: not read), and whether `no_app_approvable` offers Approve.
+/// A false row offered here would sign what no one drew.
+#[test]
+fn every_row_of_the_shared_no_app_table_comes_out_as_it_says() {
+    let path = format!(
+        "{}/../../shared/vectors/approve-offered.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let vector: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let rows = vector["rows"].as_array().unwrap();
+    assert!(rows.len() >= 16);
+    let mut approved = 0;
+    for row in rows {
+        let name = row["name"].as_str().unwrap();
+        let Ok(card) = Component::read(&row["card"]) else {
+            panic!("{name}: the card doesn't read");
+        };
+        let draft = if row["draft"].is_null() {
+            None
+        } else {
+            AgentDraft::read(&serde_json::to_vec(&row["draft"]).unwrap())
+        };
+        let want = row["no_app_approve"].as_bool().unwrap();
+        assert_eq!(no_app_approvable(&card, draft.as_ref()), want, "{name}");
+        if want {
+            approved += 1;
+        }
+    }
+    assert_eq!(approved, 1);
+}
+
+/// Only a draft KIFF still calls `draft` is offered: a signed one, a discarded one or a status this
+/// app doesn't know isn't, on the table's own row that approves.
+#[test]
+fn a_no_app_draft_is_offered_only_while_its_status_is_draft() {
+    let path = format!(
+        "{}/../../shared/vectors/approve-offered.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let vector: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let row = vector["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["no_app_approve"] == true)
+        .unwrap();
+    let Ok(card) = Component::read(&row["card"]) else {
+        panic!("the card doesn't read");
+    };
+    for (status, want) in [
+        ("draft", true),
+        ("confirmed", false),
+        ("claimed", false),
+        ("discarded", false),
+        ("rolling_back", false),
+        ("Draft", false),
+        ("", false),
+    ] {
+        let mut draft = row["draft"].clone();
+        draft["status"] = Value::String(status.into());
+        let draft = AgentDraft::read(&serde_json::to_vec(&draft).unwrap());
+        assert_eq!(
+            no_app_approvable(&card, draft.as_ref()),
+            want,
+            "status {status:?}"
+        );
+    }
+}

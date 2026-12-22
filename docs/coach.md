@@ -491,6 +491,14 @@ and tafs-macos's `SetupApproval`:
 A test pins the order: the ask is checked, the draft confirmed on the key, and only the key's
 answer starts the report.
 
+**A taf with no app** has no connection and no Card, so its approval names KIFF's draft and no grant.
+Approve is offered on it only as kiff/tafs's `vectors/approve-offered.json` says, the table every
+app reads (`setup_approval::no_app_approvable`): tafs cloud's title, text and `draft_version` under
+`signs.card: true`, and this computer's own read of the card's own draft, its status `draft`, at that
+version, its Cards read and none. Cards that weren't read are never taken as none, and any other
+status offers nothing. The same rule is asked again at the click, on the draft as read then. The ask
+leaves `grant` out (`ask_body_no_app`), and steps 2 to 4 are the same.
+
 Their refusals are answered here, as on the iPad, where they sit outside `ApprovalGate`: Decline
 on an approval, Not now on a sign-in (in tafs cloud's words when it gives some) and Not now on a
 drive (which declines it), each `answerCard` as data, unsigned. `coach_send::answer_value` builds

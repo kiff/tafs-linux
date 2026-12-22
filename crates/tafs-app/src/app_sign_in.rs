@@ -159,15 +159,28 @@ mod tests {
     use tafs_core::app_signin::{Attempt, Back};
 
     /// The way back as GTK hands it to `open`: the browser runs `tafs <link>`, GApplication makes
-    /// the argument a `GFile` (`g_file_new_for_commandline_arg`), and `open` reads its URI. A
-    /// `scheme:/path` link with no `//` and a query must come through byte for byte.
+    /// the argument a `GFile` (`g_file_new_for_commandline_arg`), and `open` reads its URI. Where
+    /// gvfs is installed, as on most desktops, that URI is written `scheme:///path`: the same link,
+    /// which the attempt answers either way. Its query must come through byte for byte.
     #[test]
     fn gio_hands_the_link_back_as_it_came() {
         let link = "dev.kiff.tafs:/oauth?code=c1-_Z9&state=st8_x-Y";
         let file = gio::File::for_commandline_arg(link);
-        assert_eq!(file.uri(), link);
+        let uri = file.uri();
+        assert!(
+            uri == link || uri == link.replacen(":/", ":///", 1),
+            "{uri}"
+        );
+        assert_eq!(
+            uri.split_once('?').map(|(_, query)| query),
+            Some("code=c1-_Z9&state=st8_x-Y")
+        );
         let a = Attempt::with("v", "st8_x-Y");
         assert_eq!(a.answer(&file.uri()), Some(Back::Code("c1-_Z9".into())));
+        // Both forms, whichever this machine's GIO writes.
+        for back in [link.to_string(), link.replacen(":/", ":///", 1)] {
+            assert_eq!(a.answer(&back), Some(Back::Code("c1-_Z9".into())), "{back}");
+        }
         // A refusal, with percent-escaped words, comes through too.
         let refused = "dev.kiff.tafs:/oauth?error=access_denied&error_description=The%20person%20declined&state=st8_x-Y";
         let file = gio::File::for_commandline_arg(refused);

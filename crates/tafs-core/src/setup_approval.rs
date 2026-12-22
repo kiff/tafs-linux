@@ -27,7 +27,9 @@ use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 
 use crate::access::escaped;
+use crate::coach::{Component, Kind};
 use crate::connections::{Browser, Grant};
+use crate::drafts::AgentDraft;
 use crate::keys::DeviceKey;
 
 /// The step a computer that signs tafs cloud's built set says it signs (`can`), as the phones do.
@@ -353,6 +355,39 @@ pub fn offered(connected: bool, card_next: bool, draft: Option<&str>, shown: Opt
         && shown.is_some_and(|v| !v.is_empty())
 }
 
+/// Whether a taf with no app's approval offers Approve here, as the iPad's `noAppApprovable`,
+/// Windows' `NoAppApprovable`, the Mac's and Android's, row for row (kiff/tafs
+/// `vectors/approve-offered.json`, at the pin). Such a card names KIFF's draft and no grant, so
+/// nothing of planque's says what it approves. Two sources must agree:
+/// - tafs cloud's checked words: a title and a text that draw something, and the draft's version
+///   they were read at (`draft_version`), only under its mark that this approval signs the Card
+///   (`signs.card`);
+/// - this computer's own read of KIFF's draft: the card's own, still a `draft`, at that very version,
+///   its Cards read and none. Any other status (signed, discarded, or one this app doesn't know)
+///   offers nothing.
+///
+/// Cards that weren't read (`cards` null or absent) are never taken as none, and a draft holding
+/// any Card offers nothing: tafs cloud's item Cards, which the phones approve on such a card,
+/// aren't drawn here yet.
+pub fn no_app_approvable(c: &Component, d: Option<&AgentDraft>) -> bool {
+    let blank = |s: Option<&str>| s.is_none_or(|v| v.trim().is_empty());
+    let words = |s: Option<&str>| s.is_some_and(crate::held::has_words);
+    let Some(d) = d else {
+        return false;
+    };
+    c.kind == Kind::Approval
+        && blank(c.grant.as_deref())
+        && !blank(c.draft.as_deref())
+        && c.signs.as_ref().and_then(|s| s.card) == Some(true)
+        && words(c.title.as_deref())
+        && words(c.text.as_deref())
+        && !blank(c.draft_version.as_deref())
+        && c.draft.as_deref() == Some(d.id.as_str())
+        && d.status == "draft"
+        && c.draft_version.as_deref() == Some(d.version.as_str())
+        && d.cards.as_ref().is_some_and(|cards| cards.is_empty())
+}
+
 /// `POST /v1/tafs/{taf}/components/{component}/approval`.
 pub fn ask_path(taf: &str, component: &str) -> String {
     format!(
@@ -377,6 +412,16 @@ pub fn ask_body(
     }
     if built {
         b["can"] = serde_json::json!([BUILT_CARDS]);
+    }
+    serde_json::to_vec(&b).unwrap_or_default()
+}
+
+/// Approve clicked on a taf with no app's card (`no_app_approvable`): as `ask_body`, with no
+/// `grant`, left out of the body rather than sent empty, as the Mac and the phones ask it.
+pub fn ask_body_no_app(draft: &str, shown: &str, session: Option<&str>) -> Vec<u8> {
+    let mut b = serde_json::json!({ "draft": draft, "shown_draft": shown });
+    if let Some(s) = session.filter(|s| !s.is_empty()) {
+        b["session"] = Value::String(s.to_string());
     }
     serde_json::to_vec(&b).unwrap_or_default()
 }

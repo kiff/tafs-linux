@@ -693,6 +693,10 @@ pub struct Component {
     pub questions: Option<Vec<Question>>,
     pub grant: Option<String>,
     pub draft: Option<String>,
+    /// The draft's version tafs cloud read when it gave a no-app approval its words
+    /// (`draft_version`): such a card is approved only at that version
+    /// (`setup_approval::no_app_approvable`).
+    pub draft_version: Option<String>,
     pub service: Option<String>,
     pub taf: Option<Taf>,
     pub tools: Option<Vec<String>>,
@@ -841,6 +845,7 @@ impl Component {
             questions,
             grant: text_if(c, "grant")?,
             draft: text_if(c, "draft")?,
+            draft_version: text_if(c, "draft_version")?,
             service: text_if(c, "service")?,
             taf,
             tools: array_if(c, "tools", strings)?,

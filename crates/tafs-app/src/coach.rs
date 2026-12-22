@@ -1899,13 +1899,19 @@ impl Page {
             );
             (taf, c.generation, shown, read, picked, built)
         };
-        let (Some(grant), Some(draft), Some(read)) = (
-            shown.component.grant.clone(),
-            shown.component.draft.clone(),
-            version,
-        ) else {
+        // planque's grant the card names; none for a taf with no app.
+        let grant = shown
+            .component
+            .grant
+            .clone()
+            .filter(|g| !g.trim().is_empty());
+        let (Some(draft), Some(read)) = (shown.component.draft.clone(), version) else {
             return;
         };
+        // A taf with no app is asked for only as every app's table says, on the draft as read now.
+        if grant.is_none() && !setup_approval::no_app_approvable(&shown.component, Some(&read)) {
+            return;
+        }
         // Picks with no preview read for them yet are never signed unshown: the Card as it will
         // read isn't on the screen, so nothing is asked.
         let picked = match picked {
@@ -1930,8 +1936,12 @@ impl Page {
         self.draw();
         let (p, id, parent) = (self.clone(), id.to_string(), parent.clone());
         glib::spawn_future_local(async move {
-            let body =
-                setup_approval::ask_body(&grant, &draft, &version, Some(&shown.session), built);
+            let body = match &grant {
+                Some(grant) => {
+                    setup_approval::ask_body(grant, &draft, &version, Some(&shown.session), built)
+                }
+                None => setup_approval::ask_body_no_app(&draft, &version, Some(&shown.session)),
+            };
             let device = p.device.borrow().clone();
             let (k, l, t, c) = (kept.clone(), languages.clone(), taf.clone(), id.clone());
             let asked = gtk::gio::spawn_blocking(move || {
