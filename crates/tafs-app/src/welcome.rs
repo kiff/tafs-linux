@@ -86,6 +86,9 @@ pub fn build(w: &WordBook) -> Welcome {
 
     // Sign in with KIFF. Board 1, first run (`Illustration.firstRun`): a card opening.
     let root = column(18);
+    // Clear of the window's edge and of the phone's half, however wide the words are.
+    root.set_margin_start(32);
+    root.set_margin_end(32);
     root.append(&crate::illustrations::first_run());
     root.append(&centred(text(
         &l("sign_in.with_kiff"),

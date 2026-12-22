@@ -193,13 +193,11 @@ pub struct GrantAsk {
 /// anything else, and none KIFF wouldn't take.
 fn grant_ask(
     c: &Component,
-    state: &CardState,
-    replaced: bool,
+    waits: bool,
     grant: Option<&crate::connections::Grant>,
 ) -> Option<GrantAsk> {
     let g = grant.filter(|g| {
-        *state == CardState::NeedsYou
-            && !replaced
+        waits
             && c.draft.is_none()
             && c.grant.as_deref() == Some(g.id.as_str())
             && g.pending_request()
@@ -393,6 +391,9 @@ pub struct SignInLines {
     pub note: String,
     pub wider: Option<String>,
     pub gate: Option<NotReady>,
+    /// The connection's approve, asked of the phone in the gate's place where this session may ask it: a sign-in starts
+    /// with an approval, and only the device that approved may finish it, so the phone approves and signs in there.
+    pub phone_ask: Option<GrantAsk>,
     /// Not now, in tafs cloud's words where it gives some.
     pub not_now: Option<Refuse>,
 }
@@ -1608,7 +1609,7 @@ fn approval_lines(
             && mode == Mode::Kiff
             && drafts.approving != Some(c.id.as_str())
         {
-            grant_ask(c, &state, replaced, grant)
+            grant_ask(c, state == CardState::NeedsYou && !replaced, grant)
         } else {
             None
         },
@@ -1662,6 +1663,17 @@ fn sign_in(
         }),
         _ => {
             let failure = matches!(state, CardState::Failed(_));
+            // The phone draws a connection's ask while nobody has answered its request; one left half way or signed out
+            // keeps the gate's line until a phone draws it.
+            let grant = drafts.grants.and_then(|gs| {
+                gs.iter()
+                    .find(|g| c.grant.as_deref() == Some(g.id.as_str()))
+            });
+            let phone_ask = if mode == Mode::Kiff {
+                grant_ask(c, failure || state == CardState::NeedsYou, grant)
+            } else {
+                None
+            };
             Card::SignIn(SignInLines {
                 eyebrow: w.line(if failure {
                     "coach.did_not_go_through_sign"
@@ -1687,6 +1699,7 @@ fn sign_in(
                 },
                 wider: c.wider_words().map(str::to_string),
                 gate: gate(w, mode)?,
+                phone_ask,
                 not_now: Some(Refuse {
                     kind: Kind::SignIn,
                     id: c.id.clone(),
@@ -4632,6 +4645,43 @@ mod tests {
         g.digest_matches = true;
         c.grants = Some(vec![g]);
         c
+    }
+
+    /// Coach's sign-in card asks the phone for the same approve: the phone approves, opens the app's page and finishes
+    /// there. A phone draws that ask only while nobody has answered the connection's request, so nothing else is asked.
+    #[test]
+    fn a_sign_in_card_asks_the_phone_to_approve_and_sign_in() {
+        let w = book();
+        let shown = |c: &crate::coach_send::Conversation, mode| {
+            conversation_lines(&w, c, &[], mode, now())
+                .unwrap()
+                .lines
+                .into_iter()
+                .find_map(|l| match l {
+                    Line::Card {
+                        card: Card::SignIn(s),
+                        ..
+                    } => Some(s),
+                    _ => None,
+                })
+                .expect("a sign-in card")
+        };
+        let mut c = phone_ask_thread(json!({}), json!({"type": "sign_in"}));
+        let s = shown(&c, Mode::Kiff);
+        let ask = s.phone_ask.expect("asked for its approve");
+        assert_eq!(ask.grant, "grt_AAAAAAAAAAAAAAAA");
+        assert_eq!(
+            String::from_utf8(ask.body).unwrap(),
+            format!(r#"{{"digest":"{}"}}"#, "a".repeat(64))
+        );
+        assert!(s.gate.is_some(), "for a session that can't ask");
+        assert_eq!(shown(&c, Mode::Sample).phone_ask, None);
+        for status in ["approved", "signed_in", "needs_reconnect", "failed"] {
+            c.grants.as_mut().unwrap()[0].status = status.into();
+            assert_eq!(shown(&c, Mode::Kiff).phone_ask, None, "{status}");
+        }
+        c.grants = None;
+        assert_eq!(shown(&c, Mode::Kiff).phone_ask, None);
     }
 
     #[test]

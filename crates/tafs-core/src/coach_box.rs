@@ -5,6 +5,7 @@
 //! same chat's become one, and an id of either finds it.
 
 use crate::coach::Attachment;
+use crate::coach_send::Unsent;
 
 /// A message whose words came back, as it was sent. It may have arrived all the same (a connection
 /// lost before the answer), so the same words and files go again under its own id, which tafs cloud
@@ -39,6 +40,8 @@ enum Slot {
         words: String,
         /// The message these words are, until they're edited.
         came_back: Option<CameBack>,
+        /// What was sent from here and didn't go: its rows under the thread, until each is sent or deleted.
+        unsent: Vec<Unsent>,
     },
     /// The same chat as another box, which has its words.
     Joined(usize),
@@ -78,6 +81,7 @@ impl Boxes {
                 sending: false,
                 words: String::new(),
                 came_back: None,
+                unsent: Vec::new(),
             });
             self.kept.len() - 1
         });
@@ -93,6 +97,23 @@ impl Boxes {
         match self.at(id).map(|at| &self.kept[at]) {
             Some(Slot::Kept { words, .. }) => words,
             _ => "",
+        }
+    }
+
+    /// The messages of box `id` that didn't go.
+    pub fn unsent(&self, id: BoxId) -> &[Unsent] {
+        match self.at(id).map(|at| &self.kept[at]) {
+            Some(Slot::Kept { unsent, .. }) => unsent,
+            _ => &[],
+        }
+    }
+
+    /// The conversation in box `id` shows `rows` as not sent now.
+    pub fn keep_unsent(&mut self, id: BoxId, rows: &[Unsent]) {
+        if let Some(Slot::Kept { unsent, .. }) = self.at(id).map(|at| &mut self.kept[at]) {
+            if unsent != rows {
+                *unsent = rows.to_vec();
+            }
         }
     }
 
@@ -135,9 +156,10 @@ impl Boxes {
         let Some(at) = self.at(id) else { return };
         let chat = Place::Chat(session.to_string());
         if let Some(noted) = self.waiting(&chat, Some(at)) {
-            let since = self.join(at, noted);
-            if let Slot::Kept { words, .. } = &mut self.kept[noted] {
+            let (since, rows) = self.join(at, noted);
+            if let Slot::Kept { words, unsent, .. } = &mut self.kept[noted] {
                 *words = both(std::mem::take(words), &since);
+                unsent.extend(rows);
             }
         } else if let Slot::Kept { place, sending, .. } = &mut self.kept[at] {
             (*place, *sending) = (chat, false);
@@ -156,9 +178,10 @@ impl Boxes {
             _ => return,
         };
         if let Some(since) = self.waiting(&place, Some(at)) {
-            let before = self.join(at, since);
-            if let Slot::Kept { words, .. } = &mut self.kept[since] {
+            let (before, rows) = self.join(at, since);
+            if let Slot::Kept { words, unsent, .. } = &mut self.kept[since] {
                 *words = both(before, words);
+                unsent.splice(0..0, rows);
             }
         }
     }
@@ -212,11 +235,11 @@ impl Boxes {
         })
     }
 
-    /// Box `at` is box `to` from now on; the words it held.
-    fn join(&mut self, at: usize, to: usize) -> String {
+    /// Box `at` is box `to` from now on; the words and the unsent messages it held.
+    fn join(&mut self, at: usize, to: usize) -> (String, Vec<Unsent>) {
         match std::mem::replace(&mut self.kept[at], Slot::Joined(to)) {
-            Slot::Kept { words, .. } => words,
-            Slot::Joined(_) | Slot::Gone => String::new(),
+            Slot::Kept { words, unsent, .. } => (words, unsent),
+            Slot::Joined(_) | Slot::Gone => (String::new(), Vec::new()),
         }
     }
 }
@@ -236,6 +259,53 @@ mod tests {
     fn left(b: &mut Boxes, place: Place) -> String {
         let at = b.open(place);
         b.words(at).to_string()
+    }
+
+    fn row(id: u64, text: &str) -> Unsent {
+        Unsent {
+            id,
+            text: text.into(),
+            why: "No connection".into(),
+            at: chrono::DateTime::UNIX_EPOCH,
+            halted: None,
+            settle: None,
+            busy: false,
+            client_id: Some(format!("m{id}")),
+        }
+    }
+
+    /// A message that didn't go waits in the conversation it was sent from: another opened in between shows none of it,
+    /// and coming back finds it, to retry under the id it had.
+    #[test]
+    fn a_message_that_didnt_go_waits_in_its_conversation() {
+        let mut b = Boxes::default();
+        let first = b.open(chat("s1"));
+        b.keep_unsent(first, &[row(1, "Refund the last order")]);
+        let other = b.open(chat("s2"));
+        assert!(b.unsent(other).is_empty());
+        let back = b.open(chat("s1"));
+        assert_eq!(b.unsent(back), [row(1, "Refund the last order")]);
+        // Sent, or deleted: gone from here too.
+        b.keep_unsent(back, &[]);
+        assert!(b.unsent(first).is_empty());
+        // A new conversation's own, kept when its chat gets its name, and joined with what that chat had.
+        let new = b.open(Place::New);
+        b.keep_unsent(new, &[row(3, "And this one")]);
+        b.sending(new);
+        b.keep_unsent(first, &[row(2, "Refund this one")]);
+        b.named(new, "s1");
+        let ids = |b: &Boxes, at| b.unsent(at).iter().map(|u| u.id).collect::<Vec<_>>();
+        assert_eq!(ids(&b, first), [2, 3]);
+        assert_eq!(ids(&b, new), [2, 3]);
+        // Nothing of it stays after a deletion or a sign-out.
+        b.deleted("s1");
+        let again = b.open(chat("s1"));
+        assert!(b.unsent(again).is_empty());
+        b.keep_unsent(again, &[row(4, "x")]);
+        b.forget();
+        assert!(b.unsent(again).is_empty());
+        let next = b.open(chat("s1"));
+        assert!(b.unsent(next).is_empty());
     }
 
     #[test]

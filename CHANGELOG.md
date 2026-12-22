@@ -20,6 +20,16 @@ until sign-out (#372). A message that was taken never comes back as unsent, and 
 conversation it was written in, where it could reach another taf opened meanwhile. Words given back after a lost connection
 go again under their own id until they're edited, so tafs cloud acts on them once (#373). v1.2.21 has these faults.
 
+**The window has a bar** (`widgets::windowed`, `main`): the app's window draws no title bar of its own, and the desktop adds none
+to it, so there was nothing to close, minimise, enlarge or drag it by, on any screen. Every screen goes in one frame with the
+desktop's own buttons, and a test fails for one that doesn't. v1.2.21 has the fault.
+
+**Nothing written or attached is lost** (`coach_box`, `coach`, `attach`): a message to Coach that couldn't be sent was dropped
+when another conversation opened, or Coach was left. It's kept with its conversation's box now, until it's sent again or
+deleted, or sign-out. A file that didn't upload held nothing back, so the message went without it: Send waits, says why, and the
+file has Try again. A first message too long to go stays in the box, where it was emptied before its length was read. Length is
+counted as tafs cloud counts it. v1.2.21 has these faults.
+
 **An approval says what it asks, at once** (`coach`, `setup_shape`): planque's grants were read once for each time Coach
 opened, so a connection Coach asked for after that had a card with no words until Coach was closed and opened. They're read
 again when the approval waiting names one they don't hold (#371), and tried again after a wait where a read fails

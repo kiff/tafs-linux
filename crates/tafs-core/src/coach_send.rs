@@ -797,6 +797,12 @@ pub struct Unsent {
     pub client_id: Option<String>,
 }
 
+/// The next unsent message's id: one of its own in every conversation, so rows kept from two never pass for each other.
+fn next_unsent() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
 /// A message on its way: the local copy's id, its words and where it goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
@@ -841,7 +847,6 @@ pub struct Conversation {
     pub sending: bool,
     pub ended: Option<Ended>,
     pub unsent: Vec<Unsent>,
-    next_unsent: u64,
     /// A Retry's id, for the send it starts.
     reuse_id: Option<String>,
     settled: HashSet<String>,
@@ -1308,9 +1313,8 @@ impl Conversation {
         settle: Option<String>,
         now: DateTime<Utc>,
     ) {
-        self.next_unsent += 1;
         self.unsent.push(Unsent {
-            id: self.next_unsent,
+            id: next_unsent(),
             text: text.into(),
             why: why.into(),
             at: now,
@@ -1319,6 +1323,22 @@ impl Conversation {
             busy: false,
             client_id: None,
         });
+    }
+
+    /// The messages this conversation's box kept as not sent (`coach_box`), back under its thread, in the order they were
+    /// written; one it shows already stays once.
+    pub fn unsent_back(&mut self, kept: &[Unsent]) {
+        for u in kept {
+            if self.unsent.iter().any(|x| x.id == u.id) {
+                continue;
+            }
+            // Read again from the thread, it isn't a second row.
+            if let Some(key) = &u.settle {
+                self.settled.insert(key.clone());
+            }
+            self.unsent.push(u.clone());
+        }
+        self.unsent.sort_by_key(|u| u.at);
     }
 
     /// The composer's Send (`submitSetup`): a message now, or, while Coach works, to its run.
@@ -1359,10 +1379,7 @@ impl Conversation {
         now: DateTime<Utc>,
     ) -> Option<Delivery> {
         let text = text.trim();
-        if (text.is_empty() && files.is_empty())
-            || too_long(text)
-            || self.setup.is_none()
-        {
+        if (text.is_empty() && files.is_empty()) || too_long(text) || self.setup.is_none() {
             return None;
         }
         if self.sending {

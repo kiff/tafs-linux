@@ -1416,7 +1416,10 @@ fn an_id_already_used_for_other_words_says_so() {
     assert_eq!(r.words(&w).unwrap(), why);
     // Written to a run, it's the first try that arrived; any other refusal isn't.
     assert!(r.arrived_before());
-    let ended = Refusal::read(409, br#"{"error":"the run has ended: send it as a new message"}"#);
+    let ended = Refusal::read(
+        409,
+        br#"{"error":"the run has ended: send it as a new message"}"#,
+    );
     assert!(!ended.arrived_before());
     match refused(&w, &r, "Rae", false).unwrap() {
         SendRefused::NotSent { why: said, .. } => assert_eq!(said, why),

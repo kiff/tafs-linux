@@ -19,8 +19,8 @@ use crate::coach::{
 };
 use crate::coach_lines::WorkLines;
 use crate::coach_send::{
-    already_recorded, merge, stamp, steered_into, ChatTarget, Delivery, Ended, Loaded, Refusal,
-    Sent, Steered, Submit, Then, Unsent, too_long, CHAT_LIMIT,
+    already_recorded, merge, stamp, steered_into, too_long, ChatTarget, Delivery, Ended, Loaded,
+    Refusal, Sent, Steered, Submit, Then, Unsent, CHAT_LIMIT,
 };
 use crate::sidebar::Mode;
 use crate::stream::{DoneCall, Event, LiveAnswer, LiveState, ReplyPart, StepStatus};
@@ -673,10 +673,7 @@ impl TafChat {
         now: DateTime<Utc>,
     ) -> Option<Delivery> {
         let text = text.trim();
-        if (text.is_empty() && files.is_empty())
-            || too_long(text)
-            || self.taf.is_none()
-        {
+        if (text.is_empty() && files.is_empty()) || too_long(text) || self.taf.is_none() {
             return None;
         }
         if self.sending {
