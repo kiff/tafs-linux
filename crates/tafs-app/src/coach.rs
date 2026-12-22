@@ -17,7 +17,7 @@ use adw::prelude::*;
 use gtk::glib;
 use tafs_core::chat_links::LinkFrom;
 use tafs_core::coach::{self, Kind, SetupThread};
-use tafs_core::coach_box::{BoxId, Boxes, Place};
+use tafs_core::coach_box::{BoxId, Boxes, CameBack, Place};
 use tafs_core::coach_lines::{
     ApprovalLines, Card, CoachLines, ComposerLines, DraftShown, EndedLines, Line, Listed, Mark,
     Outcome, PlanLines, PlanStep, ResultLines, SignInLines, Tone, UnsentLines,
@@ -117,9 +117,36 @@ fn change_box(of: BoxId, change: impl FnOnce(&mut Boxes)) {
     }
 }
 
-/// Words a send didn't take, back in the box `from` they were written in.
-fn give_back(from: BoxId, words: &str) {
-    change_box(from, |b| b.give_back(from, words));
+/// A chat deleted for good: what was written and picked for it goes too. An archived one keeps them,
+/// since it can be put back.
+fn drop_box(session: &str) {
+    let gone = BOXES.with(|b| b.borrow_mut().deleted(session));
+    if let Some(gone) = gone {
+        TRAYS.with(|t| t.borrow_mut().remove(&gone));
+    }
+}
+
+/// Whether `a` and `b` are the same conversation's box: never past a sign-out.
+fn same_box(a: BoxId, b: BoxId) -> bool {
+    BOXES.with(|x| {
+        let x = x.borrow();
+        x.now(a).is_some() && x.now(a) == x.now(b)
+    })
+}
+
+/// The message `d` as it was sent, for its words if they come back.
+fn came_back(d: &Delivery) -> CameBack {
+    CameBack {
+        text: d.text.clone(),
+        files: d.files.clone(),
+        id: d.client_id.clone(),
+    }
+}
+
+/// Words a send didn't take, back in the box `from` they were written in, as the `message` they were
+/// where it was tried.
+fn give_back(from: BoxId, words: &str, message: Option<CameBack>) {
+    change_box(from, |b| b.give_back(from, words, message));
 }
 
 /// Words put in Coach's box before it opens (`setupDraft = …; coachOpen = true`): the brief's
@@ -170,6 +197,8 @@ struct Page {
     /// Read, and the account has no Coach yet: starting it is signed, on the phone.
     /// This page's own box, whichever page is on screen.
     at: Cell<BoxId>,
+    /// The box is being drawn from what's kept: nothing is typed.
+    showing: Cell<bool>,
     no_coach: Cell<bool>,
     /// With no Coach yet, tafs cloud's talks-first start, for a session that may send it
     /// (`talks_first::may_talk_first`): the box shows at once, and Send starts Coach.
@@ -376,6 +405,7 @@ pub fn page(
         talks_first: RefCell::new(None),
         starting: Cell::new(false),
         at: Cell::default(),
+        showing: Cell::new(false),
         polls: RefCell::new(coach_send::polls()),
         follow: Cell::new(true),
         root: root.clone(),
@@ -557,7 +587,9 @@ fn wire_composer(page: &Rc<Page>) {
         buffer.connect_changed(move |b| {
             let words = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
             if let Some(p) = p.upgrade() {
-                BOXES.with(|x| x.borrow_mut().write(p.at.get(), &words));
+                if !p.showing.get() {
+                    BOXES.with(|x| x.borrow_mut().write(p.at.get(), &words));
+                }
                 p.composer_state();
             }
         });
@@ -644,7 +676,9 @@ impl Page {
         let at = self.at.get();
         let words = BOXES.with(|b| b.borrow().words(at).to_string());
         if self.draft() != words {
+            self.showing.set(true);
             self.set_draft(&words);
+            self.showing.set(false);
         }
         // Its files are drawn by the page on screen alone.
         let on_screen = ON_SCREEN.with(|p| p.borrow().ptr_eq(&Rc::downgrade(self)));
@@ -1255,6 +1289,7 @@ impl Page {
                     coach_send::Deleted::Gone => {
                         crate::attach::clear_opened();
                         gone(&session);
+                        drop_box(&session);
                         if p.conv.borrow_mut().deleted(&session) {
                             p.redraw_from_nothing();
                         }
@@ -1377,14 +1412,15 @@ impl Page {
             .await
             .unwrap_or(Talked::Failed(lost));
             p.starting.set(false);
-            let put_back = || give_back(from, &words);
+            let put_back = || give_back(from, &words, None);
             match talked {
                 Talked::Started => {
                     // Coach read as any Coach is, then the words go to it as a first message.
                     p.talks_first.borrow_mut().take();
                     p.no_coach.set(false);
                     p.load_setup().await;
-                    if p.conv.borrow().setup.is_some() {
+                    // Another conversation opened while Coach started: it isn't that one's message.
+                    if p.conv.borrow().setup.is_some() && p.open() && same_box(from, p.at.get()) {
                         p.send_now(&words);
                     } else {
                         put_back();
@@ -1417,10 +1453,20 @@ impl Page {
             self.follow.set(true);
             self.draw();
             let (p, from) = (self.clone(), self.at.get());
+            let (words, message) = (words.to_string(), came_back(&d));
             glib::spawn_future_local(async move {
-                p.deliver(d, from).await;
+                if !p.deliver(d, from).await {
+                    give_back(from, &words, Some(message));
+                }
             });
         }
+    }
+
+    /// Words and files that came back, untouched since, go under the id they had: tafs cloud may have
+    /// them already, and acts on them once.
+    fn as_it_came_back(&self, from: BoxId, words: &str, files: &[tafs_core::coach::Attachment]) {
+        let id = BOXES.with(|b| b.borrow().again(from, words, files));
+        self.conv.borrow_mut().same_message(id);
     }
 
     /// Send (`send`, `submitSetup`): the words leave the box; a message goes now, or, while Coach
@@ -1449,10 +1495,12 @@ impl Page {
                 .iter()
                 .filter_map(|f| f.attachment().cloned())
                 .collect();
+            self.as_it_came_back(from, &words, &refs);
             let delivery = self
                 .conv
                 .borrow_mut()
                 .deliver_with(&words, refs, chrono::Utc::now());
+            self.conv.borrow_mut().same_message(None);
             let Some(d) = delivery else {
                 self.attach.put_back(taken);
                 return;
@@ -1462,15 +1510,18 @@ impl Page {
             self.follow.set(true);
             self.draw();
             let p = self.clone();
+            let message = came_back(&d);
             glib::spawn_future_local(async move {
                 if !p.deliver(d, from).await {
-                    give_back(from, &words);
+                    give_back(from, &words, Some(message));
                     held.put_back(taken);
                 }
             });
             return;
         }
+        self.as_it_came_back(from, &words, &[]);
         let submit = self.conv.borrow_mut().submit(&words, chrono::Utc::now());
+        self.conv.borrow_mut().same_message(None);
         match submit {
             Submit::Stay => {}
             Submit::Send(d) => {
@@ -1478,10 +1529,10 @@ impl Page {
                 self.set_draft("");
                 self.follow.set(true);
                 self.draw();
-                let p = self.clone();
+                let (p, message) = (self.clone(), came_back(&d));
                 glib::spawn_future_local(async move {
                     if !p.deliver(d, from).await {
-                        give_back(from, &words);
+                        give_back(from, &words, Some(message));
                     }
                 });
             }
@@ -1495,7 +1546,12 @@ impl Page {
                 let p = self.clone();
                 glib::spawn_future_local(async move {
                     if !p.steer(&run, &text, &client_id).await {
-                        give_back(from, &words);
+                        let message = CameBack {
+                            text,
+                            files: Vec::new(),
+                            id: client_id,
+                        };
+                        give_back(from, &words, Some(message));
                     }
                 });
             }
@@ -1508,6 +1564,10 @@ impl Page {
         let Some(setup) = self.conv.borrow().setup.clone() else {
             return false;
         };
+        // Where it goes is read from the conversation here: never from one opened since.
+        if self.conv.borrow().generation != d.generation {
+            return false;
+        }
         // An improvement's first message goes through tafs cloud, which adds the taf's context
         // (`improve`), with no files; Coach is at work from the send.
         let improving = self.conv.borrow().improving.clone();
@@ -1669,6 +1729,11 @@ impl Page {
             if let tafs_core::stream::Event::Session { session, .. } = &e {
                 named = true;
                 change_box(from, |b| b.named(from, session));
+            }
+            // Left before the chat has its name: followed until it comes, or the stream ends without
+            // one, so what was typed after Send can always be opened again.
+            if !named && !(self.open() && here(self, generation)) {
+                continue;
             }
             if !self.open() {
                 self.conv.borrow_mut().live_gone();
@@ -5869,6 +5934,32 @@ mod tests {
         assert!(read.contains("p.read_grants_again(turn);"));
     }
 
+    /// Two conversations opened, the first one's send failing once the second is there: its words and
+    /// its files are the first one's again, whichever was opened last.
+    #[test]
+    fn a_failed_send_gives_back_to_its_own_conversation() {
+        use super::{drop_box, give_back, same_box, tray_of, BOXES};
+        use tafs_core::coach_box::Place;
+        let open = |p: Place| BOXES.with(|b| b.borrow_mut().open(p));
+        let words = |at| BOXES.with(|b| b.borrow().words(at).to_string());
+        let first = open(Place::Chat("s1".into()));
+        let (from, held) = (first, tray_of(first));
+        let second = open(Place::Improve("bookings".into()));
+        give_back(from, "Refund the last order", None);
+        assert_eq!(words(first), "Refund the last order");
+        assert_eq!(words(second), "");
+        assert!(same_box(from, first) && !same_box(from, second));
+        assert!(std::rc::Rc::ptr_eq(&held, &tray_of(first)));
+        assert!(!std::rc::Rc::ptr_eq(&held, &tray_of(second)));
+        // Deleted for good, with what was in it: a later failure brings nothing back.
+        drop_box("s1");
+        give_back(from, "Refund the last order", None);
+        assert_eq!(words(first), "");
+        assert!(!same_box(from, first), "gone, so nothing goes from it");
+        assert_eq!(words(open(Place::Chat("s1".into()))), "");
+        assert_eq!(words(second), "");
+    }
+
     /// What's written and picked belongs to the conversation it was written in (`coach_box`): every way
     /// to another conversation opens that one's box and files, and a send that fails gives them back
     /// where they were.
@@ -5898,14 +5989,38 @@ mod tests {
         // A send gives back to the box it left, and only what tafs cloud didn't take: whether its
         // conversation is still on screen never decides that.
         assert!(!s.contains("p.draft().is_empty()"));
-        assert_eq!(s.matches("give_back(from, &words)").count(), 4);
+        assert_eq!(s.matches("give_back(from, &words, None)").count(), 1);
+        // One that was tried comes back as the message it was, and goes again as that one.
+        assert_eq!(
+            s.matches("give_back(from, &words, Some(message))").count(),
+            4
+        );
+        assert_eq!(s.matches("self.as_it_came_back(from, &words, ").count(), 2);
+        assert!(body_of(s, "    fn show_box(").contains("self.showing.set(true);"));
         let deliver = body_of(s, "    async fn deliver(");
         assert!(deliver.contains("return went != Went::NotTaken;"));
         assert_eq!(deliver.matches("self.here(d.generation)").count(), 2);
+        // A first message waits for Coach to start, and goes only from the box it was written in; every
+        // send takes what it belongs to before its first wait.
+        let start = body_of(s, "    fn start_talking(");
+        let (took, waits) = (
+            start.find("let from = self.at.get();"),
+            start.find(".await"),
+        );
+        assert!(took.unwrap() < waits.unwrap());
+        let sends = start.find("p.send_now(&words);").unwrap();
+        let asks = start.find("same_box(from, p.at.get())").unwrap();
+        assert!(asks < sends && !start[asks..sends].contains(".await"));
+        let checked = deliver.find("generation != d.generation").unwrap();
+        assert!(checked < deliver.find("improving.clone()").unwrap());
+        assert!(!deliver[..checked].contains(".await"));
         // The answer names the box it was sent from, before asking what's on screen.
         let follow = body_of(s, "    async fn follow_stream(");
         let named = follow.find("b.named(from, session)").unwrap();
-        assert!(named < follow.find("self.open()").unwrap());
+        let left = follow
+            .find("if !named && !(self.open() && here(self, generation)) {")
+            .unwrap();
+        assert!(named < left && left < follow.find("return;").unwrap());
         assert!(body_of(s, "    fn name_box(").contains("let at = self.at.get();"));
         assert!(s.contains("held.put_back(taken);"));
     }
