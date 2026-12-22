@@ -185,7 +185,7 @@ Not a view file, so not counted: Coach reading the page in front (the Chrome ext
 | Design/Theme.swift | `tafs-core/theme.rs`, `style.rs`: every colour, light and dark, the brand sweep and the taf colours |
 | Illustrations.swift | `illustrations.rs`: the boards drawn in Cairo shapes on their grids, scaled to fit (`Board`), and the pieces the sign-in's drawings share: boards 1, 2, 3 (the brief with nothing to decide), 4, 6, 7 and 9 (Coach's empty chat and its start, with `Spark`), 8 (+ New's gallery, with `Bubble`) and 10 ([the app](app.md#illustrations)). Not yet: 5 (a key's receipt), 11 and 12 (watches) |
 | Design/Components.swift | `widgets.rs`: `TafAvatar`, `Eyebrow`, `PrimaryLook`, `OutlineLook`, `Panel`, `PanelLink`, `Legal`, `shortTime`; `Meter` (`usage.rs`); `AccountTime`, `zonedShortTime`, `endsWords`'s zone (`tafs-core/account_time.rs`). `UnreachableLine` (`shell.rs`, `tafs-core/sidebar.rs`). Not yet: `endsWords`'s abbreviated date (it's ISO), `StateChip`, `DoorRim` and the rest |
-| KIFF/KIFFClient.swift | `tafs-core/signin.rs`, `kiff.rs`: `DeviceStart`, `DeviceToken`, `startDeviceSignIn`, `pollDeviceToken`, `signOut`, `fingerprint`, the refusal's reading, `acceptLanguage`, `screenLanguages` |
+| KIFF/KIFFClient.swift | `tafs-core/signin.rs`, `kiff.rs`: `DeviceToken`, `signOut`, `fingerprint`, the refusal's reading, `acceptLanguage`, `screenLanguages` |
 | KIFF/KIFFClient.swift (activity) | `ActivityCall`, `activity()` (`record.rs`, `kiff::activity`) |
 | KIFF/KIFFMapping.swift (record) | `record`, `executed`, `counted`, `isCurrency`, `recordID` (`record.rs`) |
 | KIFF/KIFFClient.swift (account) | `Account`, `me()`, `signOut` (`account.rs`, `kiff::me`) |
@@ -207,7 +207,7 @@ Not a view file, so not counted: Coach reading the page in front (the Chrome ext
 | KIFF/TafsCloud+Work.swift | `Health`, `TafWork.Summary`, read leniently (`home.rs`) |
 | KIFF/KIFFMapping.swift | `taf`, `money`, `window` (`home.rs`); `held`, `says`, `toolWords`, `name`, `reasonBreach`, `details`, `amount`, `tafWords`, `outcomeText` (`held.rs`) |
 | KIFF/KIFFClient.swift (held) | `CardException`, `heldCalls`, `answerPage` (`held.rs`, `needs_you.rs`, `kiff::held`) |
-| App/AppModel.swift | `startSignIn`, `finishSignIn`, `transient`, `relevantNow`, `needsYouCount`, `accountLabel`, `coachAvailable`, `propose`'s held call (the sample's) |
+| App/AppModel.swift | `transient`, `relevantNow`, `needsYouCount`, `accountLabel`, `coachAvailable`, `propose`'s held call (the sample's) |
 | Services/ThisDevice.swift | `signin::PLATFORM`, `KIFF_KIND` |
 | Services/TafTemplates.swift | `tafs-core/sample.rs`: the five sample tafs and their held calls |
 | Model/Models.swift | `Money.figure` for whole euros (`money.rs`); `Window`, `TafCard.hero` (`card.rs`) |

@@ -16,7 +16,9 @@ ticked:
   that's signed in already, view-only, and adds itself with the phone replaces its own session.
 
 KIFF's device code, a code typed on KIFF's page, records no consent, so this app has no such way in, and
-a test (`no_way_in_goes_round_the_terms_tick`) refuses one coming back.
+a test (`no_way_in_goes_round_the_terms_tick`) refuses one coming back. Only the person ticks the box: both ways
+take the version from the tick itself, and the pages below that show it ticked draw it for a screenshot alone
+(`only_the_person_ticks_the_terms`).
 
 ## After either way
 

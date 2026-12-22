@@ -1203,15 +1203,17 @@ fn activate(app: &adw::Application, o: &Options) {
         )
         | (_, None) => {
             app_state.show_welcome();
-            match o.page.as_deref() {
-                Some("welcome-ticked") => welcome::show_as(true, false),
-                Some("welcome-terms-changed") => welcome::show_as(false, true),
-                Some("welcome-waiting") => welcome::show_waiting(),
-                _ => {}
-            }
-            if o.page.as_deref() == Some("pair") && screenshot {
-                // A code made here, never claimed.
-                app_state.present_pairing(true);
+            // A screenshot's alone: nothing on the command line ticks the terms for the person, or
+            // starts a way in. Otherwise each opens the first window as it is, unticked.
+            if screenshot {
+                match o.page.as_deref() {
+                    Some("welcome-ticked") => welcome::show_as(true, false),
+                    Some("welcome-terms-changed") => welcome::show_as(false, true),
+                    Some("welcome-waiting") => welcome::show_waiting(),
+                    // A code made here, never claimed.
+                    Some("pair") => app_state.present_pairing(true),
+                    _ => {}
+                }
             }
         }
         (_, Some(kept)) => app_state.open_account(kept),
@@ -1547,17 +1549,28 @@ impl App {
             signed_in: signed_in.clone(),
             ended: ended.clone(),
         });
+        // The terms version the person agrees to now: the tick itself is read, whatever a button looks
+        // like, and both ways in take the version from here.
+        let agreed: Rc<dyn Fn() -> Option<String>> = {
+            let (ui, terms) = (ui.clone(), terms.clone());
+            Rc::new(move || {
+                if !ui.tick.is_active() {
+                    return None;
+                }
+                terms.borrow().clone()
+            })
+        };
         // "Sign in with your phone": its claim carries the version the tick agreed to; terms that
         // changed stop it and untick the box, as Continue does.
         let show: ShowCode = {
-            let (me, ui, terms, pairing) =
-                (self.clone(), ui.clone(), terms.clone(), pairing.clone());
+            let (me, ui, agreed, pairing) =
+                (self.clone(), ui.clone(), agreed.clone(), pairing.clone());
             Rc::new(move || {
                 if !ui.tick.is_active() || pairing.borrow().is_some() {
                     return;
                 }
                 if !me.screenshot {
-                    let Some(version) = terms.borrow().clone() else {
+                    let Some(version) = agreed() else {
                         return;
                     };
                     let ended = ended.clone();
@@ -1620,8 +1633,7 @@ impl App {
             }
         };
         {
-            let (me, ui, terms, no_terms) =
-                (self.clone(), ui.clone(), terms.clone(), no_terms.clone());
+            let (me, ui, no_terms) = (self.clone(), ui.clone(), no_terms.clone());
             let read_terms = read_terms.clone();
             ui.clone().sign_in.connect_clicked(move |_| {
                 ui.problem.set_visible(false);
@@ -1633,8 +1645,11 @@ impl App {
                     }
                     return ui.wait_for_browser(true);
                 }
-                // No version, no sign-in: consent is never skipped.
-                let Some(version) = terms.borrow().clone() else {
+                // No tick, nothing starts; no version, no sign-in: consent is never skipped.
+                if !ui.tick.is_active() {
+                    return;
+                }
+                let Some(version) = agreed() else {
                     read_terms();
                     return no_terms();
                 };

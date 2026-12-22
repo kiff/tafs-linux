@@ -321,7 +321,7 @@ mod tests {
         let body = wiring();
         let at = |what: &str| body.find(what).unwrap_or_else(|| panic!("{what}"));
         let ticked = at("if !ui.tick.is_active() || pairing.borrow().is_some() { return; }");
-        let version = at("let Some(version) = terms.borrow().clone() else { return; };");
+        let version = at("let Some(version) = agreed() else { return; };");
         assert!(ticked < version && version < at("pairing::after_tick("));
         assert!(at("pairing::after_tick(") < at("pairing::body("));
         assert_eq!(body.matches("pairing::body(").count(), 1);
@@ -344,5 +344,67 @@ mod tests {
         at("p.connect_restarted(move || { app_sign_in::forget(); u.wait_for_browser(false); });");
         at("ui.sign_in.set_sensitive(ui.tick.is_active()); ui.wait_for_browser(false);");
         at("app_sign_in::open_again(me.window.upcast_ref())");
+    }
+
+    /// Both ways in take the terms version from the tick itself, never from what a button looks like, and no
+    /// page the command line names ticks it or starts one but for a screenshot.
+    #[test]
+    fn only_the_person_ticks_the_terms() {
+        let main = include_str!("main.rs");
+        let squashed = main.split_whitespace().collect::<Vec<_>>().join(" ");
+        let body = &squashed[squashed.find("fn show_welcome(").unwrap()..];
+        let body = &body[..body.find("fn present_pairing(").unwrap()];
+        assert!(body.contains("if !ui.tick.is_active() { return None; } terms.borrow().clone()"));
+        assert_eq!(
+            body.matches("let Some(version) = agreed() else {").count(),
+            2,
+            "Continue, and the phone's"
+        );
+        assert_eq!(
+            body.matches("let Some(version)").count(),
+            2,
+            "and no other way to one"
+        );
+        // The pages that tick, press or pair, each under the screenshot's own branch.
+        let gate = squashed
+            .find("app_state.show_welcome(); // A screenshot's alone")
+            .unwrap();
+        let shots = &squashed[gate..];
+        let shots = &shots[..shots.find("(_, Some(kept)) =>").unwrap()];
+        let opens = shots
+            .find("if screenshot { match o.page.as_deref() {")
+            .unwrap();
+        for way in [
+            "welcome::show_as(",
+            "welcome::show_waiting(",
+            "present_pairing(true)",
+        ] {
+            assert!(shots.find(way).unwrap() > opens, "{way}");
+            assert_eq!(
+                squashed.matches(way).count(),
+                shots.matches(way).count(),
+                "{way} elsewhere"
+            );
+        }
+        // Each sign-in keeps its session in one of these two, and nowhere else.
+        for (file, code) in [
+            ("app_sign_in.rs", include_str!("app_sign_in.rs")),
+            ("pairing.rs", include_str!("pairing.rs")),
+        ] {
+            assert_eq!(code.matches("crate::store::save(").count(), 1, "{file}");
+        }
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if ["app_sign_in.rs", "pairing.rs", "store.rs", "welcome.rs"].contains(&name.as_str()) {
+                continue;
+            }
+            assert!(
+                !std::fs::read_to_string(&path)
+                    .unwrap()
+                    .contains("store::save("),
+                "{name}"
+            );
+        }
     }
 }
