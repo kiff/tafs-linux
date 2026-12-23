@@ -45,6 +45,7 @@ pub mod doors;
 pub mod drafts;
 pub mod export_chats;
 pub mod files;
+pub mod first_pages;
 pub mod first_welcome;
 pub mod follow;
 pub mod grant_reads;

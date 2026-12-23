@@ -240,8 +240,13 @@ AVATARS
 .tafs-point.amber { background-color: @tafs_amber; }
 .tafs-point.no { background-color: @tafs_no; }
 .tafs-point.dim { background-color: alpha(@tafs_dim, 0.4); }
-/* The onboarding cards' taf rows, as Home lists them: raised, corners of 14, padded 14. */
-.tafs-raised-row { background-color: @tafs_raised; border-radius: 14px; padding: 14px; }
+/* The first pages: a picture on its own ground, corners of 20, and the example chat's bubbles. */
+.tafs-first-picture { border-radius: 20px; padding: 20px; }
+.tafs-first-picture.taf { background-color: alpha(@tafs_amber, 0.18); }
+.tafs-first-picture.chat { background-color: alpha(@tafs_blue, 0.12); }
+.tafs-first-said { border-radius: 16px; padding: 10px 14px; }
+.tafs-first-said.coach { background-color: @tafs_panel; }
+.tafs-first-said.person { background-color: @tafs_blue; color: white; }
 
 /* The Overview: a held call on the raised colour, corners of 12; a line between the grid's rows. */
 button.tafs-held-row { background-color: @tafs_raised; background-image: none; border-radius: 12px; padding: 12px; border: none; box-shadow: none; min-height: 0; }

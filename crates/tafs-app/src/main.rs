@@ -1160,18 +1160,9 @@ fn activate(app: &adw::Application, o: &Options) {
                     }
                 });
             }
-            // `--page connected`: the celebration after signing in, over the shell.
-            if o.page.as_deref() == Some("connected") {
-                connected::present(&app_state.window, &app_state.words);
-            }
-            // `--page cards:<1|2|3>`: one of the three cards on how tafs works, over the shell.
-            if let Some(n) = o.page.as_deref().and_then(|p| p.strip_prefix("cards:")) {
-                let page = match n {
-                    "2" => onboarding::Page::Card,
-                    "3" => onboarding::Page::Control,
-                    _ => onboarding::Page::Tafs,
-                };
-                onboarding::present(&app_state.window, app_state.words.clone(), page);
+            // `--page first:<page>`: one of the two pages after signing in, over the shell.
+            if let Some(id) = o.page.as_deref().and_then(|p| p.strip_prefix("first:")) {
+                onboarding::present(&app_state.window, app_state.words.clone(), id, || {});
             }
             // `--page how-it-works`: How tafs works, from Account.
             if o.page.as_deref() == Some("how-it-works") {
@@ -1748,9 +1739,9 @@ impl App {
         );
     }
 
-    /// Signed in just now, by KIFF or by pairing: the account opens, and the first-run welcome
-    /// (the celebration, then the three cards) shows over it only when tafs cloud says this person
-    /// hasn't seen it, on any device (`contracts/flows/welcome.json`, `first_welcome`).
+    /// Signed in just now, by KIFF or by pairing: the account opens, and the first two pages show
+    /// over it only when tafs cloud says this person hasn't seen them, on any device
+    /// (`contracts/flows/welcome.json`, `first_welcome`). They end in Coach's box.
     fn connected(self: &Rc<Self>, kept: KeptSession) {
         use tafs_core::first_welcome::{decide, Next, WAIT};
         // Signed in, whichever way: a link back from another attempt is never used.
@@ -1773,13 +1764,16 @@ impl App {
             }
             let (window, words, languages) =
                 (me.window.clone(), me.words.clone(), me.languages.clone());
-            connected::present_then(&me.window, &me.words, move || {
-                // Let's go: tafs cloud records it, whatever it answers, then the three cards.
+            let shell = me.clone();
+            onboarding::present(&window, words, "taf", move || {
+                // Left, whichever way: tafs cloud records it, whatever it answers, and Coach opens.
                 let (token, languages) = (taken.clone(), languages.clone());
                 drop(gio::spawn_blocking(move || {
                     kiff::welcome_seen(&token, &languages)
                 }));
-                onboarding::present(&window, words.clone(), onboarding::Page::Tafs);
+                if let Some(open) = shell.shell.borrow().as_ref() {
+                    open.open(Selection::Coach);
+                }
             });
         });
     }

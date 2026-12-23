@@ -1,4 +1,4 @@
-//! The first-run welcome after signing in ("You're connected" and the three cards after it), once
+//! The first-run welcome after signing in (the two pages of `first_pages`), once
 //! per person on any device, as tafs cloud keeps it (`GET`/`POST /v1/me/welcome`, the shared flow
 //! `contracts/flows/welcome.json`). An app asks tafs cloud and never decides by a mark of its own:
 //! missing the welcome once is better than showing it again.
@@ -20,10 +20,25 @@ pub const WAIT: Duration = Duration::from_secs(4);
 /// What Let's go sends: nothing more than that it was seen.
 pub const SEEN_BODY: &[u8] = b"{}";
 
+/// What the page on the yes sends when its button goes on: it's been read, on any device.
+pub const YES_READ_BODY: &[u8] = br#"{"seen":"yes"}"#;
+
+/// Whether the page on the yes shows before the first yes: unless tafs cloud says, whole, that this
+/// person has read it. The other way round from [`shows`]: a second reading costs nothing, and a
+/// yes asked for with no word of what it does is what the page is there to end. `None`: no answer.
+pub fn yes_shows(read: Option<&Result<Answer, KiffError>>) -> bool {
+    let Some(Ok(answer)) = read else {
+        return true;
+    };
+    !(answer.status == 200
+        && serde_json::from_slice::<Value>(&answer.body)
+            .is_ok_and(|v| v.get("yes").and_then(|y| y.get("show")) == Some(&Value::Bool(false))))
+}
+
 /// What the window does once the read is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
-    /// "You're connected", then the three cards.
+    /// The two pages, then Coach.
     Celebrate,
     /// The app, with no welcome.
     App,
