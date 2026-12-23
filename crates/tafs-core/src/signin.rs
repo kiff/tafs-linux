@@ -70,6 +70,11 @@ impl KiffError {
             KiffError::SlowDown => w.line("error.slow_down"),
             KiffError::Expired => w.line("error.sign_in_code_expired"),
             KiffError::Unauthorized => w.line("error.signed_out"),
+            // The computer can't approve, whatever its person's role: KIFF says which it is.
+            KiffError::Server {
+                status: 403,
+                message,
+            } if message == "view_only" => w.line("approval.device_can_not_approve_phone"),
             KiffError::Server { status, .. } => plain_words(w, *status),
             // Linux has no system line for it, as Windows: the iPad's offline line.
             KiffError::Offline => w.line("error.offline"),
