@@ -245,10 +245,6 @@ pub struct Grant {
     /// Setup's reads asked again on this connection (planque's re-ask): waiting for the owner's
     /// approve, which re-issues Setup's read Card.
     pub setup_reads_ask: Option<SetupReadsAsk>,
-    /// Whether planque sent any `setup_reads_ask` at all, well-formed or not: what keeps a re-ask
-    /// from being offered anything signed here, so a malformed one fails closed
-    /// (`setup_reads_ask` alone is for drawing its kinds).
-    pub reasked: bool,
 }
 
 /// A file a connection reaches when only picked ones (`picked[]`), as the Mac's `Grant.Picked`.
@@ -344,7 +340,7 @@ fn trim_spaces(s: &str) -> &str {
 }
 
 impl Grant {
-    pub(crate) fn read(v: &Value) -> Read<Grant> {
+    fn read(v: &Value) -> Read<Grant> {
         let o: &Map<String, Value> = object(v)?;
         let health = field(o, "health").map(Health::read);
         let actions = match field(o, "actions") {
@@ -384,7 +380,6 @@ impl Grant {
             digest_matches: false,
             profile: None,
             setup_reads_ask: SetupReadsAsk::read(field(o, "setup_reads_ask")),
-            reasked: field(o, "setup_reads_ask").is_some(),
         })
     }
 
@@ -1022,12 +1017,8 @@ mod tests {
             let g = grant(json!({ "setup_reads_ask": odd.clone() }));
             assert_eq!(g.setup_reads_ask, None, "{odd}");
             assert_eq!(g.id, "g1", "the grant is still read");
-            // Any ask at all, well-formed or not, is still a re-ask: nothing signed is offered on it.
-            assert_eq!(g.reasked, !odd.is_null(), "{odd}");
         }
-        assert!(g.reasked);
         assert_eq!(grant(json!({})).setup_reads_ask, None);
-        assert!(!grant(json!({})).reasked);
     }
 
     fn sample() -> Vec<Grant> {
