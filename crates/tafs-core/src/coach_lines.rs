@@ -269,6 +269,32 @@ fn unread(c: &Component, grant: bool, draft: bool) -> Option<String> {
     })
 }
 
+impl ApprovalLines {
+    /// Whether the line that says the request is being read, or couldn't be, stands for its draft too: KIFF's draft isn't
+    /// here, and nothing on the card can be approved. Two lines for one fault had two Try agains, one of which read half.
+    pub fn one_line(&self, c: &crate::coach_send::Conversation) -> bool {
+        let draft = self.unread.as_deref().and_then(unread_draft);
+        draft.is_some_and(|d| !c.drafts.contains_key(d))
+            && self.approve.is_none()
+            && self.phone_ask.is_none()
+            && self.card_on_phone.is_none()
+    }
+}
+
+/// The draft that an unread request names ([`unread`]).
+fn unread_draft(request: &str) -> Option<&str> {
+    request
+        .rsplit_once('/')
+        .map(|(_, d)| d)
+        .filter(|d| !d.is_empty())
+}
+
+/// Why an unread request's draft isn't here, in KIFF's words or the network's, as its read last ended. None while no read of
+/// it failed.
+pub fn unread_why(c: &crate::coach_send::Conversation, request: &str) -> Option<String> {
+    c.draft_errors.get(unread_draft(request)?).cloned()
+}
+
 /// A re-ask's preview of Setup's read Card that KIFF wouldn't give: its reason, as a draft read's
 /// is said, and Try again, which reads `grant`'s preview again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5267,6 +5293,30 @@ mod tests {
         let a = approval_of(&c);
         assert!(a.approve.is_some());
         assert!(!matches!(a.draft, Some(DraftShown::NotRead { .. })));
+    }
+
+    /// Attack: KIFF can't be reached, and the card says so twice, with two Try agains, of which one reads the draft alone; or
+    /// the draft came, and what's wrong with it isn't said any more.
+    #[test]
+    fn a_draft_that_isnt_read_is_said_in_one_line_with_its_reason() {
+        let mut c = approval_thread(None);
+        let a = approval_of(&c);
+        let request = a.unread.clone().unwrap();
+        assert!(a.one_line(&c), "while it reads");
+        assert_eq!(unread_why(&c, &request), None);
+        c.took_draft("drf_s1", Err("It didn't reach the server.".into()));
+        assert!(approval_of(&c).one_line(&c), "once it failed");
+        assert_eq!(
+            unread_why(&c, &request).as_deref(),
+            Some("It didn't reach the server.")
+        );
+        c.took_draft("drf_s1", Ok(draft("draft")));
+        assert!(
+            !approval_of(&c).one_line(&c),
+            "a draft that's here is drawn"
+        );
+        assert_eq!(unread_why(&c, &request), None);
+        assert_eq!(unread_why(&c, "card//"), None, "a request that names none");
     }
 
     #[test]

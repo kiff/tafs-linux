@@ -4863,7 +4863,9 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     if let Some(now) = &a.card_now {
         p.append(&text(now, 13, 400, &["tafs-soft"]));
     }
-    if let Some(d) = &a.draft {
+    // Not read: said once, where Approve will be, with one Try again that reads all of it.
+    let one_line = reads_here(page) && a.one_line(&page.conv.borrow());
+    if let Some(d) = a.draft.as_ref().filter(|_| !one_line) {
         p.append(&draft_shown(page, d));
         if let Some(own) = own_card(d).filter(|_| OPEN_FIRST_CARD.with(|f| f.replace(false))) {
             let pg = page.clone();
@@ -5096,8 +5098,7 @@ fn connection_ask(
     if let Some(ask) = asks {
         return card.append(&ask);
     }
-    let can_ask = matches!(&page.source, CoachSource::Cloud { kept, .. } if crate::ask_phone::offers(Some(kept)));
-    match (gate, unread.filter(|_| can_ask)) {
+    match (gate, unread.filter(|_| reads_here(page))) {
         (_, Some(request)) => {
             let again: Rc<dyn Fn()> = {
                 let (p, request) = (Rc::downgrade(page), request.clone());
@@ -5115,7 +5116,14 @@ fn connection_ask(
                     }
                 })
             };
-            let reading = crate::ask_phone::reading_box(&page.w, page.unread_since(request), again);
+            let why: Rc<dyn Fn() -> Option<String>> = {
+                let (p, request) = (Rc::downgrade(page), request.clone());
+                Rc::new(move || {
+                    tafs_core::coach_lines::unread_why(&p.upgrade()?.conv.borrow(), &request)
+                })
+            };
+            let since = page.unread_since(request);
+            let reading = crate::ask_phone::reading_box(&page.w, since, why, again);
             card.append(&reading);
         }
         (Some(g), None) => card.append(&crate::approval::not_ready(g)),
@@ -5127,6 +5135,11 @@ fn connection_ask(
             Some(refuse_button(page, r)),
         ));
     }
+}
+
+/// Whether a card here says that its request is being read: from a session that may ask the phone.
+fn reads_here(page: &Page) -> bool {
+    matches!(&page.source, CoachSource::Cloud { kept, .. } if crate::ask_phone::offers(Some(kept)))
 }
 
 /// A vendor's sign-in: its words, the wider line, and, in its button's place, the ask of the phone, which approves the
@@ -6253,7 +6266,13 @@ mod tests {
         let this = include_str!("coach.rs");
         let f = &this[this.find("\nfn connection_ask(").unwrap()..];
         let f = &f[..f.find("\n}\n").unwrap()];
-        assert!(f.contains("match (gate, unread.filter(|_| can_ask)) {"));
+        assert!(f.contains("match (gate, unread.filter(|_| reads_here(page))) {"));
+        // The draft's own line, with a Try again that read the draft alone, isn't drawn above it.
+        let card = &this[this.find("\nfn approval(").unwrap()..];
+        let one = card
+            .find("let one_line = reads_here(page) && a.one_line(")
+            .unwrap();
+        assert!(card[one..].contains("if let Some(d) = a.draft.as_ref().filter(|_| !one_line) {"));
         let reading = f.find("(_, Some(request)) => {").unwrap();
         assert!(
             reading

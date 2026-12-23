@@ -8,6 +8,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **A taf with no app whose draft holds Cards has its card here.** What it may do stands in KIFF's own lines, any monthly cost among them, read whole or not at all; Approve goes to the phone, or is signed by a security key here. It's never offered beside a text of the chat's, which could say that there's no Card, nor when a line is missing. The chat's read now says that this app draws such a card (`no_app_cards`), since the server offers one only to an app that does.
 - **An ended request says "Nothing was approved."** It said that nothing was sent, though the request had gone to the phone.
 - **A yes given on the phone is heard sooner once you're back.** A card that had stood for a while was read again every five minutes. A press anywhere in Coach brings the next read to within twenty seconds, and never puts it off.
+- **A card that couldn't be read says so once, with its reason.** With KIFF out of reach there were two lines and two Try agains, one of which read the draft alone, and the other said that it was on our side to somebody who was offline.
+- **tafs started again brings its window forward.** It opened a second one, which read and asked for itself, in the language it was opened in.
 
 ## v1.2.26
 
