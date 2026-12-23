@@ -23,6 +23,9 @@ use tafs_core::words::WordBook;
 /// An ask's box, with what draws it.
 type Place = (glib::WeakRef<gtk::Box>, What, Vec<String>);
 
+/// The card's own Decline, made anew each time its place is drawn.
+pub type Decline = Option<Rc<dyn Fn() -> gtk::Button>>;
+
 thread_local! {
     /// Each held call's ask, by its KIFF id, kept across Needs you's redraws.
     static ASKS: RefCell<HashMap<String, HeldAsk>> = RefCell::default();
@@ -35,6 +38,7 @@ thread_local! {
 pub fn forget() {
     ASKS.with(|a| a.borrow_mut().clear());
     DRAWN.with(|d| d.borrow_mut().clear());
+    UNREAD.with(|u| u.borrow_mut().clear());
 }
 
 /// How often an open ask is read again: the phone's answer shows within this.
@@ -80,12 +84,14 @@ pub fn tools_box(
 pub fn grant_box(
     w: &Rc<WordBook>,
     ask: tafs_core::coach_lines::GrantAsk,
+    decline: Decline,
     done: Rc<dyn Fn()>,
     languages: Vec<String>,
 ) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
     b.set_widget_name("approval.phone-ask");
-    draw(&b, w, &What::Grant { ask, done }, &languages);
+    let what = What::Grant { ask, decline, done };
+    draw(&b, w, &what, &languages);
     b
 }
 
@@ -95,6 +101,7 @@ pub fn grant_box(
 pub struct CardAsk {
     pub draft: String,
     pub version: String,
+    pub decline: Decline,
     pub tap: Rc<dyn Fn()>,
 }
 
@@ -142,6 +149,7 @@ pub enum What {
     },
     Grant {
         ask: tafs_core::coach_lines::GrantAsk,
+        decline: Decline,
         done: Rc<dyn Fn()>,
     },
     /// A taf's own Card; `act` once tafs cloud let it be asked.
@@ -159,9 +167,19 @@ impl What {
             What::Held(_) => w.line("needs_you.approve_once").unwrap_or_default(),
             What::Tools { give, .. } => give.clone(),
             What::Grant { .. } | What::Card { .. } => {
-                w.line("approval.on_my_phone").unwrap_or_default()
+                w.line("approval.approve").unwrap_or_default()
             }
         }
+    }
+
+    /// The card's own Decline, beside the button that asks: a held call's and the tools step's stand elsewhere.
+    fn decline(&self) -> Option<gtk::Button> {
+        let made = match self {
+            What::Held(_) | What::Tools { .. } => &None,
+            What::Grant { decline, .. } => decline,
+            What::Card { card, .. } => &card.decline,
+        };
+        made.as_ref().map(|make| make())
     }
 
     /// A widget's name: the held call's, the tools step's, or, for a connection's card, the
@@ -269,6 +287,9 @@ fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
     DRAWN.with(|d| d.borrow_mut().insert(call_of(act), here));
 }
 
+/// The card's place for its answers. Before, and after an ask that didn't go: Approve, and the card's Decline beside it at
+/// the same height. Once the phone is asked, one panel in their place, so nothing on the card moves: where to go and the
+/// time left, with Cancel; then how it ended, with Ask again where another ask can be answered.
 fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
     while let Some(child) = b.first_child() {
         b.remove(&child);
@@ -285,15 +306,49 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), approve.as_deref())
         }
     };
-    if let Some(line) = &shown.line {
-        let l = crate::widgets::text(line, 13, if shown.cancel { 600 } else { 400 }, &[]);
+    let line = shown.line.as_ref().map(|line| {
+        let l = crate::widgets::text(line, 14, if shown.in_place { 600 } else { 400 }, &[]);
         l.set_widget_name(&act.name("held.ask-line", "coach-tools.ask-line"));
-        b.append(&l);
+        l
+    });
+    if !shown.in_place {
+        if let Some(line) = &line {
+            b.append(line);
+        }
+        let approve = shown.asks.then(|| {
+            let a = crate::widgets::primary(&act.asks_words(w));
+            a.set_widget_name(&act.name("approval.on-phone", "coach-tools.give"));
+            a.set_sensitive(!shown.busy);
+            pressed(&a, b, w, act, languages, send);
+            a
+        });
+        b.append(&answers(approve, act.decline()));
+        return;
+    }
+    let panel = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    panel.add_css_class("tafs-ask-panel");
+    let icon = if shown.approved {
+        panel.add_css_class("approved");
+        Some("tafs-check-circle-fill-symbolic")
+    } else if shown.cancel {
+        Some("tafs-phone-symbolic")
+    } else {
+        panel.add_css_class("ended");
+        None
+    };
+    if let Some(icon) = icon {
+        panel.append(&crate::widgets::symbol(icon, 26));
+    }
+    let said = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    said.set_hexpand(true);
+    said.set_valign(gtk::Align::Center);
+    if let Some(line) = &line {
+        said.append(line);
     }
     if let (Some(wait), Some(HeldAsk::Asked(asked))) = (&shown.wait, &ask) {
         let l = crate::widgets::text(wait, 13, 400, &["tafs-soft"]);
         l.set_widget_name(&act.name("held.ask-wait-left", "coach-tools.ask-wait-left"));
-        b.append(&l);
+        said.append(&l);
         // Each second, while the card is shown: the time left from the ask's end.
         let (weak, w2, asked) = (l.downgrade(), w.clone(), asked.clone());
         glib::timeout_add_seconds_local(1, move || {
@@ -310,44 +365,131 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
             }
         });
     }
-    if shown.cancel {
-        let c = crate::widgets::outline(&w.line("common.cancel").unwrap_or_default());
-        c.set_widget_name(&act.name("held.ask-cancel", "coach-tools.ask-cancel"));
-        let (weak, w2, act2, langs) = (b.downgrade(), w.clone(), act.clone(), languages.to_vec());
-        c.connect_clicked(move |c| {
-            c.set_sensitive(false);
-            cancel(weak.clone(), w2.clone(), act2.clone(), langs.clone());
-        });
-        b.append(&c);
-        return;
+    panel.append(&said);
+    // Its one action, as a link at the panel's end.
+    type Does = fn(glib::WeakRef<gtk::Box>, Rc<WordBook>, What, Vec<String>);
+    let action: Option<(&str, String, Does)> = if shown.cancel {
+        Some((
+            "common.cancel",
+            act.name("held.ask-cancel", "coach-tools.ask-cancel"),
+            cancel,
+        ))
+    } else if shown.check_again {
+        Some((
+            "approval.check_again",
+            act.name("held.ask-check", "coach-tools.ask-check"),
+            check_again,
+        ))
+    } else if shown.ask_again {
+        Some((
+            "approval.ask_again",
+            act.name("held.ask-again", "coach-tools.ask-again"),
+            send,
+        ))
+    } else {
+        None
+    };
+    if let Some((key, name, does)) = action {
+        let a = gtk::Button::with_label(&w.line(key).unwrap_or_default());
+        a.add_css_class("tafs-coach-link");
+        a.set_valign(gtk::Align::Center);
+        a.set_widget_name(&name);
+        pressed(&a, b, w, act, languages, does);
+        panel.append(&a);
     }
-    if shown.check_again {
-        let c = crate::widgets::outline(&w.line("approval.check_again").unwrap_or_default());
-        c.set_widget_name(&act.name("held.ask-check", "coach-tools.ask-check"));
-        let (weak, w2, act2, langs) = (b.downgrade(), w.clone(), act.clone(), languages.to_vec());
-        c.connect_clicked(move |c| {
-            c.set_sensitive(false);
-            check_again(weak.clone(), w2.clone(), act2.clone(), langs.clone());
-        });
-        b.append(&c);
+    b.append(&panel);
+}
+
+/// `button` does `does` for this ask, in the box it's drawn in. Cancel and Check again are pressed once.
+fn pressed(
+    button: &gtk::Button,
+    b: &gtk::Box,
+    w: &Rc<WordBook>,
+    act: &What,
+    languages: &[String],
+    does: fn(glib::WeakRef<gtk::Box>, Rc<WordBook>, What, Vec<String>),
+) {
+    let once =
+        button.has_css_class("tafs-coach-link") && !button.widget_name().ends_with("ask-again");
+    let (weak, w, act, langs) = (b.downgrade(), w.clone(), act.clone(), languages.to_vec());
+    button.connect_clicked(move |c| {
+        c.set_sensitive(!once);
+        does(weak.clone(), w.clone(), act.clone(), langs.clone());
+    });
+}
+
+/// Approve, and Decline beside it, at one height, from the card's start.
+pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row.add_css_class("tafs-answers");
+    row.set_halign(gtk::Align::Start);
+    for button in [approve, decline].into_iter().flatten() {
+        button.set_hexpand(false);
+        button.set_halign(gtk::Align::Fill);
+        row.append(&button);
     }
-    if shown.asks || shown.ask_again {
-        let label = if shown.ask_again {
-            w.line("approval.ask_again").unwrap_or_default()
-        } else {
-            act.asks_words(w)
-        };
-        let a = crate::widgets::outline(&label);
-        a.set_widget_name(&if shown.ask_again {
-            act.name("held.ask-again", "coach-tools.ask-again")
-        } else {
-            act.name("approval.on-phone", "coach-tools.give")
-        });
-        a.set_sensitive(!shown.busy);
-        let (weak, w2, act2, langs) = (b.downgrade(), w.clone(), act.clone(), languages.to_vec());
-        a.connect_clicked(move |_| send(weak.clone(), w2.clone(), act2.clone(), langs.clone()));
-        b.append(&a);
+    row
+}
+
+thread_local! {
+    /// When each request that isn't read was first shown, kept across the page's redraws.
+    static UNREAD: RefCell<HashMap<String, std::time::Instant>> = RefCell::default();
+}
+
+/// How long a card says it's reading before it says that it couldn't, as the phones' (`cardNotReadAfter`).
+const NOT_READ_AFTER: Duration = Duration::from_secs(60);
+
+/// In Approve's place while what there is to approve isn't read ([`tafs_core::coach_lines::ApprovalLines::unread`]): that
+/// it's being read, and after a minute that it couldn't be, with Try again. Never that this computer can't approve, and
+/// never a wait with no end.
+pub fn reading_box(w: &Rc<WordBook>, request: String, again: Rc<dyn Fn()>) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.set_widget_name("approval.reading");
+    let since = UNREAD.with(|u| {
+        *u.borrow_mut()
+            .entry(request.clone())
+            .or_insert_with(std::time::Instant::now)
+    });
+    let left = NOT_READ_AFTER.saturating_sub(since.elapsed());
+    if left.is_zero() {
+        not_read(&b, w, &request, &again);
+        return b;
     }
+    b.append(&crate::widgets::text(
+        &w.line("connect.reading_request").unwrap_or_default(),
+        14,
+        400,
+        &["tafs-dim"],
+    ));
+    let (weak, w) = (b.downgrade(), w.clone());
+    glib::timeout_add_local_once(left, move || {
+        if let Some(b) = weak.upgrade() {
+            not_read(&b, &w, &request, &again);
+        }
+    });
+    b
+}
+
+fn not_read(b: &gtk::Box, w: &Rc<WordBook>, request: &str, again: &Rc<dyn Fn()>) {
+    while let Some(child) = b.first_child() {
+        b.remove(&child);
+    }
+    let why = w.line("error.on_our_side").unwrap_or_default();
+    let line = w
+        .get("connect.approve_not_read", &[("why", &why)])
+        .unwrap_or_default();
+    b.append(&crate::widgets::text(&line, 14, 400, &["tafs-no"]));
+    let a = gtk::Button::with_label(&w.line("common.try_again").unwrap_or_default());
+    a.add_css_class("tafs-coach-link");
+    a.set_halign(gtk::Align::Start);
+    a.set_widget_name("approval.read-again");
+    let (request, again) = (request.to_string(), again.clone());
+    a.connect_clicked(move |a| {
+        a.set_sensitive(false);
+        UNREAD.with(|u| u.borrow_mut().remove(&request));
+        again();
+    });
+    b.append(&a);
 }
 
 /// KIFF's API for an ask, as the session: the signed ask, a read, and a signed Cancel.
@@ -737,6 +879,7 @@ mod tools_key_tests {
         let card = |draft: &str, version: &str| CardAsk {
             draft: draft.into(),
             version: version.into(),
+            decline: None,
             tap: Rc::new(|| {}),
         };
         let a = session("t1", "alice");
@@ -796,6 +939,7 @@ mod tools_key_tests {
         // Its widgets are named apart from a held call's.
         let what = What::Grant {
             ask: one,
+            decline: None,
             done: Rc::new(|| {}),
         };
         assert_eq!(

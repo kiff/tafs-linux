@@ -949,6 +949,10 @@ pub struct Shown {
     pub ask_again: bool,
     /// Reads the same ask once more; it sends none.
     pub check_again: bool,
+    /// The phone's yes: said as done.
+    pub approved: bool,
+    /// The ask went, or KIFF won't take one: its line stands in the buttons' place.
+    pub in_place: bool,
 }
 
 /// The card's ask lines in `w`'s words at `now`. No ask, or this computer's own Cancel: the button
@@ -993,12 +997,16 @@ pub fn shown_for(
                     wait: left(asked, now)
                         .and_then(|t| w.get("approval.ask_wait_left", &[("time", &t)]).ok()),
                     cancel: true,
+                    in_place: true,
                     ..Shown::default()
                 };
             }
             Shown {
                 line: end_key(status).and_then(|k| phone_line(w, k, phone)),
                 ask_again: offers_again(status),
+                approved: status == Status::Done,
+                // Ended with no answer to come and none to ask for: the card's own buttons are what's left.
+                in_place: status != Status::Ended,
                 ..Shown::default()
             }
         }
@@ -1026,6 +1034,7 @@ pub fn shown_for(
                 .ok()
                 .map(|l| l.trim_end().to_string()),
             check_again: true,
+            in_place: true,
             ..Shown::default()
         },
     }

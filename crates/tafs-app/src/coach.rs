@@ -2461,6 +2461,8 @@ impl Page {
         let card = crate::ask_phone::CardAsk {
             draft: draft.clone(),
             version: version.clone(),
+            // The card's own place is drawn already, with its Decline: what's asked here is drawn there.
+            decline: None,
             tap: Rc::new(|| {}),
         };
         self.approved_card(id, None);
@@ -4799,21 +4801,26 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         .decline
         .as_ref()
         .is_some_and(|d| page.conv.borrow().is_answered(&d.id));
-    if let Some(d) = &a.decline {
-        p.append(&refuse_button(page, d));
-    }
-    if !answered {
-        match card_ask(page, a) {
-            Some(asks) => p.append(&asks),
-            None => connection_ask(page, &p, a.phone_ask.as_ref(), a.gate.as_ref()),
+    // The card's answers stand in one place: Approve with Decline beside it, on this computer's key or asked of the phone.
+    let decline = a.decline.as_ref();
+    if answered {
+        if let Some(d) = decline {
+            p.append(&crate::ask_phone::answers(
+                None,
+                Some(refuse_button(page, d)),
+            ));
         }
+    } else if let Some(asks) = card_ask(page, a) {
+        p.append(&asks);
+    } else if a.approve.is_none() {
+        let (ask, gate, unread) = (a.phone_ask.as_ref(), a.gate.as_ref(), a.unread.as_ref());
+        connection_ask(page, &p, ask, gate, unread, decline);
     }
     if let Some(approve) = a.approve.as_ref().filter(|_| !answered) {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is
         // made, and the Card is what's left to approve. The connection's own approval stays the
         // phone's.
         let b = primary(&approve.words);
-        b.set_halign(gtk::Align::Start);
         b.set_widget_name(&format!("approval.card-step.{}", approve.id));
         let (pg, id) = (Rc::downgrade(page), approve.id.clone());
         let own = a.draft.clone();
@@ -4822,7 +4829,8 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
                 pg.first_card(&id, own.as_ref(), b.upcast_ref());
             }
         });
-        p.append(&b);
+        let decline = decline.map(|d| refuse_button(page, d));
+        p.append(&crate::ask_phone::answers(Some(b), decline));
     }
     let Some(folded) = &a.folded else {
         return p.upcast();
@@ -4904,6 +4912,18 @@ fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Bu
     b
 }
 
+/// A card's refusal as the ask's place makes it, each time it's drawn.
+fn beside(
+    page: &Rc<Page>,
+    r: Option<&tafs_core::coach_lines::Refuse>,
+) -> crate::ask_phone::Decline {
+    let (page, r) = (Rc::downgrade(page), r?.clone());
+    Some(Rc::new(move || match page.upgrade() {
+        Some(page) => refuse_button(&page, &r),
+        None => outline(&r.words),
+    }))
+}
+
 /// What a press on a Card's Approve is for.
 #[allow(clippy::large_enum_variant)]
 enum Tap {
@@ -4938,6 +4958,7 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
         crate::ask_phone::CardAsk {
             draft: step.draft.clone(),
             version: step.version.clone(),
+            decline: beside(page, a.decline.as_ref()),
             tap: Rc::new(tap),
         },
         languages.iter().map(|l| l.to_string()).collect(),
@@ -4945,12 +4966,15 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
 }
 
 /// A connection's card this computer can't approve: a session that may ask its phone asks it for planque's approve (3.1)
-/// in the gate's place; any other keeps the gate's line.
+/// in the gate's place, with the card's refusal beside it; any other keeps the gate's line, or, where what there is to
+/// approve isn't read yet, says that ([`crate::ask_phone::reading_box`]).
 fn connection_ask(
     page: &Rc<Page>,
     card: &gtk::Box,
     ask: Option<&tafs_core::coach_lines::GrantAsk>,
     gate: Option<&tafs_core::approval::NotReady>,
+    unread: Option<&String>,
+    refuse: Option<&tafs_core::coach_lines::Refuse>,
 ) {
     let asks = match (ask, &page.source) {
         (
@@ -4970,16 +4994,44 @@ fn connection_ask(
             Some(crate::ask_phone::grant_box(
                 &page.w,
                 ask.clone(),
+                beside(page, refuse),
                 done,
                 languages.iter().map(|l| l.to_string()).collect(),
             ))
         }
         _ => None,
     };
-    match (asks, gate) {
-        (Some(ask), _) => card.append(&ask),
-        (None, Some(g)) => card.append(&crate::approval::not_ready(g)),
+    if let Some(ask) = asks {
+        return card.append(&ask);
+    }
+    let can_ask = matches!(&page.source, CoachSource::Cloud { kept, .. } if crate::ask_phone::offers(Some(kept)));
+    match (gate, unread.filter(|_| can_ask)) {
+        (_, Some(request)) => {
+            let again: Rc<dyn Fn()> = {
+                let p = Rc::downgrade(page);
+                Rc::new(move || {
+                    if let Some(p) = p.upgrade() {
+                        // Its reads by itself begin again too.
+                        p.mark_reads.set(0);
+                        p.read_grants();
+                        glib::spawn_future_local(async move {
+                            p.read_thread_now().await;
+                            p.draw();
+                        });
+                    }
+                })
+            };
+            let reading = crate::ask_phone::reading_box(&page.w, request.clone(), again);
+            card.append(&reading);
+        }
+        (Some(g), None) => card.append(&crate::approval::not_ready(g)),
         (None, None) => {}
+    }
+    if let Some(r) = refuse {
+        card.append(&crate::ask_phone::answers(
+            None,
+            Some(refuse_button(page, r)),
+        ));
     }
 }
 
@@ -4996,10 +5048,8 @@ fn sign_in(page: &Rc<Page>, s: &SignInLines) -> gtk::Widget {
     if let Some(w) = &s.wider {
         p.append(&wider_line(w));
     }
-    if let Some(n) = &s.not_now {
-        p.append(&refuse_button(page, n));
-    }
-    connection_ask(page, &p, s.phone_ask.as_ref(), s.gate.as_ref());
+    let (ask, gate, unread) = (s.phone_ask.as_ref(), s.gate.as_ref(), s.unread.as_ref());
+    connection_ask(page, &p, ask, gate, unread, s.not_now.as_ref());
     p.upcast()
 }
 
@@ -6089,12 +6139,34 @@ mod tests {
         let refuse = &this[this.find("\nfn refuse_button(").unwrap()..];
         let refuse = &refuse[..refuse.find("\n}\n").unwrap()];
         assert!(refuse.contains("b.set_sensitive(!page.conv.borrow().is_answered(&r.id));"));
-        let card = &this[this.find("p.append(&refuse_button(page, d));").unwrap()..];
+        let card = &this[this.find("let decline = a.decline.as_ref();").unwrap()..];
         let card = &card[..card.find("let Some(folded) = &a.folded else").unwrap()];
-        let guard = card.find("if !answered {").unwrap();
-        assert!(guard < card.find("card_ask(page, a)").unwrap());
+        let guard = card.find("if answered {").unwrap();
+        assert!(
+            guard
+                < card
+                    .find("} else if let Some(asks) = card_ask(page, a) {")
+                    .unwrap()
+        );
         assert!(guard < card.find("connection_ask(page,").unwrap());
         assert!(card.contains("a.approve.as_ref().filter(|_| !answered)"));
+    }
+
+    /// Attack: what there is to approve comes late, and the card says that this computer can't approve, for good. It says
+    /// that it's reading, then that it couldn't, with Try again; a computer that may not ask its phone keeps its reason.
+    #[test]
+    fn a_request_not_read_is_never_a_computer_that_cant() {
+        let this = include_str!("coach.rs");
+        let f = &this[this.find("\nfn connection_ask(").unwrap()..];
+        let f = &f[..f.find("\n}\n").unwrap()];
+        assert!(f.contains("match (gate, unread.filter(|_| can_ask)) {"));
+        let reading = f.find("(_, Some(request)) => {").unwrap();
+        assert!(
+            reading
+                < f.find("(Some(g), None) => card.append(&crate::approval::not_ready(g))")
+                    .unwrap()
+        );
+        assert!(f.contains("p.mark_reads.set(0);") && f.contains("p.read_thread_now().await;"));
     }
 
     #[test]

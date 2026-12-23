@@ -148,6 +148,8 @@ pub struct ApprovalLines {
     pub failed: Option<String>,
     /// Why this computer can't approve, in the buttons' place.
     pub gate: Option<NotReady>,
+    /// What there is to approve isn't read yet ([`unread`]): said in the gate's place where the phone can be asked.
+    pub unread: Option<String>,
     /// Approve, for the Card's step on this computer's security key (`setup_approval`): the
     /// connection is made, the Card comes next and its draft is read. In the gate's place.
     pub approve: Option<CardApprove>,
@@ -225,6 +227,28 @@ fn grant_ask(
     crate::asks::is_grant_id(&g.id).then(|| GrantAsk {
         grant: g.id.clone(),
         body,
+    })
+}
+
+/// A waiting card whose request isn't read: the connection it names isn't in planque's list, KIFF's draft isn't here, or
+/// tafs cloud sent it without saying what a yes would sign. It isn't a computer that can't approve, so the card says that
+/// it's reading, then that it couldn't. Answers what tells this request from another's: a component's id is used again in
+/// the next conversation. One that waits on its app, not on the person, has nothing to read.
+fn unread(c: &Component, grant: bool, draft: bool) -> Option<String> {
+    let waits_on_app = c.waits.as_deref().is_some_and(|w| w != "owner");
+    let named = |id: &Option<String>| nonblank(id.as_deref());
+    let (g, d) = (named(&c.grant), named(&c.draft));
+    let missing = (g.is_some() && !grant)
+        || (d.is_some() && !draft)
+        || (g.is_none() && d.is_none())
+        || (c.kind == Kind::Approval && c.signs.is_none());
+    (!waits_on_app && missing).then(|| {
+        format!(
+            "{}/{}/{}",
+            c.id,
+            g.unwrap_or_default(),
+            d.unwrap_or_default()
+        )
     })
 }
 
@@ -403,6 +427,8 @@ pub struct SignInLines {
     pub note: String,
     pub wider: Option<String>,
     pub gate: Option<NotReady>,
+    /// As an approval's ([`ApprovalLines::unread`]).
+    pub unread: Option<String>,
     /// The connection's approve, asked of the phone in the gate's place where this session may ask it: a sign-in starts
     /// with an approval, and only the device that approved may finish it, so the phone approves and signs in there.
     pub phone_ask: Option<GrantAsk>,
@@ -1680,6 +1706,11 @@ fn approval_lines(
         } else {
             None
         },
+        unread: if asks && !reask && mode == Mode::Kiff && drafts.approving != Some(c.id.as_str()) {
+            unread(c, grant.is_some(), draft.is_some())
+        } else {
+            None
+        },
         gate: if asks && approve.is_none() && drafts.approving != Some(c.id.as_str()) {
             if reask && mode == Mode::Kiff {
                 Some(NotReady {
@@ -1771,6 +1802,15 @@ fn sign_in(
                 },
                 wider: c.wider_words().map(str::to_string),
                 gate: gate(w, mode)?,
+                unread: (mode == Mode::Kiff)
+                    .then(|| {
+                        let draft = c
+                            .draft
+                            .as_ref()
+                            .is_some_and(|d| drafts.read.contains_key(d));
+                        unread(c, grant.is_some(), draft)
+                    })
+                    .flatten(),
                 phone_ask,
                 not_now: Some(Refuse {
                     kind: Kind::SignIn,
@@ -5247,6 +5287,40 @@ mod tests {
         }
         c.grants = None;
         assert_eq!(shown(&c, Mode::Kiff).phone_ask, None);
+    }
+
+    /// Attack: in production, an office read its whole request and stood before "this device can't approve": tafs cloud's marks
+    /// had come late. What isn't read is said as that, for each thing that can be missing, and never once it's all there.
+    #[test]
+    fn a_card_not_read_says_so_and_not_that_this_computer_cant() {
+        let marked = json!({"signs": {"card": false, "takes": "tap"}});
+        let c = phone_ask_thread(json!({}), json!({}));
+        assert!(
+            approval_of(&c).unread.is_some(),
+            "no mark of what a yes signs"
+        );
+        let mut c = phone_ask_thread(json!({}), marked.clone());
+        assert_eq!(approval_of(&c).unread, None);
+        let named = c.grants.take();
+        assert!(
+            approval_of(&c).unread.is_some(),
+            "its connection isn't listed"
+        );
+        c.grants = named;
+        let with_draft =
+            json!({"signs": {"card": true, "takes": "fingerprint"}, "draft": "drf_s1"});
+        let c = phone_ask_thread(json!({}), with_draft);
+        let one = approval_of(&c).unread.expect("KIFF's draft isn't here");
+        assert!(one.contains("grt_AAAAAAAAAAAAAAAA") && one.contains("drf_s1"));
+        // Its app is what it waits on: there's nothing to read.
+        let c = phone_ask_thread(json!({}), json!({"waits": "app"}));
+        assert_eq!(approval_of(&c).unread, None);
+        // An answered card asks nothing.
+        let c = phone_ask_thread(
+            json!({}),
+            json!({"answer": {"state": "answered", "words": "Approved"}}),
+        );
+        assert_eq!(approval_of(&c).unread, None);
     }
 
     /// A second taf on an app they've connected before: planque lists its request signed in and pending, and its tools wait
