@@ -3340,10 +3340,15 @@ fn on_screen_switch(page: &Rc<Page>, id: &str, name: &str) -> gtk::Widget {
     new_taf.add_css_class("tafs-start-choice");
     new_taf.add_css_class("selected");
     switch.append(&new_taf);
-    let improve = gtk::Button::with_label(
-        &w.get("coach.improve_taf", &[("taf", name)])
-            .unwrap_or_default(),
-    );
+    let words = w
+        .get("coach.improve_taf", &[("taf", name)])
+        .unwrap_or_default();
+    let improve = gtk::Button::with_label(&words);
+    // A long name is cut, and said whole under the pointer: it never widens Coach past the window.
+    if let Some(label) = improve.child().and_downcast::<gtk::Label>() {
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    }
+    improve.set_tooltip_text(Some(&words));
     improve.add_css_class("tafs-start-choice");
     improve.set_widget_name("coach.start.improve");
     {
@@ -3429,6 +3434,7 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                 text: words,
                 answered,
                 files,
+                at,
                 ..
             } => {
                 let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -3437,11 +3443,11 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                     v.append(&owner(words, answered.as_deref(), false));
                 }
                 if !files.is_empty() {
-                    let attach = page.attach.clone();
                     v.append(&crate::chat::message_files(
                         &page.w,
                         files,
-                        Rc::new(move |f, chip| attach.open_sent(f, chip)),
+                        at,
+                        &page.attach,
                     ));
                 }
                 v.upcast()

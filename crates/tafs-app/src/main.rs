@@ -49,6 +49,7 @@ mod overview;
 mod pairing;
 mod payment_report_sheet;
 mod people;
+mod photos;
 mod pictures;
 mod pin_sheet;
 mod ready;
@@ -342,6 +343,8 @@ fn options() -> Result<Options, String> {
             "--account-reads" => o.account_reads = Some(value()?),
             "--me" => o.me = Some(value()?),
             "--attach" => o.attach = Some(value()?),
+            "--open-photo" => photos::OPEN_AT.set(value()?.parse().ok()),
+            "--photos" => attach::SAMPLE_PHOTOS.set(Some(value()?.into())),
             "--held" => o.held = Some(value()?),
             "--versions" => o.versions = Some(value()?),
             "--trial" => o.trial = Some(value()?),
@@ -1491,6 +1494,7 @@ impl App {
         taf_chat::forget();
         voice_consent::forget();
         crate::doors::forget();
+        needs_you::forget();
         // Signed out: no account, so this computer's zone.
         tafs_core::account_time::use_zone(None);
         // Signed out: the minute's read ends, and the last account's notifications never stay.
@@ -2876,7 +2880,7 @@ impl App {
             self.first.borrow().clone(),
         );
         self.window
-            .set_content(Some(&widgets::windowed(&shell.root)));
+            .set_content(Some(&widgets::windowed(&photos::layered(&shell.root))));
         *self.shell.borrow_mut() = Some(shell);
     }
 

@@ -21,6 +21,8 @@ use crate::widgets::{one_line, symbol, text};
 thread_local! {
     /// `--attach files.json`: the first chat's tray, as a screenshot draws it.
     pub static SEED: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    /// `--photos <folder>`: where a screenshot's chat finds its sent photos, by their names.
+    pub static SAMPLE_PHOTOS: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
 }
 
 /// Where a chat's files go: the session, and the taf at tafs cloud (Coach's, or the chat's own).
@@ -41,6 +43,48 @@ pub struct Tray {
     /// The tray its files went to, once both turned out to be the same chat's: what's still going up
     /// ends there.
     joined: RefCell<Option<Rc<Tray>>>,
+    /// How its files go up, from the first that does: the words and the chat it's for.
+    up: RefCell<Option<(Rc<WordBook>, Target)>>,
+}
+
+thread_local! {
+    /// Every tray a file has gone up from, while its conversation keeps it.
+    static GOING: RefCell<Vec<std::rc::Weak<Tray>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The network is back: the files that didn't go up go now, in every conversation, on screen or not.
+fn network_back() {
+    let mut trays: Vec<Rc<Tray>> = vec![];
+    GOING.with_borrow_mut(|g| {
+        g.retain(|t| t.strong_count() > 0);
+        for t in g.iter().filter_map(std::rc::Weak::upgrade) {
+            let now = t.now();
+            if !trays.iter().any(|k| Rc::ptr_eq(k, &now)) {
+                trays.push(now);
+            }
+        }
+    });
+    for t in trays {
+        let Some((w, to)) = t.up.borrow().clone() else {
+            continue;
+        };
+        for (id, file) in t.change(Files::network_back) {
+            let (t, w, to) = (t.clone(), w.clone(), to.clone());
+            glib::spawn_future_local(async move { t.go_up(&w, &to, id, file).await });
+        }
+    }
+}
+
+/// Asked once, at the first file.
+fn watch_network() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        gio::NetworkMonitor::default().connect_network_changed(|_, there| {
+            if there {
+                network_back();
+            }
+        });
+    });
 }
 
 impl Tray {
@@ -73,12 +117,38 @@ impl Tray {
         }
         let files = from.files.take();
         *from.joined.borrow_mut() = Some(to.clone());
+        let up = from.up.take();
+        if let Some((w, target)) = up {
+            to.goes_up_by(&w, &target);
+        }
         to.change(|f| f.take_in(files));
     }
 
     /// `refuseFile`: said in the tray, never uploaded.
     fn refuse(self: &Rc<Self>, why: String) {
         self.change(|f| f.refuse(why));
+    }
+
+    /// How this tray's files go up, kept with it the first time, so the network's return finds it.
+    fn goes_up_by(self: &Rc<Self>, w: &Rc<WordBook>, to: &Target) {
+        if self.up.borrow().is_some() {
+            return;
+        }
+        self.up.replace(Some((w.clone(), to.clone())));
+        GOING.with_borrow_mut(|g| g.push(Rc::downgrade(self)));
+        watch_network();
+    }
+
+    /// One file's bytes on their way, and how it went; once more when it failed and the network came back meanwhile.
+    async fn go_up(self: &Rc<Self>, w: &Rc<WordBook>, to: &Target, id: u64, file: Arc<Prepared>) {
+        let mut next = Some(file);
+        while let Some(file) = next {
+            let (words, to) = ((**w).clone(), to.clone());
+            let state = gio::spawn_blocking(move || upload(&words, &to, &file))
+                .await
+                .unwrap_or_else(|_| State::Failed(String::new()));
+            next = self.change(|f| f.settle(id, state));
+        }
     }
 
     fn change<T>(self: &Rc<Self>, change: impl FnOnce(&mut Files) -> T) -> T {
@@ -324,17 +394,40 @@ impl Attach {
         glib::spawn_future_local(async move { p.go_up(&held, id, file).await });
     }
 
-    /// One tray file's bytes on their way, and how it went.
+    /// One tray file's bytes on their way, to this chat.
     async fn go_up(self: &Rc<Self>, held: &Rc<Tray>, id: u64, file: Arc<Prepared>) {
         let Some(t) = self.target.borrow().clone() else {
             // A screenshot's: nothing is sent, so it stays going up.
             return;
         };
-        let w = (*self.w).clone();
-        let state = gio::spawn_blocking(move || upload(&w, &t, &file))
-            .await
-            .unwrap_or_else(|_| State::Failed(String::new()));
-        held.change(|f| f.settle(id, state));
+        let tray = held.now();
+        tray.goes_up_by(&self.w, &t);
+        tray.go_up(&self.w, &t, id, file).await;
+    }
+
+    /// How this chat's photos are read: from tafs cloud, as the session, by a job that runs off the main loop.
+    pub fn reader(self: &Rc<Self>) -> crate::photos::Reader {
+        let me = self.clone();
+        Rc::new(move |f| {
+            let Some(t) = me.target.borrow().clone() else {
+                // A screenshot's: the picture of that name beside it, and nothing is asked of tafs cloud.
+                let file = SAMPLE_PHOTOS.with_borrow(Clone::clone)?.join(&f.name);
+                return Some(Box::new(move || {
+                    std::fs::read(file).map_err(|e| e.to_string())
+                }));
+            };
+            let (words, id) = ((*me.w).clone(), f.id.clone());
+            Some(Box::new(move || read_sent(&words, &t, &id)) as crate::photos::Read)
+        })
+    }
+
+    /// A sent file that didn't open, and why, said in the tray.
+    fn not_opened(&self, name: &str, why: &str) {
+        let words = self
+            .w
+            .get("chat.file.not_opened", &[("file", name), ("why", why)])
+            .unwrap_or_default();
+        self.held().refuse(words);
     }
 
     /// `openFile`: a file sent in this chat, read from tafs cloud (only the person's own), saved
@@ -350,18 +443,7 @@ impl Attach {
             let words = (*me.w).clone();
             let f = file.clone();
             let saved = gio::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
-                let why = |e: tafs_core::signin::KiffError| e.words(&words).unwrap_or_default();
-                let a =
-                    crate::kiff::cloud(&t.token, &t.languages, &attach::file_path(&t.taf, &f.id))
-                        .map_err(why)?;
-                let url = (a.status == 200)
-                    .then(|| attach::file_url(&a.body))
-                    .flatten()
-                    .ok_or_else(|| words.line("chat.file.could_not_open").unwrap_or_default())?;
-                let d = crate::kiff::download(&url).map_err(why)?;
-                if !(200..300).contains(&d.status) {
-                    return Err(words.line("chat.file.could_not_open").unwrap_or_default());
-                }
+                let bytes = read_sent(&words, &t, &f.id)?;
                 // One folder per file, named by its id's letters, digits, `-` and `_` only.
                 let id: String =
                     f.id.chars()
@@ -375,7 +457,7 @@ impl Attach {
                     .and_then(|()| private_dir(&dir))
                     .map_err(|e| e.to_string())?;
                 let path = dir.join(attach::opened_name(&f.name, &f.media_type));
-                std::fs::write(&path, &d.body).map_err(|e| e.to_string())?;
+                std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
                 Ok(path)
             })
             .await
@@ -384,20 +466,19 @@ impl Attach {
             match saved {
                 Ok(path) => {
                     let window = chip.root().and_downcast::<gtk::Window>();
-                    gtk::FileLauncher::new(Some(&gio::File::for_path(&path))).launch(
-                        window.as_ref(),
-                        gio::Cancellable::NONE,
-                        |_| {},
-                    );
+                    let opened = gtk::FileLauncher::new(Some(&gio::File::for_path(&path)))
+                        .launch_future(window.as_ref())
+                        .await;
+                    // Closing the desktop's "Open with" is the person's own answer; anything else is said: no app for
+                    // this kind of file, or one that didn't start. The desktop's own reason is in English whatever
+                    // the app's language, so it isn't shown.
+                    if opened.is_err_and(|e| !e.matches(gtk::DialogError::Dismissed)) {
+                        me.held()
+                            .refuse(me.w.line("chat.file.could_not_open").unwrap_or_default());
+                    }
                 }
                 Err(why) => {
-                    let words =
-                        me.w.get(
-                            "chat.file.not_opened",
-                            &[("file", &file.name), ("why", &why)],
-                        )
-                        .unwrap_or_default();
-                    me.held().refuse(words);
+                    me.not_opened(&file.name, &why);
                 }
             }
         });
@@ -480,10 +561,56 @@ impl Attach {
     }
 
     /// `FileChip`: its picture, its name, its state, and remove.
+    /// A picked photo's small picture, which opens it before it's sent, with Remove (`photos::Viewer`): from the file itself
+    /// while it's kept, then as a sent one is.
+    fn picked(self: &Rc<Self>, f: &Pending, icon: &gtk::Widget) -> gtk::Button {
+        let open = gtk::Button::new();
+        open.set_child(Some(icon));
+        open.add_css_class("tafs-plain");
+        open.set_widget_name("attach.photo");
+        let name = self
+            .w
+            .get("chat.file.open", &[("name", &f.name)])
+            .unwrap_or_default();
+        open.update_property(&[gtk::accessible::Property::Label(&name)]);
+        let (me, f) = (Rc::downgrade(self), f.clone());
+        open.connect_clicked(move |b| {
+            let Some(me) = me.upgrade() else { return };
+            let file = f.attachment().cloned().unwrap_or_else(|| Attachment {
+                id: String::new(),
+                kind: "image".into(),
+                media_type: f.media_type.clone(),
+                name: f.name.clone(),
+                size: 0,
+            });
+            let (kept, sent) = (f.kept.clone(), me.reader());
+            let reader: crate::photos::Reader = Rc::new(move |f| match kept.clone() {
+                Some(k) => Some(Box::new(move || Ok(k.data.clone()))),
+                None => sent(f),
+            });
+            // The tray it was opened from: another conversation on screen by then keeps its own files.
+            let (tray, id) = (me.held(), f.id);
+            let shown = Rc::new(crate::photos::Shown {
+                files: vec![file],
+                sent: String::new(),
+                remove: Some(Rc::new(move |_| {
+                    tray.now().change(|files| files.remove(id));
+                })),
+            });
+            crate::photos::Viewer::open(b, &me.w, &shown, 0, &reader);
+        });
+        open
+    }
+
     fn chip(self: &Rc<Self>, f: &Pending) -> gtk::Widget {
         let chip = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         chip.add_css_class("tafs-file-chip");
-        chip.append(&file_icon(&f.media_type, f.thumbnail.as_deref()));
+        let icon = file_icon(&f.media_type, f.thumbnail.as_deref());
+        if tafs_core::photos::is_photo(&f.media_type) {
+            chip.append(&self.picked(f, &icon));
+        } else {
+            chip.append(&icon);
+        }
         let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
         words.set_valign(gtk::Align::Center);
         words.set_size_request(-1, -1);
@@ -662,6 +789,23 @@ fn photo_of(w: &WordBook, bytes: &[u8], name: &str) -> Result<Prepared, String> 
     })
 }
 
+/// A file sent in this chat, read from tafs cloud (only the person's own), or why it can't be.
+fn read_sent(w: &WordBook, t: &Target, id: &str) -> Result<Vec<u8>, String> {
+    let why = |e: tafs_core::signin::KiffError| e.words(w).unwrap_or_default();
+    let could_not = || w.line("chat.file.could_not_open").unwrap_or_default();
+    let a =
+        crate::kiff::cloud(&t.token, &t.languages, &attach::file_path(&t.taf, id)).map_err(why)?;
+    let url = (a.status == 200)
+        .then(|| attach::file_url(&a.body))
+        .flatten()
+        .ok_or_else(could_not)?;
+    let d = crate::kiff::download(&url).map_err(why)?;
+    if !(200..300).contains(&d.status) {
+        return Err(could_not());
+    }
+    Ok(d.body)
+}
+
 /// The declaration at tafs cloud as the session, then the bytes to storage: ready, or why not.
 fn upload(w: &WordBook, t: &Target, file: &Prepared) -> State {
     // As the iPad says it: the error's own words.
@@ -704,6 +848,7 @@ pub fn opened_dir() -> std::path::PathBuf {
 /// session, since a crash or a kill before sign-out could leave them. A person's own files never stay
 /// on this computer after them, as Windows' and the iPad's `removeOpenedFiles`.
 pub fn clear_opened() {
+    crate::photos::forget();
     clear_opened_in(&opened_dir());
 }
 
@@ -803,6 +948,29 @@ mod tests {
         }
         chats.sort();
         assert_eq!(chats, ["coach.rs", "taf_chat.rs"]);
+    }
+
+    /// Remove, in a photo opened from the tray, takes it out of the message it was opened from, whichever
+    /// conversation is on screen by then.
+    #[test]
+    fn remove_takes_the_photo_from_the_tray_it_was_opened_from() {
+        let code = include_str!("attach.rs")
+            .split("\n#[cfg(test)]\n")
+            .next()
+            .unwrap();
+        let picked = &code[code.find("    fn picked(").unwrap()..];
+        let picked = &picked[..picked.find("\n    }\n").unwrap()];
+        assert!(picked.contains("let (tray, id) = (me.held(), f.id);"));
+        assert!(picked.contains("tray.now().change(|files| files.remove(id));"));
+        let (one, other) = (Rc::<Tray>::default(), Rc::<Tray>::default());
+        let (a, b) = (pick(&one, "first.jpg"), pick(&other, "second.jpg"));
+        assert_ne!(a, b, "a file's number is its own, in every tray");
+        // Asked of the other conversation's tray, nothing goes: the photo would be sent all the same.
+        other.now().change(|f| f.remove(a));
+        assert_eq!(one.files.borrow().files.len(), 1);
+        one.now().change(|f| f.remove(a));
+        assert!(one.files.borrow().files.is_empty());
+        assert_eq!(other.files.borrow().files.len(), 1);
     }
 
     fn pick(t: &Rc<Tray>, name: &str) -> u64 {

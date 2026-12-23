@@ -2789,6 +2789,7 @@ impl Page {
                     menu,
                     pending,
                     files,
+                    at,
                     ..
                 } => self.owner_line(
                     lines,
@@ -2796,7 +2797,7 @@ impl Page {
                     answered.as_deref(),
                     stamp.as_deref(),
                     (*menu, *pending),
-                    files,
+                    (files, at),
                 ),
                 Line::Taf {
                     work,
@@ -3018,7 +3019,10 @@ impl Page {
         answered: Option<&str>,
         stamp: Option<&str>,
         (menu, pending): (bool, bool),
-        files: &[tafs_core::coach::Attachment],
+        (files, at): (
+            &[tafs_core::coach::Attachment],
+            &chrono::DateTime<chrono::Utc>,
+        ),
     ) -> gtk::Widget {
         let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
         if let Some(s) = stamp {
@@ -3067,11 +3071,11 @@ impl Page {
             v.append(&b);
         }
         if !files.is_empty() {
-            let attach = self.attach.clone();
             v.append(&crate::chat::message_files(
                 &self.w,
                 files,
-                Rc::new(move |f, chip| attach.open_sent(f, chip)),
+                at,
+                &self.attach,
             ));
         }
         v.upcast()

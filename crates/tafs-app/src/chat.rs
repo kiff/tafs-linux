@@ -525,19 +525,22 @@ pub fn owner(words: &str, answered: Option<&str>, steered: bool) -> gtk::Widget 
 
 /// The agent's words full width, with no bubble, its Markdown as formatting, under its work
 /// folded to "Worked for".
-/// What a sent file's chip does when tapped: opens it, by the file and its chip.
-pub type OpenFile = std::rc::Rc<dyn Fn(&tafs_core::coach::Attachment, &gtk::Button)>;
-
-/// `MessageFiles`: the files sent with a message, under it at the end, each its icon and name on
-/// the panel colour; a tap opens it full size.
+/// `MessageFiles`: the files sent with a message, under it at the end: its photos as pictures (`photos::grid`), then any
+/// other, each its icon and name on the panel colour, opened by the desktop at a tap.
 pub fn message_files(
-    w: &tafs_core::words::WordBook,
+    w: &std::rc::Rc<tafs_core::words::WordBook>,
     files: &[tafs_core::coach::Attachment],
-    open: OpenFile,
+    at: &chrono::DateTime<chrono::Utc>,
+    attach: &std::rc::Rc<crate::attach::Attach>,
 ) -> gtk::Box {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     v.set_halign(gtk::Align::End);
-    for f in files {
+    let (photos, files) = tafs_core::photos::apart(files);
+    if !photos.is_empty() {
+        let sent = tafs_core::photos::sent(w, at, &chrono::Utc::now()).unwrap_or_default();
+        v.append(&crate::photos::grid(w, &sent, &photos, &attach.reader()));
+    }
+    for f in &files {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.append(&crate::attach::file_icon(&f.media_type, None));
         // Its whole name up to 32 characters, then cut with "…".
@@ -555,8 +558,8 @@ pub fn message_files(
             .unwrap_or_default();
         b.update_property(&[gtk::accessible::Property::Label(&label)]);
         b.set_tooltip_text(Some(&label));
-        let (open, f) = (open.clone(), f.clone());
-        b.connect_clicked(move |b| open(&f, b));
+        let (attach, f) = (attach.clone(), f.clone());
+        b.connect_clicked(move |b| attach.open_sent(&f, b));
         v.append(&b);
     }
     v
