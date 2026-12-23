@@ -398,6 +398,12 @@ fn under<W: IsA<gtk::Widget>>(bar: &adw::HeaderBar, screen: &W) -> adw::ToolbarV
     view
 }
 
+/// Each time `widget` is shown, `read`: what a taf did since its page was drawn is there when somebody opens it, as the
+/// iPad's `.task` on a list. `widget` holds `read`, so `read` holds `widget` weakly.
+pub fn read_when_shown<W: IsA<gtk::Widget>>(widget: &W, read: impl Fn() + 'static) {
+    widget.connect_map(move |_| read());
+}
+
 /// Each time the app's window comes back to the front while `widget` is on screen, `again`:
 /// a step taken in the browser shows once the person is back. Held only while `widget` is
 /// mapped, so `again` should hold `widget` weakly.
@@ -491,6 +497,29 @@ pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Attack: a taf's page is drawn, the taf does its first job, and its Activity still says that nothing happened, since
+    /// its lists were read once, with the page. Each is read when it's shown, and none of them only as it's made.
+    #[test]
+    fn what_a_taf_did_is_read_each_time_it_is_shown() {
+        for (file, src, end) in [
+            ("items", include_str!("items_panel.rs"), "pub fn panel_for("),
+            ("work", include_str!("work_panel.rs"), "pub fn panel_for("),
+            (
+                "runs",
+                include_str!("runs_panel.rs"),
+                "pub fn retained_runs(",
+            ),
+            ("the list", include_str!("taf.rs"), "fn cloud_activity("),
+        ] {
+            let f = &src[src.find(end).unwrap()..];
+            let f = &f[..f.find("\n}\n").unwrap()];
+            assert!(
+                f.contains("crate::widgets::read_when_shown(&root, move ||"),
+                "{file}"
+            );
+        }
+    }
+
     /// A monospaced line in Devanagari, Bengali, Arabic or any script a monospaced face pulls apart
     /// takes the plain face, as an eyebrow does: `written` gives every `tafs-mono` label the check,
     /// the style turns `.tafs-mono.ideographic` back to the plain face, and a label given the class

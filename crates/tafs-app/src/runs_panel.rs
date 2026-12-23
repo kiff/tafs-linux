@@ -545,7 +545,8 @@ pub fn retained_runs(
     };
     *load.borrow_mut() = Some(reload.clone());
     if !matches!(source, RunsSource::None) {
-        reload();
+        let reload = reload.clone();
+        crate::widgets::read_when_shown(&root, move || reload());
     }
     (root, reload)
 }

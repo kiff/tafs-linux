@@ -1793,7 +1793,11 @@ fn cloud_activity(
         }
     }));
     redraw();
-    load(false);
+    {
+        // The list holds its rows, and they hold this weakly: strong here, so it lives as long as the list.
+        let load = load.clone();
+        crate::widgets::read_when_shown(&root, move || load(false));
+    }
     let select: Rc<dyn Fn(String)> = Rc::new(move |selection: String| {
         {
             let mut s = state.borrow_mut();
