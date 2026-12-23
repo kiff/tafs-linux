@@ -200,6 +200,8 @@ struct Page {
     mark_reads: Cell<u32>,
     /// The chat is being read again while a card waits (`read_while_it_waits`).
     waits_read: Cell<bool>,
+    /// The next of those reads and when it comes: a press in the chat has it soon again (`here_again`).
+    next_read: RefCell<Option<(glib::SourceId, std::time::Instant)>>,
     /// Since when each request that isn't read stands on this page, and in which of its conversations (`unread_since`).
     unread: RefCell<std::collections::HashMap<String, (u64, std::time::Instant)>>,
     open: Rc<dyn Fn(Selection)>,
@@ -417,6 +419,7 @@ pub fn page(
         told: RefCell::default(),
         mark_reads: Cell::new(0),
         waits_read: Cell::new(false),
+        next_read: RefCell::default(),
         unread: RefCell::default(),
         open,
         conv: RefCell::new(Conversation::default()),
@@ -473,6 +476,18 @@ pub fn page(
                 p.open_tools();
             }
         });
+    }
+    // Before what's pressed takes it, and never in its place.
+    {
+        let p = Rc::downgrade(&page);
+        let press = gtk::GestureClick::new();
+        press.set_propagation_phase(gtk::PropagationPhase::Capture);
+        press.connect_pressed(move |_, _, _, _| {
+            if let Some(p) = p.upgrade() {
+                p.here_again();
+            }
+        });
+        page.root.add_controller(press);
     }
     // The page's width (`GeometryReader`): side by side from 780, else the conversation alone.
     // Only a change of side draws again. The callback holds the page while it's on screen, and
@@ -2148,10 +2163,12 @@ impl Page {
     /// The next of those reads, after `tries` of them. A window somebody comes back to begins again with the shortest wait.
     fn read_after(self: &Rc<Self>, tries: u32) {
         let p = Rc::downgrade(self);
-        glib::timeout_add_local_once(tafs_core::setup_shape::waits_again(tries), move || {
+        let wait = tafs_core::setup_shape::waits_again(tries);
+        let next = glib::timeout_add_local_once(wait, move || {
             let Some(p) = p.upgrade() else {
                 return;
             };
+            p.next_read.take();
             if !p.open() || tafs_core::setup_shape::waiting(&p.conv.borrow()).is_none() {
                 return p.waits_read.set(false);
             }
@@ -2164,6 +2181,23 @@ impl Page {
                 glib::spawn_future_local(async move { p.load_thread().await });
             }
         });
+        self.next_read
+            .replace(Some((next, std::time::Instant::now() + wait)));
+    }
+
+    /// Somebody pressed in the chat: a next read that a card's long wait put far off comes soon, and the waits begin again.
+    /// A press only ever brings it nearer, and reads nothing by itself.
+    fn here_again(self: &Rc<Self>) {
+        let left = match &*self.next_read.borrow() {
+            Some((_, at)) => at.saturating_duration_since(std::time::Instant::now()),
+            None => return,
+        };
+        if tafs_core::setup_shape::sooner(left) {
+            if let Some((next, _)) = self.next_read.take() {
+                next.remove();
+            }
+            self.read_after(0);
+        }
     }
 
     /// A Card the phone signed while Coach was closed: tafs cloud is told as the thread is read, so its taf starts with
@@ -6283,6 +6317,17 @@ mod tests {
             .map(|n| tafs_core::setup_shape::waits_again(n).as_secs())
             .collect();
         assert_eq!(secs, [20, 40, 80, 160, 300, 300, 300]);
+        // Somebody who's there again hears it soon, and one who presses all the time never puts it off.
+        let press = body_of(s, "    fn here_again(");
+        assert!(press.contains("setup_shape::sooner(left)") && press.contains("next.remove();"));
+        assert!(
+            !press.contains("load_thread"),
+            "a press reads nothing itself"
+        );
+        assert!(
+            waits.contains("p.next_read.take();"),
+            "a read that began is never taken away"
+        );
         // The phone's yes, or a request that changed: the connections are read again too, not the chat alone.
         let this = include_str!("coach.rs");
         let ask = &this[this.find("\nfn connection_ask(").unwrap()..];
