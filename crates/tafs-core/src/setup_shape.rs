@@ -565,7 +565,7 @@ mod tests {
     fn a_press_brings_the_next_read_nearer_and_never_puts_it_off() {
         let secs = std::time::Duration::from_secs;
         let (mut now, mut at) = (0, 290);
-        while now < at {
+        while now < at && now < 600 {
             if sooner(secs(at - now)) {
                 at = now + waits_again(0).as_secs();
             }
