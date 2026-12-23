@@ -127,14 +127,10 @@ pub fn signs_here(ask: &Ask, draft: &str, shown: &str, tenant: &str) -> bool {
         && ask.message == cards_message(tenant, draft, shown)
 }
 
-/// Whether a card offers Approve here: an approval whose connection is already made, whose Card
-/// comes next and is drawn from KIFF's draft at a version. Its connection's own approval stays the
-/// phone's.
-pub fn offered(connected: bool, card_next: bool, draft: Option<&str>, shown: Option<&str>) -> bool {
-    connected
-        && card_next
-        && draft.is_some_and(|d| !d.is_empty())
-        && shown.is_some_and(|v| !v.is_empty())
+/// Whether a card offers its Card's Approve: an approval at the Card's own step (its app connected, the Card what's left to
+/// sign), drawn from KIFF's draft at a version. Its connection's own approval stays the phone's.
+pub fn offered(cards_step: bool, draft: Option<&str>, shown: Option<&str>) -> bool {
+    cards_step && draft.is_some_and(|d| !d.is_empty()) && shown.is_some_and(|v| !v.is_empty())
 }
 
 /// Whether a taf with no app's approval offers Approve here, as the iPad's `noAppApprovable`,

@@ -488,6 +488,15 @@ impl Grant {
     pub fn holds_sign_in(&self) -> bool {
         self.listed() || (self.status == "pending" && self.signed_in == Some(true))
     }
+    /// A request waiting for its owner's approve: one nobody answered yet, or one on an app they've signed in to already,
+    /// whose chosen tools are what's left to approve, with no second sign-in (planque's `signed_in` on a pending grant). With
+    /// no tools chosen there's nothing to approve yet, and planque refuses it.
+    pub fn awaits_approve(&self) -> bool {
+        self.pending_request()
+            || (self.status == "pending"
+                && self.signed_in == Some(true)
+                && !self.request.tools.is_empty())
+    }
     /// A request nobody answered yet, holding no sign-in: cancelled, not removed.
     pub fn pending_request(&self) -> bool {
         self.status == "pending" && !self.holds_sign_in()

@@ -1798,6 +1798,8 @@ impl App {
         voice_consent::forget();
         // Nor does a Buy the last one pressed: it opens nothing.
         usage::forget();
+        // Nor what its phone was asked, or why KIFF refused it.
+        ask_phone::forget();
         let view_only = kept.approval_mode.is_view_only();
         *self.kept.borrow_mut() = Some(kept.clone());
         self.unreachable.set(None);

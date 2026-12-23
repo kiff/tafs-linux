@@ -473,6 +473,18 @@ pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
     f.write_all(bytes)
 }
 
+/// Lets the keyboard go of what's about to be taken out of `inside`, and gives its name. GTK would hand it to the first
+/// thing it finds, and a scrolled page would follow it there: a press on a card's Approve sent the chat to its top.
+pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<String> {
+    let root = inside.as_ref().root()?;
+    let held = root.focus()?;
+    if !held.is_ancestor(inside) {
+        return None;
+    }
+    root.set_focus(None::<&gtk::Widget>);
+    Some(held.widget_name().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     /// A monospaced line in Devanagari, Bengali, Arabic or any script a monospaced face pulls apart

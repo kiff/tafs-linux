@@ -403,6 +403,10 @@ phone, which reads the draft for itself. Signed there, tafs cloud is told of the
 gives the answer, so this app never says a Card is approved, and never has one signed twice. A card with a connection and the
 Card on it, the Card marked next, asks for the connection first. A Card with the person's own kinds isn't asked.
 
+A request on an app that's connected already is listed by planque as pending and signed in: it's asked as any other once its
+tools are chosen (`Grant::awaits_approve`). The Card's own step is offered when its connection is made and tafs cloud marks
+the approval as the Card's (`setup_approval::offered`).
+
 A press is for the Card that was drawn (`coach_lines::card_step`): its version, its lines and the person's kinds are compared
 with the Card as it stands before tafs cloud is asked. Any difference asks nobody and signs nothing, says so
 (`version.out_of_date_card`), and reads the thread again. A Card signed on the phone while Coach was closed is told when the

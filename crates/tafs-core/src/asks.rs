@@ -950,7 +950,7 @@ pub struct Shown {
 /// that asks, as before. Open: "Sent to {device}. Approve it there." and the time left, with
 /// Cancel. Ended: its line ([`end_key`]), with "Ask again" only where [`offers_again`]. Refused:
 /// KIFF's pause or no phone in its own words, with no way to ask again from here; anything else
-/// KIFF refused, or an ask that didn't get there, says it didn't go through, and the button asks
+/// KIFF refused (an act it doesn't take as an ask today included: the computer isn't why), or an ask that didn't get there, says it didn't go through, and the button asks
 /// again.
 pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::Utc>) -> Shown {
     shown_for(w, ask, now, None)
@@ -1002,7 +1002,7 @@ pub fn shown_for(
                 line: phone_line(w, key, phone),
                 ..Shown::default()
             },
-            None if matches!(refused, Refused::ViewOnly | Refused::NotAskable) => Shown {
+            None if *refused == Refused::ViewOnly => Shown {
                 line: w.line(CANT_APPROVE).ok(),
                 ..Shown::default()
             },

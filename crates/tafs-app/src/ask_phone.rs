@@ -20,9 +20,21 @@ use tafs_core::signed::Act;
 use tafs_core::signin::Answer;
 use tafs_core::words::WordBook;
 
+/// An ask's box, with what draws it.
+type Place = (glib::WeakRef<gtk::Box>, What, Vec<String>);
+
 thread_local! {
     /// Each held call's ask, by its KIFF id, kept across Needs you's redraws.
     static ASKS: RefCell<HashMap<String, HeldAsk>> = RefCell::default();
+    /// Where each ask is drawn now. A page draws its cards again while an ask waits, and the ask's own box is then
+    /// another: what becomes of the ask is drawn in the one that's there.
+    static DRAWN: RefCell<HashMap<String, Place>> = RefCell::default();
+}
+
+/// The last account's asks, and why KIFF refused one, aren't the next one's: a computer paired since can ask.
+pub fn forget() {
+    ASKS.with(|a| a.borrow_mut().clear());
+    DRAWN.with(|d| d.borrow_mut().clear());
 }
 
 /// How often an open ask is read again: the phone's answer shows within this.
@@ -94,7 +106,6 @@ pub fn card_box(w: &Rc<WordBook>, card: CardAsk, languages: Vec<String>) -> gtk:
     let what = What::Card {
         card,
         act: None,
-        changed: Rc::new(|| {}),
         done: Rc::new(|| {}),
     };
     draw(&b, w, &what, &languages);
@@ -102,20 +113,17 @@ pub fn card_box(w: &Rc<WordBook>, card: CardAsk, languages: Vec<String>) -> gtk:
 }
 
 /// The Card's ask sent, once tafs cloud said this step is the Card's to sign: KIFF's confirm of the
-/// draft at the version shown, which the phone reads for itself. `changed` draws the card again at
-/// each word of it; `done` runs once the phone signed.
+/// draft at the version shown, which the phone reads for itself. `done` runs once the phone signed.
 pub fn ask_card(
     w: &Rc<WordBook>,
     card: CardAsk,
     act: Act,
     languages: Vec<String>,
-    changed: Rc<dyn Fn()>,
     done: Rc<dyn Fn()>,
 ) {
     let what = What::Card {
         card,
         act: Some(act),
-        changed,
         done,
     };
     ask(glib::WeakRef::new(), w.clone(), what, languages);
@@ -140,7 +148,6 @@ pub enum What {
     Card {
         card: CardAsk,
         act: Option<Act>,
-        changed: Rc<dyn Fn()>,
         done: Rc<dyn Fn()>,
     },
 }
@@ -252,6 +259,17 @@ fn set(call: &str, ask: Option<HeldAsk>) {
 }
 
 fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
+    let held = crate::widgets::let_go(b).is_some();
+    fill(b, w, act, languages);
+    // What stands there now takes the keyboard back: Cancel after Approve, say.
+    if held {
+        b.child_focus(gtk::DirectionType::TabForward);
+    }
+    let here = (b.downgrade(), act.clone(), languages.to_vec());
+    DRAWN.with(|d| d.borrow_mut().insert(call_of(act), here));
+}
+
+fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
     while let Some(child) = b.first_child() {
         b.remove(&child);
     }
@@ -433,6 +451,8 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
         .unwrap_or(Sent::NotAsked);
         match sent {
             Sent::Asked(asked) => {
+                // Its id alone, so that KIFF's record of it can be found: nothing of what it asks.
+                eprintln!("tafs: asked the phone, {}", asked.id);
                 set(&call, Some(HeldAsk::Asked(asked.clone())));
                 redraw(&b, &w, &act, &languages);
                 wait(b, w, act, languages, asked).await;
@@ -586,11 +606,58 @@ fn same_ask(call: &str, asked: &asks::Asked) -> bool {
 }
 
 fn redraw(b: &glib::WeakRef<gtk::Box>, w: &Rc<WordBook>, act: &What, languages: &[String]) {
-    if let What::Card { changed, .. } = act {
-        return changed();
+    let drawn = DRAWN.with(|d| d.borrow().get(&call_of(act)).cloned());
+    let now = drawn.and_then(|(at, act, languages)| Some((at.upgrade()?, act, languages)));
+    let first = b.upgrade();
+    if let Some(b) = first
+        .as_ref()
+        .filter(|b| now.as_ref().is_none_or(|n| n.0 != **b))
+    {
+        draw(b, w, act, languages);
     }
-    if let Some(b) = b.upgrade() {
-        draw(&b, w, act, languages);
+    if let Some((b, act, languages)) = now {
+        draw(&b, w, &act, &languages);
+    }
+}
+
+#[cfg(test)]
+mod drawn_tests {
+    /// Attack: an ask ends (no answer, declined, approved) and the card goes on saying "0:00 left": its page was drawn again
+    /// meanwhile, or draws nothing new when the chat hasn't changed. What becomes of any ask is drawn where it stands now.
+    #[test]
+    fn what_becomes_of_an_ask_is_drawn_where_it_stands_now() {
+        let this = include_str!("ask_phone.rs");
+        let body = |start: &str| {
+            let f = &this[this.find(start).unwrap()..];
+            f[..f.find("\n}\n").unwrap()].to_string()
+        };
+        assert!(body("\nfn draw(")
+            .contains("DRAWN.with(|d| d.borrow_mut().insert(call_of(act), here))"));
+        let redraw = body("\nfn redraw(");
+        assert!(redraw.contains("DRAWN.with(|d| d.borrow().get(&call_of(act)).cloned())"));
+        assert!(redraw.contains("draw(&b, w, &act, &languages)"));
+        assert!(
+            !redraw.contains("What::Card"),
+            "a Card's ask is drawn as any other's"
+        );
+    }
+
+    /// Attack: Approve is pressed, its button is taken away, and the page follows the keyboard to its top, away from what
+    /// it just said. Whoever empties a box with the button in it lets the keyboard go first.
+    #[test]
+    fn the_keyboard_is_let_go_before_a_pressed_button_is_taken_away() {
+        let ask = include_str!("ask_phone.rs");
+        let coach = include_str!("coach.rs");
+        for (at, let_go, empties) in [
+            (ask, "let_go(b)", "fill(b, w, act, languages);"),
+            (coach, "let_go(&self.column)", "self.column.remove(&child);"),
+        ] {
+            assert!(
+                at.find(let_go).unwrap() < at.find(empties).unwrap(),
+                "{let_go}"
+            );
+        }
+        assert_eq!(coach.matches("self.column.remove(&child);").count(), 1);
     }
 }
 
