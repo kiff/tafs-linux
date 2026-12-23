@@ -60,6 +60,7 @@ pub fn before(
 
 /// Approve on the Card of their first taf: its `own` Card, then the page on the yes when it isn't
 /// read, then `go`. `change` is the Card's second button, to Coach's box.
+#[allow(clippy::too_many_arguments)]
 pub fn card(
     w: &Rc<WordBook>,
     parent: &impl IsA<gtk::Widget>,

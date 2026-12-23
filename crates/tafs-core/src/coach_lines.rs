@@ -188,8 +188,8 @@ pub struct GrantAsk {
 }
 
 /// The ask a connection's card gives (3.1): only for an approval waiting on the person, not
-/// replaced, with no taf's Card (the phone's approve connects the app only, and the Card would
-/// stay unsigned), whose grant planque lists with the digest this computer rebuilt, not connected
+/// replaced, with no taf's Card or with one tafs cloud says is approved next (the phone's approve
+/// connects the app only; the Card is then asked by itself, `card_on_phone`), whose grant planque lists with the digest this computer rebuilt, not connected
 /// and not a re-ask of Setup's reads. The grant is a request nobody answered yet, holding no sign-in
 /// (`pending_request`), and drives no browser but planque's hosted one: the owner's own Chrome is
 /// approved on the phone's own card, and a browser that doesn't read is never asked. None for
@@ -201,7 +201,7 @@ fn grant_ask(
 ) -> Option<GrantAsk> {
     let g = grant.filter(|g| {
         waits
-            && c.draft.is_none()
+            && (c.draft.is_none() || c.signs.as_ref().is_some_and(|s| s.card_next()))
             && c.grant.as_deref() == Some(g.id.as_str())
             && g.pending_request()
             && matches!(
@@ -4727,6 +4727,13 @@ mod tests {
             approval_of(&phone_ask_thread(json!({}), json!({"draft": "drf_s1"}))).phone_ask,
             None
         );
+        // The Card is approved next, on the same card: its connection is asked first, or neither ever could be.
+        let next = |card: bool| json!({"draft": "drf_s1", "signs": {"card": card}});
+        let first = approval_of(&phone_ask_thread(json!({}), next(false)));
+        assert!(first.phone_ask.is_some() && first.card_on_phone.is_none());
+        // One approval that signs both: the phone's approve of the connection alone would leave the Card unsigned.
+        let both = approval_of(&phone_ask_thread(json!({}), next(true)));
+        assert_eq!(both.phone_ask, None);
         // Answered, connected, re-asked, or a digest this computer didn't rebuild: none.
         let mut c = phone_ask_thread(
             json!({}),
