@@ -233,10 +233,6 @@ pub struct SetupReadsNotRead {
 pub struct CardApprove {
     pub id: String,
     pub words: String,
-    /// The grant's digest this card was drawn with, when tafs cloud's built set may be offered on
-    /// it (`setup_approval::offers_built`): Approve offers it only if the grant still holds it
-    /// then. None: the Card step as before.
-    pub built_digest: Option<String>,
 }
 
 /// An approval's request as planque has it (`SetupApproval`'s grant): what the owner reads before
@@ -1384,15 +1380,6 @@ fn approval_lines(
         Some(CardApprove {
             id: c.id.clone(),
             words: w.line("approval.approve")?,
-            built_digest: grant
-                .filter(|g| {
-                    crate::setup_approval::offers_built(
-                        Some(g),
-                        c.grant.as_deref().unwrap_or_default(),
-                        Some(&g.digest),
-                    )
-                })
-                .map(|g| g.digest.clone()),
         })
     } else {
         None
@@ -4441,8 +4428,6 @@ mod tests {
         c.approving = Some("another".into());
         assert!(approval_of(&c).approve.is_some());
         c.approving = None;
-        // No grant read: the Card step alone, never the built set.
-        assert_eq!(approval_of(&c).approve.unwrap().built_digest, None);
         // The draft not read yet: no version to sign, so the gate.
         c.drafts.clear();
         let a = approval_of(&c);
@@ -4533,43 +4518,6 @@ mod tests {
         let a = approval_of(&c);
         assert!(a.approve.is_some());
         assert!(!matches!(a.draft, Some(DraftShown::NotRead { .. })));
-    }
-
-    /// The built set is offered on the Card step only from the card's grant as read whole: its
-    /// digest is what Approve holds it to.
-    #[test]
-    fn the_cards_step_offers_the_built_set_only_from_its_grant_read_whole() {
-        let mut c = card_step_thread();
-        c.drafts.insert("drf_s1".into(), draft("draft"));
-        c.key_approves = true;
-        let read = |extra: Value| {
-            let mut g = grant("connected", extra);
-            g.digest_matches = true;
-            g
-        };
-        c.grants = Some(vec![read(json!({}))]);
-        assert_eq!(
-            approval_of(&c).approve.unwrap().built_digest.as_deref(),
-            Some("d")
-        );
-        let mut mismatch = read(json!({}));
-        mismatch.digest_matches = false;
-        for (what, g) in [
-            (
-                "the owner's own Chrome",
-                read(
-                    json!({"request": {"server": "https://mail.example", "agent": "a1", "tools": [{"tool": "fetch"}], "browser": {"driver": "extension"}}}),
-                ),
-            ),
-            ("a request that doesn't match its digest", mismatch),
-            ("a malformed ask again", read(json!({"setup_reads_ask": 1}))),
-            ("another grant", read(json!({"id": "g2"}))),
-        ] {
-            c.grants = Some(vec![g]);
-            // Approve stays, for the Card step as before; only the built set isn't offered.
-            let approve = approval_of(&c).approve.expect(what);
-            assert_eq!(approve.built_digest, None, "{what}");
-        }
     }
 
     #[test]
