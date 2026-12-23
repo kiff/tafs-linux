@@ -350,7 +350,11 @@ impl Panel {
         })
         .await
         .unwrap_or_else(|_| Err(String::new()));
-        *self.read.borrow_mut() = Some(read);
+        // Read again and it didn't get through: what stands there stays.
+        let stands = matches!(*self.read.borrow(), Some(Ok(_)));
+        if read.is_ok() || !stands {
+            *self.read.borrow_mut() = Some(read);
+        }
     }
 }
 
@@ -377,9 +381,12 @@ pub fn panel_for(
         error: std::cell::RefCell::new(None),
         sending: std::cell::RefCell::new(Vec::new()),
     });
-    gtk::glib::spawn_future_local(async move {
-        p.load().await;
-        p.draw();
+    crate::widgets::read_when_shown(&root, move || {
+        let p = p.clone();
+        gtk::glib::spawn_future_local(async move {
+            p.load().await;
+            p.draw();
+        });
     });
     root
 }

@@ -159,7 +159,7 @@ pub fn panel_for(w: Rc<WordBook>, id: String, source: ItemsSource) -> gtk::Box {
         next: RefCell::new(None),
         loading: RefCell::new(false),
     });
-    p.load(false);
+    crate::widgets::read_when_shown(&root, move || p.load(false));
     root
 }
 
