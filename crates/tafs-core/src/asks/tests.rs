@@ -1014,11 +1014,11 @@ fn a_phone_with_no_name_reads_as_your_phone_in_whole_lines() {
         (Status::Done, "Approved on your phone."),
         (
             Status::Declined,
-            "Declined on your phone. Nothing was sent.",
+            "Declined on your phone. Nothing was approved.",
         ),
         (
             Status::Expired,
-            "No answer from your phone. Nothing was sent.",
+            "No answer from your phone. Nothing was approved.",
         ),
         (Status::Ended, CANT),
     ] {
@@ -1071,12 +1071,12 @@ fn an_ended_ask_says_how_with_ask_again_only_after_a_decline_or_no_answer() {
         (Status::Done, "Approved on Pixel 9.", false),
         (
             Status::Declined,
-            "Declined on Pixel 9. Nothing was sent.",
+            "Declined on Pixel 9. Nothing was approved.",
             true,
         ),
         (
             Status::Expired,
-            "No answer from Pixel 9. Nothing was sent.",
+            "No answer from Pixel 9. Nothing was approved.",
             true,
         ),
         (Status::Ended, CANT, false),
@@ -1234,7 +1234,7 @@ fn an_open_ask_past_its_end_and_the_grace_says_no_answer() {
             let s = shown(&ask_words(), Some(&ask), at(now));
             assert_eq!(
                 s.line.as_deref(),
-                Some("No answer from Pixel 9. Nothing was sent."),
+                Some("No answer from Pixel 9. Nothing was approved."),
                 "{status:?} {now}"
             );
             assert!(

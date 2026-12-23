@@ -652,6 +652,11 @@ fn activate(app: &adw::Application, o: &Options) {
     }
     let preferred = language::preferred_from_env();
     let redrawn = REDRAWN_FOR_LANGUAGE.with(|r| r.replace(false));
+    // Started again while it's open: the window there is comes forward. A second one read and asked for itself, and kept the
+    // language it was opened in. Only a new language draws another, and closes the first.
+    if let Some(open) = app.active_window().filter(|_| !redrawn) {
+        return open.present();
+    }
     // `--lang`, else the language picked in Account (a screenshot never reads it), else this
     // computer's.
     let lang: &'static str = match &o.lang {
@@ -4233,6 +4238,25 @@ fn view_only_as_read(cloud: &Cloud, kept: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Attack: tafs is started again while it's open, and a second window opens, which reads and asks for itself in the
+    /// language it began with. Only a language picked in Account draws another, and closes the first.
+    #[test]
+    fn started_again_the_open_window_comes_forward() {
+        let main = include_str!("main.rs");
+        let f = &main[main.find("\nfn activate(").unwrap()..];
+        let f = &f[..f.find("\n}\n").unwrap()];
+        let stays = f
+            .find("if let Some(open) = app.active_window().filter(|_| !redrawn) {\n        return open.present();")
+            .unwrap();
+        assert!(stays < f.find("adw::ApplicationWindow::builder()").unwrap());
+        let picked = &main[main.find("    fn use_language(").unwrap()..];
+        let told = picked.find("r.set(true)").unwrap();
+        assert!(told < picked.find("app.activate();").unwrap());
+        assert!(
+            picked.find("app.activate();").unwrap() < picked.find("self.window.close();").unwrap()
+        );
+    }
+
     /// The Overview's report read, from its source: the report of a run that started keeps why
     /// that run stopped (`access::reported`), never a report built with no error.
     #[test]

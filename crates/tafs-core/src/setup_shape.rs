@@ -125,6 +125,12 @@ pub fn waits_again(tries: u32) -> std::time::Duration {
     std::time::Duration::from_secs((20_u64 << tries.min(4)).min(300))
 }
 
+/// Whether a press brings the next of those reads nearer, with `left` still to go: never further, so somebody who presses
+/// all the time doesn't put it off.
+pub fn sooner(left: std::time::Duration) -> bool {
+    left > waits_again(0)
+}
+
 /// `setupWaiting`: the card waiting for the owner, if any: the latest approval not answered, or a
 /// question or sign-in not answered or written past. One answered here isn't.
 pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {
@@ -551,6 +557,22 @@ mod tests {
             json!({"type": "approval", "id": "card", "title": "Refunds' Card",
                    "draft": "drf_1", "waits": "owner"}),
         )
+    }
+
+    /// Attack: a card stood for an hour, its person is back and presses here and there every five seconds, and each press
+    /// puts the read off again: their phone's yes is never heard.
+    #[test]
+    fn a_press_brings_the_next_read_nearer_and_never_puts_it_off() {
+        let secs = std::time::Duration::from_secs;
+        let (mut now, mut at) = (0, 290);
+        while now < at && now < 600 {
+            if sooner(secs(at - now)) {
+                at = now + waits_again(0).as_secs();
+            }
+            now += 5;
+        }
+        assert_eq!(at, 20);
+        assert!(!sooner(secs(20)) && !sooner(secs(0)) && sooner(secs(21)));
     }
 
     #[test]

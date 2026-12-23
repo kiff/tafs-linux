@@ -435,29 +435,38 @@ pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gt
     row
 }
 
+type Why = Rc<dyn Fn() -> Option<String>>;
+
 /// How long a card says it's reading before it says that it couldn't, as the phones' (`cardNotReadAfter`).
 const NOT_READ_AFTER: Duration = Duration::from_secs(60);
 
 /// In Approve's place while what there is to approve isn't read ([`tafs_core::coach_lines::ApprovalLines::unread`]), shown
 /// `since`: that it's being read, and after a minute that it couldn't be, with Try again. Never that this computer can't
-/// approve, and never a wait with no end. It draws itself: a read that brings the same answer draws the page no anew.
-pub fn reading_box(w: &Rc<WordBook>, since: std::time::Instant, again: Rc<dyn Fn()>) -> gtk::Box {
+/// approve, and never a wait with no end. It draws itself: a read that brings the same answer draws the page no anew. `why`
+/// is asked as it says that it couldn't: the reason of a read that failed, else that it's on our side.
+pub fn reading_box(
+    w: &Rc<WordBook>,
+    since: std::time::Instant,
+    why: Why,
+    again: Rc<dyn Fn()>,
+) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
     b.set_widget_name("approval.reading");
     reading(
         &b,
         w,
         NOT_READ_AFTER.saturating_sub(since.elapsed()),
+        &why,
         &again,
     );
     b
 }
 
 /// The box while it reads, for as long as is `left`, and then as one that couldn't be read.
-fn reading(b: &gtk::Box, w: &Rc<WordBook>, left: Duration, again: &Rc<dyn Fn()>) {
+fn reading(b: &gtk::Box, w: &Rc<WordBook>, left: Duration, why: &Why, again: &Rc<dyn Fn()>) {
     empty(b);
     if left.is_zero() {
-        return not_read(b, w, again);
+        return not_read(b, w, why, again);
     }
     b.append(&crate::widgets::text(
         &w.line("connect.reading_request").unwrap_or_default(),
@@ -465,30 +474,33 @@ fn reading(b: &gtk::Box, w: &Rc<WordBook>, left: Duration, again: &Rc<dyn Fn()>)
         400,
         &["tafs-dim"],
     ));
-    let (weak, w, again) = (b.downgrade(), w.clone(), again.clone());
+    let (weak, w, why, again) = (b.downgrade(), w.clone(), why.clone(), again.clone());
     glib::timeout_add_local_once(left, move || {
         if let Some(b) = weak.upgrade() {
-            not_read(&b, &w, &again);
+            not_read(&b, &w, &why, &again);
         }
     });
 }
 
-fn not_read(b: &gtk::Box, w: &Rc<WordBook>, again: &Rc<dyn Fn()>) {
+fn not_read(b: &gtk::Box, w: &Rc<WordBook>, why: &Why, again: &Rc<dyn Fn()>) {
     empty(b);
-    let why = w.line("error.on_our_side").unwrap_or_default();
+    let ours = || w.line("error.on_our_side").unwrap_or_default();
     let line = w
-        .get("connect.approve_not_read", &[("why", &why)])
+        .get(
+            "connect.approve_not_read",
+            &[("why", &why().unwrap_or_else(ours))],
+        )
         .unwrap_or_default();
     b.append(&crate::widgets::text(&line, 14, 400, &["tafs-no"]));
     let a = gtk::Button::with_label(&w.line("common.try_again").unwrap_or_default());
     a.add_css_class("tafs-coach-link");
     a.set_halign(gtk::Align::Start);
     a.set_widget_name("approval.read-again");
-    let (weak, w, again) = (b.downgrade(), w.clone(), again.clone());
+    let (weak, w, why, again) = (b.downgrade(), w.clone(), why.clone(), again.clone());
     a.connect_clicked(move |_| {
         // Reading again at once, with a minute of its own, whatever the read brings.
         if let Some(b) = weak.upgrade() {
-            reading(&b, &w, NOT_READ_AFTER, &again);
+            reading(&b, &w, NOT_READ_AFTER, &why, &again);
         }
         again();
     });
@@ -974,7 +986,12 @@ mod tools_key_tests {
             first.label().to_string()
         };
         let long_ago = std::time::Instant::now() - NOT_READ_AFTER;
-        let b = reading_box(&w, long_ago, again.clone());
+        let failed = Rc::new(std::cell::RefCell::new(None::<String>));
+        let why: Why = {
+            let failed = failed.clone();
+            Rc::new(move || failed.borrow().clone())
+        };
+        let b = reading_box(&w, long_ago, why.clone(), again.clone());
         for pressed in 1..=2 {
             assert!(says(&b).starts_with("Couldn't read what to approve."));
             let button = b.last_child().and_downcast::<gtk::Button>().unwrap();
@@ -984,11 +1001,16 @@ mod tools_key_tests {
             assert_eq!(says(&b), "Reading the request…");
             assert!(b.last_child().and_downcast::<gtk::Button>().is_none());
             // Its new minute over, with the same answer.
-            reading(&b, &w, Duration::ZERO, &again);
+            reading(&b, &w, Duration::ZERO, &why, &again);
         }
+        // The reason of a read that failed meanwhile is the one said: somebody offline isn't told that it's on our side.
+        assert!(says(&b).ends_with(&w.line("error.on_our_side").unwrap()));
+        failed.replace(Some("You're offline.".into()));
+        reading(&b, &w, Duration::ZERO, &why, &again);
+        assert_eq!(says(&b), "Couldn't read what to approve. You're offline.");
         // One just shown says that it reads, whatever another said before.
         assert_eq!(
-            says(&reading_box(&w, std::time::Instant::now(), again)),
+            says(&reading_box(&w, std::time::Instant::now(), why, again)),
             "Reading the request…"
         );
     }
