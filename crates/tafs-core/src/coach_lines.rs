@@ -1397,7 +1397,7 @@ fn approval_lines(
             why: w.line("approval.card_words_missing")?,
             try_again: w.line("common.try_again")?,
         }),
-        (Some(d), _) if d.cards.is_some() && !(next && next_words.is_none()) => {
+        (Some(d), _) if d.cards.is_some() && if next { next_words.is_some() } else { d.says() } => {
             // The person's kinds on it, and KIFF's draft read with them written in: its lines, with
             // "You said…", are what's drawn and signed. None read yet for these picks: the Card as
             // drafted, and the confirm refuses until one is (`tool_kinds::to_confirm`).
@@ -3298,6 +3298,12 @@ mod tests {
             })
         );
         assert!(a.gate.is_some(), "Approve stays the phone's");
+        // Read, and it holds no Card: no empty box under the line that says so.
+        let mut none = approval_thread(None);
+        let mut empty = draft("draft");
+        empty.cards = Some(vec![]);
+        none.took_draft("drf_s1", Ok(empty));
+        assert_eq!(approval_of(&none).draft, None);
         // A draft read before stays drawn when a later read fails.
         c.took_draft("drf_s1", Err("Offline.".into()));
         assert!(matches!(
