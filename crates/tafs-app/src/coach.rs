@@ -198,6 +198,8 @@ struct Page {
     told: RefCell<std::collections::HashSet<String>>,
     /// How often the approval that waits was read with no mark of what it signs (`read_marks_again`).
     mark_reads: Cell<u32>,
+    /// The chat is being read again while a card waits (`read_while_it_waits`).
+    waits_read: Cell<bool>,
     open: Rc<dyn Fn(Selection)>,
     conv: RefCell<Conversation>,
     /// This computer's id in KIFF, once read, for the proof.
@@ -412,6 +414,7 @@ pub fn page(
         listed: RefCell::new(listed),
         told: RefCell::default(),
         mark_reads: Cell::new(0),
+        waits_read: Cell::new(false),
         open,
         conv: RefCell::new(Conversation::default()),
         device: RefCell::new(None),
@@ -2098,10 +2101,11 @@ impl Page {
     /// until somebody closed Coach and opened it.
     fn read_marks_again(self: &Rc<Self>) {
         if !tafs_core::setup_shape::unmarked(&self.conv.borrow()) {
-            return self.mark_reads.set(0);
+            self.mark_reads.set(0);
+            return self.read_while_it_waits();
         }
         let Some(wait) = tafs_core::setup_shape::marks_again(self.mark_reads.get()) else {
-            return;
+            return self.read_while_it_waits();
         };
         self.mark_reads.set(self.mark_reads.get() + 1);
         let p = Rc::downgrade(self);
@@ -2111,6 +2115,31 @@ impl Page {
                     glib::spawn_future_local(async move { p.load_thread().await });
                 }
             }
+        });
+    }
+
+    /// A card that waits may be answered on another device, and nothing here would hear of it until somebody closed Coach and
+    /// opened it. The chat is read again now and then, while the person has this window in front of them.
+    fn read_while_it_waits(self: &Rc<Self>) {
+        if tafs_core::setup_shape::waiting(&self.conv.borrow()).is_none()
+            || self.waits_read.replace(true)
+        {
+            return;
+        }
+        let p = Rc::downgrade(self);
+        glib::timeout_add_local(WAITS_READ_EVERY, move || {
+            let Some(p) = p.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !p.open() || tafs_core::setup_shape::waiting(&p.conv.borrow()).is_none() {
+                p.waits_read.set(false);
+                return glib::ControlFlow::Break;
+            }
+            let window = p.composer.view.root().and_downcast::<gtk::Window>();
+            if window.is_some_and(|w| w.is_active()) && !p.reading.get() {
+                glib::spawn_future_local(async move { p.load_thread().await });
+            }
+            glib::ControlFlow::Continue
         });
     }
 
@@ -4924,6 +4953,9 @@ fn beside(
     }))
 }
 
+/// How often Coach's chat is read again while a card waits, with its window in front.
+const WAITS_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// What a press on a Card's Approve is for.
 #[allow(clippy::large_enum_variant)]
 enum Tap {
@@ -4987,6 +5019,7 @@ fn connection_ask(
                 let p = Rc::downgrade(page);
                 Rc::new(move || {
                     if let Some(p) = p.upgrade() {
+                        p.read_grants();
                         glib::spawn_future_local(async move { p.read_thread_now().await });
                     }
                 })
@@ -6197,6 +6230,30 @@ mod tests {
             .collect();
         assert_eq!(waits.len(), 6);
         assert_eq!(waits.iter().map(|w| w.as_secs()).sum::<u64>(), 189);
+    }
+
+    /// Attack: a card is answered on the phone, and this window goes on asking until somebody closes Coach and opens it. Read
+    /// again now and then, once at a time, only while a card waits and the window is the one they're in.
+    #[test]
+    fn a_card_answered_elsewhere_is_heard_here() {
+        let s = src();
+        let again = body_of(s, "    fn read_marks_again(");
+        assert_eq!(again.matches("self.read_while_it_waits()").count(), 2);
+        let waits = body_of(s, "    fn read_while_it_waits(");
+        for held in [
+            "|| self.waits_read.replace(true)",
+            "p.waits_read.set(false);",
+            "waiting(&p.conv.borrow()).is_none()",
+            "w.is_active()) && !p.reading.get()",
+        ] {
+            assert!(waits.contains(held), "{held}");
+        }
+        assert!(super::WAITS_READ_EVERY.as_secs() >= 20);
+        // The phone's yes, or a request that changed: the connections are read again too, not the chat alone.
+        let this = include_str!("coach.rs");
+        let ask = &this[this.find("\nfn connection_ask(").unwrap()..];
+        let ask = &ask[..ask.find("crate::ask_phone::grant_box(").unwrap()];
+        assert!(ask.contains("p.read_grants();") && ask.contains("p.read_thread_now().await"));
     }
 
     /// Two conversations opened, the first one's send failing once the second is there: its words and

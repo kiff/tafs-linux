@@ -190,6 +190,7 @@ button.tafs-outcome-button:hover .tafs-outcome { background-color: @tafs_raised;
 .tafs-answers button.tafs-outline { min-height: 46px; padding: 0 22px; }
 .tafs-ask-panel { border-radius: 14px; padding: 9px 16px; min-height: 48px; background-color: alpha(@tafs_coach, 0.12); border: 1px solid alpha(@tafs_coach, 0.4); }
 .tafs-ask-panel image { color: @tafs_coach; }
+.tafs-ask-panel button.tafs-coach-link { min-height: 44px; padding: 0 8px; margin: -4px -8px -4px 0; }
 .tafs-ask-panel.approved { background-color: alpha(@tafs_ok, 0.12); border-color: alpha(@tafs_ok, 0.45); }
 .tafs-ask-panel.approved image { color: @tafs_ok; }
 .tafs-ask-panel.ended { background-color: alpha(@tafs_amber, 0.12); border-color: alpha(@tafs_amber, 0.45); }

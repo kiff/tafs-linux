@@ -80,7 +80,8 @@ pub fn tools_box(
 /// this computer doesn't approve, its Approve sends KIFF planque's approve of the card's grant
 /// (`GrantAsk`, from `coach_lines`), signed by the device key with nothing asked of the person,
 /// since the ask grants nothing. The phone reads the grant itself and signs only the same bytes.
-/// Approved, `done` runs: Coach's thread is read again, so the card's answer is the thread's.
+/// Approved, or its request changed, `done` runs: the connections and Coach's thread are read again, so what the card says
+/// is theirs.
 pub fn grant_box(
     w: &Rc<WordBook>,
     ask: tafs_core::coach_lines::GrantAsk,
@@ -531,6 +532,16 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<S
     if let What::Card { card, .. } = &act {
         return (card.tap)();
     }
+    // Its request changed while it waited: asked once more as it was, the phone would say the same again. The card is read
+    // anew, and Approve stands under what's to be approved now.
+    if let What::Grant { done, .. } = &act {
+        let call = call_of(&act);
+        if matches!(now_of(&call), Some(HeldAsk::Asked(a)) if a.status == Status::Stale) {
+            set(&call, None);
+            redraw(&b, &w, &act, &languages);
+            return done();
+        }
+    }
     let (Some(kept), Some(over)) = (kept().filter(asks::may_ask), b.upgrade()) else {
         return;
     };
@@ -909,6 +920,19 @@ mod tools_key_tests {
         );
         assert!(tap < page && page < asks);
         assert_eq!(code.matches("ask(b, w, act, languages)").count(), 1);
+    }
+
+    /// Attack: the request changed while it waited, the card says to ask again to see the new one, and Ask again sends the old
+    /// one, for good. It reads the card anew, and nothing is sent.
+    #[test]
+    fn ask_again_after_a_change_reads_the_new_request_and_sends_none() {
+        let this = include_str!("ask_phone.rs");
+        let send = &this[this.find("\nfn send(").unwrap()..];
+        let send = &send[..send.find("\n}\n").unwrap()];
+        let stale = send.find("a.status == Status::Stale").unwrap();
+        let reads = stale + send[stale..].find("return done();").unwrap();
+        assert!(reads < send.find("crate::first_yes::before(").unwrap());
+        assert!(send[stale..reads].contains("set(&call, None);"));
     }
 
     #[test]
