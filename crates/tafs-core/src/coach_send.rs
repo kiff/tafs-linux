@@ -1299,6 +1299,7 @@ impl Conversation {
                 b.card_ref() == now.card_ref()
                     && b.component.grant == now.component.grant
                     && b.component.draft == now.component.draft
+                    && b.component.draft_version == now.component.draft_version
             });
             if let Some(last) = last {
                 now.component.signs = last.component.signs.clone();

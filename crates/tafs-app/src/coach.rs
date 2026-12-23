@@ -2126,6 +2126,20 @@ impl Page {
         }
     }
 
+    /// Whether this computer's own key signs the Card of approval `id`. One yes for a whole job, its apps with it, takes the
+    /// phone's key.
+    fn signs_here(&self, id: &str) -> bool {
+        let c = self.conv.borrow();
+        let draft = c
+            .thread
+            .components
+            .iter()
+            .rev()
+            .find(|s| s.component.id == id)
+            .and_then(|s| c.drafts.get(s.component.draft.as_ref()?));
+        c.key_approves && draft.is_none_or(|d| d.connections.is_empty())
+    }
+
     /// Approve on a Card: for the first taf they approve, its own Card on its page (and the page on
     /// the yes, unread), then `approve_card`. What it signs is still read there, and only
     /// while it's the Card drawn here.
@@ -2153,7 +2167,7 @@ impl Page {
             else {
                 return;
             };
-            if self.conv.borrow().key_approves {
+            if self.signs_here(id) {
                 return self.approve_card(id, parent, Tap::Drawn(shown.cloned()));
             }
             let (p, id, over) = (self.clone(), id.to_string(), parent.clone());
@@ -2168,7 +2182,7 @@ impl Page {
                 move || p.approve_card(&id, &over, Tap::Drawn(drawn)),
             );
         };
-        let signer = if self.conv.borrow().key_approves {
+        let signer = if self.signs_here(id) {
             Signer::Key
         } else {
             Signer::Phone
@@ -2242,7 +2256,7 @@ impl Page {
             let picked = read.as_ref().map(|d| c.kinds_to_confirm(d));
             (taf, c.generation, shown, read, picked)
         };
-        let on_phone = !self.conv.borrow().key_approves;
+        let on_phone = !self.signs_here(id);
         // The Card may have changed since it was drawn, while they read its page: a yes is for what they read. Any other
         // is asked of nobody and signed by nothing, and the thread is read again.
         let signed = match tap {
@@ -2292,6 +2306,14 @@ impl Page {
         if on_phone && picked.is_some() {
             let line = self.w.line("approval.device_can_not_approve_approve").ok();
             return self.approved_card(id, line);
+        }
+        // tafs cloud signs nothing over a job's one yes with a key like this computer's: it only sends the person to their
+        // phone, so the phone is asked at once, for the draft as read.
+        if on_phone && !signed && self.conv.borrow().key_approves {
+            if let Some(act) = tafs_core::signed::Act::confirm_draft(&read, false) {
+                self.ask_phone_for(id, parent, act, &languages);
+            }
+            return;
         }
         let version = read.version.clone();
         let tenant = kept.tenant.clone().unwrap_or_default();
@@ -2364,23 +2386,7 @@ impl Page {
                         return p.approved_card(&id, p.w.line("approval.card_words_missing").ok());
                     };
                     if on_phone {
-                        p.approved_card(&id, None);
-                        let (told, id2, over) = (Rc::downgrade(&p), id.clone(), parent.clone());
-                        return crate::ask_phone::ask_card(
-                            &p.w,
-                            crate::ask_phone::CardAsk {
-                                draft: draft.clone(),
-                                version: version.clone(),
-                                tap: Rc::new(|| {}),
-                            },
-                            act,
-                            languages.iter().map(|l| l.to_string()).collect(),
-                            Rc::new(move || {
-                                if let Some(p) = told.upgrade().filter(|p| p.open()) {
-                                    p.approve_card(&id2, &over, Tap::Signed);
-                                }
-                            }),
-                        );
+                        return p.ask_phone_for(&id, &parent, act, &languages);
                     }
                     let session = session.unwrap_or(shown.session.clone());
                     let ask_id = ask.id.clone();
@@ -2439,6 +2445,37 @@ impl Page {
                 }
             }
         });
+    }
+
+    /// The phone is asked to sign `act`, KIFF's confirm of approval `id`'s draft; signed there, tafs cloud is told.
+    fn ask_phone_for(
+        self: &Rc<Self>,
+        id: &str,
+        parent: &gtk::Widget,
+        act: tafs_core::signed::Act,
+        languages: &[&'static str],
+    ) {
+        let tafs_core::signed::Act::ConfirmDraft { draft, version, .. } = &act else {
+            return;
+        };
+        let card = crate::ask_phone::CardAsk {
+            draft: draft.clone(),
+            version: version.clone(),
+            tap: Rc::new(|| {}),
+        };
+        self.approved_card(id, None);
+        let (told, id, over) = (Rc::downgrade(self), id.to_string(), parent.clone());
+        crate::ask_phone::ask_card(
+            &self.w,
+            card,
+            act,
+            languages.iter().map(|l| l.to_string()).collect(),
+            Rc::new(move || {
+                if let Some(p) = told.upgrade().filter(|p| p.open()) {
+                    p.approve_card(&id, &over, Tap::Signed);
+                }
+            }),
+        );
     }
 
     /// What came of the Card step's confirm, once the security key answered: reported to tafs
@@ -4870,10 +4907,7 @@ enum Tap {
 /// The taf's own Card this computer can't sign: a session that may ask its phone asks it for exactly
 /// the version drawn, in the gate's place.
 fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
-    let (Some(step), Some(DraftShown::Card { draft, version, .. })) = (&a.card_on_phone, &a.draft)
-    else {
-        return None;
-    };
+    let step = a.card_on_phone.as_ref()?;
     let CoachSource::Cloud {
         kept, languages, ..
     } = &page.source
@@ -4893,8 +4927,8 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
     Some(crate::ask_phone::card_box(
         &page.w,
         crate::ask_phone::CardAsk {
-            draft: draft.clone(),
-            version: version.clone(),
+            draft: step.draft.clone(),
+            version: step.version.clone(),
             tap: Rc::new(tap),
         },
         languages.iter().map(|l| l.to_string()).collect(),

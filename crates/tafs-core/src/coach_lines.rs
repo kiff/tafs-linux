@@ -198,9 +198,15 @@ fn grant_ask(
     c: &Component,
     waits: bool,
     grant: Option<&crate::connections::Grant>,
+    draft: Option<&AgentDraft>,
 ) -> Option<GrantAsk> {
+    // A draft that names its connections is asked with them, as one card, and one that isn't read may be such a draft.
+    let alone = c.draft.is_none() || draft.is_some_and(|d| d.connections.is_empty());
     let g = grant.filter(|g| {
         waits
+            && alone
+            // Waiting on the app and not on the person: there's nothing to approve.
+            && c.waits.as_deref().is_none_or(|w| w == "owner")
             && (c.draft.is_none() || c.signs.as_ref().is_some_and(|s| s.card_next()))
             && c.grant.as_deref() == Some(g.id.as_str())
             && g.awaits_approve()
@@ -236,6 +242,9 @@ pub struct SetupReadsNotRead {
 pub struct CardApprove {
     pub id: String,
     pub words: String,
+    /// KIFF's draft it approves, at the version drawn.
+    pub draft: String,
+    pub version: String,
 }
 
 /// An approval's request as planque has it (`SetupApproval`'s grant): what the owner reads before
@@ -1368,14 +1377,19 @@ fn approval_lines(
     // draft read at a version. The connection's own approval stays the phone's.
     // A taf with no app (a card naming KIFF's draft and no grant) is offered only as every app's
     // table says (`no_app_approvable`); a card with a grant, once its connection is made.
+    // A whole job's one card: approving KIFF's draft connects this card's app too, so it's asked though the app isn't connected.
+    let job = grant
+        .filter(|g| c.grant.as_deref() == Some(g.id.as_str()) && g.awaits_approve())
+        .is_some_and(|g| draft.is_some_and(|d| d.connects(g)));
     let offered = if c.grant.as_deref().is_none_or(|g| g.trim().is_empty()) {
         crate::setup_approval::no_app_approvable(c, draft)
     } else {
         let signs = c.signs.as_ref();
         crate::setup_approval::offered(
+            job
             // Its app is connected and tafs cloud marks this approval as the Card's (`signs.card`), which is how a card
             // stands once its connection is made; or the card itself says the connection is done and the Card next.
-            (grant.is_some_and(|g| g.connected() && c.grant.as_deref() == Some(g.id.as_str()))
+            || (grant.is_some_and(|g| g.connected() && c.grant.as_deref() == Some(g.id.as_str()))
                 && signs.is_some_and(|s| s.card == Some(true)))
                 || (c.connection.as_ref().and_then(|x| x.done) == Some(true)
                     && signs.is_some_and(|s| s.card_next())),
@@ -1392,18 +1406,23 @@ fn approval_lines(
         && drafts.approving != Some(c.id.as_str())
         && offered
     {
-        Some(CardApprove {
+        let words = w.line("approval.approve")?;
+        draft.map(|d| CardApprove {
             id: c.id.clone(),
-            words: w.line("approval.approve")?,
+            words,
+            draft: d.id.clone(),
+            version: d.version.clone(),
         })
     } else {
         None
     };
-    let (approve, card_on_phone) = if drafts.key_approves {
+    // This computer's own key signs a connection or a Card, never one yes over both: that takes the phone's key.
+    let (approve, card_on_phone) = if drafts.key_approves && !job {
         (card_step, None)
     } else {
         let as_drafted = draft.is_some_and(|d| {
-            d.cards.as_ref().is_some_and(|c| !c.is_empty())
+            // A taf with no app has no Card to draw: its card's own words are what's approved (`no_app_approvable`).
+            (c.grant.is_none() || d.cards.as_ref().is_some_and(|c| !c.is_empty()))
                 && drafts.kinds.is_none_or(|k| {
                     k.kind_picks
                         .get(&crate::tool_kinds::pick_key(d))
@@ -1415,7 +1434,7 @@ fn approval_lines(
     // The taf's Card as the approval signs it, or, by tafs cloud's mark, as the one approved
     // next: under its words and dimmed. Marked next with no words, it isn't drawn. A draft not
     // read yet says so, never a blank: KIFF's reason with Try again when it wouldn't give it.
-    let next = c.signs.as_ref().is_some_and(|s| s.card_next());
+    let next = !job && c.signs.as_ref().is_some_and(|s| s.card_next());
     let next_words = c.signs.as_ref().and_then(|s| s.words.clone());
     let draft_shown = match (draft, &c.draft) {
         // KIFF's words for a Card that only they can word are missing: said, with Try again (KIFF may send them on a
@@ -1625,7 +1644,7 @@ fn approval_lines(
             && mode == Mode::Kiff
             && drafts.approving != Some(c.id.as_str())
         {
-            grant_ask(c, state == CardState::NeedsYou && !replaced, grant)
+            grant_ask(c, state == CardState::NeedsYou && !replaced, grant, draft)
         } else {
             None
         },
@@ -1687,7 +1706,10 @@ fn sign_in(
                     .find(|g| c.grant.as_deref() == Some(g.id.as_str()))
             });
             let phone_ask = if mode == Mode::Kiff {
-                grant_ask(c, failure || state == CardState::NeedsYou, grant)
+                {
+                    let draft = c.draft.as_ref().and_then(|d| drafts.read.get(d));
+                    grant_ask(c, failure || state == CardState::NeedsYou, grant, draft)
+                }
             } else {
                 None
             };
@@ -4667,6 +4689,133 @@ mod tests {
         assert_eq!(reads(&c, 600), 0);
     }
 
+    /// Every row of the table all apps read (kiff/tafs `vectors/cards-for-the-phone.json`): what this computer asks the
+    /// phone for on each of Coach's cards, a whole job's one card among them.
+    #[test]
+    fn every_card_asks_the_phone_for_what_the_shared_table_says() {
+        let path = format!(
+            "{}/../../shared/vectors/cards-for-the-phone.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let table: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut wrong = vec![];
+        let mut asked = std::collections::BTreeMap::new();
+        for (rows, key) in [("cards", false), ("own_key", true)] {
+            for row in table[rows].as_array().unwrap() {
+                let name = row["name"].as_str().unwrap();
+                let id = row["card"].as_str().unwrap();
+                let mut c = crate::coach_send::Conversation::default();
+                c.took(
+                    read(&json!({"messages": [], "components": row["thread"]})),
+                    now(),
+                );
+                c.key_approves = key;
+                if !row["grant"].is_null() {
+                    let body = json!({"grants": [row["grant"]]}).to_string();
+                    c.grants = crate::connections::Grant::read_all(body.as_bytes());
+                    assert!(c.grants.is_some(), "{name}: the grant reads");
+                }
+                let mut signed = false;
+                if !row["draft"].is_null() {
+                    let d = AgentDraft::read(row["draft"].to_string().as_bytes()).unwrap();
+                    signed = d.signed();
+                    c.drafts.insert(d.id.clone(), d);
+                }
+                let lines = conversation_lines(&book(), &c, &[], Mode::Kiff, now()).unwrap();
+                let mut got = None;
+                for l in lines.lines {
+                    match l {
+                        Line::Card {
+                            card: Card::Approval(a),
+                            card_ref,
+                        } => {
+                            let this = card_ref.ends_with(&format!("#{id}"));
+                            if a.card_on_phone.as_ref().is_some_and(|s| s.id == id) {
+                                assert!(a.approve.is_none() && a.phone_ask.is_none(), "{name}");
+                                got = Some(if signed { "told" } else { "card" });
+                            } else if a.phone_ask.is_some() && this {
+                                got = Some("connection");
+                            }
+                        }
+                        Line::Card {
+                            card: Card::SignIn(s),
+                            ..
+                        } if s.phone_ask.is_some() => got = Some("connection"),
+                        _ => {}
+                    }
+                }
+                *asked.entry(got).or_insert(0) += 1;
+                // A key here signs a Card and never a connection (`Act::ConfirmDraft`), so this computer asks the phone for
+                // one where the table's signs it itself.
+                let here = if name.starts_with("O3 ") {
+                    Some("connection")
+                } else {
+                    row["asks"].as_str()
+                };
+                if got != here {
+                    wrong.push(format!("{name}: {got:?}, the table {}", row["asks"]));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert!(asked[&Some("card")] > 2 && asked[&Some("connection")] > 5);
+    }
+
+    /// Attack: a job's draft whose lines don't name each app it connects, the person's own kinds on it, or a request this
+    /// computer couldn't check: no button, since the phone would sign more than was read here.
+    #[test]
+    fn a_whole_jobs_card_is_asked_only_as_it_was_read() {
+        let path = format!(
+            "{}/../../shared/vectors/cards-for-the-phone.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let table: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let row = table["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"].as_str().unwrap().starts_with("J1 "))
+            .unwrap();
+        let job = |draft: &Value| {
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(
+                read(&json!({"messages": [], "components": row["thread"]})),
+                now(),
+            );
+            let body = json!({"grants": [row["grant"]]}).to_string();
+            c.grants = crate::connections::Grant::read_all(body.as_bytes());
+            if let Some(d) = AgentDraft::read(draft.to_string().as_bytes()) {
+                c.drafts.insert(d.id.clone(), d);
+            }
+            c
+        };
+        let whole = job(&row["draft"]);
+        let a = approval_of(&whole);
+        let step = a.card_on_phone.expect("the phone's button");
+        assert_eq!((step.draft.as_str(), step.version.as_str()), ("d_1", "v3"));
+        assert!(
+            matches!(&a.draft, Some(DraftShown::Card { next_words: None, may_do: Some(m), .. })
+                if m.groups[0].lines[0].words.starts_with("Connects Mail")),
+            "the Card is drawn whole, its apps first"
+        );
+        let mut fewer = row["draft"].clone();
+        fewer["category_lines"].as_array_mut().unwrap().pop();
+        assert_eq!(approval_of(&job(&fewer)).card_on_phone, None);
+        let mut odd = row["draft"].clone();
+        odd["connections"] = json!([{"grant": 7}]);
+        assert_eq!(approval_of(&job(&odd)).card_on_phone, None);
+        assert_eq!(approval_of(&job(&odd)).phone_ask, None);
+        let mut c = job(&row["draft"]);
+        c.grants.as_mut().unwrap()[0].digest_matches = false;
+        assert_eq!(approval_of(&c).card_on_phone, None);
+        let mut c = job(&row["draft"]);
+        c.kind_picks.insert(
+            crate::tool_kinds::pick_key(&c.drafts["d_1"]),
+            [("a".to_string(), crate::tool_kinds::ToolKind::Read)].into(),
+        );
+        assert_eq!(approval_of(&c).card_on_phone, None);
+    }
+
     /// Attack: a read comes without a card's marks, the card shrinks, and Refuse stands where Approve was. The same card
     /// keeps them; another draft, another request or an answered card doesn't.
     #[test]
@@ -4997,7 +5146,14 @@ mod tests {
         );
         // The Card is approved next, on the same card: its connection is asked first, or neither ever could be.
         let next = |card: bool| json!({"draft": "drf_s1", "signs": {"card": card}});
-        let first = approval_of(&phone_ask_thread(json!({}), next(false)));
+        let mut c = phone_ask_thread(json!({}), next(false));
+        assert_eq!(
+            approval_of(&c).phone_ask,
+            None,
+            "the draft isn't read: it may name its connections"
+        );
+        c.drafts.insert("drf_s1".into(), draft("draft"));
+        let first = approval_of(&c);
         assert!(first.phone_ask.is_some() && first.card_on_phone.is_none());
         // One approval that signs both: the phone's approve of the connection alone would leave the Card unsigned.
         let both = approval_of(&phone_ask_thread(json!({}), next(true)));

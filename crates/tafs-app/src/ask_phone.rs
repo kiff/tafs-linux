@@ -159,7 +159,7 @@ impl What {
             What::Held(_) => w.line("needs_you.approve_once").unwrap_or_default(),
             What::Tools { give, .. } => give.clone(),
             What::Grant { .. } | What::Card { .. } => {
-                w.line("approval.approve").unwrap_or_default()
+                w.line("approval.on_my_phone").unwrap_or_default()
             }
         }
     }

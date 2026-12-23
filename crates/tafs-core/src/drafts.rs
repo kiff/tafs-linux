@@ -241,6 +241,16 @@ pub struct AgentDraft {
     /// line's group, category and served words. Empty from a draft with none, or none that reads:
     /// it's then drawn from its Cards as before.
     pub may_do: Vec<MayDoLine>,
+    /// The apps its one approval connects too, as planque stated them when it was drafted (`connections`); empty for a draft
+    /// whose apps are approved by themselves. One that doesn't read leaves the draft unread.
+    pub connections: Vec<JobConnection>,
+}
+
+/// An app a draft's one approval connects: planque's request, at the digest the draft holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobConnection {
+    pub grant: String,
+    pub digest: String,
 }
 
 /// One of the four groups a draft's lines go in, in the order the approval draws them
@@ -539,7 +549,33 @@ impl AgentDraft {
             no_tools: bool_if(o, "no_tools")?,
             label: text_if(o, "label")?,
             may_do: may_do_lines(o.get("category_lines")),
+            connections: array_if(o, "connections", |c| {
+                let c = object(c)?;
+                Ok(JobConnection {
+                    grant: text(c, "grant")?,
+                    digest: text(c, "digest")?,
+                })
+            })?
+            .unwrap_or_default(),
         })
+    }
+
+    /// Whether approving this draft connects `g` too, as it stands now: still a draft, naming `g` at the digest planque has
+    /// for it, with a line of KIFF's for each app it connects, so what's signed is what was read. Read from KIFF's draft and
+    /// never from the card's marks, which differ by the computer that asks.
+    pub fn connects(&self, g: &crate::connections::Grant) -> bool {
+        let said = self
+            .may_do
+            .iter()
+            .filter(|l| l.category == "connection")
+            .count();
+        self.status == "draft"
+            && g.digest_matches
+            && said >= self.connections.len()
+            && self
+                .connections
+                .iter()
+                .any(|c| c.grant == g.id && c.digest == g.digest)
     }
 
     pub fn confirmed(&self) -> bool {
