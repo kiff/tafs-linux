@@ -301,7 +301,8 @@ impl SetupShape {
                         match card_state(thread, card, None) {
                             CardState::Done => StepState::Done,
                             CardState::Declined => StepState::Skipped,
-                            CardState::Failed(_) => StepState::Failed,
+                            CardState::Failed(_) | CardState::Refused(_) => StepState::Failed,
+                            CardState::Noted(_) => StepState::Skipped,
                             CardState::NeedsYou => StepState::ToDo,
                         }
                     };
