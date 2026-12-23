@@ -560,7 +560,6 @@ impl Attach {
             .set_visible(!files.files.is_empty() || files.notice.is_some());
     }
 
-    /// `FileChip`: its picture, its name, its state, and remove.
     /// A picked photo's small picture, which opens it before it's sent, with Remove (`photos::Viewer`): from the file itself
     /// while it's kept, then as a sent one is.
     fn picked(self: &Rc<Self>, f: &Pending, icon: &gtk::Widget) -> gtk::Button {
@@ -602,6 +601,7 @@ impl Attach {
         open
     }
 
+    /// `FileChip`: its picture, its name, its state, and remove.
     fn chip(self: &Rc<Self>, f: &Pending) -> gtk::Widget {
         let chip = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         chip.add_css_class("tafs-file-chip");

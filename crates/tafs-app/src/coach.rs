@@ -194,6 +194,8 @@ struct Page {
     source: CoachSource,
     /// The account's tafs a result can open, as Home was last read (`home_read`).
     listed: RefCell<Rc<Vec<Listed>>>,
+    /// The Cards signed on the phone that tafs cloud was told of from here (`tell_signed`), each once.
+    told: RefCell<std::collections::HashSet<String>>,
     open: Rc<dyn Fn(Selection)>,
     conv: RefCell<Conversation>,
     /// This computer's id in KIFF, once read, for the proof.
@@ -406,6 +408,7 @@ pub fn page(
         w,
         source,
         listed: RefCell::new(listed),
+        told: RefCell::default(),
         open,
         conv: RefCell::new(Conversation::default()),
         device: RefCell::new(None),
@@ -850,6 +853,7 @@ impl Page {
         if !wanted.is_empty() {
             self.read_drafts(wanted).await;
             self.draw();
+            self.tell_signed();
         }
         // What a re-ask of Setup's reads shows: Setup's read Card by kind, from KIFF's preview.
         self.read_setup_reads().await;
@@ -2080,8 +2084,21 @@ impl Page {
         });
     }
 
+    /// A Card the phone signed while Coach was closed: tafs cloud is told as the thread is read, so its taf starts with
+    /// nothing more to press. Nothing is signed.
+    fn tell_signed(self: &Rc<Self>) {
+        let unsaid =
+            tafs_core::coach_lines::signed_unsaid(&self.w, &self.conv.borrow(), chrono::Utc::now());
+        for (id, card) in unsaid {
+            if self.told.borrow_mut().insert(card) {
+                return self.approve_card(&id, self.composer.view.upcast_ref(), Tap::Signed);
+            }
+        }
+    }
+
     /// Approve on a Card: for the first taf they approve, its own Card on its page (and the page on
-    /// the yes, unread), then `approve_card`. What it signs is still read there, never from here.
+    /// the yes, unread), then `approve_card`. What it signs is still read there, and only
+    /// while it's the Card drawn here.
     fn first_card(self: &Rc<Self>, id: &str, shown: Option<&DraftShown>, parent: &gtk::Widget) {
         let (
             CoachSource::Cloud {
@@ -2107,9 +2124,10 @@ impl Page {
                 return;
             };
             if self.conv.borrow().key_approves {
-                return self.approve_card(id, parent, false);
+                return self.approve_card(id, parent, Tap::Drawn(shown.cloned()));
             }
             let (p, id, over) = (self.clone(), id.to_string(), parent.clone());
+            let drawn = shown.cloned();
             return crate::first_yes::before(
                 &self.w,
                 parent,
@@ -2117,7 +2135,7 @@ impl Page {
                 &languages,
                 Signer::Phone,
                 || {},
-                move || p.approve_card(&id, &over, false),
+                move || p.approve_card(&id, &over, Tap::Drawn(drawn)),
             );
         };
         let signer = if self.conv.borrow().key_approves {
@@ -2131,6 +2149,7 @@ impl Page {
             .map(|r| r.upcast())
             .unwrap_or_else(|| parent.clone());
         let (change, p, id, over) = (self.clone(), self.clone(), id.to_string(), parent.clone());
+        let drawn = shown.cloned();
         crate::first_yes::card(
             &self.w,
             &parent,
@@ -2141,7 +2160,7 @@ impl Page {
             move || {
                 change.composer.view.grab_focus();
             },
-            move || p.approve_card(&id, &over, false),
+            move || p.approve_card(&id, &over, Tap::Drawn(drawn)),
         );
     }
 
@@ -2156,9 +2175,9 @@ impl Page {
     /// The connection's step is never signed here; a closed PIN sheet sends and reports nothing.
     ///
     /// With no key here, the phone signs the same confirm (`ask_phone::ask_card`), and then tafs
-    /// cloud is told of the same tap again (`signed`): it reads the Card in KIFF and gives Coach the
+    /// cloud is told of the same tap again (`Tap::Signed`): it reads the Card in KIFF and gives Coach the
     /// answer, so this computer never says a Card is approved, and never has one signed twice.
-    fn approve_card(self: &Rc<Self>, id: &str, parent: &gtk::Widget, signed: bool) {
+    fn approve_card(self: &Rc<Self>, id: &str, parent: &gtk::Widget, tap: Tap) {
         let CoachSource::Cloud {
             kept, languages, ..
         } = self.source.clone()
@@ -2194,6 +2213,26 @@ impl Page {
             (taf, c.generation, shown, read, picked)
         };
         let on_phone = !self.conv.borrow().key_approves;
+        // The Card may have changed since it was drawn, while they read its page: a yes is for what they read. Any other
+        // is asked of nobody and signed by nothing, and the thread is read again.
+        let signed = match tap {
+            Tap::Signed => true,
+            Tap::Drawn(drawn) => {
+                let now = tafs_core::coach_lines::card_step(
+                    &self.w,
+                    &self.conv.borrow(),
+                    id,
+                    chrono::Utc::now(),
+                );
+                if now != Some(drawn) {
+                    self.approved_card(id, self.w.line("version.out_of_date_card").ok());
+                    let p = self.clone();
+                    glib::spawn_future_local(async move { p.load_thread().await });
+                    return;
+                }
+                false
+            }
+        };
         // planque's grant the card names; none for a taf with no app.
         let grant = shown
             .component
@@ -2318,7 +2357,7 @@ impl Page {
                             }),
                             Rc::new(move || {
                                 if let Some(p) = told.upgrade().filter(|p| p.open()) {
-                                    p.approve_card(&id2, &over, true);
+                                    p.approve_card(&id2, &over, Tap::Signed);
                                 }
                             }),
                         );
@@ -4233,6 +4272,7 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             kinds,
             draft,
             may_do,
+            version: _,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
             v.add_css_class("tafs-card-words");
@@ -4790,10 +4830,20 @@ fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Bu
     b
 }
 
+/// What a press on a Card's Approve is for.
+#[allow(clippy::large_enum_variant)]
+enum Tap {
+    /// The Card as it was drawn when they pressed, and no other.
+    Drawn(Option<DraftShown>),
+    /// Signed on the phone already: tafs cloud is told, and nothing is signed.
+    Signed,
+}
+
 /// The taf's own Card this computer can't sign: a session that may ask its phone asks it for exactly
 /// the version drawn, in the gate's place.
 fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
-    let (Some(step), Some(DraftShown::Card { draft, .. })) = (&a.card_on_phone, &a.draft) else {
+    let (Some(step), Some(DraftShown::Card { draft, version, .. })) = (&a.card_on_phone, &a.draft)
+    else {
         return None;
     };
     let CoachSource::Cloud {
@@ -4805,7 +4855,6 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
     if !crate::ask_phone::offers(Some(kept)) {
         return None;
     }
-    let version = page.conv.borrow().drafts.get(draft)?.version.clone();
     let (p, id, own) = (Rc::downgrade(page), step.id.clone(), a.draft.clone());
     let tap = move || {
         if let Some(p) = p.upgrade() {
@@ -4817,7 +4866,7 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
         &page.w,
         crate::ask_phone::CardAsk {
             draft: draft.clone(),
-            version,
+            version: version.clone(),
             tap: Rc::new(tap),
         },
         languages.iter().map(|l| l.to_string()).collect(),

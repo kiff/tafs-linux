@@ -403,6 +403,11 @@ phone, which reads the draft for itself. Signed there, tafs cloud is told of the
 gives the answer, so this app never says a Card is approved, and never has one signed twice. A card with a connection and the
 Card on it, the Card marked next, asks for the connection first. A Card with the person's own kinds isn't asked.
 
+A press is for the Card that was drawn (`coach_lines::card_step`): its version, its lines and the person's kinds are compared
+with the Card as it stands before tafs cloud is asked. Any difference asks nobody and signs nothing, says so
+(`version.out_of_date_card`), and reads the thread again. A Card signed on the phone while Coach was closed is told when the
+thread is read (`signed_unsaid`), once.
+
 Before a person's first taf's Card, its own page (`first_yes::card`): the Card in KIFF's lines, then the page on what a yes
 is, when it's unread. That page comes before the first yes of any kind, in the words for what signs it, here or on the phone.
 

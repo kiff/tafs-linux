@@ -21,6 +21,8 @@ const WAIT: Duration = Duration::from_millis(1500);
 thread_local! {
     /// The session tafs cloud has said has read the page: not asked again at its next yes.
     static READ: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// A yes is on its way through here: a second click meanwhile opens nothing.
+    static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// How the pages closed.
@@ -96,6 +98,13 @@ fn first(
     own: Option<gtk::Widget>,
     end: impl FnOnce(End) + 'static,
 ) {
+    if BUSY.with(|b| b.replace(true)) {
+        return end(End::Back);
+    }
+    let end = move |e| {
+        BUSY.with(|b| b.set(false));
+        end(e)
+    };
     if READ.with(|r| r.borrow().as_deref() == Some(token)) {
         return match own {
             Some(own) => show(w, parent, signer, Some(own), true, end),
@@ -362,9 +371,42 @@ mod tests {
             .collect();
         let start = this.find("    fn first_card(").unwrap();
         let end = start + this[start..].find("\n    }\n").unwrap();
-        // The one other call tells tafs cloud of a Card the phone has signed: it signs nothing.
-        let told: Vec<_> = calls.iter().filter(|c| !(start..end).contains(c)).collect();
-        assert_eq!((calls.len(), told.len()), (4, 1));
-        assert!(this[*told[0]..].starts_with(".approve_card(&id2, &over, true)"));
+        // The two others tell tafs cloud of a Card the phone has signed, as it answers or when Coach opens again: they
+        // sign nothing.
+        let told: Vec<&str> = calls
+            .iter()
+            .filter(|c| !(start..end).contains(c))
+            .map(|c| &this[*c..*c + this[*c..].find(';').unwrap()])
+            .collect();
+        assert_eq!((calls.len(), told.len()), (5, 2));
+        assert!(told.iter().all(|c| c.ends_with("Tap::Signed)")), "{told:?}");
+    }
+
+    /// Attack: a press that goes on without asking whether the Card is still the one drawn. It's compared before tafs cloud
+    /// is asked, and whatever isn't the same ends there.
+    #[test]
+    fn a_press_is_compared_with_the_card_as_it_stands_before_anything_is_asked() {
+        let this = include_str!("coach.rs");
+        let start = this.find("    fn approve_card(").unwrap();
+        let body = &this[start..start + this[start..].find("\n    }\n").unwrap()];
+        let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        let compared = flat
+            .find("if now != Some(drawn) {")
+            .expect("compared at the press");
+        let ends = compared + flat[compared..].find("return;").unwrap();
+        assert!(
+            !flat[compared..ends].contains("setup_approval_ask"),
+            "asks nothing"
+        );
+        for asks in [
+            "crate::kiff::setup_approval_ask(",
+            "crate::key_approval::approve(",
+            "crate::ask_phone::ask_card(",
+        ] {
+            assert!(ends < flat.find(asks).unwrap(), "{asks}");
+        }
+        // What was drawn is taken from the button's own Card, at each way to the press.
+        assert_eq!(this.matches("Tap::Drawn(drawn)").count(), 3);
+        assert_eq!(this.matches("Tap::Drawn(shown.cloned())").count(), 1);
     }
 }

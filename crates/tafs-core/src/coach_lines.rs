@@ -170,10 +170,10 @@ pub struct ApprovalLines {
     pub decline: Option<Refuse>,
     /// The phone asked for the connection's approve (3.1), in the gate's place for a session that
     /// may ask its phone: planque's approve of the card's grant, with the body this computer showed.
+    pub phone_ask: Option<GrantAsk>,
     /// The taf's own Card, for the phone to sign where no key here does: offered as `approve` is, on
     /// a draft that holds a Card and none of the person's own kinds (the phone signs it as drafted).
     pub card_on_phone: Option<CardApprove>,
-    pub phone_ask: Option<GrantAsk>,
 }
 
 /// A connection's approve asked of the phone (3.1, the Mac's and Windows' `PhoneGrantAsk`): the
@@ -256,6 +256,8 @@ pub struct RequestShown {
 /// The taf's Card on an approval (`SetupApproval`): KIFF's draft as it reads, or why it isn't
 /// drawn yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// One for each approval drawn, and never many: its size is nothing to save.
+#[allow(clippy::large_enum_variant)]
 pub enum DraftShown {
     /// The Card's lines under its title, or, as the one approved next, under tafs cloud's words
     /// for it and dimmed.
@@ -268,6 +270,8 @@ pub enum DraftShown {
         kinds: Option<crate::tool_kinds::KindLines>,
         /// KIFF's id for the draft, whose picks "It only reads" changes.
         draft: String,
+        /// Its version as drawn: what Approve is for, and no other (`card_step`).
+        version: String,
         /// What the taf may do for this job, by category, when KIFF serves the draft's lines
         /// (design/card-lines.md): drawn in place of `lines`. None from a draft with none.
         may_do: Option<MayDoShown>,
@@ -1428,6 +1432,7 @@ fn approval_lines(
             let shown = drafts.kinds.and_then(|k| k.preview_of(d)).unwrap_or(d);
             Some(DraftShown::Card {
                 draft: d.id.clone(),
+                version: d.version.clone(),
                 title: if next { None } else { Some(d.card_title(w)?) },
                 kinds: if next {
                     None
@@ -2365,6 +2370,49 @@ pub fn lines(
             streaming: false,
         },
     )
+}
+
+/// The Card step of approval `id` as it stands now, here or on the phone: the Card it draws, or none where the step
+/// isn't offered any more. A press is for the Card that was drawn, so it goes on only when this is still that very one:
+/// its version, its lines, and the person's own kinds on it.
+pub fn card_step(
+    w: &WordBook,
+    c: &crate::coach_send::Conversation,
+    id: &str,
+    now: DateTime<Utc>,
+) -> Option<Option<DraftShown>> {
+    let lines = conversation_lines(w, c, &[], Mode::Kiff, now).ok()?.lines;
+    lines.into_iter().rev().find_map(|l| match l {
+        Line::Card {
+            card: Card::Approval(a),
+            ..
+        } if [&a.approve, &a.card_on_phone]
+            .into_iter()
+            .flatten()
+            .any(|s| s.id == id) =>
+        {
+            Some(a.draft)
+        }
+        _ => None,
+    })
+}
+
+/// The approvals still waiting whose Card KIFF has signed already, by their draft and version: signed on the phone while
+/// nobody here was there to say so. tafs cloud is told of each, and nothing is signed.
+pub fn signed_unsaid(
+    w: &WordBook,
+    c: &crate::coach_send::Conversation,
+    now: DateTime<Utc>,
+) -> Vec<(String, String)> {
+    c.thread
+        .components
+        .iter()
+        .filter_map(|s| {
+            let d = c.drafts.get(s.component.draft.as_ref()?)?;
+            (d.signed() && card_step(w, c, &s.component.id, now).is_some())
+                .then(|| (s.component.id.clone(), format!("{}:{}", d.id, d.version)))
+        })
+        .collect()
 }
 
 /// Coach's screen as the conversation holds it here: at work while tafs cloud says so or the
@@ -3315,6 +3363,7 @@ mod tests {
                 lines: vec!["Refund a payment: up to €5 each".into()],
                 kinds: None,
                 draft: "drf_s1".into(),
+                version: "v1".into(),
                 may_do: None,
             })
         );
@@ -3815,6 +3864,7 @@ mod tests {
                 lines: vec!["Refund a payment: up to €5 each".into()],
                 kinds: None,
                 draft: "drf_s1".into(),
+                version: "v1".into(),
                 may_do: None,
             })
         );
@@ -4512,6 +4562,48 @@ mod tests {
             t
         };
         assert!(approval_of(&answered).approve.is_none());
+    }
+
+    /// Attack: the Card changes while its page is open, and the press signs a version nobody read. What's pressed must be
+    /// the Card as it stands: another version, other lines, or the person's own kinds since, and it isn't.
+    #[test]
+    fn a_press_is_for_the_card_that_was_drawn_and_no_other() {
+        for key in [true, false] {
+            let mut c = card_step_thread();
+            c.key_approves = key;
+            c.drafts.insert("drf_s1".into(), draft("draft"));
+            let drawn = approval_of(&c).draft;
+            assert!(drawn.is_some());
+            assert_eq!(card_step(&book(), &c, "card", now()), Some(drawn.clone()));
+            // The same words at another version: not the one they read.
+            let mut next = draft("draft");
+            next.version = "v2".into();
+            c.drafts.insert("drf_s1".into(), next);
+            let now2 = card_step(&book(), &c, "card", now());
+            assert!(now2.is_some() && now2 != Some(drawn.clone()));
+            // Other words at the same version.
+            let mut other = draft("draft");
+            other.cards.as_mut().unwrap()[0].kiff_lines = Some(vec!["Refund any payment".into()]);
+            c.drafts.insert("drf_s1".into(), other);
+            assert_ne!(card_step(&book(), &c, "card", now()), Some(drawn));
+            // Not read any more, or another card's: no step at all.
+            c.drafts.clear();
+            assert_eq!(card_step(&book(), &c, "card", now()), None);
+            assert_eq!(card_step(&book(), &c, "another", now()), None);
+        }
+    }
+
+    /// Signed on the phone while Coach was closed: found when the thread is read, for that version alone.
+    #[test]
+    fn a_card_signed_while_nobody_was_here_is_found() {
+        let mut c = card_step_thread();
+        c.drafts.insert("drf_s1".into(), draft("draft"));
+        assert!(signed_unsaid(&book(), &c, now()).is_empty());
+        c.drafts.insert("drf_s1".into(), draft("confirmed"));
+        assert_eq!(
+            signed_unsaid(&book(), &c, now()),
+            [("card".to_string(), "drf_s1:v1".to_string())]
+        );
     }
 
     /// Where no key here signs, the Card step is the phone's, on the Card as it's drawn: the same step, never both, and
