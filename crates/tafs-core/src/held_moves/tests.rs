@@ -204,19 +204,34 @@ fn the_reason_line_builds_no_figure_once_kiff_sends_its_moves() {
         let call = held(&w, &exception_with_unit(Some(moves.clone())), "refunds").unwrap();
         assert!(!call.reason.contains("9,999"), "{moves}: {}", call.reason);
         assert!(!call.reason.is_empty(), "{moves}: a reason is still said");
-        let alert =
-            crate::hold_alert::lines(&w, &exception_with_unit(Some(moves.clone())), None).unwrap();
+        let alert = crate::hold_alert::lines(
+            &w,
+            &exception_with_unit(Some(moves.clone())),
+            None,
+            &chrono::Utc::now(),
+        )
+        .unwrap();
         assert!(!alert.body.contains("9,999"), "{moves}: {}", alert.body);
     }
-    let read = crate::hold_alert::lines(&w, &exception_with_unit(Some(kiff_read())), None).unwrap();
+    let read = crate::hold_alert::lines(
+        &w,
+        &exception_with_unit(Some(kiff_read())),
+        None,
+        &chrono::Utc::now(),
+    )
+    .unwrap();
     assert!(
         read.body.contains("€20.00"),
         "KIFF's own amount: {}",
         read.body
     );
-    let unread =
-        crate::hold_alert::lines(&w, &exception_with_unit(Some(json!({"read": false}))), None)
-            .unwrap();
+    let unread = crate::hold_alert::lines(
+        &w,
+        &exception_with_unit(Some(json!({"read": false}))),
+        None,
+        &chrono::Utc::now(),
+    )
+    .unwrap();
     assert!(
         unread.body.contains("KIFF couldn't read the amount."),
         "{}",
@@ -227,7 +242,9 @@ fn the_reason_line_builds_no_figure_once_kiff_sends_its_moves() {
         !null.reason.contains("9,999"),
         "a null moves: KIFF's words, no figure"
     );
-    let before = crate::hold_alert::lines(&w, &exception_with_unit(None), None).unwrap();
+    let before =
+        crate::hold_alert::lines(&w, &exception_with_unit(None), None, &chrono::Utc::now())
+            .unwrap();
     assert!(
         before.body.contains("9,999"),
         "an older KIFF: {}",

@@ -301,7 +301,7 @@ impl SidebarModel {
         }
     }
 
-    pub fn lines(&self, w: &WordBook) -> Result<SidebarLines, WordsError> {
+    pub fn lines(&self, w: &WordBook, now: DateTime<Local>) -> Result<SidebarLines, WordsError> {
         let count = self.needs_you_count();
         let needs_you = w.line("needs_you.title")?;
         let mut screens = vec![ScreenItem {
@@ -374,7 +374,7 @@ impl SidebarModel {
                         ("why", &call.reason),
                         (
                             "time",
-                            &crate::account_time::zoned_short_time(w.language(), &call.expires_at),
+                            &crate::account_time::answer_by(w.language(), &call.expires_at, &now),
                         ),
                     ],
                 )?,
@@ -595,7 +595,7 @@ mod tests {
         m.others = vec![row("x")];
         let heads = |lang: &str| {
             let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
-            let l = m.lines(&w).unwrap();
+            let l = m.lines(&w, Local::now()).unwrap();
             (l.shared_label.unwrap(), l.others_label.unwrap())
         };
         assert_eq!(
@@ -627,7 +627,7 @@ mod tests {
         let mut m = signed_in(vec![(row("a"), true), (row("b"), true), (row("c"), false)]);
         m.shared = ["b".to_string(), "c".to_string()].into();
         m.others = vec![row("x")];
-        let l = m.lines(&w).unwrap();
+        let l = m.lines(&w, Local::now()).unwrap();
         let keys = |rows: &[TafRow]| rows.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
         // Theirs, then the shared ones relevant now (c isn't); every other agent.
         assert_eq!(keys(&l.your_tafs), ["a"]);
@@ -638,12 +638,14 @@ mod tests {
         // Someone with only shared tafs sees just those: no Your tafs.
         let mut only = signed_in(vec![(row("b"), true)]);
         only.shared = ["b".to_string()].into();
-        let l = only.lines(&w).unwrap();
+        let l = only.lines(&w, Local::now()).unwrap();
         assert_eq!(l.your_tafs_label, None);
         assert_eq!(keys(&l.shared), ["b"]);
         assert_eq!(l.others_label, None);
         // None shared and no other agents: neither section.
-        let l = signed_in(vec![(row("a"), true)]).lines(&w).unwrap();
+        let l = signed_in(vec![(row("a"), true)])
+            .lines(&w, Local::now())
+            .unwrap();
         assert_eq!((l.shared_label, l.others_label), (None, None));
     }
 
@@ -654,7 +656,7 @@ mod tests {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let mut m = signed_in(vec![]);
         m.cloud_needs_you = Some(2);
-        let first = |m: &SidebarModel| m.lines(&w).unwrap().screens[0].clone();
+        let first = |m: &SidebarModel| m.lines(&w, Local::now()).unwrap().screens[0].clone();
         assert_eq!(first(&m).title, w.line("needs_you.title").unwrap());
         m.brief_tab = Some("Your brief".into());
         let item = first(&m);
@@ -682,23 +684,23 @@ mod tests {
                 },
             }),
         )];
-        let l = m.lines(&w).unwrap();
+        let l = m.lines(&w, Local::now()).unwrap();
         assert_eq!(l.your_tafs_label.as_deref(), Some("YOUR TAFS"));
         assert!(l.your_tafs.is_empty());
         assert_eq!(l.setting_up.len(), 1);
         // Only shared tafs and none being set up: no Your tafs, and none drawn.
         let mut only = signed_in(vec![(row("b"), true)]);
         only.shared = ["b".to_string()].into();
-        assert!(only.lines(&w).unwrap().setting_up.is_empty());
+        assert!(only.lines(&w, Local::now()).unwrap().setting_up.is_empty());
     }
 
     #[test]
     fn the_plan_line_shows_only_when_tafs_cloud_sends_one() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let mut m = signed_in(vec![]);
-        assert_eq!(m.lines(&w).unwrap().plan, None);
+        assert_eq!(m.lines(&w, Local::now()).unwrap().plan, None);
         m.plan = Some(("Your trial ends tomorrow".into(), "warning".into()));
-        let p = m.lines(&w).unwrap().plan.unwrap();
+        let p = m.lines(&w, Local::now()).unwrap().plan.unwrap();
         assert_eq!(p.words, "Your trial ends tomorrow");
         assert_eq!(p.tone, Tone::Amber);
         assert_eq!(p.title, "Plan & usage");
@@ -708,12 +710,18 @@ mod tests {
         );
         // Waiting on the owner: red. Any other tone: the amber.
         m.plan = Some(("Tasks paused".into(), "waiting".into()));
-        assert_eq!(m.lines(&w).unwrap().plan.unwrap().tone, Tone::No);
+        assert_eq!(
+            m.lines(&w, Local::now()).unwrap().plan.unwrap().tone,
+            Tone::No
+        );
         m.plan = Some(("x".into(), "ok".into()));
-        assert_eq!(m.lines(&w).unwrap().plan.unwrap().tone, Tone::Amber);
+        assert_eq!(
+            m.lines(&w, Local::now()).unwrap().plan.unwrap().tone,
+            Tone::Amber
+        );
         // The sample has no plan line.
         m.mode = Mode::Sample;
-        assert_eq!(m.lines(&w).unwrap().plan, None);
+        assert_eq!(m.lines(&w, Local::now()).unwrap().plan, None);
     }
 
     #[test]
@@ -787,11 +795,11 @@ mod tests {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let mut m = signed_in(vec![]);
         m.finish = [("agent:s".to_string(), "chat_1".to_string())].into();
-        let l = m.lines(&w).unwrap();
+        let l = m.lines(&w, Local::now()).unwrap();
         assert_eq!(l.start_new.as_deref(), Some("Start a new taf"));
         assert_eq!(l.finish.get("agent:s").map(String::as_str), Some("chat_1"));
         m.mode = Mode::Sample;
-        assert_eq!(m.lines(&w).unwrap().start_new, None);
+        assert_eq!(m.lines(&w, Local::now()).unwrap().start_new, None);
     }
 
     /// `UnreachableLine`: what failed, "trying again" while the app tries by itself, and Status.
@@ -799,9 +807,9 @@ mod tests {
     fn the_unreachable_line_says_what_failed() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let mut m = signed_in(vec![]);
-        assert_eq!(m.lines(&w).unwrap().unreachable, None);
+        assert_eq!(m.lines(&w, Local::now()).unwrap().unreachable, None);
         m.unreachable = Some((Unreachable::Network, true));
-        let u = m.lines(&w).unwrap().unreachable.unwrap();
+        let u = m.lines(&w, Local::now()).unwrap().unreachable.unwrap();
         assert_eq!(u.words, "Can't reach KIFF · trying again");
         assert_eq!(
             (u.status.as_str(), u.url),
@@ -809,7 +817,11 @@ mod tests {
         );
         m.unreachable = Some((Unreachable::Error, false));
         assert_eq!(
-            m.lines(&w).unwrap().unreachable.unwrap().words,
+            m.lines(&w, Local::now())
+                .unwrap()
+                .unreachable
+                .unwrap()
+                .words,
             "Couldn't load from KIFF"
         );
     }

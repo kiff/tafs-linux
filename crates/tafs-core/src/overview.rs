@@ -191,6 +191,7 @@ pub fn lines(
     held: &[HeldCall],
     needs_you_count: i64,
     needs_you_words: &str,
+    now: chrono::DateTime<chrono::Local>,
 ) -> Result<OverviewLines, WordsError> {
     let mut held_rows = Vec::new();
     for call in held {
@@ -207,7 +208,7 @@ pub fn lines(
                 "needs_you.answer_by",
                 &[(
                     "time",
-                    &crate::account_time::zoned_short_time(w.language(), &call.expires_at),
+                    &crate::account_time::answer_by(w.language(), &call.expires_at, &now),
                 )],
             )?,
         });
@@ -310,7 +311,7 @@ mod list_tests {
     #[test]
     fn with_no_taf_the_overview_says_where_the_list_stands() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
-        let o = lines(&w, &[], &[], 0, "").unwrap();
+        let o = lines(&w, &[], &[], 0, "", chrono::Local::now()).unwrap();
         assert_eq!(o.board(), Board::NoTafs);
         let loading = o.clone().with_list(&w, ListState::Loading).unwrap();
         assert_eq!(loading.empty.as_deref(), Some("Loading your tafs…"));
@@ -326,7 +327,7 @@ mod list_tests {
     fn the_first_home_is_for_someone_who_may_use_coach_with_no_taf() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let read = |may| {
-            lines(&w, &[], &[], 0, "")
+            lines(&w, &[], &[], 0, "", chrono::Local::now())
                 .unwrap()
                 .with_list(&w, ListState::Read)
                 .unwrap()
@@ -339,7 +340,7 @@ mod list_tests {
         assert!(lead.unwrap().starts_with("Tell Coach"));
         assert_eq!(read(false), None);
         // tafs cloud's own line comes first, with no lead of the app's.
-        let o = lines(&w, &[], &[], 0, "")
+        let o = lines(&w, &[], &[], 0, "", chrono::Local::now())
             .unwrap()
             .with_list(&w, ListState::Read)
             .unwrap()
@@ -350,7 +351,7 @@ mod list_tests {
             Some(("Your first taf starts here.".into(), None))
         );
         // Not while the list is read.
-        let loading = lines(&w, &[], &[], 0, "")
+        let loading = lines(&w, &[], &[], 0, "", chrono::Local::now())
             .unwrap()
             .with_list(&w, ListState::Loading)
             .unwrap()

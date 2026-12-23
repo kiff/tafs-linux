@@ -77,6 +77,29 @@ pub fn zoned_short_time<T: TimeZone>(language: &str, at: &DateTime<T>) -> String
     short_time(language, at) + &label(at)
 }
 
+/// The time a held call or a card waits until, for "answer by" (kiff/tafs docs/approvals.md): the time
+/// alone when it falls on today in the account's zone, else its day with it ("Thu, Dec 19, 14:05"), so a
+/// deadline days away never reads as today's. With the zone's name when it isn't this computer's.
+pub fn answer_by<T: TimeZone, U: TimeZone>(
+    language: &str,
+    at: &DateTime<T>,
+    now: &DateTime<U>,
+) -> String {
+    short_answer_by(language, at, now) + &label(at)
+}
+
+/// `answer_by` without the zone's name, where the line names none (Needs you's sentence).
+pub fn short_answer_by<T: TimeZone, U: TimeZone>(
+    language: &str,
+    at: &DateTime<T>,
+    now: &DateTime<U>,
+) -> String {
+    if day(at) == day(now) {
+        return short_time(language, at);
+    }
+    crate::chat_time::dated_time(language, local(at), crate::chat_time::twenty_four())
+}
+
 /// This computer's zone by its identifier (`TimeZone.current.identifier`): `TZ` when it names
 /// one, else what `/etc/localtime` links to, else UTC.
 pub fn local_identifier() -> String {
@@ -196,6 +219,46 @@ mod tests {
         assert_eq!(
             zoned_short_time("bn", &at),
             short_time("bn", &at) + &label(&at)
+        );
+    }
+}
+
+#[cfg(test)]
+mod answer_by_tests {
+    use super::*;
+    use chrono::Utc;
+
+    /// b-li-answer-by-day: a deadline later today keeps its time alone; one two days ahead names its
+    /// day, in the language's own order and digits.
+    #[test]
+    fn an_answer_by_names_its_day_when_it_isn_t_today() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 9, 0, 0).unwrap();
+        let later_today = Utc.with_ymd_and_hms(2026, 12, 17, 14, 5, 0).unwrap();
+        let in_two_days = Utc.with_ymd_and_hms(2026, 12, 19, 14, 5, 0).unwrap();
+        for lang in ["en", "fr", "ja", "ar", "bn", "de"] {
+            let today = short_answer_by(lang, &later_today, &now);
+            assert_eq!(
+                today,
+                short_time(lang, &later_today),
+                "{lang}: today is the time alone"
+            );
+            let ahead = short_answer_by(lang, &in_two_days, &now);
+            assert_ne!(
+                ahead,
+                short_time(lang, &in_two_days),
+                "{lang}: {ahead} names its day"
+            );
+            assert!(
+                ahead.contains(&short_time(lang, &in_two_days)),
+                "{lang}: {ahead} keeps the same time"
+            );
+        }
+        assert!(short_answer_by("en", &in_two_days, &now).contains("19"));
+        assert!(short_answer_by("fr", &in_two_days, &now).contains("déc"));
+        assert!(short_answer_by("ja", &in_two_days, &now).contains("12月19日"));
+        assert_eq!(
+            answer_by("en", &in_two_days, &now),
+            short_answer_by("en", &in_two_days, &now) + &label(&in_two_days)
         );
     }
 }

@@ -609,7 +609,10 @@ fn errors_read_in_each_language() {
 fn the_sample_sidebar_is_the_reference_sets() {
     let w = book("en");
     let now = Local.with_ymd_and_hms(2026, 11, 15, 2, 52, 0).unwrap();
-    let lines = sample::sidebar(&w, now, true).unwrap().lines(&w).unwrap();
+    let lines = sample::sidebar(&w, now, true)
+        .unwrap()
+        .lines(&w, now)
+        .unwrap();
     let titles: Vec<&str> = lines.screens.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(
         titles,
@@ -682,7 +685,7 @@ fn the_plain_sample_has_no_account_items() {
     let w = book("en");
     let lines = sample::sidebar(&w, Local::now(), false)
         .unwrap()
-        .lines(&w)
+        .lines(&w, Local::now())
         .unwrap();
     assert_eq!(lines.screens.len(), 2);
     assert_eq!(lines.coach, None);
@@ -694,7 +697,7 @@ fn the_sidebar_reads_in_every_language() {
         let w = book(lang);
         let lines = sample::sidebar(&w, Local::now(), true)
             .unwrap()
-            .lines(&w)
+            .lines(&w, Local::now())
             .unwrap();
         assert_eq!(lines.screens.len(), 5, "{lang}");
         assert_eq!(lines.held.len(), 3, "{lang}");
@@ -709,7 +712,7 @@ fn the_sample_overview_is_the_reference_sets() {
     let model = sample::sidebar(&w, now, true).unwrap();
     let tafs = sample::overview(&w, now).unwrap();
     let words = overview::needs_you_words(&w, model.needs_you_count()).unwrap();
-    let o = overview::lines(&w, &tafs, &model.held, model.needs_you_count(), &words).unwrap();
+    let o = overview::lines(&w, &tafs, &model.held, model.needs_you_count(), &words, now).unwrap();
     assert_eq!(o.title, "Overview");
     assert_eq!(o.subtitle, "Today, across your tafs");
     assert_eq!(o.needs_you_label.as_deref(), Some("NEEDS YOU"));
@@ -794,11 +797,18 @@ fn the_overview_reads_in_every_language_and_with_no_tafs() {
     for lang in SHIPPED {
         let w = book(lang);
         let tafs = sample::overview(&w, Local::now()).unwrap();
-        let o = overview::lines(&w, &tafs, &[], 0, "").unwrap();
+        let o = overview::lines(&w, &tafs, &[], 0, "", Local::now()).unwrap();
         assert_eq!(o.rows.len(), 5, "{lang}");
         assert_eq!(o.needs_you_label, None);
-        let none =
-            overview::lines(&w, &[], &[], 3, &overview::needs_you_words(&w, 3).unwrap()).unwrap();
+        let none = overview::lines(
+            &w,
+            &[],
+            &[],
+            3,
+            &overview::needs_you_words(&w, 3).unwrap(),
+            Local::now(),
+        )
+        .unwrap();
         assert!(none.empty.is_some());
         assert!(
             none.rest.is_some(),
