@@ -947,6 +947,43 @@ fn an_open_ask_names_the_phone_counts_down_and_offers_cancel_only() {
     assert!(s.cancel && !s.asks && !s.ask_again);
 }
 
+/// The panel stands where the buttons were while an ask is open and once it's over. Where nothing can be asked for, or the
+/// ask never went, the card's own buttons are there, its Decline among them: a person is never left with a line alone.
+#[test]
+fn the_panel_takes_the_buttons_place_only_once_the_phone_is_asked() {
+    for (status, approved) in [
+        (Status::Open, false),
+        (Status::Done, true),
+        (Status::Declined, false),
+        (Status::Expired, false),
+        (Status::Stale, false),
+    ] {
+        let s = shown_at(Some(&held(status, "Pixel 9")));
+        assert!(s.in_place && !s.asks, "{status:?}");
+        assert_eq!(s.approved, approved, "{status:?}");
+        assert!(s.cancel || s.approved || s.ask_again, "{status:?}");
+    }
+    let unread = HeldAsk::Unread(
+        match held(Status::Open, "Pixel 9") {
+            HeldAsk::Asked(a) => a,
+            _ => unreachable!(),
+        },
+        "No connection.".into(),
+    );
+    let s = shown_at(Some(&unread));
+    assert!(s.in_place && s.check_again && !s.approved);
+    for ask in [
+        HeldAsk::Sending,
+        HeldAsk::Failed("No connection.".into()),
+        HeldAsk::Refused(Refused::Paused, String::new()),
+        held(Status::Cancelled, "Pixel 9"),
+        held(Status::Ended, "Pixel 9"),
+    ] {
+        assert!(!shown_at(Some(&ask)).in_place, "{ask:?}");
+    }
+    assert!(!shown_at(None).in_place);
+}
+
 #[test]
 fn a_status_this_app_doesnt_know_still_waits() {
     let s = shown_at(Some(&held(Status::NotKnown, "Pixel 9")));

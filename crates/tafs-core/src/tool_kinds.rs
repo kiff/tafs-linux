@@ -281,6 +281,7 @@ pub fn groups(rows: &[ToolKindRow]) -> Vec<(ToolKind, Vec<&ToolKindRow>)> {
     let key = |r: &ToolKindRow| {
         (
             r.gate_when.clone(),
+            r.gate,
             r.access,
             r.gate_else,
             r.guard_limit && (r.gate == Gate::Limits || r.gate_else == Some(Gate::Limits)),
@@ -292,7 +293,7 @@ pub fn groups(rows: &[ToolKindRow]) -> Vec<(ToolKind, Vec<&ToolKindRow>)> {
             let mut keys = Vec::new();
             let these: Vec<_> = rows
                 .iter()
-                .filter(|r| r.filed_under() == k && r.gate == gate)
+                .filter(|r| r.filed_under() == k && r.ordinary().0 == gate)
                 .collect();
             for r in &these {
                 if !keys.contains(&key(r)) {
@@ -318,12 +319,13 @@ pub fn name(w: &WordBook, kind: ToolKind) -> Result<String, WordsError> {
     })
 }
 
-/// How a row's calls run, from the gate KIFF serves for them, never from the kind alone: a money
+/// How a row's ordinary calls run ([`ToolKindRow::ordinary`]), from the gate KIFF serves for them, never from the kind alone: a money
 /// lookup its Card doesn't open is closed, never "asks you every time". With `gate_when`, the
 /// rule holds only for the values KIFF names in its own words, and every other call is closed. A
 /// gate KIFF didn't serve, or can't say yet, reads "not known", never a softer line.
 pub fn rule(w: &WordBook, row: &ToolKindRow) -> Result<String, WordsError> {
-    let rule = w.line(rule_key(row.gate, row.kind, row.guard_limit))?;
+    let (gate, kind) = row.ordinary();
+    let rule = w.line(rule_key(gate, kind, row.guard_limit))?;
     match &row.gate_when {
         Some(when) => w.get(
             "may_do.kind.rule_when",
@@ -352,46 +354,50 @@ pub fn rule_key(gate: Gate, kind: ToolKind, guard_limit: bool) -> &'static str {
     }
 }
 
-/// For an access gate, the lines under the heading: the calls that can give someone access ask,
-/// or are closed, and then what the tool's other calls get; or, when every call of the tool can
-/// give someone access, that alone. A gate KIFF can't say yet, or one this app doesn't know, gets
-/// no asks or closed line (the heading reads not known), never a softer line; what the other
-/// calls get is still said. Empty for any other row.
+/// For an access gate, the line under the heading: the calls that can give someone access ask, or are closed. The heading
+/// has what the tool's other calls get, and where every call can give someone access, the line says that. A gate KIFF
+/// can't say yet, or one this app doesn't know, gets no asks or closed line (the heading reads not known), never a softer
+/// one; what the other calls get is then said here. Empty for any other row.
 pub fn access_lines(w: &WordBook, row: &ToolKindRow) -> Result<Vec<String>, WordsError> {
     if !row.access {
         return Ok(Vec::new());
     }
-    let first = match row.gate {
-        Gate::Asks => Some("may_do.kind.access_asks"),
-        Gate::Closed => Some("may_do.kind.access_closed"),
-        _ => None,
+    let asks = match row.gate {
+        Gate::Asks => "may_do.kind.access_asks",
+        Gate::Closed => "may_do.kind.access_closed",
+        _ => {
+            let Some(other) = row.gate_else else {
+                return Ok(Vec::new());
+            };
+            let rule = w.line(rule_key(other, row.kind, row.guard_limit))?;
+            return Ok(vec![
+                w.get("may_do.kind.access_else", &[("rule", rule.as_str())])?
+            ]);
+        }
     };
-    let Some(other) = row.gate_else else {
-        return Ok(match first {
-            Some(_) => vec![w.line("may_do.kind.access_every")?],
-            None => Vec::new(),
-        });
-    };
-    let other_rule = w.line(rule_key(other, row.kind, row.guard_limit))?;
-    let else_line = w.get("may_do.kind.access_else", &[("rule", other_rule.as_str())])?;
-    Ok(match first {
-        Some(f) => vec![w.line(f)?, else_line],
-        None => vec![else_line],
-    })
+    let every = row.gate_else.is_none();
+    Ok(vec![w.line(if every {
+        "may_do.kind.access_every"
+    } else {
+        asks
+    })?])
 }
 
 /// The why key under a not-known row, by the gate KIFF serves: asks says it asks each time (or,
 /// on a read floor this computer offers the pick on, that its app marks it read-only), closed that
 /// KIFF refuses it, unknown that KIFF can't yet say whether a call hands out access, and no gate
-/// served that it isn't known. A Card that signs it a read and counts it needs no why line.
+/// served that it isn't known. A Card that signs it a read and counts it needs no why line. By the gate of its ordinary
+/// calls ([`ToolKindRow::ordinary`]): it never says that the tool asks each time where only some of its calls do.
 pub fn unknown_why_key(row: &ToolKindRow, offers_reads: bool) -> Option<&'static str> {
-    match row.gate {
+    match row.ordinary().0 {
         Gate::Asks if offers_reads => Some("may_do.kind.unknown_why"),
         Gate::Asks => Some("may_do.kind.unknown_why_write"),
         Gate::Closed => Some("may_do.kind.unknown_why_closed_write"),
         Gate::Unknown => Some("may_do.kind.unknown_why_hands_out"),
         Gate::Missing => Some("may_do.kind.unknown_why_gate_missing"),
-        Gate::None if row.kind > ToolKind::Write => Some("may_do.kind.unknown_why_gate_missing"),
+        Gate::None if row.ordinary().1 > ToolKind::Write => {
+            Some("may_do.kind.unknown_why_gate_missing")
+        }
         Gate::None | Gate::Limits | Gate::Open => None,
     }
 }
@@ -560,6 +566,19 @@ fn lines_in(
 }
 
 impl ToolKindRow {
+    /// The gate and the kind of the tool's ordinary calls, which its heading says (vectors/card-gate.json): where only the
+    /// calls that let somebody in ask, or are closed, `gate` is theirs and `gate_else` is the others'. None there is a plain
+    /// change for a class above one. A heading never says that a call asks when it runs.
+    pub fn ordinary(&self) -> (Gate, ToolKind) {
+        match (self.access, self.gate, self.gate_else) {
+            (true, Gate::Asks | Gate::Closed, Some(Gate::None)) if self.kind > ToolKind::Write => {
+                (Gate::None, ToolKind::Write)
+            }
+            (true, Gate::Asks | Gate::Closed, Some(other)) => (other, self.kind),
+            _ => (self.gate, self.kind),
+        }
+    }
+
     /// The kind whose heading the row goes under: its kind, except a read the person signed that
     /// KIFF marks ([`ToolKindRow::said_reads`]), which goes under its class, as KIFF classes the
     /// tool: the heading's rule is still true there, and the mark names the person's word.
@@ -567,7 +586,7 @@ impl ToolKindRow {
         if self.said_reads {
             self.tool_class
         } else {
-            self.kind
+            self.ordinary().1
         }
     }
 

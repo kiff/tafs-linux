@@ -198,6 +198,10 @@ struct Page {
     told: RefCell<std::collections::HashSet<String>>,
     /// How often the approval that waits was read with no mark of what it signs (`read_marks_again`).
     mark_reads: Cell<u32>,
+    /// The chat is being read again while a card waits (`read_while_it_waits`).
+    waits_read: Cell<bool>,
+    /// Since when each request that isn't read stands on this page, and in which of its conversations (`unread_since`).
+    unread: RefCell<std::collections::HashMap<String, (u64, std::time::Instant)>>,
     open: Rc<dyn Fn(Selection)>,
     conv: RefCell<Conversation>,
     /// This computer's id in KIFF, once read, for the proof.
@@ -412,6 +416,8 @@ pub fn page(
         listed: RefCell::new(listed),
         told: RefCell::default(),
         mark_reads: Cell::new(0),
+        waits_read: Cell::new(false),
+        unread: RefCell::default(),
         open,
         conv: RefCell::new(Conversation::default()),
         device: RefCell::new(None),
@@ -2098,10 +2104,11 @@ impl Page {
     /// until somebody closed Coach and opened it.
     fn read_marks_again(self: &Rc<Self>) {
         if !tafs_core::setup_shape::unmarked(&self.conv.borrow()) {
-            return self.mark_reads.set(0);
+            self.mark_reads.set(0);
+            return self.read_while_it_waits();
         }
         let Some(wait) = tafs_core::setup_shape::marks_again(self.mark_reads.get()) else {
-            return;
+            return self.read_while_it_waits();
         };
         self.mark_reads.set(self.mark_reads.get() + 1);
         let p = Rc::downgrade(self);
@@ -2110,6 +2117,51 @@ impl Page {
                 if tafs_core::setup_shape::unmarked(&p.conv.borrow()) {
                     glib::spawn_future_local(async move { p.load_thread().await });
                 }
+            }
+        });
+    }
+
+    /// Since when `request` stands unread in the conversation that's open: another one opened, or this one again, begins anew.
+    fn unread_since(&self, request: &str) -> std::time::Instant {
+        let here = self.conv.borrow().generation;
+        let mut unread = self.unread.borrow_mut();
+        let since = unread
+            .entry(request.to_string())
+            .or_insert_with(|| (here, std::time::Instant::now()));
+        if since.0 != here {
+            *since = (here, std::time::Instant::now());
+        }
+        since.1
+    }
+
+    /// A card that waits may be answered on another device, and nothing here would hear of it until somebody closed Coach and
+    /// opened it. The chat is read again now and then, while the person has this window in front of them.
+    fn read_while_it_waits(self: &Rc<Self>) {
+        if tafs_core::setup_shape::waiting(&self.conv.borrow()).is_none()
+            || self.waits_read.replace(true)
+        {
+            return;
+        }
+        self.read_after(0);
+    }
+
+    /// The next of those reads, after `tries` of them. A window somebody comes back to begins again with the shortest wait.
+    fn read_after(self: &Rc<Self>, tries: u32) {
+        let p = Rc::downgrade(self);
+        glib::timeout_add_local_once(tafs_core::setup_shape::waits_again(tries), move || {
+            let Some(p) = p.upgrade() else {
+                return;
+            };
+            if !p.open() || tafs_core::setup_shape::waiting(&p.conv.borrow()).is_none() {
+                return p.waits_read.set(false);
+            }
+            let window = p.composer.view.root().and_downcast::<gtk::Window>();
+            if !window.is_some_and(|w| w.is_active()) {
+                return p.read_after(0);
+            }
+            p.read_after(tries + 1);
+            if !p.reading.get() {
+                glib::spawn_future_local(async move { p.load_thread().await });
             }
         });
     }
@@ -2461,6 +2513,8 @@ impl Page {
         let card = crate::ask_phone::CardAsk {
             draft: draft.clone(),
             version: version.clone(),
+            // The card's own place is drawn already, with its Decline: what's asked here is drawn there.
+            decline: None,
             tap: Rc::new(|| {}),
         };
         self.approved_card(id, None);
@@ -3029,6 +3083,11 @@ impl Page {
         while let Some(child) = self.plan_slot.first_child() {
             self.plan_slot.remove(&child);
         }
+        // A request that's read is forgotten: should it be unread again, it has a minute of its own.
+        let unread = now.lines.as_ref().map(|l| l.unread()).unwrap_or_default();
+        self.unread
+            .borrow_mut()
+            .retain(|r, _| unread.contains(&r.as_str()));
         match &now.lines {
             Ok(lines) => {
                 // Beside the conversation, the plan is in the panel.
@@ -4799,21 +4858,26 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         .decline
         .as_ref()
         .is_some_and(|d| page.conv.borrow().is_answered(&d.id));
-    if let Some(d) = &a.decline {
-        p.append(&refuse_button(page, d));
-    }
-    if !answered {
-        match card_ask(page, a) {
-            Some(asks) => p.append(&asks),
-            None => connection_ask(page, &p, a.phone_ask.as_ref(), a.gate.as_ref()),
+    // The card's answers stand in one place: Approve with Decline beside it, on this computer's key or asked of the phone.
+    let decline = a.decline.as_ref();
+    if answered {
+        if let Some(d) = decline {
+            p.append(&crate::ask_phone::answers(
+                None,
+                Some(refuse_button(page, d)),
+            ));
         }
+    } else if let Some(asks) = card_ask(page, a) {
+        p.append(&asks);
+    } else if a.approve.is_none() {
+        let (ask, gate, unread) = (a.phone_ask.as_ref(), a.gate.as_ref(), a.unread.as_ref());
+        connection_ask(page, &p, ask, gate, unread, decline);
     }
     if let Some(approve) = a.approve.as_ref().filter(|_| !answered) {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is
         // made, and the Card is what's left to approve. The connection's own approval stays the
         // phone's.
         let b = primary(&approve.words);
-        b.set_halign(gtk::Align::Start);
         b.set_widget_name(&format!("approval.card-step.{}", approve.id));
         let (pg, id) = (Rc::downgrade(page), approve.id.clone());
         let own = a.draft.clone();
@@ -4822,7 +4886,8 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
                 pg.first_card(&id, own.as_ref(), b.upcast_ref());
             }
         });
-        p.append(&b);
+        let decline = decline.map(|d| refuse_button(page, d));
+        p.append(&crate::ask_phone::answers(Some(b), decline));
     }
     let Some(folded) = &a.folded else {
         return p.upcast();
@@ -4904,6 +4969,18 @@ fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Bu
     b
 }
 
+/// A card's refusal as the ask's place makes it, each time it's drawn.
+fn beside(
+    page: &Rc<Page>,
+    r: Option<&tafs_core::coach_lines::Refuse>,
+) -> crate::ask_phone::Decline {
+    let (page, r) = (Rc::downgrade(page), r?.clone());
+    Some(Rc::new(move || match page.upgrade() {
+        Some(page) => refuse_button(&page, &r),
+        None => outline(&r.words),
+    }))
+}
+
 /// What a press on a Card's Approve is for.
 #[allow(clippy::large_enum_variant)]
 enum Tap {
@@ -4938,6 +5015,7 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
         crate::ask_phone::CardAsk {
             draft: step.draft.clone(),
             version: step.version.clone(),
+            decline: beside(page, a.decline.as_ref()),
             tap: Rc::new(tap),
         },
         languages.iter().map(|l| l.to_string()).collect(),
@@ -4945,12 +5023,15 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
 }
 
 /// A connection's card this computer can't approve: a session that may ask its phone asks it for planque's approve (3.1)
-/// in the gate's place; any other keeps the gate's line.
+/// in the gate's place, with the card's refusal beside it; any other keeps the gate's line, or, where what there is to
+/// approve isn't read yet, says that ([`crate::ask_phone::reading_box`]).
 fn connection_ask(
     page: &Rc<Page>,
     card: &gtk::Box,
     ask: Option<&tafs_core::coach_lines::GrantAsk>,
     gate: Option<&tafs_core::approval::NotReady>,
+    unread: Option<&String>,
+    refuse: Option<&tafs_core::coach_lines::Refuse>,
 ) {
     let asks = match (ask, &page.source) {
         (
@@ -4963,6 +5044,7 @@ fn connection_ask(
                 let p = Rc::downgrade(page);
                 Rc::new(move || {
                     if let Some(p) = p.upgrade() {
+                        p.read_grants();
                         glib::spawn_future_local(async move { p.read_thread_now().await });
                     }
                 })
@@ -4970,16 +5052,46 @@ fn connection_ask(
             Some(crate::ask_phone::grant_box(
                 &page.w,
                 ask.clone(),
+                beside(page, refuse),
                 done,
                 languages.iter().map(|l| l.to_string()).collect(),
             ))
         }
         _ => None,
     };
-    match (asks, gate) {
-        (Some(ask), _) => card.append(&ask),
-        (None, Some(g)) => card.append(&crate::approval::not_ready(g)),
+    if let Some(ask) = asks {
+        return card.append(&ask);
+    }
+    let can_ask = matches!(&page.source, CoachSource::Cloud { kept, .. } if crate::ask_phone::offers(Some(kept)));
+    match (gate, unread.filter(|_| can_ask)) {
+        (_, Some(request)) => {
+            let again: Rc<dyn Fn()> = {
+                let (p, request) = (Rc::downgrade(page), request.clone());
+                Rc::new(move || {
+                    if let Some(p) = p.upgrade() {
+                        // Its minute and its reads by itself begin again.
+                        p.unread.borrow_mut().remove(&request);
+                        p.unread_since(&request);
+                        p.mark_reads.set(0);
+                        p.read_grants();
+                        glib::spawn_future_local(async move {
+                            p.read_thread_now().await;
+                            p.draw();
+                        });
+                    }
+                })
+            };
+            let reading = crate::ask_phone::reading_box(&page.w, page.unread_since(request), again);
+            card.append(&reading);
+        }
+        (Some(g), None) => card.append(&crate::approval::not_ready(g)),
         (None, None) => {}
+    }
+    if let Some(r) = refuse {
+        card.append(&crate::ask_phone::answers(
+            None,
+            Some(refuse_button(page, r)),
+        ));
     }
 }
 
@@ -4996,10 +5108,8 @@ fn sign_in(page: &Rc<Page>, s: &SignInLines) -> gtk::Widget {
     if let Some(w) = &s.wider {
         p.append(&wider_line(w));
     }
-    if let Some(n) = &s.not_now {
-        p.append(&refuse_button(page, n));
-    }
-    connection_ask(page, &p, s.phone_ask.as_ref(), s.gate.as_ref());
+    let (ask, gate, unread) = (s.phone_ask.as_ref(), s.gate.as_ref(), s.unread.as_ref());
+    connection_ask(page, &p, ask, gate, unread, s.not_now.as_ref());
     p.upcast()
 }
 
@@ -6089,12 +6199,34 @@ mod tests {
         let refuse = &this[this.find("\nfn refuse_button(").unwrap()..];
         let refuse = &refuse[..refuse.find("\n}\n").unwrap()];
         assert!(refuse.contains("b.set_sensitive(!page.conv.borrow().is_answered(&r.id));"));
-        let card = &this[this.find("p.append(&refuse_button(page, d));").unwrap()..];
+        let card = &this[this.find("let decline = a.decline.as_ref();").unwrap()..];
         let card = &card[..card.find("let Some(folded) = &a.folded else").unwrap()];
-        let guard = card.find("if !answered {").unwrap();
-        assert!(guard < card.find("card_ask(page, a)").unwrap());
+        let guard = card.find("if answered {").unwrap();
+        assert!(
+            guard
+                < card
+                    .find("} else if let Some(asks) = card_ask(page, a) {")
+                    .unwrap()
+        );
         assert!(guard < card.find("connection_ask(page,").unwrap());
         assert!(card.contains("a.approve.as_ref().filter(|_| !answered)"));
+    }
+
+    /// Attack: what there is to approve comes late, and the card says that this computer can't approve, for good. It says
+    /// that it's reading, then that it couldn't, with Try again; a computer that may not ask its phone keeps its reason.
+    #[test]
+    fn a_request_not_read_is_never_a_computer_that_cant() {
+        let this = include_str!("coach.rs");
+        let f = &this[this.find("\nfn connection_ask(").unwrap()..];
+        let f = &f[..f.find("\n}\n").unwrap()];
+        assert!(f.contains("match (gate, unread.filter(|_| can_ask)) {"));
+        let reading = f.find("(_, Some(request)) => {").unwrap();
+        assert!(
+            reading
+                < f.find("(Some(g), None) => card.append(&crate::approval::not_ready(g))")
+                    .unwrap()
+        );
+        assert!(f.contains("p.mark_reads.set(0);") && f.contains("p.read_thread_now().await;"));
     }
 
     #[test]
@@ -6125,6 +6257,37 @@ mod tests {
             .collect();
         assert_eq!(waits.len(), 6);
         assert_eq!(waits.iter().map(|w| w.as_secs()).sum::<u64>(), 189);
+    }
+
+    /// Attack: a card is answered on the phone, and this window goes on asking until somebody closes Coach and opens it. Read
+    /// again now and then, once at a time, only while a card waits and the window is the one they're in.
+    #[test]
+    fn a_card_answered_elsewhere_is_heard_here() {
+        let s = src();
+        let again = body_of(s, "    fn read_marks_again(");
+        assert_eq!(again.matches("self.read_while_it_waits()").count(), 2);
+        assert!(
+            body_of(s, "    fn read_while_it_waits(").contains("|| self.waits_read.replace(true)")
+        );
+        let waits = body_of(s, "    fn read_after(");
+        for held in [
+            "return p.waits_read.set(false);",
+            "waiting(&p.conv.borrow()).is_none()",
+            "if !window.is_some_and(|w| w.is_active()) {",
+            "if !p.reading.get() {",
+        ] {
+            assert!(waits.contains(held), "{held}");
+        }
+        // Soon at first, then less often, and never more than twelve times an hour for a card that waits for days.
+        let secs: Vec<_> = (0..7)
+            .map(|n| tafs_core::setup_shape::waits_again(n).as_secs())
+            .collect();
+        assert_eq!(secs, [20, 40, 80, 160, 300, 300, 300]);
+        // The phone's yes, or a request that changed: the connections are read again too, not the chat alone.
+        let this = include_str!("coach.rs");
+        let ask = &this[this.find("\nfn connection_ask(").unwrap()..];
+        let ask = &ask[..ask.find("crate::ask_phone::grant_box(").unwrap()];
+        assert!(ask.contains("p.read_grants();") && ask.contains("p.read_thread_now().await"));
     }
 
     /// Two conversations opened, the first one's send failing once the second is there: its words and

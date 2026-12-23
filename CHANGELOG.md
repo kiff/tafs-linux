@@ -3,6 +3,14 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.26
+
+- **A card has Approve, with Decline beside it, in one row.** The button said "Approve on my phone" on some cards and had Decline above it, at another height. What this computer can't sign still goes to the phone. Once it's sent, one panel stands where the buttons were: where to approve, the time left and Cancel; then that it's approved, or that there was no answer, with Ask again, and Decline under it.
+- **A card that isn't read yet says that it's reading.** It said that this computer can't approve, for good, when the server's answer came late. After a minute it says that the request couldn't be read, with Try again.
+- **What a taf may do is headed by what its calls do.** A tool of which only some calls can give somebody access stood under "asks you each time", though the others run: a new sheet, say. The heading is the others', and the ones that ask are the line under it.
+- **Ask again shows the new request.** When a request changed while the phone was asked, Ask again sent the old one, until Coach was closed and opened. It reads the card anew, and Approve stands under the new words.
+- **A card answered on another device is heard here.** Coach's chat is read again while a card waits and its window is in front, after twenty seconds and then less often, and an app approved on the phone shows as connected at once.
+
 ## v1.2.25
 
 - **What a sent request says isn't under the round arrow.** Its time left and Cancel took more room than the button, and lay under what floats over the chat's foot; the chat moves up by that much.

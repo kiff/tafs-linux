@@ -1221,8 +1221,10 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
             // This computer can't approve it, but its session asks the phone that paired it
             // (KIFF's `approved_by`): "Approve once" sends the hold's Approve
             // once there, and the card says who it went to, the time left and how it ended.
+            let mut asks_phone = false;
             if let Some(ask) = c.phone_ask().filter(|_| !shown) {
                 if crate::ask_phone::offers(kept.as_ref()) {
+                    asks_phone = true;
                     p.append(&crate::ask_phone::ask_box(w, ask, app_languages(w)));
                 }
             }
@@ -1316,8 +1318,8 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                 ));
             }
             p.append(&text(line, 13, 400, &["tafs-soft"]));
-            // Beside Approve once here, answering in KIFF is the other way, not the first.
-            let b = if key_answers {
+            // Beside Approve once, given here or asked of the phone, answering in KIFF is the other way, not the first.
+            let b = if key_answers || asks_phone {
                 crate::widgets::outline(button)
             } else {
                 primary(button)
