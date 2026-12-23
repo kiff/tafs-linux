@@ -1,5 +1,5 @@
 //! "First you understand. Then you're asked.": the page on the yes, before the first one this
-//! person gives with a key, on any device (`contracts/flows/welcome.json`, `yes`). Every yes signed
+//! person gives, with a key here or on their phone, on any device (`contracts/flows/welcome.json`, `yes`). Every yes signed
 //! here passes [`before`]. "Why?", on the key's sheet, opens the same page alone. The Card of a
 //! person's first taf has its page too ([`card`]), when Approve is pressed on it, whatever they've read.
 
@@ -40,13 +40,22 @@ pub fn before(
     parent: &impl IsA<gtk::Widget>,
     token: &str,
     languages: &[&'static str],
+    signer: Signer,
     not_now: impl FnOnce() + 'static,
     go: impl FnOnce() + 'static,
 ) {
-    first(w, parent, token, languages, None, move |end| match end {
-        End::Approve => go(),
-        End::Coach | End::Back => not_now(),
-    });
+    first(
+        w,
+        parent,
+        token,
+        languages,
+        signer,
+        None,
+        move |end| match end {
+            End::Approve => go(),
+            End::Coach | End::Back => not_now(),
+        },
+    );
 }
 
 /// Approve on the Card of their first taf: its `own` Card, then the page on the yes when it isn't
@@ -56,6 +65,7 @@ pub fn card(
     parent: &impl IsA<gtk::Widget>,
     token: &str,
     languages: &[&'static str],
+    signer: Signer,
     own: gtk::Widget,
     change: impl FnOnce() + 'static,
     go: impl FnOnce() + 'static,
@@ -65,6 +75,7 @@ pub fn card(
         parent,
         token,
         languages,
+        signer,
         Some(own),
         move |end| match end {
             End::Approve => go(),
@@ -80,12 +91,13 @@ fn first(
     parent: &impl IsA<gtk::Widget>,
     token: &str,
     languages: &[&'static str],
+    signer: Signer,
     own: Option<gtk::Widget>,
     end: impl FnOnce(End) + 'static,
 ) {
     if READ.with(|r| r.borrow().as_deref() == Some(token)) {
         return match own {
-            Some(own) => show(w, parent, Some(own), true, end),
+            Some(own) => show(w, parent, signer, Some(own), true, end),
             None => end(End::Approve),
         };
     }
@@ -111,7 +123,7 @@ fn first(
         if parent.root().is_none() {
             return end(End::Back);
         }
-        show(&w, &parent, own, yes_read, move |e| {
+        show(&w, &parent, signer, own, yes_read, move |e| {
             if matches!(e, End::Approve) && !yes_read {
                 READ.with(|r| *r.borrow_mut() = Some(token.clone()));
                 drop(gio::spawn_blocking(move || {
@@ -125,12 +137,12 @@ fn first(
 
 /// `--page first:yes`: the page as it shows before a key, for its picture.
 pub fn picture(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>) {
-    show(w, parent, None, false, |_| {});
+    show(w, parent, Signer::Key, None, false, |_| {});
 }
 
 /// `--page coach-first-card`: the same with a taf's own Card before it.
 pub fn picture_card(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>, own: gtk::Widget) {
-    show(w, parent, Some(own), false, |_| {});
+    show(w, parent, Signer::Key, Some(own), false, |_| {});
 }
 
 /// The pages in one sheet: the taf's `own` Card when there is one, then the yes when it isn't read.
@@ -138,6 +150,7 @@ pub fn picture_card(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>, own: gtk::
 fn show(
     w: &Rc<WordBook>,
     parent: &impl IsA<gtk::Widget>,
+    signer: Signer,
     own: Option<gtk::Widget>,
     yes_read: bool,
     end: impl FnOnce(End) + 'static,
@@ -169,7 +182,7 @@ fn show(
             let words =
                 |k: Option<&str>| w.line(k.unwrap_or("common.continue")).unwrap_or_default();
             let own = own.clone().filter(|_| p.when == When::FirstCard);
-            s.draw(&w, p, own);
+            s.draw(&w, p, signer, own);
             s.back.set_visible(at.get() > 0);
             s.leave.set_label(&words(p.leave.words.as_deref()));
             go.set_label(&words(p.go.words.as_deref()));
@@ -240,7 +253,7 @@ pub fn why(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>) {
         .leave
         .set_label(&w.line("common.back").unwrap_or_default());
     for page in first_pages::at(When::FirstYes) {
-        sheet.draw(w, page, None);
+        sheet.draw(w, page, Signer::Key, None);
     }
     let dialog = sheet.dialog.clone();
     sheet.leave.connect_clicked(move |_| {
@@ -298,8 +311,8 @@ impl Sheet {
         }
     }
 
-    /// The page's own words for a security key, which is what signs here.
-    fn draw(&self, w: &WordBook, page: &Page, own: Option<gtk::Widget>) {
+    /// The page in the words for what signs: a security key here, or the person's phone.
+    fn draw(&self, w: &WordBook, page: &Page, signer: Signer, own: Option<gtk::Widget>) {
         // The Card is drawn again on the way back: out of the page it was in first.
         self.page.set_child(gtk::Widget::NONE);
         if let Some(from) = own.as_ref().and_then(|o| o.parent()) {
@@ -310,7 +323,7 @@ impl Sheet {
         self.back
             .set_label(&w.line("common.back").unwrap_or_default());
         self.page
-            .set_child(Some(&crate::onboarding::drawn(w, page, Signer::Key, own)));
+            .set_child(Some(&crate::onboarding::drawn(w, page, signer, own)));
         self.page.vadjustment().set_value(0.0);
     }
 }
@@ -348,7 +361,9 @@ mod tests {
             .collect();
         let start = this.find("    fn first_card(").unwrap();
         let end = start + this[start..].find("\n    }\n").unwrap();
-        assert_eq!(calls.len(), 2);
-        assert!(calls.iter().all(|c| (start..end).contains(c)));
+        // The one other call tells tafs cloud of a Card the phone has signed: it signs nothing.
+        let told: Vec<_> = calls.iter().filter(|c| !(start..end).contains(c)).collect();
+        assert_eq!((calls.len(), told.len()), (4, 1));
+        assert!(this[*told[0]..].starts_with(".approve_card(&id2, &over, true)"));
     }
 }

@@ -150,7 +150,10 @@ pub fn drawn(w: &WordBook, p: &Page, signer: Signer, own: Option<gtk::Widget>) -
     let picture: gtk::Widget = if let Some(own) = own {
         own
     } else if p.when == When::FirstYes {
-        crate::connected::key_art(180).upcast()
+        match signer {
+            Signer::Key => crate::connected::key_art(180).upcast(),
+            Signer::Phone => crate::connected::phone_art(180).upcast(),
+        }
     } else if p.chat.is_empty() {
         // The taf at its happiest (Success's still), as the approved picture has it.
         let taf = gtk::Image::from_resource("/dev/kiff/tafs/mascot/success.png");

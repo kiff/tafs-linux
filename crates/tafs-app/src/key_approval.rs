@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::rc::Rc;
 
 use gtk::prelude::*;
+use tafs_core::first_pages::Signer;
 use tafs_core::passkey::{self, Assertion, SigningTime};
 use tafs_core::security_key::{self, AssertionAsk};
 use tafs_core::session::{ApprovalMode, KeptSession};
@@ -213,6 +214,7 @@ pub fn approve(
         parent,
         &first_token,
         &first_languages,
+        Signer::Key,
         move || cancelled(None),
         move || {
             crate::pin_sheet::present(
@@ -340,6 +342,7 @@ pub fn end_with_presence(
         parent,
         &first_token,
         &first_languages,
+        Signer::Key,
         move || cancelled(None),
         move || {
             crate::pin_sheet::present(
@@ -478,6 +481,7 @@ pub fn sign_with_presence(
         parent,
         &first_token,
         &first_languages,
+        Signer::Key,
         move || cancelled(None),
         move || {
             crate::pin_sheet::present_detailed(
@@ -841,7 +845,7 @@ mod tests {
         let start = code.find("fn approve_card(").unwrap();
         let body = &code[start..start + code[start..].find("\n    }\n").unwrap()];
         let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
-        let held = "if grant.is_none() && !setup_approval::no_app_approvable(&shown.component, Some(&read)) { return; }";
+        let held = "if !signed && grant.is_none() && !setup_approval::no_app_approvable(&shown.component, Some(&read)) { return; }";
         let held = flat.find(held).expect("the rule, asked again at the click");
         let read = flat.find("c.drafts.get(d)").expect("the draft as read now");
         let asked = flat
@@ -849,6 +853,18 @@ mod tests {
             .expect("the ask with no grant");
         assert!(read < held && held < asked);
         assert_eq!(flat.matches("ask_body_no_app(").count(), 1);
+        // A draft signed already skips the rule only to tell tafs cloud: were it asked to sign again, that is read
+        // before any signature here or on the phone, and signs nothing.
+        let stops = flat
+            .find("Decision::Sign { .. } if signed =>")
+            .expect("never signed twice");
+        for signs in [
+            "crate::key_approval::approve(",
+            "crate::ask_phone::ask_card(",
+        ] {
+            assert_eq!(flat.matches(signs).count(), 1);
+            assert!(stops < flat.find(signs).unwrap());
+        }
     }
 
     #[test]

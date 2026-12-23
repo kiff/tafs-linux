@@ -170,6 +170,9 @@ pub struct ApprovalLines {
     pub decline: Option<Refuse>,
     /// The phone asked for the connection's approve (3.1), in the gate's place for a session that
     /// may ask its phone: planque's approve of the card's grant, with the body this computer showed.
+    /// The taf's own Card, for the phone to sign where no key here does: offered as `approve` is, on
+    /// a draft that holds a Card and none of the person's own kinds (the phone signs it as drafted).
+    pub card_on_phone: Option<CardApprove>,
     pub phone_ask: Option<GrantAsk>,
 }
 
@@ -1372,10 +1375,9 @@ fn approval_lines(
                 .map(|d| d.version.as_str()),
         )
     };
-    let approve = if asks
+    let card_step = if asks
         && !reask
         && mode == Mode::Kiff
-        && drafts.key_approves
         && drafts.approving != Some(c.id.as_str())
         && offered
     {
@@ -1385,6 +1387,19 @@ fn approval_lines(
         })
     } else {
         None
+    };
+    let (approve, card_on_phone) = if drafts.key_approves {
+        (card_step, None)
+    } else {
+        let as_drafted = draft.is_some_and(|d| {
+            d.cards.as_ref().is_some_and(|c| !c.is_empty())
+                && drafts.kinds.is_none_or(|k| {
+                    k.kind_picks
+                        .get(&crate::tool_kinds::pick_key(d))
+                        .is_none_or(|p| p.is_empty())
+                })
+        });
+        (None, card_step.filter(|_| as_drafted))
     };
     // The taf's Card as the approval signs it, or, by tafs cloud's mark, as the one approved
     // next: under its words and dimmed. Marked next with no words, it isn't drawn. A draft not
@@ -1617,6 +1632,7 @@ fn approval_lines(
             None
         },
         approve,
+        card_on_phone,
     })
 }
 
@@ -4491,6 +4507,39 @@ mod tests {
             t
         };
         assert!(approval_of(&answered).approve.is_none());
+    }
+
+    /// Where no key here signs, the Card step is the phone's, on the Card as it's drawn: the same step, never both, and
+    /// never for a Card that isn't read, has no words, holds nothing, or carries the person's own kinds.
+    #[test]
+    fn a_card_no_key_here_signs_is_asked_of_the_phone() {
+        let mut c = card_step_thread();
+        assert_eq!(approval_of(&c).card_on_phone, None, "not read yet");
+        c.drafts.insert("drf_s1".into(), draft("draft"));
+        let a = approval_of(&c);
+        assert_eq!(a.card_on_phone.map(|s| s.id), Some("card".to_string()));
+        assert!(a.approve.is_none() && a.gate.is_some());
+        // tafs cloud is being told of the tap: neither, until it answers.
+        c.approving = Some("card".into());
+        assert_eq!(approval_of(&c).card_on_phone, None);
+        c.approving = None;
+        // The person's own kinds: the phone signs the Card as drafted, and would lose them.
+        let key = crate::tool_kinds::pick_key(&draft("draft"));
+        c.kind_picks.insert(
+            key,
+            [("a".to_string(), crate::tool_kinds::ToolKind::Read)].into(),
+        );
+        assert_eq!(approval_of(&c).card_on_phone, None);
+        c.kind_picks.clear();
+        let mut empty = draft("draft");
+        empty.cards = Some(vec![]);
+        c.drafts.insert("drf_s1".into(), empty);
+        assert_eq!(approval_of(&c).card_on_phone, None, "no Card in it");
+        c.drafts.insert("drf_s1".into(), draft("draft"));
+        // A key here signs it: the phone isn't asked too.
+        c.key_approves = true;
+        let a = approval_of(&c);
+        assert!(a.approve.is_some() && a.card_on_phone.is_none());
     }
 
     /// A Card step whose draft has terms sent without KIFF's lines: no Approve (the gate's line stays), and the draft

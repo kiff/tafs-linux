@@ -1630,10 +1630,18 @@ mod tests {
         assert!(this[at..].starts_with("ask_phone::ask_box(w, ask, "));
         let asking = include_str!("ask_phone.rs");
         assert!(asking.contains("pub fn ask_box(w: &Rc<WordBook>, act: PhoneAsk, "));
-        // What's asked is a held call's PhoneAsk or Coach's tools batch, nothing else.
+        // What's asked is a held call's PhoneAsk, Coach's tools batch, a connection's approve, or a Card's confirm that
+        // tafs cloud let be signed (`ask_card`, from Coach's Card step alone), nothing else.
         assert!(asking.contains("fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, "));
         assert!(asking.contains("    Held(PhoneAsk),\n    Tools {\n        batch: String,"));
-        assert_eq!(asking.matches("asks::ask(").count(), 1);
+        assert_eq!(asking.matches("asks::ask(").count(), 2);
+        assert!(asking.contains("asks::ask(&words, &kept, &card, &mut calls)"));
+        assert_eq!(asking.matches("act: Some(act),").count(), 1);
+        let coach = include_str!("coach.rs");
+        assert_eq!(coach.matches("ask_phone::ask_card(").count(), 1);
+        let card = coach.find("ask_phone::ask_card(").unwrap();
+        let act = coach[..card].rfind("let Some(act) = ").unwrap();
+        assert!(coach[act..].starts_with("let Some(act) = tafs_core::signed::Act::confirm_draft("));
         assert!(asking.contains("asks::ask(&words, &kept, act2.act(), &mut calls)"));
     }
 
