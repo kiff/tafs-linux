@@ -230,7 +230,7 @@ fn signed_by_the_device_key_over_the_asks_own_post() {
 }
 
 #[test]
-fn any_paired_session_asks_and_kiff_says_whether_a_phone_paired_it() {
+fn any_session_with_a_device_key_asks_and_kiff_says_which_phone() {
     // Who may ask is the pairing's approved_by, whatever the mode: KIFF answers 403
     // no_phone_to_ask when no phone paired this computer.
     let key = DeviceKey::generate().to_kept();
@@ -250,7 +250,10 @@ fn any_paired_session_asks_and_kiff_says_whether_a_phone_paired_it() {
         paired: false,
         ..session(ApprovalMode::Phone, Some("t_acme"), &key)
     };
-    assert!(!may_ask(&signed_in));
+    assert!(
+        may_ask(&signed_in),
+        "signed in through the browser: KIFF knows its person's own phone"
+    );
 }
 
 #[test]

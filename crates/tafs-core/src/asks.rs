@@ -374,11 +374,11 @@ impl Ask {
     }
 }
 
-/// Whether this session may ask its phone: a paired computer, with a tenant and a device key to
-/// sign the ask, whatever its mode. Who may ask is KIFF's: the phone that paired this computer (the
-/// pairing's `approved_by`), or `403 no_phone_to_ask`.
+/// Whether this session may ask a phone: any with a tenant and a device key to sign the ask, whatever its mode and however it
+/// signed in. Who may ask, and which phone, is KIFF's alone: the one that paired this computer, or, for one signed in through
+/// the browser, its person's own; or `403 no_phone_to_ask`.
 pub fn may_ask(kept: &KeptSession) -> bool {
-    kept.paired && kept.tenant.as_deref().is_some_and(|t| !t.is_empty()) && kept.key().is_some()
+    kept.tenant.as_deref().is_some_and(|t| !t.is_empty()) && kept.key().is_some()
 }
 
 /// Where an ask is.
