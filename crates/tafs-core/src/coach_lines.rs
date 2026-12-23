@@ -786,6 +786,10 @@ pub enum CardState {
     Done,
     Declined,
     Failed(Option<String>),
+    /// It didn't go through, in tafs cloud's whole line for the owner, in their language.
+    Refused(String),
+    /// Nothing approved and nothing failed: tafs cloud answered it itself, with its line.
+    Noted(Option<String>),
 }
 
 /// `setupCardState`: the card's answer first; then planque's grant, failed or disconnected in
@@ -816,8 +820,15 @@ pub fn card_state(
         if a.text == "declined" || a.text == "not now" {
             return CardState::Declined;
         }
+        let line = a.words.as_deref().map(str::trim).filter(|l| !l.is_empty());
+        if a.noted() {
+            return CardState::Noted(line.map(str::to_string));
+        }
         if a.failed() {
-            return CardState::Failed(a.why());
+            return match (a.why(), line) {
+                (None, Some(line)) => CardState::Refused(line.into()),
+                (why, _) => CardState::Failed(why),
+            };
         }
     }
     if c.kind == Kind::SignIn
@@ -1274,6 +1285,17 @@ fn approval_lines(
             more: true,
             hint: Some(w.line("coach.shows_earlier_request")?),
         })
+    } else if let CardState::Noted(line) = &state {
+        Some(Outcome {
+            text: match line {
+                Some(line) => line.clone(),
+                None => w.line("coach.setup_changed_request_see_below")?,
+            },
+            tone: Tone::Dim,
+            mark: Mark::Minus,
+            more: true,
+            hint: Some(w.line("coach.shows_approval")?),
+        })
     } else if matches!(state, CardState::Done | CardState::Declined) {
         let declined = state == CardState::Declined;
         // A Card that was signed is named first, before Coach's title for the card.
@@ -1339,7 +1361,10 @@ fn approval_lines(
         match &state {
             CardState::Done => (w.line("coach.answer.approved_short")?, Tone::Ok),
             CardState::Declined => (w.line("coach.answer.declined_short")?, Tone::Dim),
-            CardState::Failed(_) => (w.line("coach.answer.failed_short")?, Tone::No),
+            CardState::Failed(_) | CardState::Refused(_) => {
+                (w.line("coach.answer.failed_short")?, Tone::No)
+            }
+            CardState::Noted(_) => (w.line("coach.earlier_request")?, Tone::Dim),
             CardState::NeedsYou => (w.line("coach.needs_you_approve")?, Tone::Amber),
         }
     };
@@ -1364,9 +1389,14 @@ fn approval_lines(
             Some(why) => w.get("coach.answer.failed_why", &[("value", why)])?,
             None => w.line("coach.did_not_go_through_nothing")?,
         }),
+        (CardState::Refused(line), false) => Some(line.clone()),
         _ => None,
     };
-    let asks = !replaced && matches!(state, CardState::NeedsYou | CardState::Failed(_));
+    let asks = !replaced
+        && matches!(
+            state,
+            CardState::NeedsYou | CardState::Failed(_) | CardState::Refused(_)
+        );
     // planque's re-ask of Setup's reads that this card is (no taf's Card, as on the phones): its
     // approve takes only a phone's approval key, so it's never offered here, whatever else holds,
     // and in its place the card says it can't be approved here (`REASK_CANT_APPROVE_HERE`).
@@ -1612,7 +1642,8 @@ fn approval_lines(
         } else {
             match state {
                 CardState::Done => Tone::Ok,
-                CardState::Failed(_) => Tone::No,
+                CardState::Failed(_) | CardState::Refused(_) => Tone::No,
+                CardState::Noted(_) => Tone::Line,
                 _ => Tone::Amber,
             }
         },
@@ -1699,7 +1730,7 @@ fn sign_in(
             hint: None,
         }),
         _ => {
-            let failure = matches!(state, CardState::Failed(_));
+            let failure = matches!(state, CardState::Failed(_) | CardState::Refused(_));
             // The phone draws a connection's ask while nobody has answered its request; one left half way or signed out
             // keeps the gate's line until a phone draws it.
             let grant = drafts.grants.and_then(|gs| {
@@ -1731,6 +1762,7 @@ fn sign_in(
                         Some(w.get("coach.answer.failed_why", &[("value", why)])?)
                     }
                     CardState::Failed(None) => Some(w.line("coach.answer.failed")?),
+                    CardState::Refused(line) => Some(line.clone()),
                     _ => None,
                 },
                 note: match &c.note {
@@ -3326,8 +3358,7 @@ mod tests {
             "key": "sess1#card"
         });
         if let Some(a) = answer {
-            card["answer"] =
-                json!({"state": "answered", "words": a, "at": "2026-10-16T12:00:40.000Z"});
+            card["answer"] = json!({"state": "answered", "words": a, "answer": a, "at": "2026-10-16T12:00:40.000Z"});
         }
         let mut c = crate::coach_send::Conversation::default();
         c.took(read(&json!({"messages": [], "components": [card]})), now());
@@ -4478,8 +4509,7 @@ mod tests {
             "key": "sess1#card"
         });
         if let Some(a) = answer {
-            card["answer"] =
-                json!({"state": "answered", "words": a, "at": "2026-10-16T12:00:40.000Z"});
+            card["answer"] = json!({"state": "answered", "words": a, "answer": a, "at": "2026-10-16T12:00:40.000Z"});
         }
         let mut c = crate::coach_send::Conversation::default();
         c.took(read(&json!({"messages": [], "components": [card]})), now());
@@ -4582,8 +4612,7 @@ mod tests {
                               "signs": {"card": false}},
                 "key": "sess1#card"
             });
-            card["answer"] =
-                json!({"state": "answered", "words": "approved", "at": "2026-10-16T12:00:40.000Z"});
+            card["answer"] = json!({"state": "answered", "words": "Approved", "answer": "approved", "at": "2026-10-16T12:00:40.000Z"});
             t.took(read(&json!({"messages": [], "components": [card]})), now());
             t.key_approves = true;
             t.drafts = c.drafts.clone();
@@ -4720,6 +4749,7 @@ mod tests {
         c.thread.components[0].answer = Some(crate::coach::CardAnswer {
             state: "answered".into(),
             words: "approved".into(),
+            settled: Some("approved".into()),
             by: None,
             outcome: None,
             at: None,
@@ -4877,6 +4907,47 @@ mod tests {
             [("a".to_string(), crate::tool_kinds::ToolKind::Read)].into(),
         );
         assert_eq!(approval_of(&c).card_on_phone, None);
+    }
+
+    /// The two cards of a real chat in German, as tafs cloud served them, and a no and a re-ask: each says what became of it,
+    /// in tafs cloud's own line, and none says "Approved".
+    #[test]
+    fn a_card_that_didnt_go_through_never_says_approved_in_any_language() {
+        let shown = |words: &str, settled: &str| {
+            let c = phone_ask_thread(
+                json!({}),
+                json!({"answer": {"state": "answered", "words": words, "answer": settled, "at": "2026-12-23T12:10:02.760Z"}}),
+            );
+            approval_of(&c)
+        };
+        let line = "Genehmigen · hat nicht geklappt: Google Sheets wartet noch auf seine eigene Genehmigung.";
+        for words in [line, "Genehmigen · hat nicht geklappt"] {
+            let a = shown(
+                words,
+                "failed: Google Sheets still waits for its own approval; ask for it first",
+            );
+            assert_eq!(
+                a.failed.as_deref(),
+                Some(words),
+                "the owner's line, not Coach's"
+            );
+            assert_eq!((a.folded.is_none(), a.stroke), (true, Tone::No));
+            assert_eq!(a.eyebrow, "Didn't go through");
+        }
+        let no = shown("Abgelehnt", "declined");
+        assert_eq!(
+            no.folded.map(|f| (f.tone, f.mark)),
+            Some((Tone::Dim, Mark::Minus))
+        );
+        let again = shown("Coach fragt noch einmal nach der App.", "asked again");
+        assert_eq!(again.failed, None);
+        assert_eq!(
+            again.folded.map(|f| (f.text, f.mark)),
+            Some(("Coach fragt noch einmal nach der App.".into(), Mark::Minus))
+        );
+        assert!(again.approve.is_none() && again.card_on_phone.is_none() && again.gate.is_none());
+        let yes = shown("Genehmigt", "approved");
+        assert_eq!(yes.folded.map(|f| f.mark), Some(Mark::Check));
     }
 
     /// Attack: a read comes without a card's marks, the card shrinks, and Refuse stands where Approve was. The same card
@@ -5224,7 +5295,7 @@ mod tests {
         // Answered, connected, re-asked, or a digest this computer didn't rebuild: none.
         let mut c = phone_ask_thread(
             json!({}),
-            json!({"answer": {"state": "answered", "words": "declined", "at": "2026-10-16T12:00:40.000Z"}}),
+            json!({"answer": {"state": "answered", "words": "Declined", "answer": "declined", "at": "2026-10-16T12:00:40.000Z"}}),
         );
         assert_eq!(approval_of(&c).phone_ask, None);
         c = phone_ask_thread(json!({}), json!({}));

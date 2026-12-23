@@ -989,6 +989,8 @@ pub struct Outcome {
 pub struct CardAnswer {
     pub state: String,
     pub words: String,
+    /// What it came to, in no language (`settledApprovalAnswer`): the words are in the owner's, and say nothing to this app.
+    pub settled: Option<String>,
     pub by: Option<String>,
     pub outcome: Option<Outcome>,
     pub at: Option<DateTime<Utc>>,
@@ -1000,6 +1002,7 @@ impl CardAnswer {
         Ok(CardAnswer {
             state: text_if(c, "state")?.unwrap_or_else(|| "answered".into()),
             words: text_if(c, "words")?.unwrap_or_default(),
+            settled: text_lenient(c, "answer").filter(|a| !a.trim().is_empty()),
             by: text_if(c, "by")?,
             outcome: field(c, "outcome").and_then(|o| {
                 let o = object(o).ok()?;
@@ -1222,6 +1225,8 @@ pub struct Answer {
     pub words: Option<String>,
 }
 
+const NOTED: &str = "noted";
+
 impl Answer {
     /// "[<type> <id>] <answer>", of a type the app knows.
     pub fn parse(message: &str) -> Option<Answer> {
@@ -1246,6 +1251,11 @@ impl Answer {
 
     pub fn failed(&self) -> bool {
         self.text.starts_with("failed")
+    }
+
+    /// Neither approved nor failed: tafs cloud answered the card itself (`asked again`, `rules first`), and says why.
+    pub fn noted(&self) -> bool {
+        self.text == NOTED
     }
 
     /// Why it failed, after "failed: ".
@@ -1472,7 +1482,9 @@ impl SetupThread {
     }
 
     /// A card's recorded answer in the form the cards read (`answer(_:to:)`): none for one that
-    /// stopped waiting with no answer, or that the owner wrote past.
+    /// stopped waiting with no answer, or that the owner wrote past. An approval and a sign-in are read from tafs cloud's
+    /// settled answer, which is in no language. Without one, only its exact English words say an outcome. **Nothing is
+    /// approved by default:** whatever this app can't read didn't go through, in tafs cloud's own words.
     pub fn recorded(recorded: &CardAnswer, c: &Component) -> Option<Answer> {
         if recorded.state != "answered" {
             return None;
@@ -1484,28 +1496,50 @@ impl SetupThread {
                 &words[i + " · it didn't go through: ".len()..]
             )
         });
+        let settled = recorded.settled.as_deref().map(str::trim);
         let text = match c.kind {
             Kind::Confirm => c
                 .options
                 .as_ref()
                 .and_then(|o| o.iter().find(|o| &o.label == words))
                 .map_or_else(|| words.clone(), |o| o.value.clone()),
-            Kind::Approval => failed.unwrap_or_else(|| {
-                if words == "Declined" {
-                    "declined".into()
-                } else {
-                    "approved".into()
+            Kind::Approval => match settled {
+                // Connected, its Card next: that approval went through.
+                Some("approved" | "connected") => "approved".into(),
+                Some("declined") => "declined".into(),
+                Some("asked again" | "rules first") => NOTED.into(),
+                Some(a) if a == "already approved" || a.starts_with("already approved:") => {
+                    "already approved".into()
                 }
-            }),
-            Kind::SignIn => failed.unwrap_or_else(|| {
-                if words == "Signed in" {
-                    "signed in".into()
-                } else {
-                    "not now".into()
-                }
-            }),
+                // The reason in it is written for Coach: the owner reads the words.
+                Some(_) => "failed".into(),
+                None => failed.unwrap_or_else(|| {
+                    match words.as_str() {
+                        "Approved" => "approved",
+                        "Already approved" => "already approved",
+                        "Declined" => "declined",
+                        _ => "failed",
+                    }
+                    .into()
+                }),
+            },
+            Kind::SignIn => match settled {
+                Some("signed in") => "signed in".into(),
+                Some(a) if a.starts_with("failed") => "failed".into(),
+                Some(_) => "not now".into(),
+                None => failed.unwrap_or_else(|| {
+                    if words == "Signed in" {
+                        "signed in".into()
+                    } else {
+                        "not now".into()
+                    }
+                }),
+            },
             Kind::Drive => {
-                if words.to_lowercase().starts_with("approved") {
+                if settled
+                    .unwrap_or(&words.to_lowercase())
+                    .starts_with("approved")
+                {
                     "approved".into()
                 } else {
                     "declined".into()
@@ -1513,7 +1547,7 @@ impl SetupThread {
             }
             // As tafs cloud keeps the event's words: approved, declined (Not now), or else as
             // they are, never read as either.
-            Kind::AppEvent => match words.trim().to_lowercase().as_str() {
+            Kind::AppEvent => match settled.unwrap_or(words.trim()).to_lowercase().as_str() {
                 "approved" => "approved".into(),
                 "declined" | "not now" => "declined".into(),
                 _ => words.clone(),
@@ -2072,6 +2106,7 @@ mod tests {
         let recorded = |words: &str| CardAnswer {
             state: "answered".into(),
             words: words.into(),
+            settled: None,
             by: None,
             outcome: None,
             at: None,
@@ -2088,6 +2123,80 @@ mod tests {
                 .text,
             "declined"
         );
+    }
+
+    /// Attack: the answer comes in the owner's language, and "Abgelehnt", "Refusé" or "Genehmigen · hat nicht geklappt" reads
+    /// as approved, since none of them is the English "Declined". The settled answer says it; without one, nothing this app
+    /// can't read is approved.
+    #[test]
+    fn an_answer_in_any_language_is_approved_only_when_it_was() {
+        let read = |kind: &str, words: &str, settled: Option<&str>| {
+            let c = Component::read(&json!({"type": kind, "id": "a"})).unwrap();
+            let a =
+                CardAnswer::read(&json!({"state": "answered", "words": words, "answer": settled}))
+                    .unwrap();
+            SetupThread::recorded(&a, &c).unwrap().text
+        };
+        for (words, settled, want) in [
+            ("Genehmigt", Some("approved"), "approved"),
+            (
+                "Outlook ist verbunden. Als Nächstes die Card.",
+                Some("connected"),
+                "approved",
+            ),
+            (
+                "Déjà approuvé",
+                Some("already approved"),
+                "already approved",
+            ),
+            (
+                "Schon genehmigt",
+                Some("already approved: the draft is signed"),
+                "already approved",
+            ),
+            ("Abgelehnt", Some("declined"), "declined"),
+            (
+                "Genehmigen · hat nicht geklappt",
+                Some("failed: Google Sheets waits"),
+                "failed",
+            ),
+            (
+                "Coach fragt noch einmal nach der App.",
+                Some("asked again"),
+                "noted",
+            ),
+            ("Zuerst die Regeln.", Some("rules first"), "noted"),
+            ("Genehmigt", Some("something new"), "failed"),
+            // The words say one thing in English and the answer another: the answer.
+            ("Approved", Some("declined"), "declined"),
+            // An older tafs cloud, with its words alone.
+            ("Approved", None, "approved"),
+            ("Already approved", None, "already approved"),
+            ("Declined", None, "declined"),
+            ("Approve · it didn't go through: no", None, "failed: no"),
+            ("Genehmigt", None, "failed"),
+            ("Abgelehnt", None, "failed"),
+            ("Refusé", None, "failed"),
+            ("", None, "failed"),
+        ] {
+            assert_eq!(
+                read("approval", words, settled),
+                want,
+                "{words} {settled:?}"
+            );
+        }
+        for (words, settled, want) in [
+            ("Angemeldet", Some("signed in"), "signed in"),
+            ("Hat nicht geklappt", Some("failed: no key"), "failed"),
+            ("Jetzt nicht", Some("not now"), "not now"),
+            ("Signed in", None, "signed in"),
+            ("Angemeldet", None, "not now"),
+        ] {
+            assert_eq!(read("sign_in", words, settled), want, "{words} {settled:?}");
+        }
+        assert_eq!(read("drive", "Genehmigt", Some("approved")), "approved");
+        assert_eq!(read("drive", "Abgelehnt", Some("declined")), "declined");
+        assert_eq!(read("drive", "Abgelehnt", None), "declined");
     }
 
     #[test]
