@@ -387,7 +387,7 @@ grants nothing: the phone reads the grant itself, shows it and signs only the sa
 is the digest this computer rebuilt and, for a grant with a profile, the profile's own hash
 (`jcs::digest`), in JCS bytes (`asks::grant_approve_body`); every ask holds a grant's approve to the
 session's own account before anything is signed (`asks::ask_for`). Only a card waiting on the
-person, not replaced, with no taf's Card (the phone's approve connects the app only), whose grant
+person, not replaced, with no taf's Card or one marked next (the phone's approve connects the app only), whose grant
 planque lists with the digest this computer rebuilt, still waiting on its approve
 (`Grant::pending_request`: pending, holding no sign-in), with no browser or planque's hosted one
 (the owner's own Chrome is paired on this computer, and a browser it can't read is never asked:
@@ -396,6 +396,15 @@ planque lists with the digest this computer rebuilt, still waiting on its approv
 Cancel; once it's over, how it ended, with Ask again after a decline, no answer or a change while
 it waited. Approved,
 the thread is read again, so the card's answer is the thread's, never the ask's word alone.
+
+A taf's own Card goes the same way where no key here signs it (`card_on_phone`, `ask_phone::card_box`): Approve tells tafs
+cloud first; when that says the step is this Card's to sign, KIFF's confirm of the draft, at the version drawn, is asked of the
+phone, which reads the draft for itself. Signed there, tafs cloud is told of the same tap again: it reads the Card in KIFF and
+gives the answer, so this app never says a Card is approved, and never has one signed twice. A card with a connection and the
+Card on it, the Card marked next, asks for the connection first. A Card with the person's own kinds isn't asked.
+
+Before a person's first taf's Card, its own page (`first_yes::card`): the Card in KIFF's lines, then the page on what a yes
+is, when it's unread. That page comes before the first yes of any kind, in the words for what signs it, here or on the phone.
 
 ### What the Card may do, by kind
 
