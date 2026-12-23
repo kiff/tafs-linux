@@ -138,16 +138,18 @@ pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {
     })
 }
 
-/// The grant the waiting approval names while the grants as read don't hold it: Coach asked for it
-/// after they were read, so its card has no words of what it asks until they're read again.
+/// The grant the waiting approval names while the grants as read don't hold it as it is now. Coach asked for it after they
+/// were read, so its card has no words of what it asks; or it was approved since, on the phone, and the card says that its
+/// connection is done while it's held here as still waiting.
 pub fn grant_unread<'a>(
     c: &'a Conversation,
     read: &[crate::connections::Grant],
 ) -> Option<&'a str> {
     let card = &waiting(c)?.component;
     let id = card.grant.as_deref().map(str::trim)?;
-    (card.kind == Kind::Approval && !id.is_empty() && !read.iter().any(|g| g.id == id))
-        .then_some(id)
+    let done = card.connection.as_ref().and_then(|x| x.done) == Some(true);
+    let held = read.iter().any(|g| g.id == id && (g.connected() || !done));
+    (card.kind == Kind::Approval && !id.is_empty() && !held).then_some(id)
 }
 
 impl SetupShape {

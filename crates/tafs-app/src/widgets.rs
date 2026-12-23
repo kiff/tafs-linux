@@ -133,6 +133,10 @@ fn weight_of(w: u16) -> gtk::pango::Weight {
 pub fn eyebrow(s: &str, amber: bool) -> gtk::Label {
     let l = gtk::Label::new(Some(&tafs_core::words::upper(s)));
     l.set_xalign(0.0);
+    // A taf's own name can be in it, and a label that doesn't wrap asks for its whole width: a long one pushed Coach's column
+    // past the window's edge, and cut every line in it.
+    l.set_wrap(true);
+    l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     in_layout_direction(&l);
     l.add_css_class("tafs-eyebrow");
     plain_if_ideographic(&l, s);

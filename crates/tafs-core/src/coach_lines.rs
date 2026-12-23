@@ -1388,11 +1388,12 @@ fn approval_lines(
         crate::setup_approval::offered(
             job
             // Its app is connected and tafs cloud marks this approval as the Card's (`signs.card`), which is how a card
-            // stands once its connection is made; or the card itself says the connection is done and the Card next.
+            // stands once its connection is made; or the card itself says that the connection is done, whatever is still held
+            // here of planque's list: the yes was given on the phone, after that was read.
             || (grant.is_some_and(|g| g.connected() && c.grant.as_deref() == Some(g.id.as_str()))
                 && signs.is_some_and(|s| s.card == Some(true)))
                 || (c.connection.as_ref().and_then(|x| x.done) == Some(true)
-                    && signs.is_some_and(|s| s.card_next())),
+                    && signs.is_some_and(|s| s.card.is_some())),
             c.draft.as_deref(),
             // A draft whose words only KIFF can give, sent with none, is never offered for signing.
             draft
@@ -4541,11 +4542,11 @@ mod tests {
         c.drafts.clear();
         let a = approval_of(&c);
         assert!(a.approve.is_none() && a.gate.is_some());
-        // The connection not made yet (its approval is the phone's), or the Card not next.
+        // The connection not made yet (its approval is the phone's), or no mark of what's signed.
         for (connection, signs) in [
             (json!({"done": false}), json!({"card": false})),
             (json!(null), json!({"card": false})),
-            (json!({"done": true}), json!({"card": true})),
+            (json!(null), json!({"card": true})),
             (json!({"done": true}), json!(null)),
         ] {
             let mut card = json!({
@@ -4644,6 +4645,48 @@ mod tests {
                 assert!(a.card_on_phone.is_none() && a.approve.is_none());
             }
         }
+    }
+
+    /// Attack: the connection is approved on the phone while this computer still holds it as waiting. The card says it's done
+    /// and marks the Card as what's signed, so its button stands, and planque's list is read again.
+    #[test]
+    fn a_connection_approved_on_the_phone_leaves_the_card_its_button() {
+        let card = |done: Value| {
+            json!({
+                "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+                "component": {"type": "approval", "id": "card", "grant": "g1", "draft": "drf_s1",
+                              "waits": "owner", "connection": done,
+                              "signs": {"card": true, "takes": "fingerprint"}},
+                "key": "sess1#card"
+            })
+        };
+        let mut c = crate::coach_send::Conversation::default();
+        let done = json!({"done": true, "words": "Google Sheets is connected"});
+        c.took(
+            read(&json!({"messages": [], "components": [card(done)]})),
+            now(),
+        );
+        let mut held = grant("pending", json!({"signed_in": true}));
+        held.id = "g1".into();
+        c.grants = Some(vec![held.clone()]);
+        c.drafts.insert("drf_s1".into(), draft("draft"));
+        let a = approval_of(&c);
+        assert!(a.card_on_phone.is_some() && a.phone_ask.is_none());
+        let stale = |c: &crate::coach_send::Conversation| {
+            crate::setup_shape::grant_unread(c, c.grants.as_deref().unwrap()).map(str::to_string)
+        };
+        assert_eq!(stale(&c), Some("g1".into()), "read again");
+        held.status = "connected".into();
+        c.grants = Some(vec![held]);
+        assert_eq!(stale(&c), None);
+        // Not done, by the card: a waiting connection is what it is, and isn't read again and again.
+        c.took(
+            read(&json!({"messages": [], "components": [card(Value::Null)]})),
+            now(),
+        );
+        c.grants.as_mut().unwrap()[0].status = "pending".into();
+        assert_eq!(stale(&c), None);
+        assert!(approval_of(&c).card_on_phone.is_none());
     }
 
     /// Attack: the owner approves on their phone long after they last wrote. The chat is followed while the card waits, and
