@@ -4799,6 +4799,25 @@ mod tests {
                 if m.groups[0].lines[0].words.starts_with("Connects Mail")),
             "the Card is drawn whole, its apps first"
         );
+        // planque lists a request with its words in this reader's language, and its digest covers them (`digest_v` 2), while
+        // the draft holds the request's own: the same yes, in any language.
+        for (lang, text) in [
+            ("fr", "Se connecter à Mail."),
+            ("de", "Mit Mail verbinden."),
+        ] {
+            let mut listed = row["grant"].clone();
+            listed["digest_v"] = json!(2);
+            listed["lang"] = json!(lang);
+            listed["text"] = json!(text);
+            let covers = crate::connections::digest_covers(&listed).unwrap();
+            listed["digest"] = json!(crate::jcs::digest(&covers).unwrap());
+            assert_ne!(listed["digest"], row["grant"]["digest"]);
+            let mut c = job(&row["draft"]);
+            let body = json!({"grants": [listed]}).to_string();
+            c.grants = crate::connections::Grant::read_all(body.as_bytes());
+            assert!(c.grants.as_ref().unwrap()[0].digest_matches);
+            assert!(approval_of(&c).card_on_phone.is_some(), "{lang}");
+        }
         let mut fewer = row["draft"].clone();
         fewer["category_lines"].as_array_mut().unwrap().pop();
         assert_eq!(approval_of(&job(&fewer)).card_on_phone, None);

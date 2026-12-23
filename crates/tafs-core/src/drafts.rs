@@ -560,8 +560,8 @@ impl AgentDraft {
         })
     }
 
-    /// Whether approving this draft connects `g` too, as it stands now: still a draft, naming `g` at the digest planque has
-    /// for it, with a line of KIFF's for each app it connects, so what's signed is what was read. Read from KIFF's draft and
+    /// Whether approving this draft connects `g` too, as it stands now: still a draft, naming `g` at the digest its request has at planque now
+    /// (the request alone, the same in every language), with a line of KIFF's for each app it connects, so what's signed is what was read. Read from KIFF's draft and
     /// never from the card's marks, which differ by the computer that asks.
     pub fn connects(&self, g: &crate::connections::Grant) -> bool {
         let said = self
@@ -575,7 +575,7 @@ impl AgentDraft {
             && self
                 .connections
                 .iter()
-                .any(|c| c.grant == g.id && c.digest == g.digest)
+                .any(|c| c.grant == g.id && Some(&c.digest) == g.request_digest.as_ref())
     }
 
     pub fn confirmed(&self) -> bool {

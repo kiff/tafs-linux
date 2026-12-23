@@ -239,6 +239,9 @@ pub struct Grant {
     /// Whether `digest` is the hash of what it covers as planque sent it (`digestCovers`): set
     /// only by planque's read (`read_all`), never from a sample.
     pub digest_matches: bool,
+    /// The digest of the request alone, as this computer rebuilt it. `digest` covers its words in this reader's language too
+    /// (`digest_v` 2), so another device's differs; a draft names a connection by this one, the same in every language.
+    pub request_digest: Option<String>,
     /// The connection's `kiff.profile.v1` in its request, as planque sent it: KIFF's words are
     /// read for it.
     pub profile: Option<Value>,
@@ -378,6 +381,7 @@ impl Grant {
             provider: text_if(o, "provider")?,
             agent_name: text_if(o, "agent_name")?,
             digest_matches: false,
+            request_digest: None,
             profile: None,
             setup_reads_ask: SetupReadsAsk::read(field(o, "setup_reads_ask")),
         })
@@ -397,6 +401,7 @@ impl Grant {
                 continue;
             }
             g.profile = raw.get("request").and_then(|r| r.get("profile")).cloned();
+            g.request_digest = raw.get("request").and_then(|r| crate::jcs::digest(r).ok());
             g.digest_matches = digest_covers(raw)
                 .and_then(|c| crate::jcs::digest(&c).ok())
                 .is_some_and(|d| d == g.digest);
