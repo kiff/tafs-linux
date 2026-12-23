@@ -617,6 +617,8 @@ fn redraw(b: &glib::WeakRef<gtk::Box>, w: &Rc<WordBook>, act: &What, languages: 
     }
     if let Some((b, act, languages)) = now {
         draw(&b, w, &act, &languages);
+        // Its lines and Cancel take more room than its button did, at the chat's foot, under the round arrow.
+        crate::chat::bring_clear(&b);
     }
 }
 

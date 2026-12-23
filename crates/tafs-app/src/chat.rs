@@ -1109,6 +1109,7 @@ impl Jump {
             scroller.vadjustment().connect_changed(move |adj| {
                 if let Some(j) = jw.upgrade() {
                     j.place_wanted(adj);
+                    j.keep_room();
                     j.keep_following();
                     j.refresh();
                 }
@@ -1375,6 +1376,25 @@ impl Jump {
         (f64::from(room.height()) - want).abs() < 2.0
     }
 
+    /// The thread's length changed: the room is what the pinned turn leaves of the view again, whenever the layout that changed
+    /// it came. Sized only at set moments after a draw, one laid out later stayed a whole view, and a short chat scrolled away
+    /// to an empty screen.
+    fn keep_room(self: &std::rc::Rc<Self>) {
+        let j = std::rc::Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(j) = j.upgrade() else { return };
+            let Some(pinned) = j.pinned_widget() else {
+                return;
+            };
+            if j.room.borrow().is_none() || j.room_fits() {
+                return;
+            }
+            let held = j.held.replace(true);
+            j.size_room(&pinned);
+            j.held.set(held);
+        });
+    }
+
     /// `pinToTop`: the pinned message at the top of the view, once its room is laid out, and
     /// again as the rows settle, unless the owner has scrolled meanwhile.
     fn pin_to_top(self: &std::rc::Rc<Self>, widget: gtk::Widget) {
@@ -1522,6 +1542,44 @@ fn content(scroller: &gtk::ScrolledWindow) -> Option<gtk::Widget> {
     }
 }
 
+/// What floats over a chat's foot, the round arrow and the pill for what waits, with a margin over it.
+const FLOATING: f64 = 116.0;
+
+/// Where to scroll so that something whose top is in view stands clear of what floats over the chat's foot: none when it
+/// does already, or when the owner is reading somewhere else. Its top never leaves the view for it.
+fn lift(top: f64, h: f64, value: f64, page: f64) -> Option<f64> {
+    let seen = h > 0.0 && top >= value && top < value + page;
+    let to = (top + h + FLOATING - page).min(top);
+    (seen && to > value + 0.5).then_some(to)
+}
+
+/// `widget`, grown under the person's own press, brought clear of what floats over its chat (`lift`), once it's laid out.
+pub fn bring_clear(widget: &impl IsA<gtk::Widget>) {
+    let w = widget.clone().upcast::<gtk::Widget>().downgrade();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(100), move || {
+        let Some(w) = w.upgrade() else { return };
+        let Some(scroller) = w
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>()
+        else {
+            return;
+        };
+        let at = content(&scroller)
+            .and_then(|c| w.compute_point(&c, &gtk::graphene::Point::new(0.0, 0.0)));
+        let adj = scroller.vadjustment();
+        if let Some(to) = at.and_then(|at| {
+            lift(
+                f64::from(at.y()),
+                f64::from(w.height()),
+                adj.value(),
+                adj.page_size(),
+            )
+        }) {
+            adj.set_value(to.min(adj.upper() - adj.page_size()));
+        }
+    });
+}
+
 /// Whether a card at `top` in the thread, `h` high, has no part in the view.
 fn out_of_view(top: f64, h: f64, value: f64, page: f64) -> bool {
     h > 0.0 && (top + h <= value || top >= value + page)
@@ -1578,7 +1636,7 @@ fn launch(over: &gtk::Widget, address: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::out_of_view;
+    use super::{lift, out_of_view};
 
     /// A card 1,000 high at 400 in a thread, the view 700 high: any part of it in view is in view.
     #[test]
@@ -1593,6 +1651,25 @@ mod tests {
         }
         assert!(out_of_view(700.0, 100.0, 0.0, 700.0), "just below");
         assert!(!out_of_view(0.0, 0.0, 500.0, 700.0), "not laid out yet");
+        // An ask that opened at the view's foot is lifted clear of what floats there, and no further.
+        assert_eq!(lift(600.0, 100.0, 0.0, 700.0), Some(116.0));
+        assert_eq!(lift(400.0, 100.0, 0.0, 700.0), None, "clear already");
+        assert_eq!(
+            lift(900.0, 100.0, 0.0, 700.0),
+            None,
+            "they're reading above it"
+        );
+        assert_eq!(
+            lift(100.0, 100.0, 500.0, 700.0),
+            None,
+            "they're reading below it"
+        );
+        assert_eq!(
+            lift(300.0, 900.0, 0.0, 700.0),
+            Some(300.0),
+            "its top stays in view"
+        );
+        assert_eq!(lift(0.0, 0.0, 0.0, 700.0), None, "not laid out yet");
     }
 
     /// The places compared with the scroll are the thread's own, everywhere here: in the scroller's child they move with it.
