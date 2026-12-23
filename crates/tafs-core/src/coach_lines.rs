@@ -5366,10 +5366,8 @@ mod tests {
             "component": {"type": "notice", "id": "rules_list", "text": text, "rules": [{"tool": "a"}, {"tool": "b"}]}})
         };
 
-        let (options, unseen) = confirm_of(json!([
-            notice("Read your Outlook mail, and only read it:"),
-            confirm.clone()
-        ]));
+        // No notice of its own above it.
+        let (options, unseen) = confirm_of(json!([confirm.clone()]));
         assert_eq!(options, [("Change them".to_string(), "change".to_string())]);
         assert_eq!(
             unseen.as_deref(),

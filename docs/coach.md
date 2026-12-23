@@ -200,8 +200,8 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   Markdown as formatting, under "Worked for 1 min 1 s ›", which opens its steps in Coach's words.
 - **Agree only under rules drawn above it,** as tafs cloud checks at Agree and every app does
   (`SetupThread::may_agree`): a confirm that offers Agree must name a notice (`agrees`) drawn in the same
-  chat at or before it, carrying a `rules` list and a row that shows for each rule (one row at least), and tafs cloud
-  must say so too (`agreeable` on the confirm). Otherwise
+  chat at or before it, carrying a `rules` list, and tafs cloud must say its text has each rule
+  (`agreeable` on the confirm): this app doesn't count the rows again. Otherwise
   it has no Agree, says the rules didn't come through (`coach.rules_not_shown`) with Try again, which reads the thread
   again, and keeps its other choices ("Change them"), which agree to nothing.
 - **KIFF's rows on a rules notice** (kiff/tafs docs/coach.md, "The notice's rows"; `Component::agreeable_rows`,
@@ -212,7 +212,7 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   left empty dropped. A notice with `lines_error`, no `rows_digest`, no Cards, a Card with no line that draws, or no
   rules list draws no rows, and its confirm offers no Agree. A row key of another shape fails the card, as the
   iPhone's decoder does; a rule's heading of another shape is none. Over a notice served with KIFF's rows, drawn
-  means its rows are; over one served as before, a row of its text for each rule.
+  means its rows are; over one served as before, its text.
 - **An Agree over KIFF's rows** sends the digest of the rows drawn when the confirm was drawn
   (`SetupThread::drawn_digest`, `rows_digest`), never rows read in after, with this computer's planque read proof
   signed for it then (`Planque-Device-Signature`, `kiff::cloud_send_proof`): tafs cloud builds the rows again from
