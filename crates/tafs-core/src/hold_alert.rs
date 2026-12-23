@@ -25,7 +25,12 @@ pub struct Lines {
 /// "Rae needs you" / "Refund order 42, €150.00 · Over €50 each. Answer by 14:05. Nothing is sent
 /// until you approve.": the taf's name when it's known, the deadline in the account's zone (with
 /// the zone's short name when this computer's clock differs then).
-pub fn lines(w: &WordBook, hold: &CardException, taf: Option<&str>) -> Result<Lines, WordsError> {
+pub fn lines<N: chrono::TimeZone>(
+    w: &WordBook,
+    hold: &CardException,
+    taf: Option<&str>,
+    now: &chrono::DateTime<N>,
+) -> Result<Lines, WordsError> {
     let call = held::held(w, hold, "")?;
     // As the Needs you card: a money call's amount is KIFF's own (`moves`), its text when KIFF
     // read it and that it couldn't when it couldn't, never a figure worked out here; with no
@@ -56,7 +61,7 @@ pub fn lines(w: &WordBook, hold: &CardException, taf: Option<&str>) -> Result<Li
                 ("why", &call.reason),
                 (
                     "zone",
-                    &crate::account_time::zoned_short_time(w.language(), &call.expires_at),
+                    &crate::account_time::answer_by(w.language(), &call.expires_at, now),
                 ),
             ],
         )?,
@@ -204,7 +209,7 @@ mod tests {
     fn a_hold_is_worded_as_the_ipads() {
         let w = words("en");
         let h = &holds()[0];
-        let l = lines(&w, h, Some("Rae")).unwrap();
+        let l = lines(&w, h, Some("Rae"), &chrono::Utc::now()).unwrap();
         assert_eq!(l.title, "Rae needs you");
         assert!(
             l.body.ends_with("Nothing is sent until you approve."),
@@ -219,7 +224,10 @@ mod tests {
             l.body
         );
         assert_eq!(l.hold, h.id);
-        assert_eq!(lines(&w, h, None).unwrap().title, "A taf needs you");
+        assert_eq!(
+            lines(&w, h, None, &chrono::Utc::now()).unwrap().title,
+            "A taf needs you"
+        );
         // Named: the taf whose agent held it, else Coach for `setup`, else none.
         let tafs = [(h.subject.as_str(), "Rae")];
         assert_eq!(named(&w, h, tafs).unwrap().as_deref(), Some("Rae"));
@@ -230,8 +238,8 @@ mod tests {
         };
         assert_eq!(named(&w, &coach, []).unwrap().as_deref(), Some("Coach"));
         for lang in crate::words::SHIPPED {
-            lines(&words(lang), h, Some("Rae")).unwrap();
-            lines(&words(lang), h, None).unwrap();
+            lines(&words(lang), h, Some("Rae"), &chrono::Utc::now()).unwrap();
+            lines(&words(lang), h, None, &chrono::Utc::now()).unwrap();
         }
     }
 

@@ -1834,6 +1834,7 @@ fn card(
     listed: &[Listed],
     mode: Mode,
     drafts: Drafts,
+    now: DateTime<Utc>,
 ) -> Result<Option<Card>, WordsError> {
     let c = &shown.component;
     Ok(Some(match c.kind {
@@ -2023,7 +2024,7 @@ fn card(
                         "needs_you.answer_by",
                         &[(
                             "time",
-                            &crate::account_time::zoned_short_time(w.language(), at),
+                            &crate::account_time::answer_by(w.language(), at, &now),
                         )],
                     )?),
                     None => None,
@@ -2508,7 +2509,7 @@ fn lines_while(
                 }
             }
             Item::Component(c) => {
-                if let Some(card) = card(w, thread, c, listed, mode, drafts)? {
+                if let Some(card) = card(w, thread, c, listed, mode, drafts, now)? {
                     out.push(Line::Card {
                         card_ref: c.card_ref(),
                         card,

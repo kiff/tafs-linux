@@ -50,7 +50,15 @@ fn home_reads_as_the_ipad_reads_it() {
     assert_eq!(line.as_deref(), Some("€800 left today of €1,000"));
     // tafs cloud flags Rae's work (`work.attention`), so the Overview says what went wrong in
     // place of its next run; its last result is when it last ran, else nothing yet.
-    let o = overview::lines(&w, &[home::overview_taf(w.language(), &rae)], &[], 0, "").unwrap();
+    let o = overview::lines(
+        &w,
+        &[home::overview_taf(w.language(), &rae)],
+        &[],
+        0,
+        "",
+        chrono::Local::now(),
+    )
+    .unwrap();
     assert_eq!(
         o.rows[0].now,
         "Its last 2 checks found work too big for one run, so nothing ran"
@@ -1389,7 +1397,15 @@ fn homes_labels_on_the_overview() {
     assert_eq!(none.labels_all(), None);
     let rae = home::taf(&w, &none.tafs[0]).unwrap();
     assert!(rae.labels.is_empty(), "missing is none");
-    let o = overview::lines(&w, &[home::overview_taf(w.language(), &rae)], &[], 0, "").unwrap();
+    let o = overview::lines(
+        &w,
+        &[home::overview_taf(w.language(), &rae)],
+        &[],
+        0,
+        "",
+        chrono::Local::now(),
+    )
+    .unwrap();
     let o = overview::with_labels(&w, o, none.labels(), None, None).unwrap();
     assert!(o.labels.is_empty() && o.rows[0].labels.is_empty());
     assert_eq!(o.labels_all, w.line("home.labels_all").unwrap());
@@ -1411,7 +1427,7 @@ fn homes_labels_on_the_overview() {
         .iter()
         .map(|t| home::overview_taf(w.language(), &home::taf(&w, t).unwrap()))
         .collect();
-    let o = overview::lines(&w, &tafs, &[], 0, "").unwrap();
+    let o = overview::lines(&w, &tafs, &[], 0, "", chrono::Local::now()).unwrap();
     let o = overview::with_labels(&w, o, h.labels(), h.labels_all().as_deref(), None).unwrap();
     let chips: Vec<_> = o.rows.iter().map(|r| r.labels.join(" ")).collect();
     assert_eq!(
@@ -2123,7 +2139,15 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
         let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
         let t = home::taf(&w, &h.tafs[0]).unwrap();
         assert_eq!(home::row(&t).face, face, "{state}");
-        let o = overview::lines(&w, &[home::overview_taf(w.language(), &t)], &[], 0, "").unwrap();
+        let o = overview::lines(
+            &w,
+            &[home::overview_taf(w.language(), &t)],
+            &[],
+            0,
+            "",
+            chrono::Local::now(),
+        )
+        .unwrap();
         assert_eq!(o.rows[0].face, face, "{state}");
     }
     // Flagged (`work.attention`): a working or idle taf has no state face of its own, and its
@@ -2154,7 +2178,15 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
             !gives_way,
             "flagged {state}'s sidebar keeps its words"
         );
-        let o = overview::lines(&w, &[home::overview_taf(w.language(), &t)], &[], 0, "").unwrap();
+        let o = overview::lines(
+            &w,
+            &[home::overview_taf(w.language(), &t)],
+            &[],
+            0,
+            "",
+            chrono::Local::now(),
+        )
+        .unwrap();
         assert_eq!(o.rows[0].face, face, "flagged {state}");
         // Only working and idle give way to the line; the others keep their own words.
         assert_eq!(
@@ -2307,6 +2339,7 @@ fn a_held_call_s_answer_by_time_is_in_the_language_s_own_digits() {
         std::slice::from_ref(&call),
         1,
         "",
+        call.expires_at.with_timezone(&chrono::Local) - chrono::Duration::seconds(577),
     )
     .unwrap();
     let by = &o.held[0].answer_by;

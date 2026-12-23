@@ -416,7 +416,7 @@ pub fn lines(
                     ("reason", &call.reason),
                     (
                         "time",
-                        &crate::account_time::short_time(w.language(), &call.expires_at),
+                        &crate::account_time::short_answer_by(w.language(), &call.expires_at, &now),
                     ),
                     ("nothing_sent", &w.line("needs_you.nothing_sent")?),
                 ],

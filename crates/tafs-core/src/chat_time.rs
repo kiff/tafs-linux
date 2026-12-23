@@ -112,6 +112,37 @@ pub fn dated(language: &str, day: NaiveDate, with_year: bool) -> String {
     made.unwrap_or_else(|_| day.format("%Y-%m-%d").to_string())
 }
 
+/// A day and its time together, short, in the language's own order and on the clock asked for
+/// (`EEEdMMM` with the time: "Thu, Dec 19, 14:05", "jeu. 19 déc., 14:05", "12月19日(木) 14:05"), for a
+/// moment that isn't today. Never the year: an answer-by is at most a week away.
+pub fn dated_time(language: &str, at: chrono::NaiveDateTime, twenty_four: bool) -> String {
+    let fallback = || {
+        format!(
+            "{} {}",
+            at.format("%Y-%m-%d"),
+            time_of(language, at.time(), twenty_four)
+        )
+    };
+    let (Ok(d), Ok(t)) = (
+        icu::calendar::Date::try_new_iso(at.year(), at.month() as u8, at.day() as u8),
+        icu::time::Time::try_new(at.hour() as u8, at.minute() as u8, 0, 0),
+    ) else {
+        return fallback();
+    };
+    let mut prefs = DateTimeFormatterPreferences::from(&crate::locale::locale(language));
+    prefs.hour_cycle = Some(if twenty_four {
+        HourCycle::H23
+    } else {
+        HourCycle::H12
+    });
+    match DateTimeFormatter::try_new(prefs, fieldsets::MDE::medium().with_time_hm()) {
+        Ok(f) => f
+            .format(&icu::time::DateTime { date: d, time: t })
+            .to_string(),
+        Err(_) => fallback(),
+    }
+}
+
 /// Whether the item at `i` starts a day: the first one, or the first on a later day than the one
 /// before. `days`: each item's day, in the account's zone (`account_time::day`).
 pub fn starts_day(days: &[NaiveDate], i: usize) -> bool {

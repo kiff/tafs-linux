@@ -224,7 +224,9 @@ pub fn build(
     first: Selection,
 ) -> Shell {
     let sample = model.mode == tafs_core::sidebar::Mode::Sample;
-    let lines = model.lines(&w).unwrap_or_else(|e| panic!("{e}"));
+    let lines = model
+        .lines(&w, chrono::Local::now())
+        .unwrap_or_else(|e| panic!("{e}"));
     let now = Rc::new(RefCell::new(Now::of(model, lines, screens)));
     let first_read = now.borrow().clone();
     let lines = &first_read.lines;
@@ -817,7 +819,7 @@ pub fn build(
             screens.clone(),
         );
         Rc::new(move |model: &SidebarModel, read: Screens| {
-            let Ok(lines) = model.lines(&w) else {
+            let Ok(lines) = model.lines(&w, chrono::Local::now()) else {
                 return;
             };
             let at = Now::of(model, lines, read);
