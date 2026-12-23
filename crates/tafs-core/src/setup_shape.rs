@@ -102,6 +102,23 @@ fn wrote_since(thread: &SetupThread, at: chrono::DateTime<chrono::Utc>) -> bool 
         .any(|m| m.from == crate::coach::From::Owner && m.at > at)
 }
 
+/// The approval that waits came without tafs cloud's marks (`signs`): it couldn't read planque's request in time, so what an
+/// approve would sign isn't known yet. Nothing can be offered on it, and it's read again: it isn't that this computer can't.
+pub fn unmarked(c: &Conversation) -> bool {
+    waiting(c).is_some_and(|s| {
+        let card = &s.component;
+        card.kind == Kind::Approval
+            && card.grant.as_deref().is_some_and(|g| !g.trim().is_empty())
+            && card.signs.is_none()
+    })
+}
+
+/// How long until such an approval is read again, after `tries` reads that brought no mark: sooner first, then less often,
+/// and none after about three minutes.
+pub fn marks_again(tries: u32) -> Option<std::time::Duration> {
+    (tries < 6).then(|| std::time::Duration::from_secs(3 << tries))
+}
+
 /// `setupWaiting`: the card waiting for the owner, if any: the latest approval not answered, or a
 /// question or sign-in not answered or written past. One answered here isn't.
 pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {

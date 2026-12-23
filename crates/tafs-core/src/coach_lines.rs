@@ -4599,6 +4599,13 @@ mod tests {
                 (!key, key)
             );
             assert_eq!(a.phone_ask, None, "its connection is made");
+            // tafs cloud couldn't read the request in time: the card has no mark. Nothing's offered, and it's read again.
+            assert!(!crate::setup_shape::unmarked(&c));
+            let mut late = thread(Value::Null, "connected");
+            late.key_approves = key;
+            assert!(crate::setup_shape::unmarked(&late));
+            let a = approval_of(&late);
+            assert!(a.card_on_phone.is_none() && a.approve.is_none());
             // K4: the draft not read. K3: its app not connected yet. And a connection nobody listed.
             c.drafts.clear();
             assert!(approval_of(&c).card_on_phone.is_none() && approval_of(&c).approve.is_none());
@@ -4615,6 +4622,92 @@ mod tests {
                 assert!(a.card_on_phone.is_none() && a.approve.is_none());
             }
         }
+    }
+
+    /// Attack: the owner approves on their phone long after they last wrote. The chat is followed while the card waits, and
+    /// its answer and Coach's work on it each begin the reads again.
+    #[test]
+    fn a_yes_given_on_the_phone_is_followed_as_a_message_is() {
+        use crate::follow::{COACH_CARD_WINDOW, COACH_WINDOW, TICK};
+        let mut c = card_step_thread();
+        assert_eq!(c.followed_for(), COACH_CARD_WINDOW);
+        let mut polls = crate::coach_send::polls();
+        let mut reads = |c: &crate::coach_send::Conversation, secs: u64| {
+            polls.lasts(c.followed_for());
+            let mut n = 0;
+            for _ in 0..secs * 2 {
+                if polls.tick(TICK, c.moved_by(), 0.5) {
+                    polls.read(&c.thread, 0.5);
+                    n += 1;
+                }
+            }
+            n
+        };
+        // Twenty minutes waiting, and it's still read.
+        assert!(reads(&c, 1200) > 30);
+        assert!(reads(&c, 60) > 0);
+        let waiting = c.moved_by();
+        c.thread.working_run = Some("run9".into());
+        assert_ne!(c.moved_by(), waiting, "Coach at work");
+        assert!(reads(&c, 10) > 0);
+        let working = c.moved_by();
+        c.thread.working_run = None;
+        c.thread.components[0].answer = Some(crate::coach::CardAnswer {
+            state: "answered".into(),
+            words: "approved".into(),
+            by: None,
+            outcome: None,
+            at: None,
+        });
+        assert_ne!(c.moved_by(), working, "answered");
+        assert_eq!(c.followed_for(), COACH_WINDOW);
+        assert!(reads(&c, 10) > 0);
+        // Then it's quiet, and ends.
+        reads(&c, 400);
+        assert_eq!(reads(&c, 600), 0);
+    }
+
+    /// Attack: a read comes without a card's marks, the card shrinks, and Refuse stands where Approve was. The same card
+    /// keeps them; another draft, another request or an answered card doesn't.
+    #[test]
+    fn a_card_keeps_its_marks_when_a_read_comes_without_them() {
+        let thread = |draft: &str, signs: Value, wider: Value| {
+            read(&json!({"messages": [], "components": [{
+                "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+                "component": {"type": "approval", "id": "card", "grant": "g1", "draft": draft,
+                              "waits": "owner", "signs": signs, "wider": wider},
+                "key": "sess1#card"
+            }]}))
+        };
+        let marked = json!({"card": false, "takes": "tap", "words": "Its Card comes next"});
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(
+            thread(
+                "d1",
+                marked.clone(),
+                json!({"words": "Wider than the job."}),
+            ),
+            now(),
+        );
+        let first = c.thread.components[0].component.clone();
+        c.took(thread("d1", Value::Null, Value::Null), now());
+        assert_eq!(c.thread.components[0].component, first, "as it was");
+        assert!(!crate::setup_shape::unmarked(&c));
+        // New marks are taken at once.
+        c.took(
+            thread(
+                "d1",
+                json!({"card": true, "takes": "fingerprint"}),
+                Value::Null,
+            ),
+            now(),
+        );
+        let signs = c.thread.components[0].component.signs.clone().unwrap();
+        assert_eq!(signs.card, Some(true));
+        assert!(c.thread.components[0].component.wider.is_none());
+        // Drafted again: the old draft's marks say nothing of the new one.
+        c.took(thread("d2", Value::Null, Value::Null), now());
+        assert!(crate::setup_shape::unmarked(&c));
     }
 
     /// Attack: the Card changes while its page is open, and the press signs a version nobody read. What's pressed must be

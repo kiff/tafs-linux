@@ -40,6 +40,10 @@ pub const CHAT_WINDOW: Duration = Duration::from_secs(120);
 /// of 3 s).
 pub const COACH_WINDOW: Duration = Duration::from_secs(300);
 
+/// How long Coach's thread is followed while a card of it waits that the owner's phone may answer: nothing else tells this
+/// computer. As Windows' half hour.
+pub const COACH_CARD_WINDOW: Duration = Duration::from_secs(1800);
+
 /// The local tick the app checks `Follow` on. It reads nothing by itself.
 pub const TICK: Duration = Duration::from_millis(500);
 
@@ -114,6 +118,11 @@ impl<T: PartialEq + Clone> Follow<T> {
             self.seen = Some(thread.clone());
         }
         self.due = self.since + jitter(self.step(), r);
+    }
+
+    /// How long the thread is followed from now on, from the same beginning.
+    pub fn lasts(&mut self, window: Duration) {
+        self.window = window;
     }
 
     /// The window was seen again after it wasn't: read at the next tick, from the first step.
