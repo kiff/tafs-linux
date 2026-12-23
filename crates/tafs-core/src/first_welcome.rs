@@ -15,7 +15,7 @@ pub const PATH: &str = "/v1/me/welcome";
 /// How long the app waits for the read after a sign-in that worked: past it, no welcome, and the
 /// app opens, so a slow tafs cloud never holds the person. Windows' wait (`Welcome.Wait`); one
 /// number for every app is the shared flow's open question.
-pub const WAIT: Duration = Duration::from_secs(4);
+pub const WAIT: Duration = Duration::from_secs(2);
 
 /// What Let's go sends: nothing more than that it was seen.
 pub const SEEN_BODY: &[u8] = b"{}";

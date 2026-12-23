@@ -256,6 +256,7 @@ fn the_welcome_follows_the_file() {
             "reads",
             "lets_go",
             "starts",
+            "decided_within_ms",
             "first_card",
             "yes",
             "open",
@@ -326,6 +327,12 @@ fn the_welcome_follows_the_file() {
         lets_go += 1;
     }
     assert!(lets_go >= 3, "the file's Let's go cases: {lets_go}");
+
+    // Every app has decided by then, so nobody waits longer here.
+    assert_eq!(
+        tafs_core::first_welcome::WAIT.as_millis(),
+        u128::from(file["decided_within_ms"].as_u64().unwrap())
+    );
 
     // `pages` is read whole by `first_pages`, whose tests hold its order and where each button leads.
     let (mut shown, mut tapped) = (0, 0);
