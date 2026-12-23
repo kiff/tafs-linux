@@ -230,6 +230,23 @@ fn grant_ask(
     })
 }
 
+impl CoachLines {
+    /// The requests drawn as not read yet ([`ApprovalLines::unread`]).
+    pub fn unread(&self) -> Vec<&str> {
+        self.lines
+            .iter()
+            .filter_map(|l| match l {
+                Line::Card { card, .. } => match card {
+                    Card::Approval(a) => a.unread.as_deref(),
+                    Card::SignIn(s) => s.unread.as_deref(),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// A waiting card whose request isn't read: the connection it names isn't in planque's list, KIFF's draft isn't here, or
 /// tafs cloud sent it without saying what a yes would sign. It isn't a computer that can't approve, so the card says that
 /// it's reading, then that it couldn't. Answers what tells this request from another's: a component's id is used again in

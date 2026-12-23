@@ -849,7 +849,7 @@ fn a_read_the_person_signed_says_so_only_where_kiff_serves_it() {
                 r#""gate":"limits","gate_from":"person_read""#,
                 r#""gate":"asks","gate_why":"access","gate_else":"limits""#,
             ),
-            "may_do.kind.unknown_why_write",
+            "",
         ),
     ] {
         let row = rows(&cards(&g)).remove(0);
@@ -860,8 +860,9 @@ fn a_read_the_person_signed_says_so_only_where_kiff_serves_it() {
         let line = &drawn.groups[0].rows[0];
         assert_eq!(line.say_reads, None, "{g}");
         assert_eq!(
-            line.why.as_deref(),
-            Some(w.get(why, &[("app", "Stripe")]).unwrap().as_str()),
+            line.why,
+            // Its ordinary calls run within the Card's limits, so nothing says that it asks each time.
+            (!why.is_empty()).then(|| w.get(why, &[("app", "Stripe")]).unwrap()),
             "{g}"
         );
     }

@@ -119,6 +119,12 @@ pub fn marks_again(tries: u32) -> Option<std::time::Duration> {
     (tries < 6).then(|| std::time::Duration::from_secs(3 << tries))
 }
 
+/// How long until a chat whose card waits is read again, after `tries` reads: a yes given on the phone is heard soon, and a
+/// card that waits for days asks twelve times an hour at most, from a window somebody has in front of them.
+pub fn waits_again(tries: u32) -> std::time::Duration {
+    std::time::Duration::from_secs((20_u64 << tries.min(4)).min(300))
+}
+
 /// `setupWaiting`: the card waiting for the owner, if any: the latest approval not answered, or a
 /// question or sign-in not answered or written past. One answered here isn't.
 pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {

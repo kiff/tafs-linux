@@ -38,7 +38,6 @@ thread_local! {
 pub fn forget() {
     ASKS.with(|a| a.borrow_mut().clear());
     DRAWN.with(|d| d.borrow_mut().clear());
-    UNREAD.with(|u| u.borrow_mut().clear());
 }
 
 /// How often an open ask is read again: the phone's answer shows within this.
@@ -436,29 +435,29 @@ pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gt
     row
 }
 
-thread_local! {
-    /// When each request that isn't read was first shown, kept across the page's redraws.
-    static UNREAD: RefCell<HashMap<String, std::time::Instant>> = RefCell::default();
-}
-
 /// How long a card says it's reading before it says that it couldn't, as the phones' (`cardNotReadAfter`).
 const NOT_READ_AFTER: Duration = Duration::from_secs(60);
 
-/// In Approve's place while what there is to approve isn't read ([`tafs_core::coach_lines::ApprovalLines::unread`]): that
-/// it's being read, and after a minute that it couldn't be, with Try again. Never that this computer can't approve, and
-/// never a wait with no end.
-pub fn reading_box(w: &Rc<WordBook>, request: String, again: Rc<dyn Fn()>) -> gtk::Box {
+/// In Approve's place while what there is to approve isn't read ([`tafs_core::coach_lines::ApprovalLines::unread`]), shown
+/// `since`: that it's being read, and after a minute that it couldn't be, with Try again. Never that this computer can't
+/// approve, and never a wait with no end. It draws itself: a read that brings the same answer draws the page no anew.
+pub fn reading_box(w: &Rc<WordBook>, since: std::time::Instant, again: Rc<dyn Fn()>) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
     b.set_widget_name("approval.reading");
-    let since = UNREAD.with(|u| {
-        *u.borrow_mut()
-            .entry(request.clone())
-            .or_insert_with(std::time::Instant::now)
-    });
-    let left = NOT_READ_AFTER.saturating_sub(since.elapsed());
+    reading(
+        &b,
+        w,
+        NOT_READ_AFTER.saturating_sub(since.elapsed()),
+        &again,
+    );
+    b
+}
+
+/// The box while it reads, for as long as is `left`, and then as one that couldn't be read.
+fn reading(b: &gtk::Box, w: &Rc<WordBook>, left: Duration, again: &Rc<dyn Fn()>) {
+    empty(b);
     if left.is_zero() {
-        not_read(&b, w, &request, &again);
-        return b;
+        return not_read(b, w, again);
     }
     b.append(&crate::widgets::text(
         &w.line("connect.reading_request").unwrap_or_default(),
@@ -466,19 +465,16 @@ pub fn reading_box(w: &Rc<WordBook>, request: String, again: Rc<dyn Fn()>) -> gt
         400,
         &["tafs-dim"],
     ));
-    let (weak, w) = (b.downgrade(), w.clone());
+    let (weak, w, again) = (b.downgrade(), w.clone(), again.clone());
     glib::timeout_add_local_once(left, move || {
         if let Some(b) = weak.upgrade() {
-            not_read(&b, &w, &request, &again);
+            not_read(&b, &w, &again);
         }
     });
-    b
 }
 
-fn not_read(b: &gtk::Box, w: &Rc<WordBook>, request: &str, again: &Rc<dyn Fn()>) {
-    while let Some(child) = b.first_child() {
-        b.remove(&child);
-    }
+fn not_read(b: &gtk::Box, w: &Rc<WordBook>, again: &Rc<dyn Fn()>) {
+    empty(b);
     let why = w.line("error.on_our_side").unwrap_or_default();
     let line = w
         .get("connect.approve_not_read", &[("why", &why)])
@@ -488,13 +484,22 @@ fn not_read(b: &gtk::Box, w: &Rc<WordBook>, request: &str, again: &Rc<dyn Fn()>)
     a.add_css_class("tafs-coach-link");
     a.set_halign(gtk::Align::Start);
     a.set_widget_name("approval.read-again");
-    let (request, again) = (request.to_string(), again.clone());
-    a.connect_clicked(move |a| {
-        a.set_sensitive(false);
-        UNREAD.with(|u| u.borrow_mut().remove(&request));
+    let (weak, w, again) = (b.downgrade(), w.clone(), again.clone());
+    a.connect_clicked(move |_| {
+        // Reading again at once, with a minute of its own, whatever the read brings.
+        if let Some(b) = weak.upgrade() {
+            reading(&b, &w, NOT_READ_AFTER, &again);
+        }
         again();
     });
     b.append(&a);
+}
+
+fn empty(b: &gtk::Box) {
+    crate::widgets::let_go(b);
+    while let Some(child) = b.first_child() {
+        b.remove(&child);
+    }
 }
 
 /// KIFF's API for an ask, as the session: the signed ask, a read, and a signed Cancel.
@@ -949,6 +954,43 @@ mod tools_key_tests {
         let reads = stale + send[stale..].find("return done();").unwrap();
         assert!(reads < send.find("crate::first_yes::before(").unwrap());
         assert!(send[stale..reads].contains("set(&call, None);"));
+    }
+
+    /// Attack: a card couldn't be read, somebody presses Try again, and the read brings the same answer: the page isn't drawn
+    /// anew, the button stays grey, and there's nothing left to press. Pressed here for real, twice.
+    /// Alone, with a display: GTK takes the main loop that other tests wait on.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn try_again_can_be_pressed_again_when_nothing_new_was_read() {
+        use tafs_core::words::WordBook;
+        let w = Rc::new(WordBook::load(&WordBook::default_root(), "en").unwrap());
+        let read = Rc::new(std::cell::Cell::new(0));
+        let again: Rc<dyn Fn()> = {
+            let read = read.clone();
+            Rc::new(move || read.set(read.get() + 1))
+        };
+        let says = |b: &gtk::Box| {
+            let first = b.first_child().and_downcast::<gtk::Label>().unwrap();
+            first.label().to_string()
+        };
+        let long_ago = std::time::Instant::now() - NOT_READ_AFTER;
+        let b = reading_box(&w, long_ago, again.clone());
+        for pressed in 1..=2 {
+            assert!(says(&b).starts_with("Couldn't read what to approve."));
+            let button = b.last_child().and_downcast::<gtk::Button>().unwrap();
+            assert!(button.is_sensitive(), "press {pressed}");
+            button.emit_clicked();
+            assert_eq!(read.get(), pressed);
+            assert_eq!(says(&b), "Reading the request…");
+            assert!(b.last_child().and_downcast::<gtk::Button>().is_none());
+            // Its new minute over, with the same answer.
+            reading(&b, &w, Duration::ZERO, &again);
+        }
+        // One just shown says that it reads, whatever another said before.
+        assert_eq!(
+            says(&reading_box(&w, std::time::Instant::now(), again)),
+            "Reading the request…"
+        );
     }
 
     #[test]

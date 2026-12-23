@@ -200,6 +200,8 @@ struct Page {
     mark_reads: Cell<u32>,
     /// The chat is being read again while a card waits (`read_while_it_waits`).
     waits_read: Cell<bool>,
+    /// Since when each request that isn't read stands on this page, and in which of its conversations (`unread_since`).
+    unread: RefCell<std::collections::HashMap<String, (u64, std::time::Instant)>>,
     open: Rc<dyn Fn(Selection)>,
     conv: RefCell<Conversation>,
     /// This computer's id in KIFF, once read, for the proof.
@@ -415,6 +417,7 @@ pub fn page(
         told: RefCell::default(),
         mark_reads: Cell::new(0),
         waits_read: Cell::new(false),
+        unread: RefCell::default(),
         open,
         conv: RefCell::new(Conversation::default()),
         device: RefCell::new(None),
@@ -2118,6 +2121,19 @@ impl Page {
         });
     }
 
+    /// Since when `request` stands unread in the conversation that's open: another one opened, or this one again, begins anew.
+    fn unread_since(&self, request: &str) -> std::time::Instant {
+        let here = self.conv.borrow().generation;
+        let mut unread = self.unread.borrow_mut();
+        let since = unread
+            .entry(request.to_string())
+            .or_insert_with(|| (here, std::time::Instant::now()));
+        if since.0 != here {
+            *since = (here, std::time::Instant::now());
+        }
+        since.1
+    }
+
     /// A card that waits may be answered on another device, and nothing here would hear of it until somebody closed Coach and
     /// opened it. The chat is read again now and then, while the person has this window in front of them.
     fn read_while_it_waits(self: &Rc<Self>) {
@@ -2126,20 +2142,27 @@ impl Page {
         {
             return;
         }
+        self.read_after(0);
+    }
+
+    /// The next of those reads, after `tries` of them. A window somebody comes back to begins again with the shortest wait.
+    fn read_after(self: &Rc<Self>, tries: u32) {
         let p = Rc::downgrade(self);
-        glib::timeout_add_local(WAITS_READ_EVERY, move || {
+        glib::timeout_add_local_once(tafs_core::setup_shape::waits_again(tries), move || {
             let Some(p) = p.upgrade() else {
-                return glib::ControlFlow::Break;
+                return;
             };
             if !p.open() || tafs_core::setup_shape::waiting(&p.conv.borrow()).is_none() {
-                p.waits_read.set(false);
-                return glib::ControlFlow::Break;
+                return p.waits_read.set(false);
             }
             let window = p.composer.view.root().and_downcast::<gtk::Window>();
-            if window.is_some_and(|w| w.is_active()) && !p.reading.get() {
+            if !window.is_some_and(|w| w.is_active()) {
+                return p.read_after(0);
+            }
+            p.read_after(tries + 1);
+            if !p.reading.get() {
                 glib::spawn_future_local(async move { p.load_thread().await });
             }
-            glib::ControlFlow::Continue
         });
     }
 
@@ -3060,6 +3083,11 @@ impl Page {
         while let Some(child) = self.plan_slot.first_child() {
             self.plan_slot.remove(&child);
         }
+        // A request that's read is forgotten: should it be unread again, it has a minute of its own.
+        let unread = now.lines.as_ref().map(|l| l.unread()).unwrap_or_default();
+        self.unread
+            .borrow_mut()
+            .retain(|r, _| unread.contains(&r.as_str()));
         match &now.lines {
             Ok(lines) => {
                 // Beside the conversation, the plan is in the panel.
@@ -4953,9 +4981,6 @@ fn beside(
     }))
 }
 
-/// How often Coach's chat is read again while a card waits, with its window in front.
-const WAITS_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
-
 /// What a press on a Card's Approve is for.
 #[allow(clippy::large_enum_variant)]
 enum Tap {
@@ -5041,10 +5066,12 @@ fn connection_ask(
     match (gate, unread.filter(|_| can_ask)) {
         (_, Some(request)) => {
             let again: Rc<dyn Fn()> = {
-                let p = Rc::downgrade(page);
+                let (p, request) = (Rc::downgrade(page), request.clone());
                 Rc::new(move || {
                     if let Some(p) = p.upgrade() {
-                        // Its reads by itself begin again too.
+                        // Its minute and its reads by itself begin again.
+                        p.unread.borrow_mut().remove(&request);
+                        p.unread_since(&request);
                         p.mark_reads.set(0);
                         p.read_grants();
                         glib::spawn_future_local(async move {
@@ -5054,7 +5081,7 @@ fn connection_ask(
                     }
                 })
             };
-            let reading = crate::ask_phone::reading_box(&page.w, request.clone(), again);
+            let reading = crate::ask_phone::reading_box(&page.w, page.unread_since(request), again);
             card.append(&reading);
         }
         (Some(g), None) => card.append(&crate::approval::not_ready(g)),
@@ -6239,16 +6266,23 @@ mod tests {
         let s = src();
         let again = body_of(s, "    fn read_marks_again(");
         assert_eq!(again.matches("self.read_while_it_waits()").count(), 2);
-        let waits = body_of(s, "    fn read_while_it_waits(");
+        assert!(
+            body_of(s, "    fn read_while_it_waits(").contains("|| self.waits_read.replace(true)")
+        );
+        let waits = body_of(s, "    fn read_after(");
         for held in [
-            "|| self.waits_read.replace(true)",
-            "p.waits_read.set(false);",
+            "return p.waits_read.set(false);",
             "waiting(&p.conv.borrow()).is_none()",
-            "w.is_active()) && !p.reading.get()",
+            "if !window.is_some_and(|w| w.is_active()) {",
+            "if !p.reading.get() {",
         ] {
             assert!(waits.contains(held), "{held}");
         }
-        assert!(super::WAITS_READ_EVERY.as_secs() >= 20);
+        // Soon at first, then less often, and never more than twelve times an hour for a card that waits for days.
+        let secs: Vec<_> = (0..7)
+            .map(|n| tafs_core::setup_shape::waits_again(n).as_secs())
+            .collect();
+        assert_eq!(secs, [20, 40, 80, 160, 300, 300, 300]);
         // The phone's yes, or a request that changed: the connections are read again too, not the chat alone.
         let this = include_str!("coach.rs");
         let ask = &this[this.find("\nfn connection_ask(").unwrap()..];
