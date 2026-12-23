@@ -4793,14 +4793,22 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     if let Some(f) = &a.failed {
         p.append(&text(f, 14, 400, &["tafs-no"]));
     }
+    // Declined here: tafs cloud says so once Coach goes on, which waits for every card of the step. Until then nothing on
+    // this one can be pressed, and its phone isn't asked for what was just declined.
+    let answered = a
+        .decline
+        .as_ref()
+        .is_some_and(|d| page.conv.borrow().is_answered(&d.id));
     if let Some(d) = &a.decline {
         p.append(&refuse_button(page, d));
     }
-    match card_ask(page, a) {
-        Some(asks) => p.append(&asks),
-        None => connection_ask(page, &p, a.phone_ask.as_ref(), a.gate.as_ref()),
+    if !answered {
+        match card_ask(page, a) {
+            Some(asks) => p.append(&asks),
+            None => connection_ask(page, &p, a.phone_ask.as_ref(), a.gate.as_ref()),
+        }
     }
-    if let Some(approve) = &a.approve {
+    if let Some(approve) = a.approve.as_ref().filter(|_| !answered) {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is
         // made, and the Card is what's left to approve. The connection's own approval stays the
         // phone's.
@@ -4886,6 +4894,7 @@ fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Bu
     let b = outline(&r.words);
     b.set_halign(gtk::Align::Start);
     b.set_widget_name(&format!("card.refuse.{}", r.id));
+    b.set_sensitive(!page.conv.borrow().is_answered(&r.id));
     let (p, r) = (Rc::downgrade(page), r.clone());
     b.connect_clicked(move |_| {
         if let Some(p) = p.upgrade() {
@@ -6072,6 +6081,22 @@ mod tests {
 
     /// Coach asks for a grant while its page is open: planque's grants are read again for it, once,
     /// so its card says what it asks without being closed and opened.
+    /// Attack: two cards wait and one is declined. Coach goes on only once both are answered, so until then tafs cloud says
+    /// nothing of the no, and the card stood there as if nobody had pressed: Decline again, or the phone asked for it.
+    #[test]
+    fn a_card_declined_here_can_be_pressed_no_more() {
+        let this = include_str!("coach.rs");
+        let refuse = &this[this.find("\nfn refuse_button(").unwrap()..];
+        let refuse = &refuse[..refuse.find("\n}\n").unwrap()];
+        assert!(refuse.contains("b.set_sensitive(!page.conv.borrow().is_answered(&r.id));"));
+        let card = &this[this.find("p.append(&refuse_button(page, d));").unwrap()..];
+        let card = &card[..card.find("let Some(folded) = &a.folded else").unwrap()];
+        let guard = card.find("if !answered {").unwrap();
+        assert!(guard < card.find("card_ask(page, a)").unwrap());
+        assert!(guard < card.find("connection_ask(page,").unwrap());
+        assert!(card.contains("a.approve.as_ref().filter(|_| !answered)"));
+    }
+
     #[test]
     fn a_grant_asked_for_while_coach_is_open_is_read() {
         let s = src();

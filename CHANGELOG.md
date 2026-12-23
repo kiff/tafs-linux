@@ -3,6 +3,14 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.25
+
+- **What a sent request says isn't under the round arrow.** Its time left and Cancel took more room than the button, and lay under what floats over the chat's foot; the chat moves up by that much.
+- **A taf's short chat no longer scrolls on into an empty screen:** the room kept under a sent message is sized again whenever the chat's layout changes.
+- **A request that couldn't be read never says "No answer".** The network went while it waited on the phone, and the card said that nothing was sent, with "Ask again", even when the phone had approved it. It says that the request couldn't be read now, with "Check again", which reads the same one.
+- **A card you declined can't be pressed again.** With two cards waiting, Coach goes on once both are answered, and until then the first stood there with its buttons, as if nobody had pressed.
+- **With two apps, the first card folds once the taf's Card is signed on the second.** It stood open with a Decline, over a Card that was signed already.
+
 ## v1.2.24
 
 - **A card says "Approved" only when it was.** This app read a card's answer from its English words, and took any others for a yes: in every other language, a card that was declined, or that didn't go through, said "Approved". It reads tafs cloud's settled answer now, which is in no language, and whatever it can't read is not approved. What may run was never decided here.

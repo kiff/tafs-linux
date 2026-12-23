@@ -931,6 +931,9 @@ pub enum HeldAsk {
     Asked(Asked),
     Refused(Refused, String),
     Failed(String),
+    /// Past its end, and the last read of it didn't get through (why, in the app's words): it may have been approved, so
+    /// nothing says that no answer came.
+    Unread(Asked, String),
 }
 
 /// What the card shows for its ask: a line (who it went to, or how it ended), the countdown under
@@ -944,6 +947,8 @@ pub struct Shown {
     pub busy: bool,
     pub cancel: bool,
     pub ask_again: bool,
+    /// Reads the same ask once more; it sends none.
+    pub check_again: bool,
 }
 
 /// The card's ask lines in `w`'s words at `now`. No ask, or this computer's own Cancel: the button
@@ -1014,6 +1019,14 @@ pub fn shown_for(
         Some(HeldAsk::Failed(why)) => Shown {
             line: didnt_go(w, why, what),
             ..asks
+        },
+        Some(HeldAsk::Unread(_, why)) => Shown {
+            line: w
+                .get("needs_you.request_not_read", &[("why", why)])
+                .ok()
+                .map(|l| l.trim_end().to_string()),
+            check_again: true,
+            ..Shown::default()
         },
     }
 }
