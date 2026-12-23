@@ -4624,6 +4624,49 @@ mod tests {
         }
     }
 
+    /// Attack: the owner approves on their phone long after they last wrote. The chat is followed while the card waits, and
+    /// its answer and Coach's work on it each begin the reads again.
+    #[test]
+    fn a_yes_given_on_the_phone_is_followed_as_a_message_is() {
+        use crate::follow::{COACH_CARD_WINDOW, COACH_WINDOW, TICK};
+        let mut c = card_step_thread();
+        assert_eq!(c.followed_for(), COACH_CARD_WINDOW);
+        let mut polls = crate::coach_send::polls();
+        let mut reads = |c: &crate::coach_send::Conversation, secs: u64| {
+            polls.lasts(c.followed_for());
+            let mut n = 0;
+            for _ in 0..secs * 2 {
+                if polls.tick(TICK, c.moved_by(), 0.5) {
+                    polls.read(&c.thread, 0.5);
+                    n += 1;
+                }
+            }
+            n
+        };
+        // Twenty minutes waiting, and it's still read.
+        assert!(reads(&c, 1200) > 30);
+        assert!(reads(&c, 60) > 0);
+        let waiting = c.moved_by();
+        c.thread.working_run = Some("run9".into());
+        assert_ne!(c.moved_by(), waiting, "Coach at work");
+        assert!(reads(&c, 10) > 0);
+        let working = c.moved_by();
+        c.thread.working_run = None;
+        c.thread.components[0].answer = Some(crate::coach::CardAnswer {
+            state: "answered".into(),
+            words: "approved".into(),
+            by: None,
+            outcome: None,
+            at: None,
+        });
+        assert_ne!(c.moved_by(), working, "answered");
+        assert_eq!(c.followed_for(), COACH_WINDOW);
+        assert!(reads(&c, 10) > 0);
+        // Then it's quiet, and ends.
+        reads(&c, 400);
+        assert_eq!(reads(&c, 600), 0);
+    }
+
     /// Attack: the Card changes while its page is open, and the press signs a version nobody read. What's pressed must be
     /// the Card as it stands: another version, other lines, or the person's own kinds since, and it isn't.
     #[test]

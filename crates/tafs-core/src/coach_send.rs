@@ -1983,6 +1983,39 @@ impl Conversation {
             .find(|m| m.from == From::Owner)
             .map(ChatMessage::id)
     }
+
+    /// What the reads' window starts again at: the owner wrote, a card came, a card was answered, or Coach began or ended a
+    /// run. Writing alone left out a yes given on the phone, which nobody writes here: the chat stayed at "this device can't
+    /// approve" while the taf was made.
+    pub fn moved_by(&self) -> Option<String> {
+        let cards = || {
+            self.thread
+                .components
+                .iter()
+                .filter(|s| matches!(s.component.kind, Kind::Approval | Kind::SignIn))
+        };
+        let answered = cards()
+            .filter(|s| self.thread.answer_to(&s.component.id).is_some())
+            .count();
+        Some(format!(
+            "{}|{}|{answered}|{}",
+            self.last_owner().unwrap_or_default(),
+            cards().count(),
+            self.thread
+                .working_run
+                .as_ref()
+                .or(self.thread.working.as_ref())
+                .map_or("", String::as_str),
+        ))
+    }
+
+    /// How long this thread is followed from there: longer while a card waits that the owner's phone may answer.
+    pub fn followed_for(&self) -> std::time::Duration {
+        match crate::setup_shape::waiting(self).map(|s| s.component.kind) {
+            Some(Kind::Approval | Kind::SignIn) => crate::follow::COACH_CARD_WINDOW,
+            _ => crate::follow::COACH_WINDOW,
+        }
+    }
 }
 
 #[cfg(test)]

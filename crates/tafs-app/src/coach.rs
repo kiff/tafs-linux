@@ -1169,7 +1169,8 @@ impl Page {
 
     /// `followSetup`: while the page is open and nothing streams, the thread read again as
     /// `follow` says: 3 s after the owner wrote, then further apart while nothing changes (6, 10,
-    /// 15, 30 s, each ±20%; never every second), for five minutes. Nothing is read while the
+    /// 15, 30 s, each ±20%; never every second), for five minutes, begun again at a card that comes or is answered and at
+    /// Coach's own work (`moved_by`), and for half an hour while a card waits. Nothing is read while the
     /// window isn't seen, and it's read at once when it is again. The timer is local; a read
     /// never overlaps another; leaving the page ends it.
     async fn follow_setup(self: &Rc<Self>) {
@@ -1190,11 +1191,15 @@ impl Page {
             if self.reading.get() || self.conv.borrow().live.is_some() {
                 continue;
             }
-            let owner = self.conv.borrow().last_owner();
-            let due =
-                self.polls
-                    .borrow_mut()
-                    .tick(tafs_core::follow::TICK, owner, glib::random_double());
+            let (moved, lasts) = {
+                let c = self.conv.borrow();
+                (c.moved_by(), c.followed_for())
+            };
+            let due = {
+                let mut polls = self.polls.borrow_mut();
+                polls.lasts(lasts);
+                polls.tick(tafs_core::follow::TICK, moved, glib::random_double())
+            };
             if due {
                 let before = self.conv.borrow().thread.clone();
                 self.load_thread().await;
