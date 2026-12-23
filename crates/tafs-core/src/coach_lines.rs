@@ -1421,8 +1421,8 @@ fn approval_lines(
         (card_step, None)
     } else {
         let as_drafted = draft.is_some_and(|d| {
-            // A taf with no app has no Card to draw: its card's own words are what's approved (`no_app_approvable`).
-            (c.grant.is_none() || d.cards.as_ref().is_some_and(|c| !c.is_empty()))
+            // A draft with no Card (a taf with no app) isn't asked: the phones draw none, so it would end at Decline.
+            d.cards.as_ref().is_some_and(|c| !c.is_empty())
                 && drafts.kinds.is_none_or(|k| {
                     k.kind_picks
                         .get(&crate::tool_kinds::pick_key(d))
@@ -4745,12 +4745,13 @@ mod tests {
                     }
                 }
                 *asked.entry(got).or_insert(0) += 1;
-                // A key here signs a Card and never a connection (`Act::ConfirmDraft`), so this computer asks the phone for
-                // one where the table's signs it itself.
-                let here = if name.starts_with("O3 ") {
-                    Some("connection")
-                } else {
-                    row["asks"].as_str()
+                let here = match name.split(' ').next() {
+                    // A key here signs a Card and never a connection (`Act::ConfirmDraft`), so this computer asks the
+                    // phone for one where the table's signs it itself.
+                    Some("O3") => Some("connection"),
+                    // A taf with no app: the phones draw no Approve for it yet, so it would end at Decline.
+                    Some("N1") => None,
+                    _ => row["asks"].as_str(),
                 };
                 if got != here {
                     wrong.push(format!("{name}: {got:?}, the table {}", row["asks"]));
