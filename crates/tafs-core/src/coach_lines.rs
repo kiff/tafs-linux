@@ -4599,6 +4599,13 @@ mod tests {
                 (!key, key)
             );
             assert_eq!(a.phone_ask, None, "its connection is made");
+            // tafs cloud couldn't read the request in time: the card has no mark. Nothing's offered, and it's read again.
+            assert!(!crate::setup_shape::unmarked(&c));
+            let mut late = thread(Value::Null, "connected");
+            late.key_approves = key;
+            assert!(crate::setup_shape::unmarked(&late));
+            let a = approval_of(&late);
+            assert!(a.card_on_phone.is_none() && a.approve.is_none());
             // K4: the draft not read. K3: its app not connected yet. And a connection nobody listed.
             c.drafts.clear();
             assert!(approval_of(&c).card_on_phone.is_none() && approval_of(&c).approve.is_none());

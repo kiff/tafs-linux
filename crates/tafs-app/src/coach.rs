@@ -196,6 +196,8 @@ struct Page {
     listed: RefCell<Rc<Vec<Listed>>>,
     /// The Cards signed on the phone that tafs cloud was told of from here (`tell_signed`), each once.
     told: RefCell<std::collections::HashSet<String>>,
+    /// How often the approval that waits was read with no mark of what it signs (`read_marks_again`).
+    mark_reads: Cell<u32>,
     open: Rc<dyn Fn(Selection)>,
     conv: RefCell<Conversation>,
     /// This computer's id in KIFF, once read, for the proof.
@@ -409,6 +411,7 @@ pub fn page(
         source,
         listed: RefCell::new(listed),
         told: RefCell::default(),
+        mark_reads: Cell::new(0),
         open,
         conv: RefCell::new(Conversation::default()),
         device: RefCell::new(None),
@@ -838,6 +841,8 @@ impl Page {
                     c.chat = r.chat;
                 }
                 c.took(r.thread, chrono::Utc::now());
+                drop(c);
+                self.read_marks_again();
             }
             Err(Fail::Why(why)) => {
                 let mut c = self.conv.borrow_mut();
@@ -2081,6 +2086,26 @@ impl Page {
             }
             p.draw();
             p.load_thread().await;
+        });
+    }
+
+    /// The approval that waits came with no mark of what it signs: the chat is read again by itself, since nothing else would
+    /// until somebody closed Coach and opened it.
+    fn read_marks_again(self: &Rc<Self>) {
+        if !tafs_core::setup_shape::unmarked(&self.conv.borrow()) {
+            return self.mark_reads.set(0);
+        }
+        let Some(wait) = tafs_core::setup_shape::marks_again(self.mark_reads.get()) else {
+            return;
+        };
+        self.mark_reads.set(self.mark_reads.get() + 1);
+        let p = Rc::downgrade(self);
+        glib::timeout_add_local_once(wait, move || {
+            if let Some(p) = p.upgrade().filter(|p| p.open()) {
+                if tafs_core::setup_shape::unmarked(&p.conv.borrow()) {
+                    glib::spawn_future_local(async move { p.load_thread().await });
+                }
+            }
         });
     }
 
@@ -6018,6 +6043,24 @@ mod tests {
         let read = body_of(s, "    fn read_grants(");
         assert!(read.contains("grant_reads.borrow_mut().land(turn)"));
         assert!(read.contains("p.read_grants_again(turn);"));
+    }
+
+    /// Attack: tafs cloud couldn't read planque's request in time and sends the card without its marks; nothing reads it
+    /// again, and it stays at "this device can't approve" until somebody closes Coach.
+    #[test]
+    fn a_card_that_came_without_its_marks_is_read_again() {
+        let s = src();
+        let load = body_of(s, "    async fn load_thread(");
+        let took = load.find("c.took(r.thread, chrono::Utc::now());").unwrap();
+        assert!(took < load.find("self.read_marks_again();").unwrap());
+        let again = body_of(s, "    fn read_marks_again(");
+        assert!(again.contains("p.load_thread().await"));
+        // Six reads in about three minutes, and it stops: nobody's laptop asks for good.
+        let waits: Vec<_> = (0..8)
+            .map_while(tafs_core::setup_shape::marks_again)
+            .collect();
+        assert_eq!(waits.len(), 6);
+        assert_eq!(waits.iter().map(|w| w.as_secs()).sum::<u64>(), 189);
     }
 
     /// Two conversations opened, the first one's send failing once the second is there: its words and
