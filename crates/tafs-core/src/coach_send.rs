@@ -1278,13 +1278,37 @@ impl Conversation {
 
     /// tafs cloud's thread read (`loadSetupThread`): with what was sent from here that it doesn't
     /// have yet, the wait settled, and what Coach's run never read shown as not sent.
-    pub fn took(&mut self, thread: SetupThread, now: DateTime<Utc>) {
+    pub fn took(&mut self, mut thread: SetupThread, now: DateTime<Utc>) {
+        self.keep_marks(&mut thread);
         let (messages, waiting) = merge(thread.messages.clone(), &self.sent, now);
         self.sent = waiting;
         self.thread = SetupThread { messages, ..thread };
         self.error = None;
         self.settle_awaiting(now);
         self.settle_steering(now);
+    }
+
+    /// An approval that comes without its marks, tafs cloud having read planque's request too late, keeps the ones this very
+    /// card came with last: else it grows and shrinks from read to read, and Refuse comes to stand where Approve was. The
+    /// marks only say what's drawn: what's asked is held to planque's request and KIFF's draft as read, and to tafs cloud.
+    fn keep_marks(&self, thread: &mut SetupThread) {
+        for now in thread.components.iter_mut().filter(|s| {
+            s.component.kind == Kind::Approval && s.component.signs.is_none() && s.answer.is_none()
+        }) {
+            let last = self.thread.components.iter().find(|b| {
+                b.card_ref() == now.card_ref()
+                    && b.component.grant == now.component.grant
+                    && b.component.draft == now.component.draft
+            });
+            if let Some(last) = last {
+                now.component.signs = last.component.signs.clone();
+                now.component.wider = now
+                    .component
+                    .wider
+                    .take()
+                    .or_else(|| last.component.wider.clone());
+            }
+        }
     }
 
     /// `settleSetupAwaiting`: the wait ends once tafs cloud says Coach is at work, once it

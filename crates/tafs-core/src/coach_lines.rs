@@ -4667,6 +4667,49 @@ mod tests {
         assert_eq!(reads(&c, 600), 0);
     }
 
+    /// Attack: a read comes without a card's marks, the card shrinks, and Refuse stands where Approve was. The same card
+    /// keeps them; another draft, another request or an answered card doesn't.
+    #[test]
+    fn a_card_keeps_its_marks_when_a_read_comes_without_them() {
+        let thread = |draft: &str, signs: Value, wider: Value| {
+            read(&json!({"messages": [], "components": [{
+                "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+                "component": {"type": "approval", "id": "card", "grant": "g1", "draft": draft,
+                              "waits": "owner", "signs": signs, "wider": wider},
+                "key": "sess1#card"
+            }]}))
+        };
+        let marked = json!({"card": false, "takes": "tap", "words": "Its Card comes next"});
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(
+            thread(
+                "d1",
+                marked.clone(),
+                json!({"words": "Wider than the job."}),
+            ),
+            now(),
+        );
+        let first = c.thread.components[0].component.clone();
+        c.took(thread("d1", Value::Null, Value::Null), now());
+        assert_eq!(c.thread.components[0].component, first, "as it was");
+        assert!(!crate::setup_shape::unmarked(&c));
+        // New marks are taken at once.
+        c.took(
+            thread(
+                "d1",
+                json!({"card": true, "takes": "fingerprint"}),
+                Value::Null,
+            ),
+            now(),
+        );
+        let signs = c.thread.components[0].component.signs.clone().unwrap();
+        assert_eq!(signs.card, Some(true));
+        assert!(c.thread.components[0].component.wider.is_none());
+        // Drafted again: the old draft's marks say nothing of the new one.
+        c.took(thread("d2", Value::Null, Value::Null), now());
+        assert!(crate::setup_shape::unmarked(&c));
+    }
+
     /// Attack: the Card changes while its page is open, and the press signs a version nobody read. What's pressed must be
     /// the Card as it stands: another version, other lines, or the person's own kinds since, and it isn't.
     #[test]
