@@ -196,14 +196,19 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
                             "the stored copy took the pin and nothing moved (859)",
                             moved && still,
                         );
-                        // The owner scrolls, then the thread is drawn again: the room is still only what the turn
-                        // leaves of the view, never a whole empty screen under it.
+                        // The owner scrolls, then the thread is drawn twice before either draw is laid out, as at a
+                        // run's end: one room, still only what the turn leaves of the view, never an empty screen.
                         j.pin.borrow_mut().touched = true;
+                        (s2.finish)();
                         (s2.finish)();
                         l2(
                             1500,
                             Box::new(move || {
-                                c("the room fits under the turn after a scroll", j.room_fits())
+                                c("the room fits under the turn after a scroll", j.room_fits());
+                                c(
+                                    "one room under it, however often it's drawn",
+                                    j.rooms() == 1,
+                                )
                             }),
                         );
                     }),
@@ -1290,7 +1295,14 @@ impl Jump {
                 .find(|(r, _)| r == id)
                 .map(|(_, w)| w.clone())
         });
-        // The room, while something is pinned: a whole view until the turn is laid out.
+        // The room, while something is pinned: a whole view until the turn is laid out. Only ever one: this runs once for
+        // each draw, after it, so two draws in one turn (a run's end) come here twice, and a room left in the thread is one
+        // that nothing sizes again: a whole empty screen under the last line.
+        if let Some(left) = self.room.borrow_mut().take() {
+            if let Some(thread) = left.parent().and_downcast::<gtk::Box>() {
+                thread.remove(&left);
+            }
+        }
         if pinned.is_some() {
             let room = gtk::Box::new(gtk::Orientation::Vertical, 0);
             room.set_widget_name("pin-room");
@@ -1374,6 +1386,22 @@ impl Jump {
         let view = self.scroller.vadjustment().page_size();
         let want = tafs_core::pin::room(view, top(&pinned), top(room.upcast_ref()));
         (f64::from(room.height()) - want).abs() < 2.0
+    }
+
+    /// How many rooms stand in the thread (the pin's check): one, while something is pinned.
+    fn rooms(&self) -> usize {
+        let mut next = self
+            .room
+            .borrow()
+            .as_ref()
+            .and_then(|r| r.parent()?.first_child());
+        std::iter::from_fn(|| {
+            let at = next.take()?;
+            next = at.next_sibling();
+            Some(at)
+        })
+        .filter(|w| w.widget_name() == "pin-room")
+        .count()
     }
 
     /// The thread's length changed: the room is what the pinned turn leaves of the view again, whenever the layout that changed

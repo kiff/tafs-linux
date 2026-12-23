@@ -6,7 +6,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 ## v1.2.25
 
 - **What a sent request says isn't under the round arrow.** Its time left and Cancel took more room than the button, and lay under what floats over the chat's foot; the chat moves up by that much.
-- **A taf's short chat no longer scrolls on into an empty screen:** the room kept under a sent message is sized again whenever the chat's layout changes.
+- **A taf's short chat no longer scrolls on into an empty screen:** the room kept under a sent message is sized again whenever the chat's layout changes, and there's only ever one. At the end of an answer the chat is drawn twice at once, and the first room stayed, a whole view high, with the round arrow leading to nothing.
 - **A request that couldn't be read never says "No answer".** The network went while it waited on the phone, and the card said that nothing was sent, with "Ask again", even when the phone had approved it. It says that the request couldn't be read now, with "Check again", which reads the same one.
 - **A taf's Activity shows what it just did.** Its runs, its work and its list were read once, with the page, so a taf opened before its first job said that nothing had happened until the app was opened again. They're read each time Activity is shown.
 - **A card you declined can't be pressed again.** With two cards waiting, Coach goes on once both are answered, and until then the first stood there with its buttons, as if nobody had pressed.
