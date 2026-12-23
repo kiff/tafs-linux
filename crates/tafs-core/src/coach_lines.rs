@@ -1495,8 +1495,9 @@ fn approval_lines(
         (card_step, None)
     } else {
         let as_drafted = draft.is_some_and(|d| {
-            // A draft with no Card (a taf with no app) isn't asked: the phones draw none, so it would end at Decline.
-            d.cards.as_ref().is_some_and(|c| !c.is_empty())
+            // A taf with an app and no Card yet has nothing for the phone to sign here; one with no app is set up so.
+            let no_app = c.grant.as_deref().is_none_or(|g| g.trim().is_empty());
+            (no_app || d.cards.as_ref().is_some_and(|c| !c.is_empty()))
                 && drafts.kinds.is_none_or(|k| {
                     k.kind_picks
                         .get(&crate::tool_kinds::pick_key(d))
@@ -4830,7 +4831,7 @@ mod tests {
         let table: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let mut wrong = vec![];
         let mut asked = std::collections::BTreeMap::new();
-        for (rows, key) in [("cards", false), ("own_key", true)] {
+        for (rows, key) in [("cards", false), ("own_key", true), ("card_key", true)] {
             for row in table[rows].as_array().unwrap() {
                 let name = row["name"].as_str().unwrap();
                 let id = row["card"].as_str().unwrap();
@@ -4879,8 +4880,6 @@ mod tests {
                     // A key here signs a Card and never a connection (`Act::ConfirmDraft`), so this computer asks the
                     // phone for one where the table's signs it itself.
                     Some("O3") => Some("connection"),
-                    // A taf with no app: the phones draw no Approve for it yet, so it would end at Decline.
-                    Some("N1") => None,
                     _ => row["asks"].as_str(),
                 };
                 if got != here {
@@ -4890,6 +4889,80 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
         assert!(asked[&Some("card")] > 2 && asked[&Some("connection")] > 5);
+    }
+
+    /// Attack: a phone line's card, with its price in KIFF's lines, stands under "it has no Card, so it can't move money"; or
+    /// its lines are missing or read in part, and it's offered all the same. Never on this computer's key either.
+    #[test]
+    fn a_taf_with_no_app_and_cards_is_approved_over_kiffs_lines_alone() {
+        let path = format!(
+            "{}/../../shared/vectors/cards-for-the-phone.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let table: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let rows = table["cards"].as_array().unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r["name"].as_str().unwrap().starts_with("N5 "))
+            .unwrap();
+        let shown = |change: &dyn Fn(&mut Value, &mut Value), key: bool| {
+            let (mut thread, mut draft) = (row["thread"].clone(), row["draft"].clone());
+            change(&mut thread[0]["component"], &mut draft);
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(read(&json!({"messages": [], "components": thread})), now());
+            c.key_approves = key;
+            if let Some(d) = AgentDraft::read(draft.to_string().as_bytes()) {
+                c.drafts.insert(d.id.clone(), d);
+            }
+            approval_of(&c)
+        };
+        let whole = shown(&|_, _| {}, false);
+        assert!(whole.card_on_phone.is_some() && whole.text.is_none());
+        let Some(DraftShown::Card {
+            may_do: Some(m), ..
+        }) = &whole.draft
+        else {
+            panic!("KIFF's lines are drawn");
+        };
+        let drawn: Vec<_> = m.groups.iter().flat_map(|g| &g.lines).collect();
+        let sent = row["draft"]["category_lines"].as_array().unwrap();
+        assert_eq!(drawn.len(), sent.len(), "each of them");
+        assert!(drawn
+            .iter()
+            .any(|l| l.words.contains("2,000 credits a month")));
+        assert!(
+            shown(&|_, _| {}, true).approve.is_some(),
+            "a key here signs a Card"
+        );
+        type Change = Box<dyn Fn(&mut Value, &mut Value)>;
+        let refused: [(&str, Change); 5] = [
+            (
+                "a text that says it has no Card",
+                Box::new(|c, _| c["text"] = json!("It has no Card, so it can't move money.")),
+            ),
+            ("no lines", Box::new(|_, d| d["category_lines"] = json!([]))),
+            (
+                "a line in a group nobody knows",
+                Box::new(|_, d| d["category_lines"][0]["group"] = json!("later")),
+            ),
+            (
+                "a Card with terms and no words",
+                Box::new(|_, d| d["cards"][0]["lines"] = json!([])),
+            ),
+            (
+                "another version",
+                Box::new(|_, d| d["version"] = json!("v4")),
+            ),
+        ];
+        for (what, change) in refused {
+            for key in [false, true] {
+                let a = shown(&*change, key);
+                assert!(
+                    a.card_on_phone.is_none() && a.approve.is_none(),
+                    "{what}, {key}"
+                );
+            }
+        }
     }
 
     /// Attack: a job's draft whose lines don't name each app it connects, the person's own kinds on it, or a request this
@@ -4926,7 +4999,7 @@ mod tests {
         assert_eq!((step.draft.as_str(), step.version.as_str()), ("d_1", "v3"));
         assert!(
             matches!(&a.draft, Some(DraftShown::Card { next_words: None, may_do: Some(m), .. })
-                if m.groups[0].lines[0].words.starts_with("Connects Mail")),
+                if m.groups[0].lines[0].words.starts_with("Connects Outlook")),
             "the Card is drawn whole, its apps first"
         );
         // planque lists a request with its words in this reader's language, and its digest covers them (`digest_v` 2), while

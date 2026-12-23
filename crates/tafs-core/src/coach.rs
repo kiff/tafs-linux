@@ -213,9 +213,13 @@ pub fn newest(chats: &[Chat]) -> Option<&Chat> {
 
 // MARK: The conversation.
 
+/// What this app's cards draw that not every version did, said with each read of Coach's chat: a taf with no app whose draft
+/// holds Cards stands under KIFF's own lines. tafs cloud marks such a card as one to sign only for an app that says so.
+pub const DRAWS: &[&str] = &["no_app_cards"];
+
 /// `setupThread(_:session:proof:can:)`'s path: the conversation, or one chat of it, and `?can=`
-/// only with a proof and steps signed here beyond connect and cards. This computer signs none,
-/// so it never asks for them.
+/// only with a proof: steps signed here beyond connect and cards, of which this computer has none, and what its cards draw
+/// ([`DRAWS`]).
 pub fn conversation_path(taf: &str, session: Option<&str>, proof: bool, can: &[&str]) -> String {
     let mut path = format!("/v1/tafs/{}/conversation", segment(taf));
     if let Some(s) = session {

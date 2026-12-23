@@ -3269,8 +3269,8 @@ fn read_thread(
     }
     let device = device.or_else(|| this_device(kept, languages));
     let proof = device.as_deref().and_then(|d| proof(kept, d));
-    // This computer signs no step beyond reading: it never asks for `can`.
-    let path = coach::conversation_path(setup, chosen.as_deref(), proof.is_some(), &[]);
+    // This computer signs no step beyond the ones every app does: it says what its cards draw, and no more.
+    let path = coach::conversation_path(setup, chosen.as_deref(), proof.is_some(), coach::DRAWS);
     let headers: Vec<(&str, &str)> = proof
         .as_deref()
         .map(|p| vec![(tafs_core::planque::HEADER, p)])

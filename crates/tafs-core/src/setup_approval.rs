@@ -141,12 +141,12 @@ pub fn offered(cards_step: bool, draft: Option<&str>, shown: Option<&str>) -> bo
 ///   they were read at (`draft_version`), only under its mark that this approval signs the Card
 ///   (`signs.card`);
 /// - this computer's own read of KIFF's draft: the card's own, still a `draft`, at that very version,
-///   its Cards read and none. Any other status (signed, discarded, or one this app doesn't know)
-///   offers nothing.
+///   its Cards read. Any other status (signed, discarded, or one this app doesn't know) offers nothing.
 ///
-/// Cards that weren't read (`cards` null or absent) are never taken as none, and a draft holding
-/// any Card offers nothing: tafs cloud's item Cards, which the phones approve on such a card,
-/// aren't drawn here yet.
+/// What the yes is over is said by one of two, and never by both. A draft with no Card: tafs cloud's text. A draft that holds
+/// Cards (a phone line's number and its month): KIFF's own lines, read whole and drawn as on any Card, and no text beside
+/// them, since the text says that there is no Card. Cards that weren't read (`cards` null or absent) are never taken as
+/// none.
 pub fn no_app_approvable(c: &Component, d: Option<&AgentDraft>) -> bool {
     let blank = |s: Option<&str>| s.is_none_or(|v| v.trim().is_empty());
     let words = |s: Option<&str>| s.is_some_and(crate::held::has_words);
@@ -158,12 +158,17 @@ pub fn no_app_approvable(c: &Component, d: Option<&AgentDraft>) -> bool {
         && !blank(c.draft.as_deref())
         && c.signs.as_ref().and_then(|s| s.card) == Some(true)
         && words(c.title.as_deref())
-        && words(c.text.as_deref())
         && !blank(c.draft_version.as_deref())
         && c.draft.as_deref() == Some(d.id.as_str())
         && d.status == "draft"
         && c.draft_version.as_deref() == Some(d.version.as_str())
-        && d.cards.as_ref().is_some_and(|cards| cards.is_empty())
+        && d.cards.as_ref().is_some_and(|cards| {
+            if cards.is_empty() {
+                words(c.text.as_deref())
+            } else {
+                c.text.is_none() && !d.may_do.is_empty() && !d.words_missing()
+            }
+        })
 }
 
 /// `POST /v1/tafs/{taf}/components/{component}/approval`.
