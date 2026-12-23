@@ -401,7 +401,7 @@ mod tests {
         for asks in [
             "crate::kiff::setup_approval_ask(",
             "crate::key_approval::approve(",
-            "crate::ask_phone::ask_card(",
+            ".ask_phone_for(",
         ] {
             assert!(ends < flat.find(asks).unwrap(), "{asks}");
         }

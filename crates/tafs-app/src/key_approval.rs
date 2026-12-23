@@ -858,13 +858,16 @@ mod tests {
         let stops = flat
             .find("Decision::Sign { .. } if signed =>")
             .expect("never signed twice");
-        for signs in [
-            "crate::key_approval::approve(",
-            "crate::ask_phone::ask_card(",
-        ] {
+        for signs in ["crate::key_approval::approve(", "p.ask_phone_for("] {
             assert_eq!(flat.matches(signs).count(), 1);
             assert!(stops < flat.find(signs).unwrap());
         }
+        // A job's one yes on a computer with a key goes to the phone at once, and never once it's signed.
+        assert_eq!(flat.matches("self.ask_phone_for(").count(), 1);
+        assert!(flat.contains(
+            "if on_phone && !signed && self.conv.borrow().key_approves { if let Some(act)"
+        ));
+        assert!(!flat.contains("ask_phone::ask_card("), "from one place");
     }
 
     #[test]
@@ -890,7 +893,7 @@ mod tests {
                 let at = |what: &str| start + code[start..].find(what).unwrap();
                 let (checked, act, approved, came, reported) = (
                     at("setup_approval::signs_here("),
-                    at("Act::confirm_draft("),
+                    at("let Some(act) = tafs_core::signed::Act::confirm_draft(&read, false)\n                        .map"),
                     at("crate::key_approval::approve("),
                     at("let Some(came) = outcome"),
                     at(".report_card("),
