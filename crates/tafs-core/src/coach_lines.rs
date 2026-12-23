@@ -4931,6 +4931,10 @@ mod tests {
         assert!(folded("approved", "drf_1") && folded("already approved", "drf_1"));
         assert!(!folded("declined", "drf_1") && !folded("failed: again", "drf_1"));
         assert!(
+            !folded("connected", "drf_1"),
+            "its app is connected, and its Card is still to sign"
+        );
+        assert!(
             !folded("approved", "drf_2"),
             "another draft says nothing of it"
         );

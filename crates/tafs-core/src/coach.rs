@@ -1655,9 +1655,16 @@ impl SetupThread {
                     || failed
                         && c.draft.is_some()
                         && o.component.draft == c.draft
-                        && self
-                            .answer_to(&o.component.id)
-                            .is_some_and(|a| a.text == "approved" || a.text == "already approved"))
+                        && Self::signed(o))
+        })
+    }
+
+    /// Whether this approval signed its draft, by tafs cloud's record. "connected" didn't: the app is, and its Card comes next.
+    fn signed(o: &ShownComponent) -> bool {
+        o.answer.as_ref().is_some_and(|r| {
+            r.settled.as_deref().map(str::trim) != Some("connected")
+                && Self::recorded(r, &o.component)
+                    .is_some_and(|a| a.text == "approved" || a.text == "already approved")
         })
     }
 
