@@ -399,6 +399,10 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         panel.append(&a);
     }
     b.append(&panel);
+    // Ended with no yes: a person who doesn't want it can still say so, under the panel.
+    if let Some(decline) = act.decline().filter(|_| shown.ask_again) {
+        b.append(&answers(None, Some(decline)));
+    }
 }
 
 /// `button` does `does` for this ask, in the box it's drawn in. Cancel and Check again are pressed once.
@@ -920,6 +924,18 @@ mod tools_key_tests {
         );
         assert!(tap < page && page < asks);
         assert_eq!(code.matches("ask(b, w, act, languages)").count(), 1);
+    }
+
+    /// Attack: nobody answers on the phone, and the card has Ask again alone: whoever doesn't want it any more has no way to
+    /// say so. Decline is under the panel then, and not while the phone may still say yes.
+    #[test]
+    fn a_card_whose_ask_ended_with_no_yes_can_still_be_declined() {
+        let this = include_str!("ask_phone.rs");
+        let fill = &this[this.find("\nfn fill(").unwrap()..];
+        let fill = &fill[..fill.find("\n}\n").unwrap()];
+        let panel = fill.find("b.append(&panel);").unwrap();
+        assert!(fill[panel..].contains("act.decline().filter(|_| shown.ask_again)"));
+        assert_eq!(fill.matches("act.decline()").count(), 2);
     }
 
     /// Attack: the request changed while it waited, the card says to ask again to see the new one, and Ask again sends the old
