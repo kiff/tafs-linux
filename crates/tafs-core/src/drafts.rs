@@ -346,6 +346,14 @@ impl DraftCard {
 }
 
 impl AgentDraft {
+    /// Whether it has anything to show: a Card, a line by category, or a Card it retires. One with none draws no box:
+    /// an empty "…'s Card" under "it has no Card" would say the opposite of the line above it.
+    pub fn says(&self) -> bool {
+        self.cards.as_ref().is_some_and(|c| !c.is_empty())
+            || !self.may_do.is_empty()
+            || self.retires.as_ref().is_some_and(|r| !r.is_empty())
+    }
+
     /// A Card, the Card in force it revises, or a Card it retires, with terms (`DraftCard::has_terms`) sent without
     /// KIFF's lines. This app words no Card's terms itself, so such a draft is never drawn (`DraftCard::lines` says
     /// the words are missing instead) or signed (`Act::confirm_draft`, `Act::allow_from_now_on`).

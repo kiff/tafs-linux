@@ -1704,6 +1704,8 @@ pub enum Line {
         files: Vec<crate::coach::Attachment>,
         /// When it was sent, small, under it (`chat_time::time`).
         sent: Option<String>,
+        /// The same moment, for its photos' own line (`photos::sent`).
+        at: chrono::DateTime<chrono::Utc>,
     },
     /// The taf's words full width, with tafs cloud's lines around them: where the run's result
     /// went above, what it counted under, and a connection refused, never folded.
@@ -2252,6 +2254,7 @@ fn message(
             pending: m.session == PENDING,
             files: m.attachments.clone(),
             sent,
+            at: m.at,
         },
         From::Taf => Line::Taf {
             // What it did before writing it, folded.

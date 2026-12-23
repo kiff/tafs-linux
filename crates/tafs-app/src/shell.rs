@@ -808,7 +808,7 @@ pub fn build(
         plan_button.as_ref(),
     );
     let redraw: HomeRead = {
-        let (select, now) = (select.clone(), now.clone());
+        let (select, now, stack) = (select.clone(), now.clone(), stack.clone());
         let (w, rows, finishes, selection) =
             (w.clone(), rows.clone(), finishes.clone(), selection.clone());
         let (side, list_now, icon_now, unreachable, screens) = (
@@ -873,8 +873,18 @@ pub fn build(
             crate::coach::home_read(at.screens.coach_listed.clone());
             let open = selection.borrow().clone();
             if let Some(open) = open.filter(|s| at.outdates(&was, s)) {
+                // Drawn again by itself, it stays where the person was reading.
+                let place = stack.visible_child().and_then(|p| scroller_in(&p));
+                let place = place.map_or(0.0, |s| s.vadjustment().value());
                 selection.borrow_mut().take();
                 select(open);
+                if let Some(s) = stack.visible_child().and_then(|p| scroller_in(&p)) {
+                    // Once it's laid out: before, there's nothing to scroll.
+                    gtk::glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(80),
+                        move || s.vadjustment().set_value(place),
+                    );
+                }
             }
         })
     };
@@ -901,6 +911,21 @@ pub fn build(
         route,
         redraw,
     }
+}
+
+/// A page's own scroller: the first one in it.
+fn scroller_in(page: &gtk::Widget) -> Option<gtk::ScrolledWindow> {
+    if let Some(s) = page.downcast_ref::<gtk::ScrolledWindow>() {
+        return Some(s.clone());
+    }
+    let mut child = page.first_child();
+    while let Some(c) = child {
+        if let Some(s) = scroller_in(&c) {
+            return Some(s);
+        }
+        child = c.next_sibling();
+    }
+    None
 }
 
 /// What wires a sidebar's list, Account, Coach and Plan to what they open.

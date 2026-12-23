@@ -36,7 +36,7 @@ order:
 - **Time zone** (KIFF): the account's, from KIFF, else UTC.
 - **Export my chats** (KIFF, `ExportChatsSection`), with what it exports under it: the same row
   as the KIFF account's (below).
-- **Legal:** How tafs works (the three cards again, its one entry), then Terms and Privacy
+- **Legal:** How tafs works (what the first two pages say, its one entry), then Terms and Privacy
   policy, tafs's own pages, saying "(in English)" outside English.
 - **About:** Version, and "They taf. You kiff."
 - **Account actions:** in the sample, Sign in with KIFF and Clear the sample; signed in, Sign out,

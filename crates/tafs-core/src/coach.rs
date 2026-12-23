@@ -905,21 +905,6 @@ impl Component {
                 .any(|o| o.value == Self::AGREE)
     }
 
-    /// Whether a notice shows its rules to agree to, as tafs cloud checks at Agree: it carries a
-    /// rules list, and its text has a row for each rule and one row at least (rows split at line
-    /// breaks, blank ones left out). A title alone isn't rules, and a lead-in with fewer rows than
-    /// rules is a notice whose rules didn't come through. An empty list is a taf with no tools,
-    /// its words the row agreed to.
-    pub fn shows_rules(&self) -> bool {
-        // A row that shows nothing once drawn (blank, or only characters that draw nothing) is no row.
-        let rows = self.text.as_deref().map_or(0, |t| {
-            t.split('\n')
-                .filter(|r| crate::held::shown(Some(*r)).is_some())
-                .count()
-        });
-        self.kind == Kind::Notice && self.rules.is_some_and(|n| rows >= n.max(1))
-    }
-
     /// Whether tafs cloud served this notice with KIFF's rows (or said why it has none), as
     /// Android reads it: then only those rows are agreed to.
     pub fn served_rows(&self) -> bool {
@@ -1544,8 +1529,8 @@ impl SetupThread {
     }
 
     /// Whether a confirm may offer Agree, as tafs cloud checks at Agree and every app does: only
-    /// when the notice it names is drawn in the same chat at or before it, with a row for each of
-    /// its rules (`Component::shows_rules`), so nothing is agreed to unseen. The notice is the
+    /// when the notice it names is drawn in the same chat at or before it, with its rules, so nothing
+    /// is agreed to unseen. Whether its text says each of them is tafs cloud's to check (`agreeable`). The notice is the
     /// newest card with that id there, the later one in the thread on a tie. A confirm that offers
     /// Agree and names no notice ties it to no rules, so Agree isn't offered; one that offers no
     /// Agree is offered as it comes.
@@ -1553,14 +1538,13 @@ impl SetupThread {
         if confirm.component.agrees.is_none() {
             return !confirm.component.offers_agree();
         }
-        // Served with KIFF's rows (or why there are none), Agree stands only on those rows; served
-        // as before, on a row of its text for each rule.
+        // Served with KIFF's rows (or why there are none), Agree stands only on those rows.
         self.agreed_notice(confirm).is_some_and(|notice| {
             let n = &notice.component;
             if n.served_rows() {
                 n.agreeable_rows().is_some()
             } else {
-                n.shows_rules()
+                n.kind == Kind::Notice && n.rules.is_some()
             }
         })
     }
@@ -1590,9 +1574,8 @@ impl SetupThread {
         notice.rows_digest.clone()
     }
 
-    /// Whether a confirm may offer Agree, as the phones and the Mac do: its notice drawn here with
-    /// a row that shows for each rule (`agreed_notice_shown`), and tafs cloud's word that it was
-    /// drawn whole there too (`agreeable`). Both, since each reads the notice by its own rule. A
+    /// Whether a confirm may offer Agree, as the phones and the Mac do: its notice drawn here
+    /// (`agreed_notice_shown`), and tafs cloud's word that its text says each rule (`agreeable`). A
     /// confirm that offers no Agree is offered as it comes; one tafs cloud said nothing on offers
     /// no Agree.
     pub fn may_agree(&self, confirm: &ShownComponent) -> bool {
@@ -2198,68 +2181,20 @@ mod tests {
         t.agreed_notice_shown(confirm)
     }
 
-    /// The shared check at Agree (tafs cloud's, and every app's): a rules list, a row for each
-    /// rule, and a row at least.
-    #[test]
-    fn a_notice_shows_its_rules_only_with_a_row_for_each_rule() {
-        for (text, rules, shows) in [
-            // A lead-in, its two rules' lines dropped (the 5 Dec case).
-            ("Read your Outlook mail, and only read it:", 2, false),
-            (
-                "Read your Outlook mail:\nRead messages\nRead folders",
-                2,
-                true,
-            ),
-            ("A line\r\n\r\nAnother", 2, true),
-            ("A line\n   \n", 2, false),
-            ("Lines\nmore\nthan rules", 1, true),
-            // rules: [] is a taf with no tools: its words are what's agreed.
-            ("It only answers from its door.", 0, true),
-            ("  ", 0, false),
-            // A row of only characters that draw nothing is no row (table B, B2g/B2h).
-            ("\u{200B}", 0, false),
-            ("Read messages\n\u{2060}\u{FEFF} \u{200E}", 2, false),
-        ] {
-            let t = thread(
-                &serde_json::from_str(&format!(
-                    r#"{{"messages": [], "components": [{}]}}"#,
-                    card(&notice("n", text, rules), "03:24", "s1")
-                ))
-                .unwrap(),
-            )
-            .unwrap();
-            assert_eq!(t.components[0].component.rules, Some(rules));
-            assert_eq!(
-                t.components[0].component.shows_rules(),
-                shows,
-                "{text:?} with {rules} rules"
-            );
-        }
-        // No rules list, or one of another shape: no rules shown, the card still read.
-        for rules in ["", r#", "rules": "two""#] {
-            let c = format!(
-                r#"{{"type": "notice", "id": "n", "text": "Refund up to €5 each."{rules}}}"#
-            );
-            let t = thread(
-                &serde_json::from_str(&format!(
-                    r#"{{"messages": [], "components": [{}]}}"#,
-                    card(&c, "03:24", "s1")
-                ))
-                .unwrap(),
-            )
-            .unwrap();
-            assert_eq!(t.components[0].component.rules, None);
-            assert!(!t.components[0].component.shows_rules());
-        }
-    }
-
     #[test]
     fn agree_is_offered_only_under_its_notice_with_its_rules() {
         let confirm = card(CONFIRM, "03:25", "s1");
         let shown = card(&notice("rules_list", TWO_RULES, 2), "03:22", "s1");
-        let bare = card(&notice("rules_list", "", 1), "03:22", "s1");
+        // Shown again with no rules.
+        let bare = |at: &str| {
+            card(
+                r#"{"type": "notice", "id": "rules_list", "title": "Your rules"}"#,
+                at,
+                "s1",
+            )
+        };
         assert!(agrees(&[shown.clone(), confirm.clone()]));
-        assert!(!agrees(&[bare.clone(), confirm.clone()]));
+        assert!(!agrees(&[bare("03:22"), confirm.clone()]));
         assert!(!agrees(&[
             card(&notice("rules_list", TWO_RULES, 2), "03:22", "s0"),
             confirm.clone()
@@ -2276,11 +2211,11 @@ mod tests {
         // The newest notice with that id is the one agreed to.
         assert!(!agrees(&[
             card(&notice("rules_list", TWO_RULES, 2), "02:40", "s1"),
-            card(&notice("rules_list", "", 1), "03:22", "s1"),
+            bare("03:22"),
             confirm.clone()
         ]));
         assert!(agrees(&[
-            card(&notice("rules_list", "", 1), "02:40", "s1"),
+            bare("02:40"),
             card(&notice("rules_list", TWO_RULES, 2), "03:22", "s1"),
             confirm
         ]));
@@ -2332,9 +2267,9 @@ mod tests {
         t.may_agree(confirm)
     }
 
-    /// Agree needs both: its notice drawn here with a row that shows for each rule, and tafs
-    /// cloud's yes. tafs cloud's yes never stands in for a notice this computer didn't draw, or
-    /// one whose rows show nothing (its own row count keeps those, table B, B2g/B2h).
+    /// Agree needs both: its notice drawn here, and tafs cloud's yes, which says the notice's text
+    /// has each rule. tafs cloud's yes never stands in for a notice this computer didn't draw, and
+    /// this computer doesn't count the text's rows again.
     #[test]
     fn agree_needs_its_notice_drawn_here_and_tafs_clouds_yes() {
         let yes = r#", "agreeable": true"#;
@@ -2351,11 +2286,10 @@ mod tests {
         assert!(!may(yes, &[n("rules_list", TWO_RULES, 2, "03:22", "s0")]));
         assert!(!may(yes, &[n("rules_list", TWO_RULES, 2, "03:26", "s1")]));
         assert!(!may(yes, &[n("rules-0", TWO_RULES, 2, "03:22", "s1")]));
-        // tafs cloud's yes over rows that show nothing: one rule under a row of U+200B, and two
-        // rules with one row that shows.
-        assert!(!may(yes, &[n("rules_list", "\u{200B}", 1, "03:22", "s1")]));
-        let one = "Read messages\n\u{2060}\u{FEFF} \u{200E}";
-        assert!(!may(yes, &[n("rules_list", one, 2, "03:22", "s1")]));
+        // How many rows the text has is tafs cloud's to say: its yes is a yes, its no is a no.
+        let one = n("rules_list", "Read messages", 2, "03:22", "s1");
+        assert!(may(yes, std::slice::from_ref(&one)));
+        assert!(!may(r#", "agreeable": false"#, &[one]));
         // A confirm without Agree is as it comes, tafs cloud's word or not.
         let plain = r#"{"type":"confirm","id":"m","options":[{"label":"Test","value":"t"}]}"#;
         let t = thread(
@@ -2510,15 +2444,13 @@ mod tests {
         let t = rows_thread(&[notice.clone(), card(AGREEABLE, "03:25", "s1")]).unwrap();
         assert!(t.may_agree(confirm_in(&t)));
         assert_eq!(t.drawn_digest(confirm_in(&t)).as_deref(), Some("d1"));
-        // The lead-in alone has fewer rows than rules: with KIFF's rows, the rows are what's agreed.
-        assert!(!t.components[0].component.shows_rules());
         let unsaid = AGREEABLE.replace(r#""agreeable": true"#, r#""agreeable": false"#);
         let t = rows_thread(&[notice, card(&unsaid, "03:25", "s1")]).unwrap();
         assert!(!t.may_agree(confirm_in(&t)));
     }
 
     #[test]
-    fn a_notice_served_as_before_keeps_its_text_check_and_sends_no_digest() {
+    fn a_notice_served_as_before_is_agreed_on_its_text_and_sends_no_digest() {
         let before = notice("rules_list", TWO_RULES, 2);
         let t =
             rows_thread(&[card(&before, "03:24", "s1"), card(AGREEABLE, "03:25", "s1")]).unwrap();

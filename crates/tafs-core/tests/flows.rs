@@ -243,13 +243,23 @@ fn welcome_read(
 
 #[test]
 fn the_welcome_follows_the_file() {
-    use tafs_core::first_welcome::{decide, Next, PATH, SEEN_BODY};
+    use tafs_core::first_welcome::{decide, yes_shows, Next, PATH, SEEN_BODY, YES_READ_BODY};
     let file = flow("welcome.json");
     assert_eq!(file["flow"], "welcome");
     reads_only(
         &file,
         &[
-            "flow", "about", "rule", "reads", "lets_go", "starts", "open",
+            "flow",
+            "about",
+            "rule",
+            "pages",
+            "reads",
+            "lets_go",
+            "starts",
+            "decided_within_ms",
+            "first_card",
+            "yes",
+            "open",
         ],
         "welcome.json",
     );
@@ -317,6 +327,64 @@ fn the_welcome_follows_the_file() {
         lets_go += 1;
     }
     assert!(lets_go >= 3, "the file's Let's go cases: {lets_go}");
+
+    // Every app has decided by then, so nobody waits longer here.
+    assert_eq!(
+        tafs_core::first_welcome::WAIT.as_millis(),
+        u128::from(file["decided_within_ms"].as_u64().unwrap())
+    );
+
+    // `pages` is read whole by `first_pages`, whose tests hold its order and where each button leads.
+    let (mut shown, mut tapped) = (0, 0);
+    for c in file["first_card"].as_array().unwrap() {
+        let (id, given) = (c["id"].as_str().unwrap(), &c["given"]);
+        let goes = tafs_core::first_pages::card_goes(
+            given["tafs_approved"].as_u64().unwrap() as usize,
+            given["yes_read"].as_bool().unwrap(),
+        );
+        assert_eq!(
+            goes.is_some(),
+            c["expect"]["shows"].as_bool().unwrap(),
+            "{id}"
+        );
+        let to = c["expect"]["goes_to"].as_str();
+        assert_eq!(goes.cloned(), to.map(|t| t.to_string().into()), "{id}");
+    }
+    for c in file["yes"].as_array().unwrap() {
+        let id = c["id"].as_str().unwrap();
+        reads_all(
+            c,
+            &["id", "given", "expect"],
+            &["answer", "tapped"],
+            &["shows", "sends", "goes_on"],
+        );
+        if let Some(answer) = c["given"].get("answer") {
+            let want = c["expect"]["shows"].as_bool().expect("shows");
+            assert_eq!(yes_shows(welcome_read(answer).as_ref()), want, "{id}");
+            shown += 1;
+            continue;
+        }
+        // Its button alone sends that it was read, and goes on; Not now and Why? send nothing.
+        let goes_on = c["expect"]["goes_on"].as_bool().expect("goes_on");
+        assert_eq!(c["given"]["tapped"] == "go", goes_on, "{id}");
+        let sends = &c["expect"]["sends"];
+        if goes_on {
+            assert_eq!(sends["method"], "POST", "{id}");
+            assert_eq!(sends["path"], PATH, "{id}");
+            assert_eq!(
+                sends["body"],
+                serde_json::from_slice::<Value>(YES_READ_BODY).unwrap(),
+                "{id}"
+            );
+        } else {
+            assert!(sends.is_null(), "{id}");
+        }
+        tapped += 1;
+    }
+    assert!(
+        shown >= 6 && tapped >= 3,
+        "the file's yes: {shown}, {tapped}"
+    );
 
     for q in file["open"].as_array().unwrap() {
         reads_only(q, &["id", "question"], "welcome.json open");

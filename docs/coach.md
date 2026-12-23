@@ -200,8 +200,8 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   Markdown as formatting, under "Worked for 1 min 1 s ›", which opens its steps in Coach's words.
 - **Agree only under rules drawn above it,** as tafs cloud checks at Agree and every app does
   (`SetupThread::may_agree`): a confirm that offers Agree must name a notice (`agrees`) drawn in the same
-  chat at or before it, carrying a `rules` list and a row that shows for each rule (one row at least), and tafs cloud
-  must say so too (`agreeable` on the confirm). Otherwise
+  chat at or before it, carrying a `rules` list, and tafs cloud must say its text has each rule
+  (`agreeable` on the confirm): this app doesn't count the rows again. Otherwise
   it has no Agree, says the rules didn't come through (`coach.rules_not_shown`) with Try again, which reads the thread
   again, and keeps its other choices ("Change them"), which agree to nothing.
 - **KIFF's rows on a rules notice** (kiff/tafs docs/coach.md, "The notice's rows"; `Component::agreeable_rows`,
@@ -212,7 +212,7 @@ iPad does, and tafs cloud marks no card. The token, the key and the signature ar
   left empty dropped. A notice with `lines_error`, no `rows_digest`, no Cards, a Card with no line that draws, or no
   rules list draws no rows, and its confirm offers no Agree. A row key of another shape fails the card, as the
   iPhone's decoder does; a rule's heading of another shape is none. Over a notice served with KIFF's rows, drawn
-  means its rows are; over one served as before, a row of its text for each rule.
+  means its rows are; over one served as before, its text.
 - **An Agree over KIFF's rows** sends the digest of the rows drawn when the confirm was drawn
   (`SetupThread::drawn_digest`, `rows_digest`), never rows read in after, with this computer's planque read proof
   signed for it then (`Planque-Device-Signature`, `kiff::cloud_send_proof`): tafs cloud builds the rows again from
@@ -387,7 +387,7 @@ grants nothing: the phone reads the grant itself, shows it and signs only the sa
 is the digest this computer rebuilt and, for a grant with a profile, the profile's own hash
 (`jcs::digest`), in JCS bytes (`asks::grant_approve_body`); every ask holds a grant's approve to the
 session's own account before anything is signed (`asks::ask_for`). Only a card waiting on the
-person, not replaced, with no taf's Card (the phone's approve connects the app only), whose grant
+person, not replaced, with no taf's Card or one marked next (the phone's approve connects the app only), whose grant
 planque lists with the digest this computer rebuilt, still waiting on its approve
 (`Grant::pending_request`: pending, holding no sign-in), with no browser or planque's hosted one
 (the owner's own Chrome is paired on this computer, and a browser it can't read is never asked:
@@ -396,6 +396,20 @@ planque lists with the digest this computer rebuilt, still waiting on its approv
 Cancel; once it's over, how it ended, with Ask again after a decline, no answer or a change while
 it waited. Approved,
 the thread is read again, so the card's answer is the thread's, never the ask's word alone.
+
+A taf's own Card goes the same way where no key here signs it (`card_on_phone`, `ask_phone::card_box`): Approve tells tafs
+cloud first; when that says the step is this Card's to sign, KIFF's confirm of the draft, at the version drawn, is asked of the
+phone, which reads the draft for itself. Signed there, tafs cloud is told of the same tap again: it reads the Card in KIFF and
+gives the answer, so this app never says a Card is approved, and never has one signed twice. A card with a connection and the
+Card on it, the Card marked next, asks for the connection first. A Card with the person's own kinds isn't asked.
+
+A press is for the Card that was drawn (`coach_lines::card_step`): its version, its lines and the person's kinds are compared
+with the Card as it stands before tafs cloud is asked. Any difference asks nobody and signs nothing, says so
+(`version.out_of_date_card`), and reads the thread again. A Card signed on the phone while Coach was closed is told when the
+thread is read (`signed_unsaid`), once.
+
+Before a person's first taf's Card, its own page (`first_yes::card`): the Card in KIFF's lines, then the page on what a yes
+is, when it's unread. That page comes before the first yes of any kind, in the words for what signs it, here or on the phone.
 
 ### What the Card may do, by kind
 

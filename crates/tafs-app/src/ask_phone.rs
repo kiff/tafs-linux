@@ -13,6 +13,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use tafs_core::asks::{self, Checked, HeldAsk, Sent, Status};
+use tafs_core::first_pages::Signer;
 use tafs_core::needs_you::PhoneAsk;
 use tafs_core::session::KeptSession;
 use tafs_core::signed::Act;
@@ -76,6 +77,50 @@ pub fn grant_box(
     b
 }
 
+/// A taf's own Card signed on the phone (`Act::ConfirmDraft`): its Approve is `tap`, which tells
+/// tafs cloud first and comes back to [`ask_card`] with what the phone signs.
+#[derive(Clone)]
+pub struct CardAsk {
+    pub draft: String,
+    pub version: String,
+    pub tap: Rc<dyn Fn()>,
+}
+
+/// The Card's place in Approve's: the button, then who was asked and the time left, then how it
+/// ended.
+pub fn card_box(w: &Rc<WordBook>, card: CardAsk, languages: Vec<String>) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.set_widget_name("approval.card-phone-ask");
+    let what = What::Card {
+        card,
+        act: None,
+        changed: Rc::new(|| {}),
+        done: Rc::new(|| {}),
+    };
+    draw(&b, w, &what, &languages);
+    b
+}
+
+/// The Card's ask sent, once tafs cloud said this step is the Card's to sign: KIFF's confirm of the
+/// draft at the version shown, which the phone reads for itself. `changed` draws the card again at
+/// each word of it; `done` runs once the phone signed.
+pub fn ask_card(
+    w: &Rc<WordBook>,
+    card: CardAsk,
+    act: Act,
+    languages: Vec<String>,
+    changed: Rc<dyn Fn()>,
+    done: Rc<dyn Fn()>,
+) {
+    let what = What::Card {
+        card,
+        act: Some(act),
+        changed,
+        done,
+    };
+    ask(glib::WeakRef::new(), w.clone(), what, languages);
+}
+
 /// What this computer asks its phone for: a held call's Approve once, Coach's tools batch
 /// (`CoachTools::phone_batch`), with the step's Give and what's done once the phone approved it,
 /// or a connection's approve.
@@ -91,6 +136,13 @@ pub enum What {
         ask: tafs_core::coach_lines::GrantAsk,
         done: Rc<dyn Fn()>,
     },
+    /// A taf's own Card; `act` once tafs cloud let it be asked.
+    Card {
+        card: CardAsk,
+        act: Option<Act>,
+        changed: Rc<dyn Fn()>,
+        done: Rc<dyn Fn()>,
+    },
 }
 
 impl What {
@@ -99,7 +151,9 @@ impl What {
         match self {
             What::Held(_) => w.line("needs_you.approve_once").unwrap_or_default(),
             What::Tools { give, .. } => give.clone(),
-            What::Grant { .. } => w.line("approval.approve").unwrap_or_default(),
+            What::Grant { .. } | What::Card { .. } => {
+                w.line("approval.approve").unwrap_or_default()
+            }
         }
     }
 
@@ -109,7 +163,7 @@ impl What {
         match self {
             What::Held(_) => held.to_string(),
             What::Tools { .. } => tools.to_string(),
-            What::Grant { .. } => match held.strip_prefix("held.") {
+            What::Grant { .. } | What::Card { .. } => match held.strip_prefix("held.") {
                 Some(rest) => format!("approval.phone-{rest}"),
                 None => format!("approval.phone-{}", held.replace('.', "-")),
             },
@@ -125,6 +179,7 @@ fn call_of(act: &What) -> String {
         },
         What::Tools { batch, .. } => tools_key(kept().as_ref(), batch),
         What::Grant { ask, .. } => grant_key(kept().as_ref(), ask),
+        What::Card { card, .. } => card_key(kept().as_ref(), card),
     }
 }
 
@@ -146,6 +201,21 @@ fn grant_key(kept: Option<&KeptSession>, ask: &tafs_core::coach_lines::GrantAsk)
         ask.grant,
         tafs_core::attach::sha256(&ask.body)
     )
+}
+
+/// Where a Card's ask is kept while it's open: for the signed-in account, the draft and the version
+/// it asked, so a Card changed since starts with nothing asked.
+fn card_key(kept: Option<&KeptSession>, card: &CardAsk) -> String {
+    let who = kept
+        .map(|k| {
+            format!(
+                "{}/{}",
+                k.tenant.as_deref().unwrap_or(""),
+                k.subject.as_deref().unwrap_or("")
+            )
+        })
+        .unwrap_or_default();
+    format!("card:{who}:{}:{}", card.draft, card.version)
 }
 
 /// Where the tools step's ask is kept while it's open: for the signed-in account and the batch it
@@ -192,7 +262,7 @@ fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         What::Tools { give, .. } => {
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), Some(give))
         }
-        What::Grant { .. } => {
+        What::Grant { .. } | What::Card { .. } => {
             let approve = w.line("approval.approve").ok();
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), approve.as_deref())
         }
@@ -284,8 +354,33 @@ fn kept() -> Option<KeptSession> {
     crate::store::load(chrono::Utc::now().timestamp())
 }
 
-/// "Approve once", or Ask again: the act sent to KIFF as an ask, then waited on.
+/// "Approve once", or Ask again. Before the first yes this person gives, the page that says what it
+/// is, in the phone's words: the phone signs it. A Card's button tells tafs cloud first, and its
+/// own pages come with it.
 fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<String>) {
+    if let What::Card { card, .. } = &act {
+        return (card.tap)();
+    }
+    let (Some(kept), Some(over)) = (kept().filter(asks::may_ask), b.upgrade()) else {
+        return;
+    };
+    let langs: Vec<&'static str> = tafs_core::words::SHIPPED
+        .into_iter()
+        .filter(|l| languages.iter().any(|x| x == l))
+        .collect();
+    crate::first_yes::before(
+        &w.clone(),
+        &over,
+        &kept.token,
+        &langs,
+        Signer::Phone,
+        || {},
+        move || ask(b, w, act, languages),
+    );
+}
+
+/// The act sent to KIFF as an ask, then waited on.
+fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<String>) {
     let call = call_of(&act);
     if matches!(now_of(&call), Some(HeldAsk::Sending)) {
         return;
@@ -302,6 +397,11 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<S
         What::Held(held) => (Some(held.clone()), None, None),
         What::Tools { batch, .. } => (None, Some(batch.clone()), None),
         What::Grant { ask, .. } => (None, None, Some(ask.clone())),
+        What::Card { .. } => (None, None, None),
+    };
+    let card = match &act {
+        What::Card { act, .. } => act.clone(),
+        _ => None,
     };
     glib::spawn_future_local(async move {
         let sent = gio::spawn_blocking(move || {
@@ -311,6 +411,9 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<S
                 languages: &languages,
                 w: &words,
             };
+            if let Some(card) = card {
+                return asks::ask(&words, &kept, &card, &mut calls);
+            }
             match (act2, batch, grant) {
                 (Some(act2), _, _) => asks::ask(&words, &kept, act2.act(), &mut calls),
                 (None, Some(batch), _) => {
@@ -398,8 +501,10 @@ async fn wait(
                 redraw(&b, &w, &act, &languages);
                 // The phone approved Coach's tools step, or a connection's approve: it's done here,
                 // and what's read again says so (never the ask's word alone).
-                if let (Status::Done, What::Tools { done, .. } | What::Grant { done, .. }) =
-                    (asked.status, &act)
+                if let (
+                    Status::Done,
+                    What::Tools { done, .. } | What::Grant { done, .. } | What::Card { done, .. },
+                ) = (asked.status, &act)
                 {
                     set(&call, None);
                     done();
@@ -481,6 +586,9 @@ fn same_ask(call: &str, asked: &asks::Asked) -> bool {
 }
 
 fn redraw(b: &glib::WeakRef<gtk::Box>, w: &Rc<WordBook>, act: &What, languages: &[String]) {
+    if let What::Card { changed, .. } = act {
+        return changed();
+    }
     if let Some(b) = b.upgrade() {
         draw(&b, w, act, languages);
     }
@@ -517,6 +625,42 @@ mod tools_key_tests {
             tools_key(Some(&a), batch),
             tools_key(Some(&a), r#"{"connections":[{}]}"#)
         );
+    }
+
+    #[test]
+    fn a_cards_ask_is_kept_per_account_draft_and_version() {
+        let card = |draft: &str, version: &str| CardAsk {
+            draft: draft.into(),
+            version: version.into(),
+            tap: Rc::new(|| {}),
+        };
+        let a = session("t1", "alice");
+        let one = card_key(Some(&a), &card("drf_1", "v1"));
+        assert_eq!(one, card_key(Some(&a), &card("drf_1", "v1")));
+        assert_ne!(one, card_key(Some(&a), &card("drf_1", "v2")));
+        assert_ne!(one, card_key(Some(&a), &card("drf_2", "v1")));
+        assert_ne!(
+            one,
+            card_key(Some(&session("t2", "bob")), &card("drf_1", "v1"))
+        );
+        assert_ne!(one, card_key(None, &card("drf_1", "v1")));
+    }
+
+    /// Attack: a yes asked of the phone with no word of what it does, or a Card's sent before tafs
+    /// cloud let it. The button sends only through the page, and a Card's only tells tafs cloud.
+    #[test]
+    fn the_button_never_asks_by_itself() {
+        let this = include_str!("ask_phone.rs");
+        let code = &this[..this.find("#[cfg(test)]").unwrap()];
+        let at = code.find("\nfn send(").unwrap() + 1;
+        let send = &code[at..at + code[at..].find("\n}\n").unwrap()];
+        let (tap, page, asks) = (
+            send.find("return (card.tap)()").unwrap(),
+            send.find("crate::first_yes::before(").unwrap(),
+            send.find("move || ask(").unwrap(),
+        );
+        assert!(tap < page && page < asks);
+        assert_eq!(code.matches("ask(b, w, act, languages)").count(), 1);
     }
 
     #[test]

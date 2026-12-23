@@ -181,6 +181,7 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
             Box::new(move || {
                 *b.borrow_mut() = Some((j.pinned(), j.pinned_offset()));
                 (s.finish)();
+                let (s2, l2) = (s.clone(), l.clone());
                 // 1.5 s after the run's end as drawn, not as scheduled: a late frame can't put
                 // this look ahead of the one it compares with.
                 l(
@@ -194,13 +195,23 @@ pub fn pin_check(jump: std::rc::Rc<Jump>, events: Vec<tafs_core::stream::Event>,
                         c(
                             "the stored copy took the pin and nothing moved (859)",
                             moved && still,
-                        )
+                        );
+                        // The owner scrolls, then the thread is drawn again: the room is still only what the turn
+                        // leaves of the view, never a whole empty screen under it.
+                        j.pin.borrow_mut().touched = true;
+                        (s2.finish)();
+                        l2(
+                            1500,
+                            Box::new(move || {
+                                c("the room fits under the turn after a scroll", j.room_fits())
+                            }),
+                        );
                     }),
                 );
             }),
         );
     }
-    t += 1500;
+    t += 3000;
     t += 300;
     // The verdict, once every look has been made; a look not made 10 s after its time is a
     // failure of its own, never a pass.
@@ -514,19 +525,22 @@ pub fn owner(words: &str, answered: Option<&str>, steered: bool) -> gtk::Widget 
 
 /// The agent's words full width, with no bubble, its Markdown as formatting, under its work
 /// folded to "Worked for".
-/// What a sent file's chip does when tapped: opens it, by the file and its chip.
-pub type OpenFile = std::rc::Rc<dyn Fn(&tafs_core::coach::Attachment, &gtk::Button)>;
-
-/// `MessageFiles`: the files sent with a message, under it at the end, each its icon and name on
-/// the panel colour; a tap opens it full size.
+/// `MessageFiles`: the files sent with a message, under it at the end: its photos as pictures (`photos::grid`), then any
+/// other, each its icon and name on the panel colour, opened by the desktop at a tap.
 pub fn message_files(
-    w: &tafs_core::words::WordBook,
+    w: &std::rc::Rc<tafs_core::words::WordBook>,
     files: &[tafs_core::coach::Attachment],
-    open: OpenFile,
+    at: &chrono::DateTime<chrono::Utc>,
+    attach: &std::rc::Rc<crate::attach::Attach>,
 ) -> gtk::Box {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     v.set_halign(gtk::Align::End);
-    for f in files {
+    let (photos, files) = tafs_core::photos::apart(files);
+    if !photos.is_empty() {
+        let sent = tafs_core::photos::sent(w, at, &chrono::Utc::now()).unwrap_or_default();
+        v.append(&crate::photos::grid(w, &sent, &photos, &attach.reader()));
+    }
+    for f in &files {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.append(&crate::attach::file_icon(&f.media_type, None));
         // Its whole name up to 32 characters, then cut with "…".
@@ -544,8 +558,8 @@ pub fn message_files(
             .unwrap_or_default();
         b.update_property(&[gtk::accessible::Property::Label(&label)]);
         b.set_tooltip_text(Some(&label));
-        let (open, f) = (open.clone(), f.clone());
-        b.connect_clicked(move |b| open(&f, b));
+        let (attach, f) = (attach.clone(), f.clone());
+        b.connect_clicked(move |b| attach.open_sent(&f, b));
         v.append(&b);
     }
     v
@@ -1300,10 +1314,27 @@ impl Jump {
                     self.following.set(false);
                 }
                 self.put(keep, ready, near_end);
+                // Not pinned to the top again (the owner has scrolled), so nothing else sizes the room once
+                // the rows are laid out: left at a whole view, the thread scrolls away to an empty screen.
                 if let Some(w) = self.pinned_widget() {
-                    self.size_room(&w);
+                    let j = std::rc::Rc::downgrade(self);
+                    Self::as_rows_settle(move || {
+                        if let Some(j) = j.upgrade() {
+                            j.held.set(true);
+                            j.size_room(&w);
+                            j.held.set(false);
+                        }
+                    });
                 }
             }
+        }
+    }
+
+    /// `f` once the layout is done, and again as the rows settle.
+    fn as_rows_settle(f: impl Fn() + Clone + 'static) {
+        glib::idle_add_local_once(f.clone());
+        for ms in [100, 350, 700] {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(ms), f.clone());
         }
     }
 
@@ -1330,6 +1361,20 @@ impl Jump {
         Some(f64::from(top.y()))
     }
 
+    /// Whether the room is what the pinned turn, as laid out, leaves of the view (the pin's check).
+    fn room_fits(&self) -> bool {
+        let (Some(pinned), Some(room)) = (self.pinned_widget(), self.room.borrow().clone()) else {
+            return false;
+        };
+        let top = |w: &gtk::Widget| {
+            let p = w.compute_point(&room.parent()?, &gtk::graphene::Point::new(0.0, 0.0))?;
+            Some(f64::from(p.y()))
+        };
+        let view = self.scroller.vadjustment().page_size();
+        let want = tafs_core::pin::room(view, top(&pinned), top(room.upcast_ref()));
+        (f64::from(room.height()) - want).abs() < 2.0
+    }
+
     /// `pinToTop`: the pinned message at the top of the view, once its room is laid out, and
     /// again as the rows settle, unless the owner has scrolled meanwhile.
     fn pin_to_top(self: &std::rc::Rc<Self>, widget: gtk::Widget) {
@@ -1354,12 +1399,7 @@ impl Jump {
                 }
             }
         };
-        let now = place.clone();
-        glib::idle_add_local_once(now);
-        for ms in [100, 350, 700] {
-            let again = place.clone();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(ms), again);
-        }
+        Self::as_rows_settle(place);
     }
 
     /// The thread grew while following, with no pin waiting for its place: back to its foot. Its

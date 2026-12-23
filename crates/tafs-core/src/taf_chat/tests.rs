@@ -804,6 +804,7 @@ fn the_chat_draws_the_ipad_s_lines() {
             pending: false,
             files: vec![],
             sent: Some(crate::chat_time::time("en", &at("2026-11-16T09:40:00Z"))),
+            at: at("2026-11-16T09:40:00Z"),
         })
     );
     assert!(

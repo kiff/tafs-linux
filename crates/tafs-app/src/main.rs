@@ -32,6 +32,7 @@ mod dial;
 mod doors;
 mod fido_key;
 mod files;
+mod first_yes;
 mod fold;
 mod halt;
 mod illustrations;
@@ -48,6 +49,7 @@ mod overview;
 mod pairing;
 mod payment_report_sheet;
 mod people;
+mod photos;
 mod pictures;
 mod pin_sheet;
 mod ready;
@@ -299,7 +301,7 @@ struct Options {
 }
 
 const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]]
-     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|welcome-ticked|welcome-waiting|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|connected|mascot[:<state>]] [--screenshot out.png]";
+     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|welcome-ticked|welcome-waiting|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-first-card|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|first:<page>|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
     let mut o = Options::default();
@@ -341,6 +343,8 @@ fn options() -> Result<Options, String> {
             "--account-reads" => o.account_reads = Some(value()?),
             "--me" => o.me = Some(value()?),
             "--attach" => o.attach = Some(value()?),
+            "--open-photo" => photos::OPEN_AT.set(value()?.parse().ok()),
+            "--photos" => attach::SAMPLE_PHOTOS.set(Some(value()?.into())),
             "--held" => o.held = Some(value()?),
             "--versions" => o.versions = Some(value()?),
             "--trial" => o.trial = Some(value()?),
@@ -555,6 +559,7 @@ fn selection_of(page: Option<&str>) -> Selection {
         | Some("coach-tools")
         | Some("coach-full")
         | Some("coach-read-back")
+        | Some("coach-first-card")
         | Some("coach-watch-day")
         | Some("coach-delete") => Selection::Coach,
         Some(other) if other.starts_with("coach-hand:") || other.starts_with("coach-improve:") => {
@@ -931,6 +936,8 @@ fn activate(app: &adw::Application, o: &Options) {
         coach::WATCH_FILE.with(|f| *f.borrow_mut() = Some(path.into()));
         coach::OPEN_WATCH_DAY.with(|f| f.set(o.page.as_deref() == Some("coach-watch-day")));
     }
+    // `--page coach-first-card`: the Card's own page before its first approval.
+    coach::OPEN_FIRST_CARD.with(|f| f.set(o.page.as_deref() == Some("coach-first-card")));
     // `--page coach-delete`: Previous conversations opens on its first chat's Delete question.
     coach::OPEN_DELETE.with(|f| f.set(o.page.as_deref() == Some("coach-delete")));
     if let Some(path) = &o.chrome_shots {
@@ -1160,18 +1167,13 @@ fn activate(app: &adw::Application, o: &Options) {
                     }
                 });
             }
-            // `--page connected`: the celebration after signing in, over the shell.
-            if o.page.as_deref() == Some("connected") {
-                connected::present(&app_state.window, &app_state.words);
-            }
-            // `--page cards:<1|2|3>`: one of the three cards on how tafs works, over the shell.
-            if let Some(n) = o.page.as_deref().and_then(|p| p.strip_prefix("cards:")) {
-                let page = match n {
-                    "2" => onboarding::Page::Card,
-                    "3" => onboarding::Page::Control,
-                    _ => onboarding::Page::Tafs,
-                };
-                onboarding::present(&app_state.window, app_state.words.clone(), page);
+            // `--page first:<page>`: one of the two pages after signing in, over the shell.
+            if let Some(id) = o.page.as_deref().and_then(|p| p.strip_prefix("first:")) {
+                if id == "yes" {
+                    first_yes::picture(&app_state.words, &app_state.window);
+                } else {
+                    onboarding::present(&app_state.window, app_state.words.clone(), id, || {});
+                }
             }
             // `--page how-it-works`: How tafs works, from Account.
             if o.page.as_deref() == Some("how-it-works") {
@@ -1492,6 +1494,7 @@ impl App {
         taf_chat::forget();
         voice_consent::forget();
         crate::doors::forget();
+        needs_you::forget();
         // Signed out: no account, so this computer's zone.
         tafs_core::account_time::use_zone(None);
         // Signed out: the minute's read ends, and the last account's notifications never stay.
@@ -1748,9 +1751,9 @@ impl App {
         );
     }
 
-    /// Signed in just now, by KIFF or by pairing: the account opens, and the first-run welcome
-    /// (the celebration, then the three cards) shows over it only when tafs cloud says this person
-    /// hasn't seen it, on any device (`contracts/flows/welcome.json`, `first_welcome`).
+    /// Signed in just now, by KIFF or by pairing: the account opens, and the first two pages show
+    /// over it only when tafs cloud says this person hasn't seen them, on any device
+    /// (`contracts/flows/welcome.json`, `first_welcome`). They end in Coach's box.
     fn connected(self: &Rc<Self>, kept: KeptSession) {
         use tafs_core::first_welcome::{decide, Next, WAIT};
         // Signed in, whichever way: a link back from another attempt is never used.
@@ -1773,13 +1776,16 @@ impl App {
             }
             let (window, words, languages) =
                 (me.window.clone(), me.words.clone(), me.languages.clone());
-            connected::present_then(&me.window, &me.words, move || {
-                // Let's go: tafs cloud records it, whatever it answers, then the three cards.
+            let shell = me.clone();
+            onboarding::present(&window, words, "taf", move || {
+                // Left, whichever way: tafs cloud records it, whatever it answers, and Coach opens.
                 let (token, languages) = (taken.clone(), languages.clone());
                 drop(gio::spawn_blocking(move || {
                     kiff::welcome_seen(&token, &languages)
                 }));
-                onboarding::present(&window, words.clone(), onboarding::Page::Tafs);
+                if let Some(open) = shell.shell.borrow().as_ref() {
+                    open.open(Selection::Coach);
+                }
             });
         });
     }
@@ -2874,7 +2880,7 @@ impl App {
             self.first.borrow().clone(),
         );
         self.window
-            .set_content(Some(&widgets::windowed(&shell.root)));
+            .set_content(Some(&widgets::windowed(&photos::layered(&shell.root))));
         *self.shell.borrow_mut() = Some(shell);
     }
 
@@ -3487,8 +3493,11 @@ impl App {
                         c.home
                             .tafs
                             .iter()
-                            .filter_map(|h| tafs_core::home::taf(words, h).ok())
-                            .map(|t| tafs_core::coach_lines::Listed {
+                            .filter_map(|h| {
+                                Some((tafs_core::home::taf(words, h).ok()?, h.card.issued))
+                            })
+                            .map(|(t, approved)| tafs_core::coach_lines::Listed {
+                                approved,
                                 agent: t.agent,
                                 key: t.key,
                                 name: t.name,

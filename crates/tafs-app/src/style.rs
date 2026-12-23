@@ -60,6 +60,18 @@ window, .tafs-ground { background-color: @tafs_background; color: @tafs_ink; }
    MessageFiles in the thread, on the panel colour, edged in the line colour, corners of 12. */
 .tafs-file-icon { min-width: 36px; min-height: 36px; border-radius: 8px; background-color: alpha(@tafs_line, 0.4); }
 .tafs-file-chip { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 12px; padding: 6px 2px 6px 6px; }
+button.tafs-photo { padding: 0; min-height: 0; min-width: 0; border: 1px solid @tafs_line; border-radius: 12px; background-color: @tafs_panel; background-image: none; box-shadow: none; }
+.tafs-photo-acts { margin: 6px; opacity: 0; }
+.tafs-photo-cell:hover .tafs-photo-acts, .tafs-photo-cell:focus-within .tafs-photo-acts { opacity: 1; }
+.tafs-photo-act, .tafs-photo-act > button { background-color: rgba(20,20,22,0.78); background-image: none; color: #ffffff; border: none; border-radius: 10px; box-shadow: none; min-height: 30px; min-width: 30px; padding: 0 6px; }
+.tafs-photo-act.round { border-radius: 999px; min-height: 38px; min-width: 38px; }
+.tafs-photo-open { background-color: rgba(16,16,18,0.82); }
+.tafs-photo-open scrolledwindow, .tafs-photo-open viewport { background: none; }
+.tafs-photo-choices { background-color: #2c2c2e; border-radius: 12px; padding: 5px; }
+.tafs-photo-choices button { background: none; border: none; box-shadow: none; color: #ffffff; min-height: 32px; padding: 0 14px; border-radius: 8px; font-weight: 400; }
+.tafs-photo-choices button:hover { background-color: rgba(255,255,255,0.12); }
+.tafs-photo-choices button:checked { background-color: #3a6fd8; font-weight: 600; }
+.tafs-photo-said { color: #f2f2f4; }
 button.tafs-message-file { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 12px; padding: 6px 12px 6px 6px; box-shadow: none; }
 
 /* PrimaryLook: the brand sweep, white 16 semibold, 54 high, corners of 16. */
@@ -109,9 +121,9 @@ button.tafs-link { background: none; box-shadow: none; border: none; color: @taf
 /* Over a thread (`NeedsYouPill`, ↓): the pill on the panel in a capsule edged in the amber at 60%,
    and ↓ a 38 circle on the panel, edged in the line, its dot the amber, both with a soft shadow. */
 button.tafs-needs-pill { background-color: @tafs_panel; border: 1px solid alpha(@tafs_amber, 0.6); border-radius: 999px;
-  padding: 10px 14px; box-shadow: 0 2px 6px alpha(@tafs_ink, 0.12); }
+  padding: 10px 14px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12); }
 button.tafs-jump { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 999px;
-  min-width: 38px; min-height: 38px; padding: 0; box-shadow: 0 2px 6px alpha(@tafs_ink, 0.12); }
+  min-width: 38px; min-height: 38px; padding: 0; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12); }
 .tafs-jump-dot { background-color: @tafs_amber; border-radius: 999px; min-width: 10px; min-height: 10px; }
 /* What a conversation on a taf is about (`startSwitch`): a capsule on the panel, edged in the line;
    its choices 14 semibold in Coach's blue, the chosen one on it in the fill's colour. An
@@ -203,7 +215,7 @@ button.tafs-unsent-act.tafs-bar-text { color: @tafs_amber_text; }
 button.tafs-unsent-act.strong { color: @tafs_ink; font-weight: 600; }
 /* The composer: the bar on the background with a soft shadow above it (`barBackground`), the field on the panel with a 1-point edge, corners of 20;
    Send the coach colour, Stop the ink, each a 40-point circle. */
-.tafs-composer-bar { background-color: @tafs_background; box-shadow: 0 -2px 6px alpha(@tafs_ink, 0.06); }
+.tafs-composer-bar { background-color: @tafs_background; box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.06); }
 .tafs-composer { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 20px; }
 textview.tafs-composer-text, textview.tafs-composer-text text { background: none; color: @tafs_ink; font-size: 16px; }
 .tafs-composer scrolledwindow { background: none; }
@@ -240,8 +252,15 @@ AVATARS
 .tafs-point.amber { background-color: @tafs_amber; }
 .tafs-point.no { background-color: @tafs_no; }
 .tafs-point.dim { background-color: alpha(@tafs_dim, 0.4); }
-/* The onboarding cards' taf rows, as Home lists them: raised, corners of 14, padded 14. */
-.tafs-raised-row { background-color: @tafs_raised; border-radius: 14px; padding: 14px; }
+/* The first pages: a picture on its own ground, corners of 20, and the example chat's bubbles. */
+.tafs-first-picture { border-radius: 20px; padding: 20px; }
+.tafs-first-picture.taf { background-color: alpha(@tafs_amber, 0.18); }
+.tafs-first-picture.fingerprint { background-color: alpha(#FF4F7B, 0.16); }
+.tafs-first-picture.own_card { background-color: alpha(@tafs_amber, 0.18); }
+.tafs-first-picture.chat { background-color: alpha(@tafs_blue, 0.12); }
+.tafs-first-said { border-radius: 16px; padding: 10px 14px; }
+.tafs-first-said.coach { background-color: @tafs_panel; }
+.tafs-first-said.person { background-color: @tafs_blue; color: white; }
 
 /* The Overview: a held call on the raised colour, corners of 12; a line between the grid's rows. */
 button.tafs-held-row { background-color: @tafs_raised; background-image: none; border-radius: 12px; padding: 12px; border: none; box-shadow: none; min-height: 0; }
@@ -441,7 +460,7 @@ button.tafs-link.tafs-no { color: @tafs_no; }
 .tafs-shot { border: 1px solid alpha(@tafs_dim, 0.3); border-radius: 6px; }
 .tafs-notice { background-color: @tafs_panel; border-bottom: 1px solid @tafs_line; padding: 12px 24px; }
 spinner { color: @tafs_amber; }
-headerbar { background-color: @tafs_background; box-shadow: none; color: @tafs_ink; }
+headerbar { background-color: @tafs_background; background-image: none; box-shadow: none; color: @tafs_ink; }
 headerbar button { color: @tafs_amber_text; }
 /* Over a screen whose own colours reach the window's top: the first window's two halves. */
 headerbar.tafs-over { background: none; }
@@ -610,6 +629,12 @@ pub fn tint_bar(bar: &gtk::Box, color: &str) {
     name_rule(bar, &format!("#{name} {{ background-color: {color}; }}"));
 }
 
+/// A menu where nothing can be seen through a window.
+const PLAIN_MENUS: &str = "popover.background { background: @tafs_line; padding: 0; } \
+    popover.background > contents { margin: 0; border-radius: 0; box-shadow: none; border: 1px solid @tafs_line; } \
+    popover.background > arrow { background: none; border: none; min-height: 0; min-width: 0; } \
+    tooltip.background { border-radius: 0; box-shadow: none; margin: 0; }";
+
 /// Loads the style sheet, and loads it again when the appearance changes.
 pub fn install(display: &gtk::gdk::Display) {
     let provider = gtk::CssProvider::new();
@@ -621,12 +646,43 @@ pub fn install(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
     manager.connect_dark_notify(move |m| provider.load_from_string(&css(m.is_dark())));
+    // A desktop with no window effects draws nothing through a window: what's clear around a menu, its shadow, its round
+    // corners and its arrow, comes out black. There a menu is a plain box with an edge.
+    let plain = gtk::CssProvider::new();
+    let set = {
+        let plain = plain.clone();
+        move |d: &gtk::gdk::Display| {
+            plain.load_from_string(if d.is_composited() { "" } else { PLAIN_MENUS })
+        }
+    };
+    set(display);
+    display.connect_composited_notify(set);
+    gtk::style_context_add_provider_for_display(
+        display,
+        &plain,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+    );
     gtk::IconTheme::for_display(display).add_resource_path("/dev/kiff/tafs/icons");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shadow is dark in both appearances: in the text's colour it would glow round a box in the dark.
+    #[test]
+    fn a_shadow_never_takes_the_texts_colour() {
+        for dark in [false, true] {
+            for line in super::css(dark)
+                .lines()
+                .filter(|l| l.contains("box-shadow:"))
+            {
+                let shadow = line.split("box-shadow:").nth(1).unwrap();
+                let shadow = shadow.split(';').next().unwrap();
+                assert!(!shadow.contains("tafs_ink"), "{line}");
+            }
+        }
+    }
 
     #[test]
     fn a_tints_rule_names_only_the_apps_own_widgets() {

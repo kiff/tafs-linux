@@ -3,6 +3,21 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.24
+
+- **A card this computer can't approve goes to the phone with one button, a taf's own Card too.** tafs cloud is told of the tap first; the phone signs KIFF's confirm of the very version drawn here; tafs cloud is told again and gives the answer, so this computer never says a Card is approved, and one signed already is never signed twice. A card that holds a connection and the taf's Card asks for the connection, then the Card. A Card with the person's own kinds isn't asked: the phone signs it as drafted. A yes is for the Card as it was drawn: one that changed since, while its page was open, is signed by nothing and asked of nobody. One signed on the phone while Coach was closed is told when Coach opens again.
+- **First you understand, then you're asked.** The two pages after a sign-in, the page of a person's first taf's own Card, and the page on what a yes is come from the shared flow (`contracts/flows/welcome.json`), their words and order too; the celebration and its three cards are gone. "Why?" beside each security key opens the page on the yes alone. The first pages are decided within two seconds of a sign-in, as in every app.
+- **A computer that can't approve is said so:** Coach's first start no longer blames the person's role.
+- **A taf with no Card shows no empty Card box,** and a chat scrolled past its end no longer shows an empty screen: the room kept under a sent message was a whole view after any scroll.
+- **Whether a rules notice's text says each rule is tafs cloud's check alone:** this app's own count of its rows is gone.
+- **A file goes up again by itself when the network comes back,** in every conversation, on screen or not. One still on its way at that moment goes once more if it fails: no other change of network would say so.
+- **A photo in a chat is the picture itself,** one alone or two across, in Coach's chat and a taf's. A click opens it large over the window, with Zoom, Download, Copy and Close, its name and when it was sent, and arrows to the message's others. One picked and not sent yet opens too, with Remove. Each is read when it comes into view and never before. Linux's desktops have no share sheet, so Copy puts the photo itself on the clipboard.
+- **The window's bar keeps the app's colour** where a desktop's theme painted over it, and menus have no black corners on a desktop with no window effects.
+- **A page drawn again by itself stays where you were reading,** and a line said after an answer (why nothing ran) is no longer lost with the card it was said on: Needs you keeps it at its top for two minutes.
+- **In the dark, the message box no longer glows:** its shadow took the text's colour, which is white there.
+- **A long taf name no longer pushes Coach past the window's edge,** where its send button and menu were cut.
+- **A sent file that this computer can't open says so:** no app for that kind of file, or one that didn't start. Before, nothing was said, and the tap looked dead.
+
 ## v1.2.23
 
 **Every page says what the account says now** (`shell`, `main`, `coach`): what each page draws was made once, at sign-in, and

@@ -73,6 +73,12 @@
               "limit": 20,
               "window": "calendar_day"
             }
+          ],
+          "lines": [
+            "Refund a payment: up to €50.00 each. Each one asks you first",
+            "Look up an order",
+            "Read order history",
+            "At most €500.00 a day, and 20 calls a day"
           ]
         }
       ]

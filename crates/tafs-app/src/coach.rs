@@ -27,6 +27,7 @@ use tafs_core::coach_send::{
     Went,
 };
 use tafs_core::coach_tools::CoachTools;
+use tafs_core::first_pages::Signer;
 use tafs_core::session::KeptSession;
 use tafs_core::setup_approval;
 use tafs_core::sidebar::{Mode, Selection};
@@ -193,6 +194,8 @@ struct Page {
     source: CoachSource,
     /// The account's tafs a result can open, as Home was last read (`home_read`).
     listed: RefCell<Rc<Vec<Listed>>>,
+    /// The Cards signed on the phone that tafs cloud was told of from here (`tell_signed`), each once.
+    told: RefCell<std::collections::HashSet<String>>,
     open: Rc<dyn Fn(Selection)>,
     conv: RefCell<Conversation>,
     /// This computer's id in KIFF, once read, for the proof.
@@ -405,6 +408,7 @@ pub fn page(
         w,
         source,
         listed: RefCell::new(listed),
+        told: RefCell::default(),
         open,
         conv: RefCell::new(Conversation::default()),
         device: RefCell::new(None),
@@ -849,6 +853,7 @@ impl Page {
         if !wanted.is_empty() {
             self.read_drafts(wanted).await;
             self.draw();
+            self.tell_signed();
         }
         // What a re-ask of Setup's reads shows: Setup's read Card by kind, from KIFF's preview.
         self.read_setup_reads().await;
@@ -2079,6 +2084,86 @@ impl Page {
         });
     }
 
+    /// A Card the phone signed while Coach was closed: tafs cloud is told as the thread is read, so its taf starts with
+    /// nothing more to press. Nothing is signed.
+    fn tell_signed(self: &Rc<Self>) {
+        let unsaid =
+            tafs_core::coach_lines::signed_unsaid(&self.w, &self.conv.borrow(), chrono::Utc::now());
+        for (id, card) in unsaid {
+            if self.told.borrow_mut().insert(card) {
+                return self.approve_card(&id, self.composer.view.upcast_ref(), Tap::Signed);
+            }
+        }
+    }
+
+    /// Approve on a Card: for the first taf they approve, its own Card on its page (and the page on
+    /// the yes, unread), then `approve_card`. What it signs is still read there, and only
+    /// while it's the Card drawn here.
+    fn first_card(self: &Rc<Self>, id: &str, shown: Option<&DraftShown>, parent: &gtk::Widget) {
+        let (
+            CoachSource::Cloud {
+                kept, languages, ..
+            },
+            Some(own),
+        ) = (
+            self.source.clone(),
+            shown
+                .filter(|_| {
+                    let approved = self.listed.borrow().iter().filter(|t| t.approved).count();
+                    tafs_core::first_pages::card_goes(approved, false).is_some()
+                })
+                .and_then(own_card),
+        )
+        else {
+            // Not their first taf, or nothing of its Card to show: a phone's yes has its own page
+            // still, when it's unread; a key's comes with the key's sheet.
+            let CoachSource::Cloud {
+                kept, languages, ..
+            } = self.source.clone()
+            else {
+                return;
+            };
+            if self.conv.borrow().key_approves {
+                return self.approve_card(id, parent, Tap::Drawn(shown.cloned()));
+            }
+            let (p, id, over) = (self.clone(), id.to_string(), parent.clone());
+            let drawn = shown.cloned();
+            return crate::first_yes::before(
+                &self.w,
+                parent,
+                &kept.token,
+                &languages,
+                Signer::Phone,
+                || {},
+                move || p.approve_card(&id, &over, Tap::Drawn(drawn)),
+            );
+        };
+        let signer = if self.conv.borrow().key_approves {
+            Signer::Key
+        } else {
+            Signer::Phone
+        };
+        // Coach may draw its cards again while the page is open: the window stays.
+        let parent = parent
+            .root()
+            .map(|r| r.upcast())
+            .unwrap_or_else(|| parent.clone());
+        let (change, p, id, over) = (self.clone(), self.clone(), id.to_string(), parent.clone());
+        let drawn = shown.cloned();
+        crate::first_yes::card(
+            &self.w,
+            &parent,
+            &kept.token,
+            &languages,
+            signer,
+            own,
+            move || {
+                change.composer.view.grab_focus();
+            },
+            move || p.approve_card(&id, &over, Tap::Drawn(drawn)),
+        );
+    }
+
     /// Approve on an approval card's Card step (`setup_approval`), as the iPad's
     /// `approve(_:shown:shownDraft:)` for `cards`:
     /// 1. tafs cloud is asked, with this computer's planque read proof;
@@ -2088,7 +2173,11 @@ impl Page {
     /// 4. once the key answered, what came of it is reported, signed by the device key.
     ///
     /// The connection's step is never signed here; a closed PIN sheet sends and reports nothing.
-    fn approve_card(self: &Rc<Self>, id: &str, parent: &gtk::Widget) {
+    ///
+    /// With no key here, the phone signs the same confirm (`ask_phone::ask_card`), and then tafs
+    /// cloud is told of the same tap again (`Tap::Signed`): it reads the Card in KIFF and gives Coach the
+    /// answer, so this computer never says a Card is approved, and never has one signed twice.
+    fn approve_card(self: &Rc<Self>, id: &str, parent: &gtk::Widget, tap: Tap) {
         let CoachSource::Cloud {
             kept, languages, ..
         } = self.source.clone()
@@ -2097,7 +2186,7 @@ impl Page {
         };
         let (taf, generation, shown, version, picked) = {
             let c = self.conv.borrow();
-            if c.approving.is_some() || !c.key_approves {
+            if c.approving.is_some() || !(c.key_approves || crate::ask_phone::offers(Some(&kept))) {
                 return;
             }
             let Some(taf) = c.setup.clone() else { return };
@@ -2123,6 +2212,27 @@ impl Page {
             let picked = read.as_ref().map(|d| c.kinds_to_confirm(d));
             (taf, c.generation, shown, read, picked)
         };
+        let on_phone = !self.conv.borrow().key_approves;
+        // The Card may have changed since it was drawn, while they read its page: a yes is for what they read. Any other
+        // is asked of nobody and signed by nothing, and the thread is read again.
+        let signed = match tap {
+            Tap::Signed => true,
+            Tap::Drawn(drawn) => {
+                let now = tafs_core::coach_lines::card_step(
+                    &self.w,
+                    &self.conv.borrow(),
+                    id,
+                    chrono::Utc::now(),
+                );
+                if now != Some(drawn) {
+                    self.approved_card(id, self.w.line("version.out_of_date_card").ok());
+                    let p = self.clone();
+                    glib::spawn_future_local(async move { p.load_thread().await });
+                    return;
+                }
+                false
+            }
+        };
         // planque's grant the card names; none for a taf with no app.
         let grant = shown
             .component
@@ -2132,8 +2242,12 @@ impl Page {
         let (Some(draft), Some(read)) = (shown.component.draft.clone(), version) else {
             return;
         };
+        let signed = signed || read.signed();
         // A taf with no app is asked for only as every app's table says, on the draft as read now.
-        if grant.is_none() && !setup_approval::no_app_approvable(&shown.component, Some(&read)) {
+        if !signed
+            && grant.is_none()
+            && !setup_approval::no_app_approvable(&shown.component, Some(&read))
+        {
             return;
         }
         // Picks with no preview read for them yet are never signed unshown: the Card as it will
@@ -2144,6 +2258,11 @@ impl Page {
                 return self.approved_card(id, self.w.line("version.out_of_date_card").ok());
             }
         };
+        // The phone signs the Card as drafted, so the person's own kinds would be lost.
+        if on_phone && picked.is_some() {
+            let line = self.w.line("approval.device_can_not_approve_approve").ok();
+            return self.approved_card(id, line);
+        }
         let version = read.version.clone();
         let tenant = kept.tenant.clone().unwrap_or_default();
         // The PIN sheet opens over this window: Approve itself is gone once the card is drawn
@@ -2199,6 +2318,13 @@ impl Page {
                     p.approved_card(&id, note);
                     p.load_thread().await;
                 }
+                // Signed already, and tafs cloud asks for it still: read again, never signed twice.
+                setup_approval::Decision::Sign { .. } if signed => {
+                    let line = p.w.line("version.out_of_date_card").ok();
+                    p.conv.borrow_mut().drafts.remove(&draft);
+                    p.approved_card(&id, line);
+                    p.load_thread().await;
+                }
                 setup_approval::Decision::Sign { ask, session }
                     if setup_approval::signs_here(&ask, &draft, &version, &tenant) =>
                 {
@@ -2207,6 +2333,35 @@ impl Page {
                     else {
                         return p.approved_card(&id, p.w.line("approval.card_words_missing").ok());
                     };
+                    if on_phone {
+                        p.approved_card(&id, None);
+                        let (page, told, id2, over) = (
+                            Rc::downgrade(&p),
+                            Rc::downgrade(&p),
+                            id.clone(),
+                            parent.clone(),
+                        );
+                        return crate::ask_phone::ask_card(
+                            &p.w,
+                            crate::ask_phone::CardAsk {
+                                draft: draft.clone(),
+                                version: version.clone(),
+                                tap: Rc::new(|| {}),
+                            },
+                            act,
+                            languages.iter().map(|l| l.to_string()).collect(),
+                            Rc::new(move || {
+                                if let Some(p) = page.upgrade().filter(|p| p.open()) {
+                                    p.draw();
+                                }
+                            }),
+                            Rc::new(move || {
+                                if let Some(p) = told.upgrade().filter(|p| p.open()) {
+                                    p.approve_card(&id2, &over, Tap::Signed);
+                                }
+                            }),
+                        );
+                    }
                     let session = session.unwrap_or(shown.session.clone());
                     let ask_id = ask.id.clone();
                     let (p2, id2, kept2, languages2) =
@@ -3224,10 +3379,15 @@ fn on_screen_switch(page: &Rc<Page>, id: &str, name: &str) -> gtk::Widget {
     new_taf.add_css_class("tafs-start-choice");
     new_taf.add_css_class("selected");
     switch.append(&new_taf);
-    let improve = gtk::Button::with_label(
-        &w.get("coach.improve_taf", &[("taf", name)])
-            .unwrap_or_default(),
-    );
+    let words = w
+        .get("coach.improve_taf", &[("taf", name)])
+        .unwrap_or_default();
+    let improve = gtk::Button::with_label(&words);
+    // A long name is cut, and said whole under the pointer: it never widens Coach past the window.
+    if let Some(label) = improve.child().and_downcast::<gtk::Label>() {
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    }
+    improve.set_tooltip_text(Some(&words));
     improve.add_css_class("tafs-start-choice");
     improve.set_widget_name("coach.start.improve");
     {
@@ -3313,6 +3473,7 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                 text: words,
                 answered,
                 files,
+                at,
                 ..
             } => {
                 let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -3321,11 +3482,11 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
                     v.append(&owner(words, answered.as_deref(), false));
                 }
                 if !files.is_empty() {
-                    let attach = page.attach.clone();
                     v.append(&crate::chat::message_files(
                         &page.w,
                         files,
-                        Rc::new(move |f, chip| attach.open_sent(f, chip)),
+                        at,
+                        &page.attach,
                     ));
                 }
                 v.upcast()
@@ -4111,6 +4272,7 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             kinds,
             draft,
             may_do,
+            version: _,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
             v.add_css_class("tafs-card-words");
@@ -4179,6 +4341,36 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
         }
         DraftShown::Reading(words) => text(words, 13, 400, &["tafs-dim"]).upcast(),
     }
+}
+
+/// The taf's own Card for its page before the first yes: the same lines as the approval's, KIFF's
+/// and never an example. None while it isn't read, or isn't the one approved now.
+fn own_card(d: &DraftShown) -> Option<gtk::Widget> {
+    let DraftShown::Card {
+        title,
+        next_words: None,
+        lines,
+        may_do,
+        ..
+    } = d
+    else {
+        return None;
+    };
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    v.add_css_class("tafs-card-words");
+    v.set_widget_name("first.own-card");
+    if let Some(t) = title {
+        v.append(&eyebrow(t, false));
+    }
+    match may_do {
+        Some(m) => v.append(&may_do_section(m)),
+        None => {
+            for line in lines {
+                v.append(&text(line, 13, 400, &["tafs-ink", "tafs-mono"]));
+            }
+        }
+    }
+    Some(v.upcast())
 }
 
 /// What this taf may do for this job, as KIFF serves it on the draft (`lines`,
@@ -4515,6 +4707,14 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     }
     if let Some(d) = &a.draft {
         p.append(&draft_shown(page, d));
+        if let Some(own) = own_card(d).filter(|_| OPEN_FIRST_CARD.with(|f| f.replace(false))) {
+            let pg = page.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(root) = pg.composer.view.root() {
+                    crate::first_yes::picture_card(&pg.w, &root, own);
+                }
+            });
+        }
     }
     if let Some(next) = &a.card_next {
         p.append(&text(next, 13, 600, &["tafs-soft"]));
@@ -4531,7 +4731,10 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     if let Some(d) = &a.decline {
         p.append(&refuse_button(page, d));
     }
-    connection_ask(page, &p, a.phone_ask.as_ref(), a.gate.as_ref());
+    match card_ask(page, a) {
+        Some(asks) => p.append(&asks),
+        None => connection_ask(page, &p, a.phone_ask.as_ref(), a.gate.as_ref()),
+    }
     if let Some(approve) = &a.approve {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is
         // made, and the Card is what's left to approve. The connection's own approval stays the
@@ -4540,9 +4743,10 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         b.set_halign(gtk::Align::Start);
         b.set_widget_name(&format!("approval.card-step.{}", approve.id));
         let (pg, id) = (Rc::downgrade(page), approve.id.clone());
+        let own = a.draft.clone();
         b.connect_clicked(move |b| {
             if let Some(pg) = pg.upgrade() {
-                pg.approve_card(&id, b.upcast_ref());
+                pg.first_card(&id, own.as_ref(), b.upcast_ref());
             }
         });
         p.append(&b);
@@ -4624,6 +4828,49 @@ fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Bu
         }
     });
     b
+}
+
+/// What a press on a Card's Approve is for.
+#[allow(clippy::large_enum_variant)]
+enum Tap {
+    /// The Card as it was drawn when they pressed, and no other.
+    Drawn(Option<DraftShown>),
+    /// Signed on the phone already: tafs cloud is told, and nothing is signed.
+    Signed,
+}
+
+/// The taf's own Card this computer can't sign: a session that may ask its phone asks it for exactly
+/// the version drawn, in the gate's place.
+fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
+    let (Some(step), Some(DraftShown::Card { draft, version, .. })) = (&a.card_on_phone, &a.draft)
+    else {
+        return None;
+    };
+    let CoachSource::Cloud {
+        kept, languages, ..
+    } = &page.source
+    else {
+        return None;
+    };
+    if !crate::ask_phone::offers(Some(kept)) {
+        return None;
+    }
+    let (p, id, own) = (Rc::downgrade(page), step.id.clone(), a.draft.clone());
+    let tap = move || {
+        if let Some(p) = p.upgrade() {
+            let over = p.composer.view.clone().upcast::<gtk::Widget>();
+            p.first_card(&id, own.as_ref(), &over);
+        }
+    };
+    Some(crate::ask_phone::card_box(
+        &page.w,
+        crate::ask_phone::CardAsk {
+            draft: draft.clone(),
+            version: version.clone(),
+            tap: Rc::new(tap),
+        },
+        languages.iter().map(|l| l.to_string()).collect(),
+    ))
 }
 
 /// A connection's card this computer can't approve: a session that may ask its phone asks it for planque's approve (3.1)
@@ -5731,6 +5978,8 @@ thread_local! {
     pub static WATCH_FILE: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     /// `--page coach-watch-day`: the first watch day opens once drawn.
     pub static OPEN_WATCH_DAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `--page coach-first-card`: the first Card drawn opens its own page.
+    pub static OPEN_FIRST_CARD: Cell<bool> = const { Cell::new(false) };
     /// `--page coach-delete`: Previous conversations opens on its first chat's Delete question.
     pub static OPEN_DELETE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

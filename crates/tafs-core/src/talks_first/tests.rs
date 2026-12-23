@@ -505,7 +505,12 @@ fn a_refusal_or_a_sign_out_stops_where_it_came() {
         status: 403,
         body: br#"{"error":"view_only","id":"drf_1","sealed_claim":"c"}"#.to_vec(),
     });
-    assert!(matches!(start(&w, &kept, &mut fake), Talked::Failed(_)));
+    // Said of the computer, never of the person's role.
+    let cant = w.line("approval.device_can_not_approve_phone").unwrap();
+    assert_eq!(
+        start(&w, &kept, &mut fake),
+        Talked::Failed(w.get("coach.couldnt_start", &[("why", &cant)]).unwrap())
+    );
     assert!(
         fake.claims.is_empty(),
         "a refusal with a claim in it: nothing claimed"
