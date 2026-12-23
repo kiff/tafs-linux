@@ -1,6 +1,7 @@
 //! "First you understand. Then you're asked.": the page on the yes, before the first one this
 //! person gives with a key, on any device (`contracts/flows/welcome.json`, `yes`). Every yes signed
-//! here passes [`before`]. "Why?", on the key's sheet, opens the same page alone.
+//! here passes [`before`]. "Why?", on the key's sheet, opens the same page alone. A new taf's own Card
+//! comes before it ([`card`]), when Approve is pressed on it and this page isn't read yet.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -8,11 +9,11 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use tafs_core::first_pages::{self, Signer, When};
+use tafs_core::first_pages::{self, Page, Signer, To, When};
 use tafs_core::first_welcome::yes_shows;
 use tafs_core::words::WordBook;
 
-use crate::widgets::primary;
+use crate::widgets::{outline, primary};
 
 /// How long a yes waits for tafs cloud to say whether the page was read. Past it, it shows.
 const WAIT: Duration = Duration::from_millis(1500);
@@ -20,6 +21,16 @@ const WAIT: Duration = Duration::from_millis(1500);
 thread_local! {
     /// The session tafs cloud has said has read the page: not asked again at its next yes.
     static READ: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// How the pages closed.
+enum End {
+    /// On to what they were about to approve.
+    Approve,
+    /// To Coach, to change it.
+    Coach,
+    /// Where they were, with nothing approved.
+    Back,
 }
 
 /// `go`, the key's own sheet, at once when this person has read the page; else after its button.
@@ -32,8 +43,48 @@ pub fn before(
     not_now: impl FnOnce() + 'static,
     go: impl FnOnce() + 'static,
 ) {
+    first(w, parent, token, languages, None, move |end| match end {
+        End::Approve => go(),
+        End::Coach | End::Back => not_now(),
+    });
+}
+
+/// Approve on a new taf's Card: its `own` Card first, then the page on the yes, then `go`; or `go`
+/// at once when that page is read. `change` is the Card's second button, to Coach's box.
+pub fn card(
+    w: &Rc<WordBook>,
+    parent: &impl IsA<gtk::Widget>,
+    token: &str,
+    languages: &[&'static str],
+    own: gtk::Widget,
+    change: impl FnOnce() + 'static,
+    go: impl FnOnce() + 'static,
+) {
+    first(
+        w,
+        parent,
+        token,
+        languages,
+        Some(own),
+        move |end| match end {
+            End::Approve => go(),
+            End::Coach => change(),
+            End::Back => {}
+        },
+    );
+}
+
+/// Asks tafs cloud whether the page on the yes was read, and shows what comes before it when not.
+fn first(
+    w: &Rc<WordBook>,
+    parent: &impl IsA<gtk::Widget>,
+    token: &str,
+    languages: &[&'static str],
+    own: Option<gtk::Widget>,
+    end: impl FnOnce(End) + 'static,
+) {
     if READ.with(|r| r.borrow().as_deref() == Some(token)) {
-        return go();
+        return end(End::Approve);
     }
     let (w, parent) = (w.clone(), parent.clone().upcast::<gtk::Widget>());
     let (token, languages) = (token.to_string(), languages.to_vec());
@@ -48,89 +99,209 @@ pub fn before(
             .and_then(Result::ok);
         if !yes_shows(read.as_ref()) {
             READ.with(|r| *r.borrow_mut() = Some(token));
-            return go();
+            return end(End::Approve);
         }
         // The window it was asked over has gone: nothing is asked.
         if parent.root().is_none() {
-            return not_now();
+            return end(End::Back);
         }
-        present(&w, &parent, not_now, move || {
-            READ.with(|r| *r.borrow_mut() = Some(token.clone()));
-            drop(gio::spawn_blocking(move || {
-                crate::kiff::yes_read(&token, &languages)
-            }));
-            go();
+        show(&w, &parent, own, move |e| {
+            if matches!(e, End::Approve) {
+                READ.with(|r| *r.borrow_mut() = Some(token.clone()));
+                drop(gio::spawn_blocking(move || {
+                    crate::kiff::yes_read(&token, &languages)
+                }));
+            }
+            end(e);
         });
     });
 }
 
-/// The page, with its button on to the key and Not now.
-pub fn present(
+/// `--page first:yes`: the page as it shows before a key, for its picture.
+pub fn picture(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>) {
+    show(w, parent, None, |_| {});
+}
+
+/// `--page coach-first-card`: the same with a taf's own Card before it.
+pub fn picture_card(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>, own: gtk::Widget) {
+    show(w, parent, Some(own), |_| {});
+}
+
+/// The pages in one sheet: the taf's `own` Card when there is one, then the yes. `end` hears once,
+/// as it closes.
+fn show(
     w: &Rc<WordBook>,
     parent: &impl IsA<gtk::Widget>,
-    not_now: impl FnOnce() + 'static,
-    go: impl FnOnce() + 'static,
+    own: Option<gtk::Widget>,
+    end: impl FnOnce(End) + 'static,
 ) {
-    let (dialog, root) = sheet(w, "common.not_now");
-    let on = primary(&w.line("common.continue").unwrap_or_default());
-    on.set_widget_name("first-yes.go");
-    root.append(&on);
-    dialog.set_default_widget(Some(&on));
-    let gone_on = Rc::new(Cell::new(false));
-    {
-        let (dialog, gone_on) = (dialog.clone(), gone_on.clone());
-        on.connect_clicked(move |_| {
-            gone_on.set(true);
+    let pages: Vec<&'static Page> = own
+        .iter()
+        .flat_map(|_| first_pages::at(When::FirstCard))
+        .chain(first_pages::at(When::FirstYes))
+        .collect();
+    let sheet = Sheet::new();
+    let ended = Rc::new(Cell::new(End::Back));
+    let at = Rc::new(Cell::new(0));
+    let other = outline("");
+    let go = primary("");
+    go.set_widget_name("first-yes.go");
+    sheet.foot.append(&other);
+    sheet.foot.append(&go);
+    sheet.dialog.set_default_widget(Some(&go));
+
+    let draw: Rc<dyn Fn()> = {
+        let (w, at, pages, s) = (w.clone(), at.clone(), pages.clone(), sheet.clone());
+        let (go, other) = (go.clone(), other.clone());
+        Rc::new(move || {
+            let p = pages[at.get()];
+            let words =
+                |k: Option<&str>| w.line(k.unwrap_or("common.continue")).unwrap_or_default();
+            let own = own.clone().filter(|_| p.when == When::FirstCard);
+            s.draw(&w, p, own);
+            s.back.set_visible(at.get() > 0);
+            s.leave.set_label(&words(p.leave.words.as_deref()));
+            go.set_label(&words(p.go.words.as_deref()));
+            other.set_visible(p.other.is_some());
+            if let Some(o) = &p.other {
+                other.set_label(&words(o.words.as_deref()));
+            }
+        })
+    };
+    draw();
+    let follow: Rc<dyn Fn(&To)> = {
+        let (at, pages, dialog) = (at.clone(), pages.clone(), sheet.dialog.clone());
+        let (ended, draw) = (ended.clone(), draw.clone());
+        Rc::new(move |to| {
+            ended.set(match to {
+                To::Page(id) => {
+                    if let Some(i) = pages.iter().position(|p| p.id == *id) {
+                        at.set(i);
+                        draw();
+                    }
+                    return;
+                }
+                To::Approve => End::Approve,
+                To::Coach => End::Coach,
+                To::Back => End::Back,
+            });
             dialog.close();
+        })
+    };
+    {
+        let (follow, at, pages) = (follow.clone(), at.clone(), pages.clone());
+        go.connect_clicked(move |_| follow(&pages[at.get()].go.to));
+    }
+    {
+        let (follow, at, pages) = (follow.clone(), at.clone(), pages.clone());
+        other.connect_clicked(move |_| {
+            if let Some(o) = &pages[at.get()].other {
+                follow(&o.to);
+            }
         });
     }
-    // Heard once, as the page closes: the button, or any other way out.
-    let after = RefCell::new(Some((not_now, go)));
-    dialog.connect_closed(move |_| {
-        if let Some((not_now, go)) = after.borrow_mut().take() {
-            if gone_on.get() {
-                go()
-            } else {
-                not_now()
-            }
+    {
+        let (follow, at, pages) = (follow.clone(), at.clone(), pages.clone());
+        sheet
+            .leave
+            .connect_clicked(move |_| follow(&pages[at.get()].leave.to));
+    }
+    sheet.back.connect_clicked(move |_| {
+        if let Some(id) = &pages[at.get()].back {
+            follow(&To::Page(id.clone()));
         }
     });
-    dialog.present(Some(parent));
+    let end = RefCell::new(Some(end));
+    sheet.dialog.connect_closed(move |_| {
+        if let Some(end) = end.borrow_mut().take() {
+            end(ended.replace(End::Back));
+        }
+    });
+    sheet.dialog.present(Some(parent));
 }
 
 /// "Why?": the page alone, over what they were doing. A way back, no button that approves, and
 /// nothing recorded.
 pub fn why(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>) {
-    sheet(w, "common.back").0.present(Some(parent));
+    let sheet = Sheet::new();
+    sheet.back.set_visible(false);
+    sheet
+        .leave
+        .set_label(&w.line("common.back").unwrap_or_default());
+    for page in first_pages::at(When::FirstYes) {
+        sheet.draw(w, page, None);
+    }
+    let dialog = sheet.dialog.clone();
+    sheet.leave.connect_clicked(move |_| {
+        dialog.close();
+    });
+    sheet.dialog.present(Some(parent));
 }
 
-/// The page's own words for a security key, which is what signs here, under its one way out.
-fn sheet(w: &Rc<WordBook>, leave: &str) -> (adw::Dialog, gtk::Box) {
-    let dialog = adw::Dialog::new();
-    dialog.set_content_width(520);
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 20);
-    root.set_margin_start(24);
-    root.set_margin_end(24);
-    root.set_margin_top(16);
-    root.set_margin_bottom(24);
-    let out = gtk::Button::with_label(&w.line(leave).unwrap_or_default());
-    out.add_css_class("tafs-link");
-    out.set_halign(gtk::Align::End);
-    root.append(&out);
-    {
-        let dialog = dialog.clone();
-        out.connect_clicked(move |_| {
-            dialog.close();
-        });
+/// Back and the way out over the page, which scrolls, and its buttons under it.
+#[derive(Clone)]
+struct Sheet {
+    dialog: adw::Dialog,
+    back: gtk::Button,
+    leave: gtk::Button,
+    page: gtk::ScrolledWindow,
+    foot: gtk::Box,
+}
+
+impl Sheet {
+    fn new() -> Sheet {
+        let dialog = adw::Dialog::new();
+        dialog.set_content_width(520);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        root.set_margin_start(24);
+        root.set_margin_end(24);
+        root.set_margin_top(16);
+        root.set_margin_bottom(24);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let back = gtk::Button::new();
+        back.add_css_class("tafs-link");
+        let leave = gtk::Button::new();
+        leave.add_css_class("tafs-link");
+        leave.set_hexpand(true);
+        leave.set_halign(gtk::Align::End);
+        top.append(&back);
+        top.append(&leave);
+        root.append(&top);
+        let page = gtk::ScrolledWindow::new();
+        page.set_hscrollbar_policy(gtk::PolicyType::Never);
+        page.set_propagate_natural_height(true);
+        page.set_vexpand(true);
+        root.append(&page);
+        let foot = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        root.append(&foot);
+        let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        frame.append(&root);
+        crate::widgets::ground(&frame);
+        dialog.set_child(Some(&frame));
+        Sheet {
+            dialog,
+            back,
+            leave,
+            page,
+            foot,
+        }
     }
-    for page in first_pages::at(When::FirstYes) {
-        root.append(&crate::onboarding::drawn(w, page, Signer::Key));
+
+    /// The page's own words for a security key, which is what signs here.
+    fn draw(&self, w: &WordBook, page: &Page, own: Option<gtk::Widget>) {
+        // The Card is drawn again on the way back: out of the page it was in first.
+        self.page.set_child(gtk::Widget::NONE);
+        if let Some(from) = own.as_ref().and_then(|o| o.parent()) {
+            if let Ok(from) = from.downcast::<gtk::Box>() {
+                from.remove(own.as_ref().expect("own"));
+            }
+        }
+        self.back
+            .set_label(&w.line("common.back").unwrap_or_default());
+        self.page
+            .set_child(Some(&crate::onboarding::drawn(w, page, Signer::Key, own)));
+        self.page.vadjustment().set_value(0.0);
     }
-    let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    frame.append(&root);
-    crate::widgets::ground(&frame);
-    dialog.set_child(Some(&frame));
-    (dialog, root)
 }
 
 #[cfg(test)]
@@ -153,5 +324,20 @@ mod tests {
                 "a sheet opened with no page before it"
             );
         }
+    }
+
+    /// Attack: a new taf's Card approved from Coach without its own page. Its button goes only
+    /// through `first_card`, which hands over the Card it showed.
+    #[test]
+    fn a_cards_approve_goes_through_its_own_page() {
+        let this = include_str!("coach.rs");
+        let calls: Vec<usize> = this
+            .match_indices(".approve_card(")
+            .map(|(i, _)| i)
+            .collect();
+        let start = this.find("    fn first_card(").unwrap();
+        let end = start + this[start..].find("\n    }\n").unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|c| (start..end).contains(c)));
     }
 }

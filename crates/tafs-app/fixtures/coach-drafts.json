@@ -40,6 +40,11 @@
               "limit": 20,
               "window": "calendar_day"
             }
+          ],
+          "lines": [
+            "Refund a payment: up to €50.00 each. Any refund asks you first",
+            "Read payments",
+            "At most €500.00 a day, and 20 refunds a day"
           ]
         }
       ]

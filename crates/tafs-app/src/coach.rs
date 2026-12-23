@@ -2079,6 +2079,37 @@ impl Page {
         });
     }
 
+    /// Approve on a Card: before this person's first yes, the taf's own Card on its page and the
+    /// page on the yes, then `approve_card`. What it signs is still read there, never from here.
+    fn first_card(self: &Rc<Self>, id: &str, shown: Option<&DraftShown>, parent: &gtk::Widget) {
+        let (
+            CoachSource::Cloud {
+                kept, languages, ..
+            },
+            Some(own),
+        ) = (self.source.clone(), shown.and_then(own_card))
+        else {
+            return self.approve_card(id, parent);
+        };
+        // Coach may draw its cards again while the page is open: the window stays.
+        let parent = parent
+            .root()
+            .map(|r| r.upcast())
+            .unwrap_or_else(|| parent.clone());
+        let (change, p, id, over) = (self.clone(), self.clone(), id.to_string(), parent.clone());
+        crate::first_yes::card(
+            &self.w,
+            &parent,
+            &kept.token,
+            &languages,
+            own,
+            move || {
+                change.composer.view.grab_focus();
+            },
+            move || p.approve_card(&id, &over),
+        );
+    }
+
     /// Approve on an approval card's Card step (`setup_approval`), as the iPad's
     /// `approve(_:shown:shownDraft:)` for `cards`:
     /// 1. tafs cloud is asked, with this computer's planque read proof;
@@ -4181,6 +4212,36 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
     }
 }
 
+/// The taf's own Card for its page before the first yes: the same lines as the approval's, KIFF's
+/// and never an example. None while it isn't read, or isn't the one approved now.
+fn own_card(d: &DraftShown) -> Option<gtk::Widget> {
+    let DraftShown::Card {
+        title,
+        next_words: None,
+        lines,
+        may_do,
+        ..
+    } = d
+    else {
+        return None;
+    };
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    v.add_css_class("tafs-card-words");
+    v.set_widget_name("first.own-card");
+    if let Some(t) = title {
+        v.append(&eyebrow(t, false));
+    }
+    match may_do {
+        Some(m) => v.append(&may_do_section(m)),
+        None => {
+            for line in lines {
+                v.append(&text(line, 13, 400, &["tafs-ink", "tafs-mono"]));
+            }
+        }
+    }
+    Some(v.upcast())
+}
+
 /// What this taf may do for this job, as KIFF serves it on the draft (`lines`,
 /// design/card-lines.md), drawn by design/card-lines-apple-mockup's frames: the groups in order,
 /// each only with a line, its dot and title in its tone; each line in KIFF's words with its
@@ -4515,6 +4576,14 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     }
     if let Some(d) = &a.draft {
         p.append(&draft_shown(page, d));
+        if let Some(own) = own_card(d).filter(|_| OPEN_FIRST_CARD.with(|f| f.replace(false))) {
+            let pg = page.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(root) = pg.composer.view.root() {
+                    crate::first_yes::picture_card(&pg.w, &root, own);
+                }
+            });
+        }
     }
     if let Some(next) = &a.card_next {
         p.append(&text(next, 13, 600, &["tafs-soft"]));
@@ -4540,9 +4609,10 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         b.set_halign(gtk::Align::Start);
         b.set_widget_name(&format!("approval.card-step.{}", approve.id));
         let (pg, id) = (Rc::downgrade(page), approve.id.clone());
+        let own = a.draft.clone();
         b.connect_clicked(move |b| {
             if let Some(pg) = pg.upgrade() {
-                pg.approve_card(&id, b.upcast_ref());
+                pg.first_card(&id, own.as_ref(), b.upcast_ref());
             }
         });
         p.append(&b);
@@ -5731,6 +5801,8 @@ thread_local! {
     pub static WATCH_FILE: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     /// `--page coach-watch-day`: the first watch day opens once drawn.
     pub static OPEN_WATCH_DAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `--page coach-first-card`: the first Card drawn opens its own page.
+    pub static OPEN_FIRST_CARD: Cell<bool> = const { Cell::new(false) };
     /// `--page coach-delete`: Previous conversations opens on its first chat's Delete question.
     pub static OPEN_DELETE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

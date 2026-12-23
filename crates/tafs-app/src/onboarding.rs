@@ -77,7 +77,7 @@ pub fn present(
                 page.remove(&c);
             }
             // These two pages say the same whatever will sign.
-            page.append(&drawn(&w, p, Signer::Phone));
+            page.append(&drawn(&w, p, Signer::Phone, None));
             back.set_visible(p.back.is_some());
             leave.set_label(&said(&w, &p.leave));
             go.set_label(&said(&w, &p.go));
@@ -140,15 +140,16 @@ fn said(w: &WordBook, b: &Button) -> String {
 }
 
 /// A page: its picture on its own ground, its title, its paragraphs and its note, in the words for
-/// the device that will sign.
-pub fn drawn(w: &WordBook, p: &Page, signer: Signer) -> gtk::Box {
+/// the device that will sign. `own`: the taf's own Card, in the picture's place.
+pub fn drawn(w: &WordBook, p: &Page, signer: Signer, own: Option<gtk::Widget>) -> gtk::Box {
     let l = |k: &str| w.line(k).unwrap_or_else(|e| panic!("{e}"));
     let page = gtk::Box::new(gtk::Orientation::Vertical, 20);
     let ground = gtk::Box::new(gtk::Orientation::Vertical, 0);
     ground.add_css_class("tafs-first-picture");
     ground.add_css_class(&p.picture);
-    ground.set_size_request(-1, 280);
-    let picture: gtk::Widget = if p.when == When::FirstYes {
+    let picture: gtk::Widget = if let Some(own) = own {
+        own
+    } else if p.when == When::FirstYes {
         crate::connected::key_art(180).upcast()
     } else if p.chat.is_empty() {
         // The taf at its happiest (Success's still), as the approved picture has it.
@@ -159,8 +160,11 @@ pub fn drawn(w: &WordBook, p: &Page, signer: Signer) -> gtk::Box {
     } else {
         chat(p, &l).upcast()
     };
-    picture.set_vexpand(true);
-    picture.set_valign(gtk::Align::Center);
+    if p.when != When::FirstCard {
+        ground.set_size_request(-1, 280);
+        picture.set_vexpand(true);
+        picture.set_valign(gtk::Align::Center);
+    }
     ground.append(&picture);
     page.append(&ground);
     let said = p.words(signer);
