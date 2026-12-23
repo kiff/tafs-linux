@@ -2671,8 +2671,10 @@ fn lines_while(
             _ => true,
         })
         .collect();
-    // In the order already drawn: nothing moves when tafs cloud's copy lands (`SteadyOrder`).
-    let items = crate::coach::steady_order(items, drawn, Item::id, Item::at, owner_text);
+    // In the order already drawn: nothing moves when tafs cloud's copy lands, and a late line goes in at its own time.
+    let at = |i: &Item| thread.drawn_at(i);
+    let items =
+        crate::coach::steady_order(items, drawn, Item::id, at, owner_text, Item::on_its_way);
     let order = items
         .iter()
         .map(|i| crate::coach::Entry {
@@ -5293,6 +5295,37 @@ mod tests {
         let a = approval_of(&c);
         assert!(a.approve.is_some());
         assert!(!matches!(a.draft, Some(DraftShown::NotRead { .. })));
+    }
+
+    /// Attack: a card that waits comes with the read, dated before what Coach wrote with it, which is drawn already: put in at
+    /// its own date it would jump above those words.
+    #[test]
+    fn a_waiting_card_new_to_the_screen_stays_under_coachs_words() {
+        let mut c = approval_thread(None);
+        let card = c.thread.components[0].clone();
+        let words = json!({"messages": [{"at": (card.first_at + chrono::Duration::seconds(5)).to_rfc3339(), "from": "taf",
+            "text": "I'm waiting for you to approve the card.", "session": card.session}], "components": []});
+        let said = read(&words).messages;
+        c.thread.messages.extend(said);
+        let ids = |c: &crate::coach_send::Conversation| {
+            let lines = conversation_lines(&book(), c, &[], Mode::Kiff, now()).unwrap();
+            lines.order.iter().map(|e| e.id.clone()).collect::<Vec<_>>()
+        };
+        let fresh = ids(&c);
+        let (at_card, at_words) = (
+            fresh.iter().position(|i| i.starts_with("c|")).unwrap(),
+            fresh.iter().rposition(|i| i.starts_with("m|")).unwrap(),
+        );
+        assert!(at_words < at_card, "opened afresh: {fresh:?}");
+        c.drawn = fresh
+            .iter()
+            .filter(|i| i.starts_with("m|"))
+            .map(|i| crate::coach::Entry {
+                id: i.clone(),
+                owner_text: None,
+            })
+            .collect();
+        assert_eq!(ids(&c), fresh, "and while it's on screen");
     }
 
     /// Attack: KIFF can't be reached, and the card says so twice, with two Try agains, of which one reads the draft alone; or
