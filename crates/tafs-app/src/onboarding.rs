@@ -76,7 +76,8 @@ pub fn present(
             while let Some(c) = page.first_child() {
                 page.remove(&c);
             }
-            page.append(&drawn(&w, p));
+            // These two pages say the same whatever will sign.
+            page.append(&drawn(&w, p, Signer::Phone));
             back.set_visible(p.back.is_some());
             leave.set_label(&said(&w, &p.leave));
             go.set_label(&said(&w, &p.go));
@@ -138,15 +139,18 @@ fn said(w: &WordBook, b: &Button) -> String {
         .unwrap_or_default()
 }
 
-/// A page: its picture on its own ground, its title, its paragraphs.
-fn drawn(w: &WordBook, p: &Page) -> gtk::Box {
+/// A page: its picture on its own ground, its title, its paragraphs and its note, in the words for
+/// the device that will sign.
+pub fn drawn(w: &WordBook, p: &Page, signer: Signer) -> gtk::Box {
     let l = |k: &str| w.line(k).unwrap_or_else(|e| panic!("{e}"));
     let page = gtk::Box::new(gtk::Orientation::Vertical, 20);
     let ground = gtk::Box::new(gtk::Orientation::Vertical, 0);
     ground.add_css_class("tafs-first-picture");
     ground.add_css_class(&p.picture);
     ground.set_size_request(-1, 280);
-    let picture: gtk::Widget = if p.chat.is_empty() {
+    let picture: gtk::Widget = if p.when == When::FirstYes {
+        crate::connected::key_art(180).upcast()
+    } else if p.chat.is_empty() {
         // The taf at its happiest (Success's still), as the approved picture has it.
         let taf = gtk::Image::from_resource("/dev/kiff/tafs/mascot/success.png");
         taf.set_pixel_size(220);
@@ -159,14 +163,19 @@ fn drawn(w: &WordBook, p: &Page) -> gtk::Box {
     picture.set_valign(gtk::Align::Center);
     ground.append(&picture);
     page.append(&ground);
-    // These two pages say the same whatever will sign.
-    let said = p.words(Signer::Phone);
+    let said = p.words(signer);
     let words = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let title = text(&l(&said.title), 28, 700, &["tafs-ink"]);
     title.set_accessible_role(gtk::AccessibleRole::Heading);
     words.append(&title);
     for line in &said.body {
         words.append(&text(&l(line), 16, 400, &["tafs-soft"]));
+    }
+    if let Some(note) = &said.note {
+        let p = panel(false);
+        p.append(&text(&l(&note.title), 15, 600, &["tafs-ok"]));
+        p.append(&text(&l(&note.body), 14, 400, &["tafs-ink"]));
+        words.append(&p);
     }
     page.append(&words);
     page

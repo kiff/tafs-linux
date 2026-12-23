@@ -243,6 +243,7 @@ AVATARS
 /* The first pages: a picture on its own ground, corners of 20, and the example chat's bubbles. */
 .tafs-first-picture { border-radius: 20px; padding: 20px; }
 .tafs-first-picture.taf { background-color: alpha(@tafs_amber, 0.18); }
+.tafs-first-picture.fingerprint { background-color: alpha(#FF4F7B, 0.16); }
 .tafs-first-picture.chat { background-color: alpha(@tafs_blue, 0.12); }
 .tafs-first-said { border-radius: 16px; padding: 10px 14px; }
 .tafs-first-said.coach { background-color: @tafs_panel; }

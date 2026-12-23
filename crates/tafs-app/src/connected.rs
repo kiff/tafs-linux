@@ -1,4 +1,5 @@
-//! The phone the pairing page draws (`SignInArt.phone`), in shapes only: never a letter, a number or
+//! The phone the pairing page draws (`SignInArt.phone`), and the security key a yes is given with
+//! here, in shapes only: never a letter, a number or
 //! a word (rule 14).
 
 use std::f64::consts::PI;
@@ -64,5 +65,35 @@ pub fn phone_art(size: i32) -> gtk::DrawingArea {
         cr.line_to(kx - s * 0.008, ky + s * 0.024);
         cr.line_to(kx + s * 0.034, ky - s * 0.024);
         let _ = cr.stroke();
+    })
+}
+
+/// A security key, touched: its body, the plug, and the ring round what's touched, on a white disc.
+pub fn key_art(size: i32) -> gtk::DrawingArea {
+    let s = f64::from(size);
+    area(size, size, move |cr| {
+        let mid = s / 2.0;
+        cr.arc(mid, mid, mid, 0.0, 2.0 * PI);
+        rgb(cr, tone("panel"), 1.0);
+        let _ = cr.fill();
+        // The plug, then the body over it.
+        rounded(cr, s * 0.43, s * 0.68, s * 0.14, s * 0.13, s * 0.012);
+        rgb(cr, tone("ink"), 0.35);
+        let _ = cr.fill();
+        rounded(cr, s * 0.37, s * 0.2, s * 0.26, s * 0.5, s * 0.06);
+        rgb(cr, tone("ink"), 1.0);
+        let _ = cr.fill();
+        // What's touched, and its ring.
+        cr.arc(mid, s * 0.47, s * 0.075, 0.0, 2.0 * PI);
+        rgb(cr, tone("amber"), 1.0);
+        let _ = cr.fill();
+        cr.arc(mid, s * 0.47, s * 0.105, 0.0, 2.0 * PI);
+        cr.set_line_width(s * 0.014);
+        rgb(cr, tone("amber"), 0.6);
+        let _ = cr.stroke();
+        // The hole for a key ring.
+        cr.arc(mid, s * 0.265, s * 0.026, 0.0, 2.0 * PI);
+        rgb(cr, tone("panel"), 1.0);
+        let _ = cr.fill();
     })
 }

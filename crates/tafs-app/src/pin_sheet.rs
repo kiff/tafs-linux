@@ -168,8 +168,17 @@ fn present_lines(
     let message = text("", 13, 400, &["tafs-no"]);
     message.set_visible(false);
     column.append(&message);
+    // "Why?", beside each key asked for: the page on the yes, again.
+    let why = gtk::Button::with_label(&w.line("welcome.why").unwrap_or_default());
+    why.add_css_class("tafs-link");
+    why.set_halign(gtk::Align::Start);
+    why.set_hexpand(true);
+    {
+        let w = w.clone();
+        why.connect_clicked(move |b| crate::first_yes::why(&w, b));
+    }
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    buttons.set_halign(gtk::Align::End);
+    buttons.append(&why);
     let cancel = outline(&l.cancel);
     cancel.set_hexpand(false);
     let approve = primary(&l.approve);

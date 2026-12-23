@@ -12,6 +12,8 @@
 use std::sync::{Arc, Mutex};
 
 use std::rc::Rc;
+
+use gtk::prelude::*;
 use tafs_core::passkey::{self, Assertion, SigningTime};
 use tafs_core::security_key::{self, AssertionAsk};
 use tafs_core::session::{ApprovalMode, KeptSession};
@@ -81,6 +83,8 @@ pub fn approve(
     };
     let tenant = kept.tenant.clone().unwrap_or_default();
     let token = kept.token.clone();
+    let (first_token, first_languages, cancelled) =
+        (kept.token.clone(), languages.clone(), done.clone());
     let open = Arc::new(OpenKey::default());
     // KIFF's answer when it refused what the key approved: said once the sheet closes.
     let refused: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -200,7 +204,28 @@ pub fn approve(
             done(closed_with(&w, e, kiff))
         })
     };
-    crate::pin_sheet::present(w, parent, what, attempt, read_tries, stop, sheet_done);
+    let (over, what) = (
+        parent.clone().upcast::<gtk::Widget>(),
+        what.map(str::to_string),
+    );
+    crate::first_yes::before(
+        &w.clone(),
+        parent,
+        &first_token,
+        &first_languages,
+        move || cancelled(None),
+        move || {
+            crate::pin_sheet::present(
+                w,
+                &over,
+                what.as_deref(),
+                attempt,
+                read_tries,
+                stop,
+                sheet_done,
+            )
+        },
+    );
 }
 
 /// Whether `act` can end its connections here (the owner's rule: a key's touch and PIN first): it's Disconnect or Clear,
@@ -252,6 +277,8 @@ pub fn end_with_presence(
         return;
     };
     let tenant = kept.tenant.clone().unwrap_or_default();
+    let (first_token, first_languages, cancelled) =
+        (kept.token.clone(), languages.clone(), done.clone());
     let open = Arc::new(OpenKey::default());
     let refused: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let attempt: crate::pin_sheet::Attempt = {
@@ -304,7 +331,28 @@ pub fn end_with_presence(
             done(closed_with(&w, e, kiff))
         })
     };
-    crate::pin_sheet::present(w, parent, what, attempt, read_tries, stop, sheet_done);
+    let (over, what) = (
+        parent.clone().upcast::<gtk::Widget>(),
+        what.map(str::to_string),
+    );
+    crate::first_yes::before(
+        &w.clone(),
+        parent,
+        &first_token,
+        &first_languages,
+        move || cancelled(None),
+        move || {
+            crate::pin_sheet::present(
+                w,
+                &over,
+                what.as_deref(),
+                attempt,
+                read_tries,
+                stop,
+                sheet_done,
+            )
+        },
+    );
 }
 
 /// Whether Raise the limit or Decline can be done here (the owner's rule, as Disconnect's): this
@@ -361,6 +409,8 @@ pub fn sign_with_presence(
     let tenant = kept.tenant.clone().unwrap_or_default();
     let token = kept.token.clone();
     let act_sent = act.clone();
+    let (first_token, first_languages, cancelled) =
+        (kept.token.clone(), languages.clone(), done.clone());
     let open = Arc::new(OpenKey::default());
     let refused: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let attempt: crate::pin_sheet::Attempt = {
@@ -419,8 +469,28 @@ pub fn sign_with_presence(
             done(closed_with(&w, e, kiff))
         })
     };
-    crate::pin_sheet::present_detailed(
-        w, parent, what, details, attempt, read_tries, stop, sheet_done,
+    let (over, what) = (
+        parent.clone().upcast::<gtk::Widget>(),
+        what.map(str::to_string),
+    );
+    crate::first_yes::before(
+        &w.clone(),
+        parent,
+        &first_token,
+        &first_languages,
+        move || cancelled(None),
+        move || {
+            crate::pin_sheet::present_detailed(
+                w,
+                &over,
+                what.as_deref(),
+                details,
+                attempt,
+                read_tries,
+                stop,
+                sheet_done,
+            )
+        },
     );
 }
 

@@ -921,6 +921,17 @@ pub fn welcome_seen(token: &str, languages: &[&str]) -> Result<Answer, KiffError
     )
 }
 
+/// The page on the yes was read (`POST /v1/me/welcome` with `{"seen":"yes"}`), once per person.
+pub fn yes_read(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
+    cloud_send(
+        token,
+        languages,
+        "POST",
+        tafs_core::first_welcome::PATH,
+        Some(tafs_core::first_welcome::YES_READ_BODY),
+    )
+}
+
 /// A read on tafs cloud as the session with headers of its own: Coach's conversation with this
 /// device's proof (`Planque-Device-Signature`), which tafs cloud only forwards. Neither the token
 /// nor a header's value is ever logged.
