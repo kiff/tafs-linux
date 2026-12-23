@@ -321,6 +321,16 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         b.append(&c);
         return;
     }
+    if shown.check_again {
+        let c = crate::widgets::outline(&w.line("approval.check_again").unwrap_or_default());
+        c.set_widget_name(&act.name("held.ask-check", "coach-tools.ask-check"));
+        let (weak, w2, act2, langs) = (b.downgrade(), w.clone(), act.clone(), languages.to_vec());
+        c.connect_clicked(move |c| {
+            c.set_sensitive(false);
+            check_again(weak.clone(), w2.clone(), act2.clone(), langs.clone());
+        });
+        b.append(&c);
+    }
     if shown.asks || shown.ask_again {
         let label = if shown.ask_again {
             w.line("approval.ask_again").unwrap_or_default()
@@ -489,8 +499,17 @@ async fn wait(
         .map(|e| e.timestamp())
         .unwrap_or_else(|_| chrono::Utc::now().timestamp())
         .min(chrono::Utc::now().timestamp() + 5 * 60);
-    while !asked.status.is_over() && chrono::Utc::now().timestamp() < end + asks::GRACE_SECONDS {
-        glib::timeout_future(READ_EVERY).await;
+    // Why the last read didn't get through, when it didn't.
+    let mut unread = None;
+    // Once at least: Check again reads an ask that's past its end.
+    let mut first = true;
+    while !asked.status.is_over()
+        && (first || chrono::Utc::now().timestamp() < end + asks::GRACE_SECONDS)
+    {
+        if !first || !asks::past_grace(&asked, chrono::Utc::now()) {
+            glib::timeout_future(READ_EVERY).await;
+        }
+        first = false;
         if !same_ask(&call, &asked) {
             return;
         }
@@ -514,6 +533,10 @@ async fn wait(
         if !same_ask(&call, &asked) {
             return;
         }
+        unread = match &checked {
+            Checked::Failed(why) => Some(why.clone()),
+            _ => None,
+        };
         match checked {
             Checked::Now(fresh) if fresh.status != asked.status => {
                 asked = with_phone(fresh, &asked);
@@ -539,11 +562,24 @@ async fn wait(
             _ => {}
         }
     }
-    // Still open by the last read past its end and the grace (the reads failed, or KIFF hadn't
-    // said): drawn again, so the card says no answer came and its countdown stops.
+    // Still open past its end and the grace: no answer came, by KIFF's own last word. When the last read didn't get
+    // through, nobody knows, and the card says that.
     if !asked.status.is_over() && same_ask(&call, &asked) {
+        if let Some(why) = unread {
+            set(&call, Some(HeldAsk::Unread(asked, why)));
+        }
         redraw(&b, &w, &act, &languages);
     }
+}
+
+/// Check again on an ask that couldn't be read: the same one, by its id.
+fn check_again(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<String>) {
+    let call = call_of(&act);
+    let Some(HeldAsk::Unread(asked, _)) = now_of(&call) else {
+        return;
+    };
+    set(&call, Some(HeldAsk::Asked(asked.clone())));
+    glib::spawn_future_local(wait(b, w, act, languages, asked));
 }
 
 /// Cancel on an open ask: signed by the device key with no body. Refused (it ended on the phone

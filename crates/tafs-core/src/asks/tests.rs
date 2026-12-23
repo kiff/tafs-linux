@@ -1146,6 +1146,24 @@ fn any_other_refusal_says_it_didnt_go_through_and_the_button_asks_again() {
     }
 }
 
+/// Attack: the network goes while an ask waits, its phone approves it, and the card says "No answer. Nothing was sent." with
+/// an Ask again that would ask twice. An ask that couldn't be read says that, and reads the same one again.
+#[test]
+fn an_ask_that_couldnt_be_read_never_says_no_answer() {
+    let HeldAsk::Asked(asked) = held(Status::Open, "Pixel 9") else {
+        unreachable!()
+    };
+    let s = shown_at(Some(&HeldAsk::Unread(
+        asked,
+        "It didn't reach the server.".into(),
+    )));
+    assert_eq!(
+        s.line.as_deref(),
+        Some("That request couldn't be read. It didn't reach the server.")
+    );
+    assert!(s.check_again && !s.ask_again && !s.asks && !s.cancel && s.wait.is_none());
+}
+
 #[test]
 fn an_ask_that_didnt_get_there_says_why_and_the_button_asks_again() {
     let s = shown_at(Some(&HeldAsk::Failed("It didn't reach the server.".into())));

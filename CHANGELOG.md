@@ -3,6 +3,13 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.25
+
+- **What a sent request says isn't under the round arrow.** Its time left and Cancel took more room than the button, and lay under what floats over the chat's foot; the chat moves up by that much.
+- **A taf's short chat no longer scrolls on into an empty screen:** the room kept under a sent message is sized again whenever the chat's layout changes.
+- **A request that couldn't be read never says "No answer".** The network went while it waited on the phone, and the card said that nothing was sent, with "Ask again", even when the phone had approved it. It says that the request couldn't be read now, with "Check again", which reads the same one.
+- **With two apps, the first card folds once the taf's Card is signed on the second.** It stood open with a Decline, over a Card that was signed already.
+
 ## v1.2.24
 
 - **A card says "Approved" only when it was.** This app read a card's answer from its English words, and took any others for a yes: in every other language, a card that was declined, or that didn't go through, said "Approved". It reads tafs cloud's settled answer now, which is in no language, and whatever it can't read is not approved. What may run was never decided here.
@@ -11,8 +18,6 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **A job with two or three apps is one card and one yes, on the phone.** When KIFF's draft names the apps its approval connects, this app offers that one card before they're connected, with each app on it in KIFF's words, and never where the draft names another request than planque has now, or a line for an app is missing. With a security key here, that yes goes to the phone too: it takes the phone's key.
 - **The button says where the yes is given:** "Approve on my phone". A card that waits on the app, not on the person, no longer has it. Each of Coach's cards is held to the table every app reads (kiff/tafs `vectors/cards-for-the-phone.json`).
 - **The Card's button comes right after its app is connected on the phone.** This app kept the connection as it had read it before, still waiting, so the Card had no button until Coach was closed and opened. What the card says of its connection is enough now, and a connection held as older than its card is read again.
-- **What a sent request says isn't under the round arrow.** Its time left and Cancel took more room than the button, and lay under what floats over the chat's foot; the chat moves up by that much.
-- **A taf's short chat no longer scrolls on into an empty screen:** the room kept under a sent message is sized again whenever the chat's layout changes.
 - **A long heading wraps.** A taf's name in capitals over a card asked for its whole width, and pushed Coach's column past the window's edge.
 - **A yes given on the phone shows here by itself.** Coach's chat was read again for five minutes after the person last wrote, so a card answered on the phone later stayed as it was. It's followed while a card waits, for half an hour, and again once it's answered and while Coach works on it.
 - **An approval tafs cloud couldn't read in time is read again by itself.** It came with no mark of what it signs, and stayed at "this device can't approve" until Coach was closed and opened. One that had its marks keeps them, so Approve stays where it is under the pointer.

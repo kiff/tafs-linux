@@ -4909,6 +4909,33 @@ mod tests {
         assert_eq!(approval_of(&c).card_on_phone, None);
     }
 
+    /// Attack: with two apps the taf's Card is refused on the first app's card and signed on the second's, and the first goes on
+    /// standing open and red with a Decline, over a Card that's signed. It's history once the same draft is signed below it.
+    #[test]
+    fn a_refused_card_folds_once_its_draft_is_signed_on_a_later_one() {
+        let folded = |later: &str, draft: &str| {
+            let card = |id: &str, grant: &str, draft: &str, answer: &str, at: &str| {
+                json!({"at": at, "session": "s", "run": "r", "seq": 1, "key": format!("s#{id}"),
+                    "component": {"type": "approval", "id": id, "grant": grant, "service": "outlook", "text": "x", "waits": "owner", "draft": draft},
+                    "answer": {"state": "answered", "words": "Genehmigen", "answer": answer, "at": at}})
+            };
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(
+                read(&json!({"messages": [], "components": [
+                    card("first", "g1", "drf_1", "failed: the other app waits", "2026-12-23T12:09:00.000Z"),
+                    card("second", "g2", draft, later, "2026-12-23T12:20:00.000Z")]})),
+                now(),
+            );
+            c.thread.replaced("first")
+        };
+        assert!(folded("approved", "drf_1") && folded("already approved", "drf_1"));
+        assert!(!folded("declined", "drf_1") && !folded("failed: again", "drf_1"));
+        assert!(
+            !folded("approved", "drf_2"),
+            "another draft says nothing of it"
+        );
+    }
+
     /// The two cards of a real chat in German, as tafs cloud served them, and a no and a re-ask: each says what became of it,
     /// in tafs cloud's own line, and none says "Approved".
     #[test]

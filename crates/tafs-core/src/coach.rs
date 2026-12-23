@@ -1639,19 +1639,25 @@ impl SetupThread {
             .find(|a| a.id == id)
     }
 
-    /// Whether a newer approval asks about the same connection (`replaced`).
+    /// Whether a newer approval asks about the same connection (`replaced`), or this one didn't go through and a newer one
+    /// signed the same draft: there's nothing left on it to approve or decline.
     pub fn replaced(&self, id: &str) -> bool {
         let Some(shown) = self.components.iter().find(|c| c.component.id == id) else {
             return false;
         };
-        let Some(grant) = &shown.component.grant else {
-            return false;
-        };
+        let c = &shown.component;
+        let failed = c.kind == Kind::Approval && self.answer_to(id).is_some_and(|a| a.failed());
         self.components.iter().any(|o| {
             o.component.id != id
                 && o.component.kind == Kind::Approval
-                && o.component.grant.as_ref() == Some(grant)
                 && o.first_at > shown.first_at
+                && (c.grant.is_some() && o.component.grant == c.grant
+                    || failed
+                        && c.draft.is_some()
+                        && o.component.draft == c.draft
+                        && self
+                            .answer_to(&o.component.id)
+                            .is_some_and(|a| a.text == "approved" || a.text == "already approved"))
         })
     }
 
