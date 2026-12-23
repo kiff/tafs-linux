@@ -84,16 +84,15 @@ fn only_the_cards_step_for_the_drawn_draft_and_version_is_signed_here() {
 
 #[test]
 fn approve_is_offered_only_once_the_connection_is_made_and_the_card_is_next() {
-    assert!(offered(true, true, Some("drf_1"), Some("v7")));
-    for (connected, next, draft, shown) in [
-        (false, true, Some("drf_1"), Some("v7")),
-        (true, false, Some("drf_1"), Some("v7")),
-        (true, true, None, Some("v7")),
-        (true, true, Some("drf_1"), None),
-        (true, true, Some(""), Some("v7")),
-        (true, true, Some("drf_1"), Some("")),
+    assert!(offered(true, Some("drf_1"), Some("v7")));
+    for (step, draft, shown) in [
+        (false, Some("drf_1"), Some("v7")),
+        (true, None, Some("v7")),
+        (true, Some(""), Some("v7")),
+        (true, Some("drf_1"), None),
+        (true, Some("drf_1"), Some("")),
     ] {
-        assert!(!offered(connected, next, draft, shown));
+        assert!(!offered(step, draft, shown), "{step} {draft:?} {shown:?}");
     }
 }
 

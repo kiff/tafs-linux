@@ -1124,7 +1124,7 @@ fn a_pause_carries_the_phone_kiff_names_drawn_as_an_asks() {
 
 #[test]
 fn no_phone_to_ask_says_this_device_cant_approve_and_asks_no_more() {
-    for refused in [Refused::NoPhone, Refused::ViewOnly, Refused::NotAskable] {
+    for refused in [Refused::NoPhone, Refused::ViewOnly] {
         let s = shown_at(Some(&HeldAsk::Refused(refused, String::new())));
         assert_eq!(s.line.as_deref(), Some(CANT), "{refused:?}");
         assert!(!s.asks && !s.ask_again, "{refused:?}");
@@ -1133,7 +1133,13 @@ fn no_phone_to_ask_says_this_device_cant_approve_and_asks_no_more() {
 
 #[test]
 fn any_other_refusal_says_it_didnt_go_through_and_the_button_asks_again() {
-    for refused in [Refused::AskOpen, Refused::Unavailable, Refused::Other] {
+    for refused in [
+        Refused::AskOpen,
+        // KIFF's own setting for planque's address was missing, and this said "this device can't approve".
+        Refused::NotAskable,
+        Refused::Unavailable,
+        Refused::Other,
+    ] {
         let s = shown_at(Some(&HeldAsk::Refused(refused, String::new())));
         assert_eq!(s.line.as_deref(), Some(DIDNT_GO), "{refused:?}");
         assert!(s.asks && !s.busy, "{refused:?}");

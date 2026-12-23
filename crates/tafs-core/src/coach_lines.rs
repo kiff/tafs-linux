@@ -191,7 +191,7 @@ pub struct GrantAsk {
 /// replaced, with no taf's Card or with one tafs cloud says is approved next (the phone's approve
 /// connects the app only; the Card is then asked by itself, `card_on_phone`), whose grant planque lists with the digest this computer rebuilt, not connected
 /// and not a re-ask of Setup's reads. The grant is a request nobody answered yet, holding no sign-in
-/// (`pending_request`), and drives no browser but planque's hosted one: the owner's own Chrome is
+/// (`awaits_approve`), and drives no browser but planque's hosted one: the owner's own Chrome is
 /// approved on the phone's own card, and a browser that doesn't read is never asked. None for
 /// anything else, and none KIFF wouldn't take.
 fn grant_ask(
@@ -203,7 +203,7 @@ fn grant_ask(
         waits
             && (c.draft.is_none() || c.signs.as_ref().is_some_and(|s| s.card_next()))
             && c.grant.as_deref() == Some(g.id.as_str())
-            && g.pending_request()
+            && g.awaits_approve()
             && matches!(
                 g.request.browser,
                 crate::connections::Browser::None | crate::connections::Browser::Hosted
@@ -1371,9 +1371,14 @@ fn approval_lines(
     let offered = if c.grant.as_deref().is_none_or(|g| g.trim().is_empty()) {
         crate::setup_approval::no_app_approvable(c, draft)
     } else {
+        let signs = c.signs.as_ref();
         crate::setup_approval::offered(
-            c.connection.as_ref().and_then(|x| x.done) == Some(true),
-            c.signs.as_ref().is_some_and(|s| s.card_next()),
+            // Its app is connected and tafs cloud marks this approval as the Card's (`signs.card`), which is how a card
+            // stands once its connection is made; or the card itself says the connection is done and the Card next.
+            (grant.is_some_and(|g| g.connected() && c.grant.as_deref() == Some(g.id.as_str()))
+                && signs.is_some_and(|s| s.card == Some(true)))
+                || (c.connection.as_ref().and_then(|x| x.done) == Some(true)
+                    && signs.is_some_and(|s| s.card_next())),
             c.draft.as_deref(),
             // A draft whose words only KIFF can give, sent with none, is never offered for signing.
             draft
@@ -4564,6 +4569,54 @@ mod tests {
         assert!(approval_of(&answered).approve.is_none());
     }
 
+    /// The Card's step as tafs cloud sends it once the app is connected (kiff/tafs `vectors/computer-asks.json`, K1): marked
+    /// as the Card's, `signs.card: true`, with nothing said of the connection. Read from "the Card is next" alone, no person
+    /// was ever offered it.
+    #[test]
+    fn the_cards_step_is_offered_as_tafs_cloud_marks_it() {
+        let thread = |signs: Value, status: &str| {
+            let card = json!({
+                "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+                "component": {"type": "approval", "id": "card", "grant": "g1", "draft": "drf_s1",
+                              "waits": "owner", "signs": signs},
+                "key": "sess1#card"
+            });
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(read(&json!({"messages": [], "components": [card]})), now());
+            let mut g = grant(status, json!({}));
+            g.id = "g1".into();
+            c.grants = Some(vec![g]);
+            c.drafts.insert("drf_s1".into(), draft("draft"));
+            c
+        };
+        let marked = json!({"card": true, "takes": "tap"});
+        for key in [false, true] {
+            let mut c = thread(marked.clone(), "connected");
+            c.key_approves = key;
+            let a = approval_of(&c);
+            assert_eq!(
+                (a.card_on_phone.is_some(), a.approve.is_some()),
+                (!key, key)
+            );
+            assert_eq!(a.phone_ask, None, "its connection is made");
+            // K4: the draft not read. K3: its app not connected yet. And a connection nobody listed.
+            c.drafts.clear();
+            assert!(approval_of(&c).card_on_phone.is_none() && approval_of(&c).approve.is_none());
+            let mut unread = thread(marked.clone(), "connected");
+            unread.key_approves = key;
+            unread.grants = None;
+            for mut c in [
+                thread(marked.clone(), "pending"),
+                unread,
+                thread(json!({}), "connected"),
+            ] {
+                c.key_approves = key;
+                let a = approval_of(&c);
+                assert!(a.card_on_phone.is_none() && a.approve.is_none());
+            }
+        }
+    }
+
     /// Attack: the Card changes while its page is open, and the press signs a version nobody read. What's pressed must be
     /// the Card as it stands: another version, other lines, or the person's own kinds since, and it isn't.
     #[test]
@@ -4789,6 +4842,31 @@ mod tests {
         assert_eq!(shown(&c, Mode::Kiff).phone_ask, None);
     }
 
+    /// A second taf on an app they've connected before: planque lists its request signed in and pending, and its tools wait
+    /// for the same approve. Read as answered, it left a person with "this device can't approve" and nothing to press.
+    #[test]
+    fn a_connection_already_signed_in_still_asks_the_phone_for_its_tools() {
+        let mut c = phone_ask_thread(json!({"signed_in": true}), json!({}));
+        c.grants.as_mut().unwrap()[0].request.tools.clear();
+        assert_eq!(approval_of(&c).phone_ask, None, "no tools chosen yet");
+        let read = crate::connections::Tool {
+            tool: "read_mail".into(),
+            name: None,
+            title: None,
+            read_only: Some(true),
+            setup_reads: None,
+        };
+        c.grants.as_mut().unwrap()[0].request.tools = vec![read];
+        let ask = approval_of(&c)
+            .phone_ask
+            .expect("asked for its tools' approve");
+        assert_eq!(ask.grant, "grt_AAAAAAAAAAAAAAAA");
+        for status in ["approved", "signed_in", "listed", "connected", "failed"] {
+            c.grants.as_mut().unwrap()[0].status = status.into();
+            assert_eq!(approval_of(&c).phone_ask, None, "{status}");
+        }
+    }
+
     #[test]
     fn a_connections_card_asks_the_phone_for_its_approve_only_while_it_waits() {
         // Waiting, no taf's Card, digest rebuilt: planque's approve, the digest alone, in JCS.
@@ -4852,8 +4930,8 @@ mod tests {
         c = phone_ask_thread(json!({}), json!({}));
         c.grants.as_mut().unwrap()[0].id = "g1".into();
         assert_eq!(approval_of(&c).phone_ask, None);
-        // Only a request nobody answered yet, holding no sign-in (`pending_request`): any other
-        // status, or pending with a sign-in planque holds, isn't asked.
+        // Only a request that waits for its owner's approve (`awaits_approve`): any other status isn't asked, nor one
+        // signed in with no tools chosen yet.
         for status in [
             "approved",
             "listed",
@@ -4867,9 +4945,6 @@ mod tests {
             c.grants.as_mut().unwrap()[0].status = status.into();
             assert_eq!(approval_of(&c).phone_ask, None, "{status}");
         }
-        c = phone_ask_thread(json!({"signed_in": true}), json!({}));
-        assert!(c.grants.as_ref().unwrap()[0].holds_sign_in());
-        assert_eq!(approval_of(&c).phone_ask, None, "pending with a sign-in");
         // planque's hosted browser is asked; the owner's own Chrome, whose approve carries the
         // phone's signature over its sites, never is, nor a browser that doesn't read.
         let with_browser = |browser: Value| {

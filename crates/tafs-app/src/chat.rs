@@ -1151,7 +1151,7 @@ impl Jump {
 
     /// The pill: what waits, in the middle of the view, the thread no longer following.
     pub fn to(&self, target: &gtk::Widget) {
-        let Some(child) = self.scroller.child() else {
+        let Some(child) = content(&self.scroller) else {
             return;
         };
         let Some(at) = target.compute_point(&child, &gtk::graphene::Point::new(0.0, 0.0)) else {
@@ -1216,7 +1216,7 @@ impl Jump {
                 return 0.0;
             }
             if let (Some(target), false) = (self.waiting.borrow().clone(), near_end) {
-                if let Some(child) = self.scroller.child() {
+                if let Some(child) = content(&self.scroller) {
                     if let Some(at) =
                         target.compute_point(&child, &gtk::graphene::Point::new(0.0, 0.0))
                     {
@@ -1487,14 +1487,14 @@ impl Jump {
     fn refresh(&self) {
         let adj = self.scroller.vadjustment();
         let waits_out_of_view = self.waiting.borrow().as_ref().is_some_and(|t| {
-            let Some(child) = self.scroller.child() else {
+            let Some(child) = content(&self.scroller) else {
                 return false;
             };
             let Some(at) = t.compute_point(&child, &gtk::graphene::Point::new(0.0, 0.0)) else {
                 return false;
             };
             let (top, h) = (f64::from(at.y()), f64::from(t.height()));
-            h > 0.0 && (top + h <= adj.value() || top >= adj.value() + adj.page_size())
+            out_of_view(top, h, adj.value(), adj.page_size())
         });
         self.pill.set_visible(waits_out_of_view);
         let down = !self.at_bottom() && !self.following.get();
@@ -1509,6 +1509,22 @@ impl Jump {
             .update_property(&[gtk::accessible::Property::Label(label)]);
         self.down.set_tooltip_text(Some(label));
     }
+}
+
+/// What a scroller scrolls: the thread, whose places are the scroll's own. The scroller's child is the viewport GTK puts
+/// around it, and a place in that moves with the scroll: read there, a card in view was called out of view, and its pill
+/// lay over the button it points to.
+fn content(scroller: &gtk::ScrolledWindow) -> Option<gtk::Widget> {
+    let child = scroller.child()?;
+    match child.downcast_ref::<gtk::Viewport>() {
+        Some(view) => view.child(),
+        None => Some(child),
+    }
+}
+
+/// Whether a card at `top` in the thread, `h` high, has no part in the view.
+fn out_of_view(top: f64, h: f64, value: f64, page: f64) -> bool {
+    h > 0.0 && (top + h <= value || top >= value + page)
 }
 
 /// A click on a link in an answer, as the iPad's `PageLinkGuard`: what `chat_links` refuses says
@@ -1558,4 +1574,41 @@ fn launch(over: &gtk::Widget, address: &str) {
     };
     let window = over.root().and_downcast::<gtk::Window>();
     gtk::UriLauncher::new(&opens).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::out_of_view;
+
+    /// A card 1,000 high at 400 in a thread, the view 700 high: any part of it in view is in view.
+    #[test]
+    fn a_card_with_a_part_in_view_has_no_pill() {
+        for (value, out) in [
+            (0.0, false),
+            (700.0, false),
+            (1399.0, false),
+            (1400.0, true),
+        ] {
+            assert_eq!(out_of_view(400.0, 1000.0, value, 700.0), out, "{value}");
+        }
+        assert!(out_of_view(700.0, 100.0, 0.0, 700.0), "just below");
+        assert!(!out_of_view(0.0, 0.0, 500.0, 700.0), "not laid out yet");
+    }
+
+    /// The places compared with the scroll are the thread's own, everywhere here: in the scroller's child they move with it.
+    #[test]
+    fn no_place_is_read_in_the_scrollers_own_child() {
+        let this = include_str!("chat.rs");
+        let this = &this[..this.find("#[cfg(test)]").unwrap()];
+        for (at, _) in this.match_indices("compute_point(&child") {
+            let before = &this[..at];
+            let from = before.rfind("let Some(child) = ").unwrap();
+            assert!(
+                before[from..].starts_with("let Some(child) = content(&self.scroller)"),
+                "{}",
+                &before[from..from + 60]
+            );
+        }
+        assert_eq!(this.matches("= content(&self.scroller)").count(), 3);
+    }
 }

@@ -2335,12 +2335,7 @@ impl Page {
                     };
                     if on_phone {
                         p.approved_card(&id, None);
-                        let (page, told, id2, over) = (
-                            Rc::downgrade(&p),
-                            Rc::downgrade(&p),
-                            id.clone(),
-                            parent.clone(),
-                        );
+                        let (told, id2, over) = (Rc::downgrade(&p), id.clone(), parent.clone());
                         return crate::ask_phone::ask_card(
                             &p.w,
                             crate::ask_phone::CardAsk {
@@ -2350,11 +2345,6 @@ impl Page {
                             },
                             act,
                             languages.iter().map(|l| l.to_string()).collect(),
-                            Rc::new(move || {
-                                if let Some(p) = page.upgrade().filter(|p| p.open()) {
-                                    p.draw();
-                                }
-                            }),
                             Rc::new(move || {
                                 if let Some(p) = told.upgrade().filter(|p| p.open()) {
                                     p.approve_card(&id2, &over, Tap::Signed);
@@ -2965,6 +2955,7 @@ impl Page {
             .and_then(|d| d.lines.as_ref().ok().map(|l| l.order.len()));
         self.jump.hold();
         self.jump.begin();
+        let held = crate::widgets::let_go(&self.column);
         while let Some(child) = self.column.first_child() {
             self.column.remove(&child);
         }
@@ -2996,6 +2987,13 @@ impl Page {
             (before, now.lines.as_ref().ok().map(|l| l.order.len())),
             (Some(b), Some(n)) if n > b
         );
+        // The keyboard stays where it was, on what stands there now.
+        if let Some(again) = held
+            .filter(|n| !n.is_empty())
+            .and_then(|n| named(self.column.upcast_ref(), &n))
+        {
+            again.grab_focus();
+        }
         // What the pin can hold, in the thread's order (`pinNext`, `pinned`).
         let candidates = match &now.lines {
             Ok(l) => crate::chat::pin_candidates(
