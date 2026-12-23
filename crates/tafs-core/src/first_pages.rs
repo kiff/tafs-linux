@@ -14,7 +14,7 @@ const FLOW: &str = include_str!("../../../shared/contracts/flows/welcome.json");
 pub enum When {
     /// Right after a sign-in, when tafs cloud says so (`first_welcome::decide`).
     SignedIn,
-    /// A new taf's own Card is about to be approved, and the page on the yes isn't read yet.
+    /// The Card of their first taf is about to be approved, whatever they've read ([`card_goes`]).
     FirstCard,
     /// Before the first fingerprint, passkey or key asked for.
     FirstYes,
@@ -50,6 +50,14 @@ impl From<String> for To {
 pub struct Button {
     pub words: Option<String>,
     pub to: To,
+    /// Where it leads instead once the page on the yes is read.
+    pub read: Option<To>,
+}
+
+impl Button {
+    pub fn leads(&self, yes_read: bool) -> &To {
+        self.read.as_ref().filter(|_| yes_read).unwrap_or(&self.to)
+    }
 }
 
 /// A line of the example chat, by who says it.
@@ -143,6 +151,13 @@ pub fn all() -> &'static [Page] {
 /// The pages shown at one moment, in order.
 pub fn at(when: When) -> Vec<&'static Page> {
     all().iter().filter(|p| p.when == when).collect()
+}
+
+/// Where "Looks right" leads on a taf's own Card, when that page shows: only for the first taf they approve, whatever
+/// they've read before it. `tafs_approved`: how many the app's list says they approved already.
+pub fn card_goes(tafs_approved: usize, yes_read: bool) -> Option<&'static To> {
+    let card = at(When::FirstCard).into_iter().next()?;
+    (tafs_approved == 0).then(|| card.go.leads(yes_read))
 }
 
 /// A page by its id.

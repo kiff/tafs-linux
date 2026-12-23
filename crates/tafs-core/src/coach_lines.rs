@@ -756,6 +756,8 @@ pub struct Listed {
     pub agent: String,
     pub key: String,
     pub name: String,
+    /// Whether KIFF ever issued it a Card (`CardSummary::issued`): one the person approved before.
+    pub approved: bool,
 }
 
 /// Where an approval or a sign-in stands (`AppModel.CardState`), from the thread and, once read,
@@ -3939,6 +3941,7 @@ mod tests {
         assert_eq!(l.coach_lines, ["Rae: Refunded $20 to order 42."]);
         // Listed, its button opens it.
         let listed = [Listed {
+            approved: true,
             agent: "refunds-x".into(),
             key: "taf-1".into(),
             name: "Refunds".into(),
@@ -3980,6 +3983,7 @@ mod tests {
         };
         // Listed by its id at tafs cloud: See version, opening that taf's Versions.
         let listed = [Listed {
+            approved: true,
             agent: "refunds-x".into(),
             key: "taf-1".into(),
             name: "Refunds".into(),
@@ -5022,6 +5026,7 @@ mod tests {
         let mut c = crate::coach_send::Conversation::default();
         c.took(read(&json!({"messages": [], "components": [card]})), now());
         let listed = [Listed {
+            approved: true,
             agent: "a1".into(),
             key: "taf-1".into(),
             name: "Refunds".into(),
@@ -5116,6 +5121,7 @@ mod tests {
             now(),
         );
         let listed = [Listed {
+            approved: true,
             agent: "a1".into(),
             key: "taf-1".into(),
             name: "Refunds".into(),
@@ -5190,6 +5196,7 @@ mod tests {
         }
         // Home's list read, and the taf not on it: never drawn under another's name.
         let other = [Listed {
+            approved: true,
             agent: "a2".into(),
             key: "taf-2".into(),
             name: "Billing".into(),

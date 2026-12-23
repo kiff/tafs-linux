@@ -1,7 +1,7 @@
 //! "First you understand. Then you're asked.": the page on the yes, before the first one this
 //! person gives with a key, on any device (`contracts/flows/welcome.json`, `yes`). Every yes signed
-//! here passes [`before`]. "Why?", on the key's sheet, opens the same page alone. A new taf's own Card
-//! comes before it ([`card`]), when Approve is pressed on it and this page isn't read yet.
+//! here passes [`before`]. "Why?", on the key's sheet, opens the same page alone. The Card of a
+//! person's first taf has its page too ([`card`]), when Approve is pressed on it, whatever they've read.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -49,8 +49,8 @@ pub fn before(
     });
 }
 
-/// Approve on a new taf's Card: its `own` Card first, then the page on the yes, then `go`; or `go`
-/// at once when that page is read. `change` is the Card's second button, to Coach's box.
+/// Approve on the Card of their first taf: its `own` Card, then the page on the yes when it isn't
+/// read, then `go`. `change` is the Card's second button, to Coach's box.
 pub fn card(
     w: &Rc<WordBook>,
     parent: &impl IsA<gtk::Widget>,
@@ -84,7 +84,10 @@ fn first(
     end: impl FnOnce(End) + 'static,
 ) {
     if READ.with(|r| r.borrow().as_deref() == Some(token)) {
-        return end(End::Approve);
+        return match own {
+            Some(own) => show(w, parent, Some(own), true, end),
+            None => end(End::Approve),
+        };
     }
     let (w, parent) = (w.clone(), parent.clone().upcast::<gtk::Widget>());
     let (token, languages) = (token.to_string(), languages.to_vec());
@@ -97,16 +100,19 @@ fn first(
             .await
             .ok()
             .and_then(Result::ok);
-        if !yes_shows(read.as_ref()) {
-            READ.with(|r| *r.borrow_mut() = Some(token));
-            return end(End::Approve);
+        let yes_read = !yes_shows(read.as_ref());
+        if yes_read {
+            READ.with(|r| *r.borrow_mut() = Some(token.clone()));
+            if own.is_none() {
+                return end(End::Approve);
+            }
         }
         // The window it was asked over has gone: nothing is asked.
         if parent.root().is_none() {
             return end(End::Back);
         }
-        show(&w, &parent, own, move |e| {
-            if matches!(e, End::Approve) {
+        show(&w, &parent, own, yes_read, move |e| {
+            if matches!(e, End::Approve) && !yes_read {
                 READ.with(|r| *r.borrow_mut() = Some(token.clone()));
                 drop(gio::spawn_blocking(move || {
                     crate::kiff::yes_read(&token, &languages)
@@ -119,26 +125,31 @@ fn first(
 
 /// `--page first:yes`: the page as it shows before a key, for its picture.
 pub fn picture(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>) {
-    show(w, parent, None, |_| {});
+    show(w, parent, None, false, |_| {});
 }
 
 /// `--page coach-first-card`: the same with a taf's own Card before it.
 pub fn picture_card(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>, own: gtk::Widget) {
-    show(w, parent, Some(own), |_| {});
+    show(w, parent, Some(own), false, |_| {});
 }
 
-/// The pages in one sheet: the taf's `own` Card when there is one, then the yes. `end` hears once,
-/// as it closes.
+/// The pages in one sheet: the taf's `own` Card when there is one, then the yes when it isn't read.
+/// `end` hears once, as it closes.
 fn show(
     w: &Rc<WordBook>,
     parent: &impl IsA<gtk::Widget>,
     own: Option<gtk::Widget>,
+    yes_read: bool,
     end: impl FnOnce(End) + 'static,
 ) {
     let pages: Vec<&'static Page> = own
         .iter()
         .flat_map(|_| first_pages::at(When::FirstCard))
-        .chain(first_pages::at(When::FirstYes))
+        .chain(
+            first_pages::at(When::FirstYes)
+                .into_iter()
+                .filter(|_| !yes_read),
+        )
         .collect();
     let sheet = Sheet::new();
     let ended = Rc::new(Cell::new(End::Back));
@@ -190,7 +201,7 @@ fn show(
     };
     {
         let (follow, at, pages) = (follow.clone(), at.clone(), pages.clone());
-        go.connect_clicked(move |_| follow(&pages[at.get()].go.to));
+        go.connect_clicked(move |_| follow(pages[at.get()].go.leads(yes_read)));
     }
     {
         let (follow, at, pages) = (follow.clone(), at.clone(), pages.clone());

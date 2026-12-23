@@ -3489,8 +3489,11 @@ impl App {
                         c.home
                             .tafs
                             .iter()
-                            .filter_map(|h| tafs_core::home::taf(words, h).ok())
-                            .map(|t| tafs_core::coach_lines::Listed {
+                            .filter_map(|h| {
+                                Some((tafs_core::home::taf(words, h).ok()?, h.card.issued))
+                            })
+                            .map(|(t, approved)| tafs_core::coach_lines::Listed {
+                                approved,
                                 agent: t.agent,
                                 key: t.key,
                                 name: t.name,

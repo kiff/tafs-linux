@@ -1737,6 +1737,7 @@ fn coachs_thread_reads_in_every_language() {
         json!({"messages": []}),
     ];
     let listed = [Listed {
+        approved: true,
         agent: "refunds-x".into(),
         key: "taf-1".into(),
         name: "Refunds".into(),

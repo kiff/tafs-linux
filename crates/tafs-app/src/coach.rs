@@ -2079,15 +2079,23 @@ impl Page {
         });
     }
 
-    /// Approve on a Card: before this person's first yes, the taf's own Card on its page and the
-    /// page on the yes, then `approve_card`. What it signs is still read there, never from here.
+    /// Approve on a Card: for the first taf they approve, its own Card on its page (and the page on
+    /// the yes, unread), then `approve_card`. What it signs is still read there, never from here.
     fn first_card(self: &Rc<Self>, id: &str, shown: Option<&DraftShown>, parent: &gtk::Widget) {
         let (
             CoachSource::Cloud {
                 kept, languages, ..
             },
             Some(own),
-        ) = (self.source.clone(), shown.and_then(own_card))
+        ) = (
+            self.source.clone(),
+            shown
+                .filter(|_| {
+                    let approved = self.listed.borrow().iter().filter(|t| t.approved).count();
+                    tafs_core::first_pages::card_goes(approved, false).is_some()
+                })
+                .and_then(own_card),
+        )
         else {
             return self.approve_card(id, parent);
         };
