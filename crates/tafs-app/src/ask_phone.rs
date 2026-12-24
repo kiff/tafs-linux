@@ -714,6 +714,7 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
     };
     let card = match &act {
         What::Card { act, .. } => act.clone(),
+        What::Act { act, .. } => Some(act.clone()),
         _ => None,
     };
     // Pressed on its own screen: the press is the act, so where KIFF says that this computer's key signs it, it does.
