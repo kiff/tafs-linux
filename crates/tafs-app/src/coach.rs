@@ -86,12 +86,13 @@ pub fn set_recipes(recipes: Option<tafs_core::recipes::Recipes>) {
     RECIPES.with(|r| *r.borrow_mut() = recipes.map(Rc::new));
 }
 
-/// Home read again: the page on screen knows the tafs there are now, so what it set up opens.
+/// Home read again: the page on screen knows the tafs there are now, so what it set up opens, and an empty chat opened before
+/// the first read lists what that read brought. Nothing new, and nothing is drawn (`Drawn`).
 pub fn home_read(listed: Rc<Vec<Listed>>) {
     let Some(page) = ON_SCREEN.with(|p| p.borrow().upgrade()) else {
         return;
     };
-    if page.open() && *page.listed.borrow() != listed {
+    if page.open() {
         *page.listed.borrow_mut() = listed;
         page.draw();
     }
@@ -272,6 +273,8 @@ struct Drawn {
     notes: Vec<(String, String)>,
     chatting: Vec<String>,
     selections: Vec<(String, QuestionSelection)>,
+    /// An empty chat's own: whether the person has one taf at most, and the recipes it lists.
+    empty: Option<(bool, Option<Rc<tafs_core::recipes::Recipes>>)>,
 }
 
 /// The page, and what it reads.
@@ -3091,6 +3094,7 @@ impl Page {
             .map(|(r, s)| (r.clone(), s.clone()))
             .collect();
         selections.sort_by(|a, b| a.0.cmp(&b.0));
+        let empty = lines.as_ref().is_ok_and(|l| l.starts.is_some());
         let now = Drawn {
             lines,
             unsent,
@@ -3099,6 +3103,10 @@ impl Page {
             notes,
             chatting,
             selections,
+            empty: empty.then(|| {
+                let recipes = RECIPES.with(|r| r.borrow().clone());
+                (self.listed.borrow().len() <= 1, recipes)
+            }),
         };
         // The card waiting for the owner (`setupWaiting`), for its bar.
         let waiting = tafs_core::setup_shape::waiting(&c).and_then(|s| {
@@ -6296,6 +6304,18 @@ mod tests {
                     .unwrap()
         );
         assert!(f.contains("p.mark_reads.set(0);") && f.contains("p.read_thread_now().await;"));
+    }
+
+    /// Attack: Coach is opened before the account's first read, and its empty chat goes on without the jobs that read brought,
+    /// since neither the tafs it knows nor its lines changed.
+    #[test]
+    fn an_empty_chat_opened_early_draws_what_the_first_read_brought() {
+        let s = src();
+        let read = &s[s.find("pub fn home_read(").unwrap()..];
+        let read = &read[..read.find("\n}\n").unwrap()];
+        assert!(read.contains("if page.open() {") && read.contains("page.draw();"));
+        let draw = body_of(s, "    fn draw(self: &Rc<Self>) {");
+        assert!(draw.contains("empty: empty.then(|| {") && draw.contains("RECIPES.with("));
     }
 
     #[test]
