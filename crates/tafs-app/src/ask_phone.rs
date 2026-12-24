@@ -886,6 +886,10 @@ fn redraw(b: &glib::WeakRef<gtk::Box>, w: &Rc<WordBook>, act: &What, languages: 
         draw(&b, w, &act, &languages);
         // Its lines and Cancel take more room than its button did, at the chat's foot, under the round arrow.
         crate::chat::bring_clear(&b);
+        // On a page of its own, what KIFF answered may stand below the window's edge.
+        if matches!(act, What::Act { .. }) {
+            crate::widgets::into_view(&b);
+        }
     }
 }
 

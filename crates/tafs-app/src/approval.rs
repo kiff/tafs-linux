@@ -177,6 +177,7 @@ pub fn refuse_then(
         if let Some(asked) = crate::ask_phone::act_box(&w, act, done, languages) {
             slot.append(&asked);
             slot.set_visible(true);
+            crate::widgets::into_view(slot);
             return;
         }
     }
@@ -219,6 +220,7 @@ pub fn refuse_then(
                     }
                 }
                 resize(slot.upcast_ref());
+                crate::widgets::into_view(&slot);
             });
         }
         _ => slot.set_visible(false),

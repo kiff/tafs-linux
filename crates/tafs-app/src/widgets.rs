@@ -495,10 +495,67 @@ pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<String> {
     Some(held.widget_name().to_string())
 }
 
+/// Brings `w` into view once it's laid out, in whatever scrolls around it: what a press says stands where the person looks, and
+/// not below the window's edge. What's in view already doesn't move.
+pub fn into_view(w: &impl IsA<gtk::Widget>) {
+    let w = w.as_ref().downgrade();
+    // Laid out only once it's drawn: a wrapped line has its height then.
+    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
+        let Some(w) = w.upgrade().filter(|w| w.is_mapped()) else {
+            return;
+        };
+        let Some(scroller) = w
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>()
+        else {
+            return;
+        };
+        let Some(top) = w.compute_point(&scroller, &gtk::graphene::Point::new(0.0, 0.0)) else {
+            return;
+        };
+        let at = scroller.vadjustment();
+        if let Some(to) = scrolled_to(
+            at.value(),
+            at.page_size(),
+            f64::from(top.y()),
+            f64::from(w.height()),
+        ) {
+            at.set_value(to);
+        }
+    });
+}
+
+/// Where to scroll from `at` so that something `height` tall, `top` below the view's own top, is seen whole, with a little room
+/// under it: none when it is already. Taller than the view, its top is what's seen.
+fn scrolled_to(at: f64, page: f64, top: f64, height: f64) -> Option<f64> {
+    const ROOM: f64 = 16.0;
+    let below = top + height + ROOM - page;
+    if top < 0.0 {
+        Some(at + top)
+    } else if below > 0.0 {
+        Some(at + below.min(top))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Attack: a taf's page is drawn, the taf does its first job, and its Activity still says that nothing happened, since
     /// its lists were read once, with the page. Each is read when it's shown, and none of them only as it's made.
+    /// Attack: a press is answered below the window's edge, and the button seems to do nothing.
+    #[test]
+    fn what_a_press_says_is_brought_into_view() {
+        // In view already: nothing moves.
+        assert_eq!(super::scrolled_to(100.0, 500.0, 200.0, 40.0), None);
+        // Under the edge, by its height and a little room.
+        assert_eq!(super::scrolled_to(100.0, 500.0, 500.0, 40.0), Some(156.0));
+        // Over the top.
+        assert_eq!(super::scrolled_to(100.0, 500.0, -30.0, 40.0), Some(70.0));
+        // Taller than the view: its beginning.
+        assert_eq!(super::scrolled_to(100.0, 500.0, 300.0, 900.0), Some(400.0));
+    }
+
     #[test]
     fn what_a_taf_did_is_read_each_time_it_is_shown() {
         for (file, src, end) in [
