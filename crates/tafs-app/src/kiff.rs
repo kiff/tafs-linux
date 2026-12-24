@@ -28,6 +28,17 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+/// The most an answer may weigh. An account's connections alone pass 1 MB once it has many apps.
+const ANSWER: u64 = 64 << 20;
+
+/// An answer's body, whole or not at all: one past `most` is an answer that can't be read, and never half of one, which would
+/// read as "nothing there" to whoever asked.
+fn whole(from: impl std::io::Read, most: u64) -> Result<Vec<u8>, KiffError> {
+    tafs_core::attach::read_at_most(from, most)
+        .map_err(|_| KiffError::Offline)?
+        .ok_or(KiffError::Unreadable)
+}
+
 impl Kiff {
     pub fn new(languages: Vec<&'static str>) -> Kiff {
         let agent = agent();
@@ -45,13 +56,7 @@ impl Kiff {
             Err(ureq::Error::Transport(_)) => return Err(KiffError::Offline),
         };
         let status = response.status();
-        let mut body = Vec::new();
-        // KIFF's answers are small: at most 1 MB is read.
-        response
-            .into_reader()
-            .take(1 << 20)
-            .read_to_end(&mut body)
-            .map_err(|_| KiffError::Offline)?;
+        let body = whole(response.into_reader(), ANSWER)?;
         Ok(Answer { status, body })
     }
 
@@ -1177,6 +1182,30 @@ mod tests {
 
     /// A call's start waits at most `within`: a server that takes the request and never answers
     /// reads as offline then, not after the agent's 30 s; `cloud_send` itself keeps no such cut.
+    /// Attack: an account with many apps has a list of connections over a megabyte. It's cut there, what's left is no list, and
+    /// no card can be approved from this computer.
+    #[test]
+    fn an_answer_is_read_whole_or_not_at_all() {
+        let long = vec![b'a'; (3 << 20) + 7];
+        assert_eq!(
+            super::whole(&long[..], super::ANSWER).unwrap().len(),
+            long.len()
+        );
+        assert_eq!(
+            super::whole(&long[..], long.len() as u64).unwrap().len(),
+            long.len()
+        );
+        assert!(matches!(
+            super::whole(&long[..], long.len() as u64 - 1),
+            Err(super::KiffError::Unreadable)
+        ));
+        // Every answer goes through it, and nothing else in this file cuts one.
+        let src = include_str!("kiff.rs");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(src.contains("let body = whole(response.into_reader(), ANSWER)?;"));
+        assert_eq!(src.matches(".take(1 << 20)").count(), 1, "a logo's alone");
+    }
+
     #[test]
     fn a_send_with_a_wait_gives_up_at_it_as_offline() {
         use std::io::Read;

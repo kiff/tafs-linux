@@ -5,6 +5,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.28
 
+- **Cards can be approved on an account with many apps.** An answer was read up to 1 MB and cut there without a word. The list of an account's connections can be longer, and then nothing it holds was read: "Couldn't read what to approve", on every card that connects an app. An answer is read whole now, up to 64 MB, and one past that is a failure that says so.
 - **What was opened while tafs starts stays open.** The account's first read drew the window anew, so Coach, or any screen opened meanwhile, closed when the list of tafs came, or when it couldn't be read. The window that opened takes the first read in place, as it takes every later one, and an empty chat opened early lists what that read brought.
 - **A request that couldn't be read says so at once.** The card said that it was reading for a whole minute after its read had failed. It's the shared table's rule, on every row of it, for an approval and for a sign-in, and Try again begins a new minute.
 - **A line of Coach's that comes late goes in at its own time.** It was put last, and the ones on screen moved when the chat was read again. A tool's name no longer shows the mark of its connection.
