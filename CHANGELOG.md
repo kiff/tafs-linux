@@ -3,6 +3,11 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.30
+
+- **What KIFF leaves to a computer's own key is signed here.** A press on its own screen is asked of the phone, and where KIFF answers `go_on: sign` to that very request, this computer's device key signs it, once. Any other answer leaves it as it was, and nothing that KIFF keeps on the phone can be signed here.
+- **What waits stands in tafs cloud's order.** Steps handed over and held sends were sorted here again, oldest first.
+
 ## v1.2.29
 
 - **One door for every signature this computer can't give.** Whatever is pressed, on any screen, is asked of the phone from there. KIFF says whether it may be asked, and with a refusal how else it goes on (`go_on`), and the app's own lists of what may and may never be asked are gone. An act that's done on the phone says so and names its screen.
