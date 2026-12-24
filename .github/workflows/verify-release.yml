@@ -20,6 +20,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       # A draft release is listed only to a token that may write the repository's contents. This
       # job only reads it: it creates, edits and publishes nothing.
