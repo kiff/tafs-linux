@@ -238,7 +238,16 @@ async fn tap(w: Rc<WordBook>, at: At, around: Around) {
     };
     let opened = match step(&at, at.tap.open(at.tenant())).await {
         Ok(a) if a.status == 401 => return (around.signed_out)(),
-        Ok(a) => Opened::read(a.status, &a.body),
+        Ok(a) => {
+            let opened = Opened::read(a.status, &a.body);
+            if matches!(opened, Opened::No(_)) {
+                eprintln!(
+                    "an app's sign-in didn't open: {}",
+                    sign_in_tap::why(a.status, &a.body)
+                );
+            }
+            opened
+        }
         Err(e) => return failed(e.words(&w).ok()),
     };
     match opened {

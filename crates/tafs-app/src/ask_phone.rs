@@ -485,6 +485,14 @@ pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gt
         // the window's edge.
         if let Some(words) = button.child().and_downcast::<gtk::Label>() {
             words.set_wrap(true);
+            // A server of somebody's own is named by its address, one long word: that one is broken, and never a word of ours.
+            if words
+                .label()
+                .split_whitespace()
+                .any(|w| w.chars().count() > 24)
+            {
+                words.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            }
             words.set_justify(gtk::Justification::Center);
         }
         row.append(&button);
@@ -1061,11 +1069,18 @@ mod tools_key_tests {
                 .get("connect.v2.sign_in_to", &[("app", "Google Calendar")])
                 .unwrap();
             let decline = w.line("coach.approval.decline").unwrap();
+            let server = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6.lambda-url.eu-west-1.example.net";
+            let own = w.get("connect.v2.sign_in_to", &[("app", server)]).unwrap();
             for open in [
                 crate::widgets::outline(&again),
                 crate::widgets::primary(&first),
+                crate::widgets::primary(&own),
             ] {
                 let row = answers(Some(open), Some(crate::widgets::outline(&decline)));
+                // The refusal's own words stay whole beside it.
+                let no = row.last_child().and_downcast::<gtk::Button>().unwrap();
+                let no = no.child().and_downcast::<gtk::Label>().unwrap();
+                assert_eq!(no.wrap_mode(), gtk::pango::WrapMode::Word, "{lang}");
                 let (least, ..) = row.measure(gtk::Orientation::Horizontal, -1);
                 assert!(least <= CARD, "{lang}: {least} px");
             }

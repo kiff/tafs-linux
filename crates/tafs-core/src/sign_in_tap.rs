@@ -22,6 +22,9 @@ const LIFETIME: Duration = Duration::from_secs(60 * 60);
 /// planque's refusal of a tap: this sign-in is approved with a signature, as before.
 const NEEDS_SIGNATURE: &str = "signature_required";
 
+/// planque's word for an app that refused to have tafs sign people in.
+const VENDOR_REFUSED: &str = "vendor_refused_client";
+
 /// One sign-in a tap opens: the grant and the digest its card was drawn from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tap {
@@ -172,7 +175,10 @@ impl Opened {
             return Opened::Signature;
         }
         if !(200..300).contains(&status) {
-            return Opened::No(said("words"));
+            // An app that doesn't let tafs sign in: planque's own sentence says that nobody can change it from here, as the
+            // phones show it, and never "try again".
+            let refused = v["code"] == VENDOR_REFUSED;
+            return Opened::No(said("words").or_else(|| said("error").filter(|_| refused)));
         }
         if let Some(page) = said("sign_in_url") {
             return if is_page(&page) {
@@ -186,6 +192,24 @@ impl Opened {
             None => Opened::No(None),
         }
     }
+}
+
+/// Why planque opened no page, for the log on this computer: its status and its code, and which kind of answer it was. Never an
+/// address, a name or its words.
+pub fn why(status: u16, body: &[u8]) -> String {
+    let v: Value = serde_json::from_slice(body).unwrap_or_default();
+    let code = v["code"].as_str().unwrap_or("no code");
+    let code: String = code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == ' ')
+        .take(40)
+        .collect();
+    let page = match v["sign_in_url"].as_str() {
+        Some(p) if is_page(p) => "a page",
+        Some(_) => "an address that isn't a web page",
+        None => "no page",
+    };
+    format!("{status}, {code}, {page}")
 }
 
 /// An app's sign-in page: a web address over HTTPS, with no person in it, so nothing else on this computer is ever opened.
@@ -463,6 +487,27 @@ mod tests {
             Opened::No(None)
         );
         assert_eq!(read(200, json!({"status": "connected"})), Opened::No(None));
+        // Found by hand: the app said "Try again" where planque says that it can't help.
+        let no = "shop.example doesn't allow tafs to sign in yet, so nothing was connected.";
+        assert_eq!(
+            read(502, json!({"error": no, "code": "vendor_refused_client"})),
+            Opened::No(Some(no.into()))
+        );
+    }
+
+    #[test]
+    fn the_log_says_the_status_and_the_code_and_nothing_of_the_person() {
+        let body = json!({"error": "me@x.example at https://x.example", "code": "vendor_refused_client", "words": "Not now."});
+        assert_eq!(
+            why(502, &serde_json::to_vec(&body).unwrap()),
+            "502, vendor_refused_client, no page"
+        );
+        let odd = json!({"sign_in_url": "http://x.example/a?b=c"});
+        assert_eq!(
+            why(200, &serde_json::to_vec(&odd).unwrap()),
+            "200, no code, an address that isn't a web page"
+        );
+        assert_eq!(why(504, b"<html>"), "504, no code, no page");
     }
 
     /// Attack: another page, another account's link, or an old one hands this app a code to finish a sign-in with.
