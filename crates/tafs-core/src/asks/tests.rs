@@ -342,6 +342,30 @@ fn kiffs_answers_read_as_said() {
         assert_eq!(read.status, status, "{word}");
         assert!(read.status.is_over(), "{word}");
     }
+    // Beside `done`, what the yes came to. Nothing there is how it was; a word this app doesn't know is never taken for done.
+    for (came_to, status, over) in [
+        (json!("taken"), Status::Done, true),
+        (json!("acting"), Status::Finishing, false),
+        (json!("refused"), Status::NotDone, true),
+        (json!("unknown"), Status::Unsure, true),
+        (json!("half"), Status::Unsure, true),
+        (json!(""), Status::Unsure, true),
+        (json!(3), Status::Unsure, true),
+    ] {
+        let read = |word: &str| {
+            let body = json!({"id": "ask_1", "status": word, "expires_at": "2026-12-15T01:10:00Z", "came_to": came_to});
+            Asked::read(&serde_json::to_vec(&body).unwrap())
+                .unwrap()
+                .status
+        };
+        assert_eq!(read("done"), status, "{came_to}");
+        assert_eq!(status.is_over(), over, "{came_to}");
+        assert_eq!(read("open"), Status::Open, "{came_to}: of a yes alone");
+        assert_eq!(
+            status.may_be_done(),
+            matches!(status, Status::Done | Status::Unsure)
+        );
+    }
     // A word this app doesn't know: not known, never done, and waited on.
     for word in ["signed", "DONE", "signing"] {
         let body = json!({"id": "ask_1", "status": word, "expires_at": "2026-12-15T01:10:00Z"});
@@ -799,6 +823,9 @@ fn each_end_and_refusal_says_what_happened_in_one_line() {
         assert_eq!(end_key(status), None, "{status:?}");
     }
     for (status, again) in [
+        (Status::Finishing, false),
+        (Status::NotDone, false),
+        (Status::Unsure, false),
         (Status::Declined, true),
         (Status::Expired, true),
         (Status::Stale, true),
@@ -880,6 +907,40 @@ fn an_open_ask_names_the_phone_counts_down_and_offers_cancel_only() {
         Some("Confirm it with your face or fingerprint. 4:12 left.")
     );
     assert!(s.cancel && !s.asks && !s.ask_again);
+}
+
+/// Only a yes that was carried out, or is being, reads as one: a refused act and one that nobody knows of say so, with no mark of
+/// approval and no new ask by themselves, and none of them turns into "no answer" when its time is up.
+#[test]
+fn what_a_yes_came_to_is_said() {
+    for (status, approved, named, unnamed) in [
+        (Status::Finishing, true, "Approved on Pixel 9. Finishing…", "Approved on your phone. Finishing…"),
+        (
+            Status::NotDone,
+            false,
+            "Approved on Pixel 9. It wasn't done: open it to see why.",
+            "Approved on your phone. It wasn't done: open it to see why.",
+        ),
+        (
+            Status::Unsure,
+            false,
+            "Approved on Pixel 9. Whether it was done isn't known: look at it before you ask again.",
+            "Approved on your phone. Whether it was done isn't known: look at it before you ask again.",
+        ),
+    ] {
+        for (phone, line) in [("Pixel 9", named), ("", unnamed)] {
+            let ask = held(status, phone);
+            let HeldAsk::Asked(asked) = &ask else { unreachable!() };
+            let end = chrono::DateTime::parse_from_rfc3339(&asked.expires_at).unwrap().to_utc();
+            for now in [end - chrono::Duration::seconds(60), end + chrono::Duration::seconds(600)] {
+                let s = shown(&ask_words(), Some(&ask), now);
+                assert_eq!(s.line.as_deref(), Some(line), "{status:?}");
+                assert_eq!(s.approved, approved, "{status:?}");
+                assert!(s.in_place && !s.asks && !s.ask_again && !s.cancel && s.wait.is_none(), "{status:?}");
+                assert_eq!(ask.under_way(now), status == Status::Finishing, "{status:?}: never sent twice while it's carried out");
+            }
+        }
+    }
 }
 
 /// The panel stands where the buttons were while an ask is open and once it's over. Where nothing can be asked for, or the

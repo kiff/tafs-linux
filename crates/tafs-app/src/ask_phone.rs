@@ -796,17 +796,16 @@ async fn wait(
     mut asked: asks::Asked,
 ) {
     let call = call_of(&act);
-    let end = chrono::DateTime::parse_from_rfc3339(&asked.expires_at)
+    let mut end = chrono::DateTime::parse_from_rfc3339(&asked.expires_at)
         .map(|e| e.timestamp())
         .unwrap_or_else(|_| chrono::Utc::now().timestamp())
-        .min(chrono::Utc::now().timestamp() + 5 * 60);
+        .min(chrono::Utc::now().timestamp() + 5 * 60)
+        + asks::GRACE_SECONDS;
     // Why the last read didn't get through, when it didn't.
     let mut unread = None;
     // Once at least: Check again reads an ask that's past its end.
     let mut first = true;
-    while !asked.status.is_over()
-        && (first || chrono::Utc::now().timestamp() < end + asks::GRACE_SECONDS)
-    {
+    while !asked.status.is_over() && (first || chrono::Utc::now().timestamp() < end) {
         if !first || !asks::past_grace(&asked, chrono::Utc::now()) {
             glib::timeout_future(READ_EVERY).await;
         }
@@ -841,19 +840,26 @@ async fn wait(
         match checked {
             Checked::Now(fresh) if fresh.status != asked.status => {
                 asked = with_phone(fresh, &asked);
+                if asked.status == Status::Finishing {
+                    // The yes came, however late: read on for as long as KIFF may take to say what came of it.
+                    end = chrono::Utc::now().timestamp() + asks::FINISHING_SECONDS;
+                }
                 ended(&call, &asked);
                 redraw(&b, &w, &act, &languages);
                 // The phone approved Coach's tools step, or a connection's approve: it's done here,
                 // and what's read again says so (never the ask's word alone).
                 if let (
-                    Status::Done,
+                    true,
                     What::Tools { done, .. }
                     | What::Grant { done, .. }
                     | What::Card { done, .. }
                     | What::Act { done, .. },
-                ) = (asked.status, &act)
+                ) = (asked.status.may_be_done(), &act)
                 {
-                    set(&call, None);
+                    // One nobody knows of keeps its line: only a yes that was carried out is spoken for by the thing itself.
+                    if asked.status == Status::Done {
+                        set(&call, None);
+                    }
                     done();
                     return;
                 }
@@ -869,7 +875,11 @@ async fn wait(
     // Still open past its end and the grace: no answer came, by KIFF's own last word. When the last read didn't get
     // through, nobody knows, and the card says that.
     if !asked.status.is_over() && same_ask(&call, &asked) {
-        if let Some(why) = unread {
+        if asked.status == Status::Finishing {
+            // The yes came, and what it came to was never said.
+            asked.status = Status::Unsure;
+            set(&call, Some(HeldAsk::Asked(asked)));
+        } else if let Some(why) = unread {
             set(&call, Some(HeldAsk::Unread(asked, why)));
         }
         redraw(&b, &w, &act, &languages);
