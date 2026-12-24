@@ -997,6 +997,33 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
     shown_for(w, ask, now, None)
 }
 
+/// [`shown`] for any act pressed on its own screen. Where KIFF says that it isn't asked for, the line says where it's done,
+/// and nothing offers to ask again: the same press would be refused again.
+pub fn shown_act(
+    w: &WordBook,
+    ask: Option<&HeldAsk>,
+    now: chrono::DateTime<chrono::Utc>,
+    act: &Act,
+) -> Shown {
+    let line = match ask {
+        Some(HeldAsk::Refused(Refused::GoesOn(on), _)) => w
+            .line(act.place_key())
+            .and_then(|place| on.line(w, &place))
+            .ok()
+            .flatten()
+            .or_else(|| w.line(CANT_APPROVE).ok()),
+        Some(HeldAsk::Refused(Refused::NotAskable, _)) => w.line(CANT_APPROVE).ok(),
+        _ => {
+            let approve = w.line("approval.approve").ok();
+            return shown_for(w, ask, now, approve.as_deref());
+        }
+    };
+    Shown {
+        line,
+        ..Shown::default()
+    }
+}
+
 /// [`shown`] for a button that asks with other words than "Approve once" (`what`, Coach's tools
 /// step's Give): the line when it didn't go through names it.
 pub fn shown_for(

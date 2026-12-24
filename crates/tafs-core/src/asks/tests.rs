@@ -1533,3 +1533,38 @@ fn every_ask_holds_a_grants_approve_to_the_sessions_own_account() {
     );
     assert!(kiff.sent.is_empty());
 }
+
+/// Attack: a computer is told that an act is done on the phone and still offers to ask for it, or says only that something
+/// went wrong.
+#[test]
+fn an_act_that_isnt_asked_for_says_where_its_done_and_never_asks_again() {
+    use crate::go_on::GoOn;
+    let w = words();
+    let device = Act::SignOutDevice { device: "d".into() };
+    let now = chrono::Utc::now();
+    let refused = |r| HeldAsk::Refused(r, String::new());
+    for (r, line) in [
+        (
+            Refused::GoesOn(GoOn::OnPhone),
+            "This is done on your phone, in Devices.",
+        ),
+        (
+            Refused::GoesOn(GoOn::NotYet),
+            "Your phone's tafs app can't show this one yet. Do it on your phone, in Devices.",
+        ),
+        (
+            Refused::GoesOn(GoOn::Sign),
+            "This device can't approve. Approve on another device signed in to your account.",
+        ),
+        (
+            Refused::NotAskable,
+            "This device can't approve. Approve on another device signed in to your account.",
+        ),
+    ] {
+        let shown = shown_act(&w, Some(&refused(r)), now, &device);
+        assert_eq!(shown.line.as_deref(), Some(line), "{r:?}");
+        assert!(!shown.asks && !shown.ask_again && !shown.cancel, "{r:?}");
+    }
+    // One that didn't get there may be asked again.
+    assert!(shown_act(&w, Some(&HeldAsk::Failed("Offline.".into())), now, &device).asks);
+}

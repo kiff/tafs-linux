@@ -351,7 +351,8 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         What::Tools { give, .. } => {
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), Some(give))
         }
-        What::Grant { .. } | What::Card { .. } | What::Act { .. } => {
+        What::Act { act, .. } => asks::shown_act(w, ask.as_ref(), chrono::Utc::now(), act),
+        What::Grant { .. } | What::Card { .. } => {
             let approve = w.line("approval.approve").ok();
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), approve.as_deref())
         }
