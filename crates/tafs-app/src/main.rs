@@ -778,6 +778,7 @@ fn activate(app: &adw::Application, o: &Options) {
         home_rereads: Cell::new(0),
         home_read_at: Cell::new(None),
         home_pulling: Cell::new(false),
+        drawn_view_only: Cell::new(None),
         words,
         languages,
         signed_in: o.signed_in,
@@ -1166,7 +1167,7 @@ fn activate(app: &adw::Application, o: &Options) {
                 let later = cloud_of(path, o.later_held.as_deref());
                 let page = o.later_page.as_deref().map(|p| selection_of(Some(p)));
                 glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
-                    me.home_was_read(later, view_only);
+                    me.home_was_read(Some(later), view_only);
                     if let (Some(page), Some(shell)) = (page, me.shell.borrow().as_ref()) {
                         shell.open(page);
                     }
@@ -1349,6 +1350,8 @@ struct App {
     /// A pull of the sidebar is on its way: another asks nothing more. Any read of Home that
     /// ends lets the next pull through, so it can't stay stuck.
     home_pulling: Cell<bool>,
+    /// What the signed-in window was drawn with: whether it only views. None in the sample, and signed out.
+    drawn_view_only: Cell<Option<bool>>,
     words: Rc<WordBook>,
     languages: Vec<&'static str>,
     /// `--signed-in`: the sample with the account's items, as the reference set draws it.
@@ -1513,6 +1516,7 @@ impl App {
         *self.cloud.borrow_mut() = None;
         *self.sign_out_error.borrow_mut() = None;
         *self.first.borrow_mut() = Selection::Overview;
+        self.drawn_view_only.set(None);
         let welcome = welcome::build(&self.words);
         self.window
             .set_content(Some(&widgets::windowed_over(&welcome.root)));
@@ -1832,19 +1836,10 @@ impl App {
             match read {
                 Read::Cloud(cloud) => {
                     // Read: nothing to say, and no try waiting. What was open stays open.
-                    if me.unreachable.take().is_some() {
-                        let open = me
-                            .shell
-                            .borrow()
-                            .as_ref()
-                            .and_then(|s| s.selection.borrow().clone());
-                        if let Some(open) = open {
-                            *me.first.borrow_mut() = open;
-                        }
-                    }
+                    me.unreachable.set(None);
                     let view_only = view_only_as_read(&cloud, view_only);
                     let cloud = Rc::new(*cloud);
-                    me.open_shell(Mode::Kiff, view_only, Some(cloud.clone()));
+                    me.account_was_read(view_only, Some(cloud.clone()));
                     // `loadAIConsent`: not given, its screen, unless Not now was answered.
                     if let Some(kept) = me.kept.borrow().as_ref() {
                         ai_consent::ask_after_sign_in(
@@ -1881,16 +1876,7 @@ impl App {
         // Nothing read yet: the Overview said it was loading, and now says it couldn't load,
         // where the person was.
         if tries == 0 && self.cloud.borrow().is_none() {
-            let open = self
-                .shell
-                .borrow()
-                .as_ref()
-                .and_then(|s| s.selection.borrow().clone());
-            if let Some(open) = open {
-                *self.first.borrow_mut() = open;
-            }
-            self.open_shell(Mode::Kiff, view_only, None);
-            return self.try_again_later(tries, kept, view_only, generation);
+            self.account_was_read(view_only, None);
         }
         if let Some(shell) = self.shell.borrow().as_ref() {
             shell.set_unreachable(
@@ -2808,7 +2794,7 @@ impl App {
             match read {
                 Read::Cloud(cloud) => {
                     let view_only = view_only_as_read(&cloud, kept.approval_mode.is_view_only());
-                    me.home_was_read(Rc::new(*cloud), view_only);
+                    me.home_was_read(Some(Rc::new(*cloud)), view_only);
                 }
                 Read::SignedOut => me.signed_out_by_kiff(),
                 Read::Unreachable(why) if pulled => {
@@ -2822,14 +2808,38 @@ impl App {
     }
 
     /// Home read again, handed to the open window whole.
-    fn home_was_read(self: &Rc<Self>, cloud: Rc<Cloud>, view_only: bool) {
-        let (model, screens) = self.screens(Mode::Kiff, view_only, Some(cloud));
+    fn home_was_read(self: &Rc<Self>, cloud: Option<Rc<Cloud>>, view_only: bool) {
+        let (model, screens) = self.screens(Mode::Kiff, view_only, cloud);
         if let Some(shell) = self.shell.borrow().as_ref() {
             shell.home_read(&model, screens);
         }
     }
 
+    /// The account's first read ended, whether Home came (`cloud`) or not: the window that opened at once takes it in place, as
+    /// it takes every later one, so Coach and whatever else was opened meanwhile stay. Only when KIFF says otherwise of
+    /// approving here than the window was drawn with is it drawn anew, on the screen that was open.
+    fn account_was_read(self: &Rc<Self>, view_only: bool, cloud: Option<Rc<Cloud>>) {
+        if self.drawn_view_only.get() == Some(view_only) {
+            self.home_was_read(cloud, view_only);
+            if let Some(shell) = self.shell.borrow().as_ref() {
+                shell.set_unreachable(None);
+            }
+            return;
+        }
+        let open = self
+            .shell
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.selection.borrow().clone());
+        if let Some(open) = open {
+            *self.first.borrow_mut() = open;
+        }
+        self.open_shell(Mode::Kiff, view_only, cloud);
+    }
+
     fn open_shell(self: &Rc<Self>, mode: Mode, view_only: bool, cloud: Option<Rc<Cloud>>) {
+        self.drawn_view_only
+            .set((mode == Mode::Kiff).then_some(view_only));
         let words = &self.words;
         // Signed in with KIFF, a chat's stream ending reads Home again for the sidebar.
         crate::shell::set_home_reread(match (mode, self.kept.borrow().is_some()) {
@@ -3175,6 +3185,7 @@ impl App {
             _ => None,
         });
         let screens = shell::Screens {
+            read: cloud.is_some() || self.unreachable.get().is_some(),
             set_aside,
             // Get tafs ready, read at tafs cloud as the session, as Home is.
             ready: match (mode, self.kept.borrow().as_ref()) {
