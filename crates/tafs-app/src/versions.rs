@@ -430,7 +430,13 @@ impl Opener {
             version: n,
         };
         if brings_card || !self.key_approves(&act) {
-            crate::approval::refuse(&self.w, Mode::Kiff, &version_act(&self.taf.id, n), slot);
+            crate::approval::refuse(
+                &self.w,
+                Mode::Kiff,
+                &version_act(&self.taf.id, n),
+                slot,
+                self.again(body),
+            );
             return;
         }
         let Some((token, languages)) = self.session() else {
@@ -481,7 +487,13 @@ impl Opener {
                     let _ = me
                         .send("DELETE", versions::cancel_switch_path(&me.taf.id), None)
                         .await;
-                    crate::approval::refuse(&me.w, Mode::Kiff, &version_act(&me.taf.id, n), &slot);
+                    crate::approval::refuse(
+                        &me.w,
+                        Mode::Kiff,
+                        &version_act(&me.taf.id, n),
+                        &slot,
+                        me.again(&body),
+                    );
                     b.set_sensitive(true);
                 }
                 Ok(None) => {
@@ -674,6 +686,17 @@ impl Opener {
         let sheet = crate::sheet::new(&self.l("version.title"), &self.l("common.done"), None, 560);
         sheet.column.append(&body);
         sheet.dialog.present(Some(over));
+    }
+
+    /// The panel and Home read again once a version went live.
+    fn again(self: &Rc<Self>, body: &gtk::Box) -> crate::approval::Then {
+        let (me, body) = (self.clone(), body.downgrade());
+        Rc::new(move || {
+            if let Some(body) = body.upgrade() {
+                me.fill(&body);
+            }
+            crate::shell::reread_home();
+        })
     }
 
     fn fill(self: &Rc<Self>, body: &gtk::Box) {
@@ -1108,15 +1131,7 @@ impl Opener {
                         });
                     })
                 };
-                crate::approval::refuse_then(
-                    &me.w,
-                    Mode::Kiff,
-                    &act,
-                    what,
-                    vec![],
-                    &slot,
-                    Some(opened),
-                );
+                crate::approval::refuse_then(&me.w, Mode::Kiff, &act, what, vec![], &slot, opened);
                 back(&b);
             });
         });
@@ -1304,7 +1319,7 @@ impl Opener {
                         what,
                         vec![],
                         &slot,
-                        Some(done),
+                        done,
                     );
                     return;
                 };
@@ -1321,7 +1336,7 @@ impl Opener {
                                 what,
                                 vec![],
                                 &slot,
-                                Some(installed),
+                                installed,
                             );
                         }
                         None => {
@@ -1540,15 +1555,9 @@ fn ask(
             return;
         }
         match &act {
-            Some(act) => crate::approval::refuse_then(
-                &w,
-                Mode::Kiff,
-                act,
-                None,
-                vec![],
-                &slot,
-                Some(then.clone()),
-            ),
+            Some(act) => {
+                crate::approval::refuse_then(&w, Mode::Kiff, act, None, vec![], &slot, then.clone())
+            }
             None => then(),
         }
     });

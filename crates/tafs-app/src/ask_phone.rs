@@ -58,6 +58,39 @@ pub fn ask_box(w: &Rc<WordBook>, act: PhoneAsk, languages: Vec<String>) -> gtk::
     b
 }
 
+/// An act pressed on its own screen, asked of the phone there and then: the press was the asking, so no second button stands
+/// before it. None where this computer has no request of its own to put to KIFF, or this session may not ask.
+pub fn act_box(
+    w: &Rc<WordBook>,
+    act: &Act,
+    more: bool,
+    done: Rc<dyn Fn()>,
+    languages: Vec<String>,
+) -> Option<gtk::Box> {
+    if !offers(kept().as_ref()) || asks::Ask::of_act(act).is_none() {
+        return None;
+    }
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.set_widget_name("approval.ask-phone");
+    // It has more to do beside what's signed (a removed taf's Cards go first), which the phone wouldn't: it's done there whole.
+    if more {
+        let line = asks::on_the_phone(w, act)?;
+        b.append(&crate::widgets::text(&line, 14, 400, &[]));
+        return Some(b);
+    }
+    let what = What::Act {
+        act: act.clone(),
+        done,
+    };
+    draw(&b, w, &what, &languages);
+    // One that's under way goes on, and isn't asked twice. One that ended or was refused is asked anew: a pause may be over
+    // since, or a phone added.
+    if !now_of(&call_of(&what)).is_some_and(|a| a.under_way(chrono::Utc::now())) {
+        send(b.downgrade(), w.clone(), what, languages);
+    }
+    Some(b)
+}
+
 /// Coach's tools step asked of the phone while they're another device's to give: its Give sends
 /// KIFF the batch exactly as tafs cloud served it, signed by the device key with nothing asked of
 /// the person, then shows who it went to and the time left, with Cancel, then how it ended.
@@ -158,6 +191,12 @@ pub enum What {
         act: Option<Act>,
         done: Rc<dyn Fn()>,
     },
+    /// Any other act this computer can't sign, pressed on its own screen: KIFF says whether the phone is asked for it, and
+    /// what was pressed is read again once the phone did it.
+    Act {
+        act: Act,
+        done: Rc<dyn Fn()>,
+    },
 }
 
 impl What {
@@ -166,7 +205,7 @@ impl What {
         match self {
             What::Held(_) => w.line("needs_you.approve_once").unwrap_or_default(),
             What::Tools { give, .. } => give.clone(),
-            What::Grant { .. } | What::Card { .. } => {
+            What::Grant { .. } | What::Card { .. } | What::Act { .. } => {
                 w.line("approval.approve").unwrap_or_default()
             }
         }
@@ -175,7 +214,7 @@ impl What {
     /// The card's own Decline, beside the button that asks: a held call's and the tools step's stand elsewhere.
     fn decline(&self) -> Option<gtk::Button> {
         let made = match self {
-            What::Held(_) | What::Tools { .. } => &None,
+            What::Held(_) | What::Tools { .. } | What::Act { .. } => &None,
             What::Grant { decline, .. } => decline,
             What::Card { card, .. } => &card.decline,
         };
@@ -188,10 +227,12 @@ impl What {
         match self {
             What::Held(_) => held.to_string(),
             What::Tools { .. } => tools.to_string(),
-            What::Grant { .. } | What::Card { .. } => match held.strip_prefix("held.") {
-                Some(rest) => format!("approval.phone-{rest}"),
-                None => format!("approval.phone-{}", held.replace('.', "-")),
-            },
+            What::Grant { .. } | What::Card { .. } | What::Act { .. } => {
+                match held.strip_prefix("held.") {
+                    Some(rest) => format!("approval.phone-{rest}"),
+                    None => format!("approval.phone-{}", held.replace('.', "-")),
+                }
+            }
         }
     }
 }
@@ -205,7 +246,24 @@ fn call_of(act: &What) -> String {
         What::Tools { batch, .. } => tools_key(kept().as_ref(), batch),
         What::Grant { ask, .. } => grant_key(kept().as_ref(), ask),
         What::Card { card, .. } => card_key(kept().as_ref(), card),
+        What::Act { act, .. } => act_key(kept().as_ref(), act),
     }
+}
+
+/// Where any other act's ask is kept while it's open: for the signed-in account and the very request it asked, so pressed
+/// again on another screen it's the same one, and another act starts with nothing asked.
+fn act_key(kept: Option<&KeptSession>, act: &Act) -> String {
+    let who = kept
+        .map(|k| {
+            format!(
+                "{}/{}",
+                k.tenant.as_deref().unwrap_or(""),
+                k.subject.as_deref().unwrap_or("")
+            )
+        })
+        .unwrap_or_default();
+    let request = asks::Ask::of_act(act).map(|a| tafs_core::attach::sha256(a.body()));
+    format!("act:{who}:{}", request.unwrap_or_default())
 }
 
 /// Where a connection's ask is kept while it's open: for the signed-in account, the grant and the
@@ -301,6 +359,7 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         What::Tools { give, .. } => {
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), Some(give))
         }
+        What::Act { act, .. } => asks::shown_act(w, ask.as_ref(), chrono::Utc::now(), act),
         What::Grant { .. } | What::Card { .. } => {
             let approve = w.line("approval.approve").ok();
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), approve.as_deref())
@@ -344,6 +403,11 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
     said.set_valign(gtk::Align::Center);
     if let Some(line) = &line {
         said.append(line);
+    }
+    if let Some(how) = &shown.how {
+        let l = crate::widgets::text(how, 13, 400, &["tafs-soft"]);
+        l.set_widget_name(&act.name("held.ask-how", "coach-tools.ask-how"));
+        said.append(&l);
     }
     if let (Some(wait), Some(HeldAsk::Asked(asked))) = (&shown.wait, &ask) {
         let l = crate::widgets::text(wait, 13, 400, &["tafs-soft"]);
@@ -422,15 +486,55 @@ fn pressed(
     });
 }
 
-/// Approve, and Decline beside it, at one height, from the card's start.
+/// A card's own width in Coach's panel at its least (390 px), its margins and edges taken off.
+const NARROWEST: i32 = 322;
+
+/// Approve, and Decline beside it, at one height, from the card's start. Where the two don't fit the narrowest chat with their
+/// words whole, they stand one under the other, each the row's width: an app's name can be long, and a letter's width is the
+/// font's. Only what doesn't fit alone is broken inside a word: a server's address, or a language written without spaces.
 pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    const APART: i32 = 10;
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, APART);
     row.add_css_class("tafs-answers");
     row.set_halign(gtk::Align::Start);
-    for button in [approve, decline].into_iter().flatten() {
-        button.set_hexpand(false);
-        button.set_halign(gtk::Align::Fill);
-        row.append(&button);
+    let buttons: Vec<gtk::Button> = [approve, decline].into_iter().flatten().collect();
+    let words = |b: &gtk::Button| b.child().and_downcast::<gtk::Label>();
+    for l in buttons.iter().filter_map(words) {
+        l.set_wrap(true);
+        l.set_justify(gtk::Justification::Center);
+    }
+    // Measured on a copy, in a row of its own so that it has the same edges: GTK keeps the first width it was asked for.
+    let least: Vec<i32> = buttons
+        .iter()
+        .map(|b| {
+            let copy = gtk::Button::with_label(&words(b).map(|l| l.label()).unwrap_or_default());
+            copy.set_css_classes(
+                &b.css_classes()
+                    .iter()
+                    .map(|c| c.as_str())
+                    .collect::<Vec<_>>(),
+            );
+            if let Some(l) = words(&copy) {
+                l.set_wrap(true);
+            }
+            let alone = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            alone.add_css_class("tafs-answers");
+            alone.append(&copy);
+            alone.measure(gtk::Orientation::Horizontal, -1).0
+        })
+        .collect();
+    if buttons.len() > 1 && least.iter().sum::<i32>() + APART > NARROWEST {
+        row.set_orientation(gtk::Orientation::Vertical);
+        row.set_homogeneous(true);
+        row.set_halign(gtk::Align::Fill);
+    }
+    for (b, least) in buttons.iter().zip(least) {
+        b.set_hexpand(false);
+        b.set_halign(gtk::Align::Fill);
+        if let Some(l) = words(b).filter(|_| least > NARROWEST) {
+            l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        }
+        row.append(b);
     }
     row
 }
@@ -544,7 +648,7 @@ impl asks::Calls for KiffCalls<'_> {
     }
 }
 
-fn kept() -> Option<KeptSession> {
+pub(crate) fn kept() -> Option<KeptSession> {
     crate::store::load(chrono::Utc::now().timestamp())
 }
 
@@ -601,10 +705,11 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
         What::Held(held) => (Some(held.clone()), None, None),
         What::Tools { batch, .. } => (None, Some(batch.clone()), None),
         What::Grant { ask, .. } => (None, None, Some(ask.clone())),
-        What::Card { .. } => (None, None, None),
+        What::Card { .. } | What::Act { .. } => (None, None, None),
     };
     let card = match &act {
         What::Card { act, .. } => act.clone(),
+        What::Act { act, .. } => Some(act.clone()),
         _ => None,
     };
     glib::spawn_future_local(async move {
@@ -722,7 +827,10 @@ async fn wait(
                 // and what's read again says so (never the ask's word alone).
                 if let (
                     Status::Done,
-                    What::Tools { done, .. } | What::Grant { done, .. } | What::Card { done, .. },
+                    What::Tools { done, .. }
+                    | What::Grant { done, .. }
+                    | What::Card { done, .. }
+                    | What::Act { done, .. },
                 ) = (asked.status, &act)
                 {
                     set(&call, None);
@@ -831,6 +939,10 @@ fn redraw(b: &glib::WeakRef<gtk::Box>, w: &Rc<WordBook>, act: &What, languages: 
         draw(&b, w, &act, &languages);
         // Its lines and Cancel take more room than its button did, at the chat's foot, under the round arrow.
         crate::chat::bring_clear(&b);
+        // On a page of its own, what KIFF answered may stand below the window's edge.
+        if matches!(act, What::Act { .. }) {
+            crate::widgets::into_view(&b);
+        }
     }
 }
 
@@ -968,6 +1080,83 @@ mod tools_key_tests {
         let reads = stale + send[stale..].find("return done();").unwrap();
         assert!(reads < send.find("crate::first_yes::before(").unwrap());
         assert!(send[stale..reads].contains("set(&call, None);"));
+    }
+
+    /// Attack: "Open Google Calendar's sign-in again" beside "Decline", in the narrowest chat, pushes the panel past the window's
+    /// edge, and its Send with it. Measured in every language that ships.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_cards_answers_fit_the_narrowest_chat_in_every_language() {
+        use tafs_core::words::WordBook;
+        // With the app's own edges on them, which are wider than the desktop's.
+        crate::style::install(&gtk::gdk::Display::default().unwrap());
+        let wrapped = |b: &gtk::Widget| {
+            let b = b.downcast_ref::<gtk::Button>().unwrap();
+            b.child().and_downcast::<gtk::Label>().unwrap().wrap_mode()
+        };
+        let root = WordBook::default_root();
+        let mut read = 0;
+        for lang in std::fs::read_dir(&root).unwrap().flatten() {
+            let lang = lang.file_name().to_string_lossy().to_string();
+            let Ok(w) = WordBook::load(&root, &lang) else {
+                continue;
+            };
+            let Ok(again) = w.get(
+                "coach.sign_in.open_again_app",
+                &[("app", "Google Calendar")],
+            ) else {
+                continue;
+            };
+            read += 1;
+            let first = w
+                .get("connect.v2.sign_in_to", &[("app", "Google Calendar")])
+                .unwrap();
+            let decline = w.line("coach.approval.decline").unwrap();
+            let server = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6.lambda-url.eu-west-1.example.net";
+            let own = w.get("connect.v2.sign_in_to", &[("app", server)]).unwrap();
+            // Khmer's words have no spaces, and another computer's font draws them wider than this one's.
+            let unspaced = "\u{1785}\u{17bc}\u{179b}".repeat(30);
+            for open in [
+                crate::widgets::outline(&again),
+                crate::widgets::primary(&first),
+                crate::widgets::primary(&own),
+                crate::widgets::primary(&unspaced),
+            ] {
+                let row = answers(Some(open), Some(crate::widgets::outline(&decline)));
+                // The refusal's own words stay whole, beside it or under it.
+                assert_eq!(
+                    wrapped(&row.last_child().unwrap()),
+                    gtk::pango::WrapMode::Word,
+                    "{lang}"
+                );
+                let (least, ..) = row.measure(gtk::Orientation::Horizontal, -1);
+                assert!(least <= NARROWEST, "{lang}: {least} px");
+            }
+        }
+        assert!(read >= 44, "{read} languages");
+        // Two words that fit alone and not together, whatever the font: one under the other, both whole.
+        let half = (1..40)
+            .map(|n| "W".repeat(n))
+            .find(|t| {
+                let (own, ..) =
+                    crate::widgets::outline(t).measure(gtk::Orientation::Horizontal, -1);
+                own > NARROWEST / 2
+            })
+            .unwrap();
+        let two = answers(
+            Some(crate::widgets::primary(&half)),
+            Some(crate::widgets::outline(&half)),
+        );
+        assert_eq!(two.orientation(), gtk::Orientation::Vertical);
+        for b in [two.first_child().unwrap(), two.last_child().unwrap()] {
+            assert_eq!(wrapped(&b), gtk::pango::WrapMode::Word);
+        }
+        // Short ones stay side by side.
+        let short = answers(
+            Some(crate::widgets::primary("Yes")),
+            Some(crate::widgets::outline("No")),
+        );
+        assert_eq!(short.orientation(), gtk::Orientation::Horizontal);
     }
 
     /// Attack: a card couldn't be read, somebody presses Try again, and the read brings the same answer: the page isn't drawn

@@ -21,6 +21,26 @@ This computer has no Face ID or Touch ID, and its key is in software, so it is a
 - **`ApprovalNotice`** and `approvalBlocked` (`approval::notice`, `approval::approval_blocked`):
   the same words for a button that stays where it is, disabled.
 
+## What this computer can't sign
+
+Every button whose act this computer can't sign goes one way (`approval::refuse_then`): the act is asked of the phone at once,
+since the press was the asking (`ask_phone::act_box`, for a session that may ask), and the button's place says who was asked,
+the time left and how it ended, as on a card. Once the phone did it, what stood there is read again: every caller says what
+(`approval::Then`), since a screen left as it was would offer the same act again. Where KIFF says that the act isn't asked
+for, the line names where on the phone it's done ("This is done on your phone, in Devices.").
+
+- **A press asks anew** unless an ask is on its way, open, or couldn't be read (`HeldAsk::under_way`): a pause may be over, or a
+  phone added, since the last refusal.
+- **An act with more to do beside its signature isn't asked for:** a removed taf's Cards are revoked first, which the phone's yes
+  alone wouldn't do. The line says where it's done, with nothing sent.
+- **Several changes in one press** (a taf shared with two people) are asked for in turn, and the sheet closes after the last.
+- **An act that KIFF would take from this computer's own key** (`go_on: sign`, a group's name) isn't signed here yet: it reads as
+  before.
+
+ `ApprovalNotReady`'s line stays where there's no phone to ask, or no request to ask with.
+
+What a press answers is brought into view (`widgets::into_view`): under the window's edge, the button seemed to do nothing.
+
 Linux draws it in place of "Did this happen?"'s No and Yes (`docs/needs-you.md`).
 
 ## A view-only computer

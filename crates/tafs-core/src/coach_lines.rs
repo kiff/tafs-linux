@@ -175,6 +175,8 @@ pub struct ApprovalLines {
     /// The phone asked for the connection's approve (3.1), in the gate's place for a session that
     /// may ask its phone: planque's approve of the card's grant, with the body this computer showed.
     pub phone_ask: Option<GrantAsk>,
+    /// A sign-in that gives nothing by itself, opened here by a tap in the phone's place ([`crate::sign_in_tap`]).
+    pub tap: Option<crate::sign_in_tap::Tap>,
     /// The taf's own Card, for the phone to sign where no key here does: offered as `approve` is, on
     /// a draft that holds a Card and none of the person's own kinds (the phone signs it as drafted).
     pub card_on_phone: Option<CardApprove>,
@@ -496,6 +498,8 @@ pub struct SignInLines {
     /// The connection's approve, asked of the phone in the gate's place where this session may ask it: a sign-in starts
     /// with an approval, and only the device that approved may finish it, so the phone approves and signs in there.
     pub phone_ask: Option<GrantAsk>,
+    /// A sign-in that gives nothing by itself, opened here by a tap in the phone's place ([`crate::sign_in_tap`]).
+    pub tap: Option<crate::sign_in_tap::Tap>,
     /// Not now, in tafs cloud's words where it gives some.
     pub not_now: Option<Refuse>,
 }
@@ -1771,6 +1775,9 @@ fn approval_lines(
         } else {
             None
         },
+        tap: (asks && state == CardState::NeedsYou && !replaced && mode == Mode::Kiff)
+            .then(|| crate::sign_in_tap::Tap::of(c, grant))
+            .flatten(),
         unread: if asks && !reask && mode == Mode::Kiff && drafts.approving != Some(c.id.as_str()) {
             unread(c, grant.is_some(), draft.is_some())
         } else {
@@ -1886,6 +1893,9 @@ fn sign_in(
                     &drafts,
                 ),
                 phone_ask,
+                tap: (mode == Mode::Kiff)
+                    .then(|| crate::sign_in_tap::Tap::of(c, grant))
+                    .flatten(),
                 not_now: Some(Refuse {
                     kind: Kind::SignIn,
                     id: c.id.clone(),
@@ -5524,6 +5534,30 @@ mod tests {
 
     /// A connection's card waiting on the person, its grant `grt_AAAAAAAAAAAAAAAA` as planque lists
     /// it with the digest this computer rebuilt: the phone may be asked for its approve.
+    /// Attack: a sign-in that gives nothing sends its person to their phone, or one that gives something is opened by a tap.
+    #[test]
+    fn a_sign_in_opens_by_a_tap_only_where_planque_says_so_on_either_card() {
+        let says = json!({"sign_in_tap": true, "request": {"server": "stripe", "agent": "a1", "tools": []}});
+        let tap_on = |c: &crate::coach_send::Conversation, mode| {
+            let l = conversation_lines(&book(), c, &[], mode, now()).unwrap();
+            l.lines.iter().find_map(|l| match l {
+                Line::Card { card, .. } => match card {
+                    Card::Approval(a) => Some(a.tap.is_some()),
+                    Card::SignIn(s) => Some(s.tap.is_some()),
+                    _ => None,
+                },
+                _ => None,
+            })
+        };
+        for kind in ["approval", "sign_in"] {
+            let c = phone_ask_thread(says.clone(), json!({"type": kind}));
+            assert_eq!(tap_on(&c, Mode::Kiff), Some(true), "{kind}");
+            assert_eq!(tap_on(&c, Mode::Sample), Some(false), "{kind}, the sample");
+            let c = phone_ask_thread(json!({}), json!({"type": kind}));
+            assert_eq!(tap_on(&c, Mode::Kiff), Some(false), "{kind}, not said");
+        }
+    }
+
     fn phone_ask_thread(extra: Value, card: Value) -> crate::coach_send::Conversation {
         let mut component = json!({"type": "approval", "id": "card", "grant": "grt_AAAAAAAAAAAAAAAA",
             "service": "gmail", "text": "Coach's own words.", "waits": "owner"});

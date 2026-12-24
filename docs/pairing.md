@@ -69,16 +69,14 @@ P-256, DER, standard base64) over `kiff.pair.claim.v1\n{nonce}\n{sha256 hex of t
 ## Asking the phone (`asks`)
 
 A `phone` session approves nothing here, but it may ask the phone that paired it to sign one act
-(KIFF's `POST /v1/me/asks`). Not wired to a screen yet: the core only.
+(KIFF's `POST /v1/me/asks`), from wherever it was pressed ([approval.md](approval.md#what-this-computer-cant-sign)).
 
-- **Only KIFF's askable acts** (`asks::ASKABLE`): confirming a draft, issuing or widening a Card,
-  and tafs cloud's switch, live and trial install. Going back from a version is no ask: no phone draws
-  it, so it's refused here. This computer has acts for four of them: a draft confirmed, a version switched to, made live, and a trial installed. Every route KIFF never lets an ask
-  name (`asks::NEVER_ASKABLE`: devices, keys, passkeys, members, sign-in, data export, deletion,
-  the asks themselves) is refused here too, as is any path with an escape, a query, a fragment, an
-  empty, `.` or `..` segment. An ask is only what the phone draws (`vectors/asks-act.json`): each
-  id 1 to 128 URL-safe characters (letters, digits, `.`, `_`, `~`, `-`), each version a positive
-  whole number written plainly (`3`, never `03` or `0`), at most 2147483647, the highest a phone reads.
+- **KIFF alone says what may be asked for.** It has the one table, and no list of routes stands in this app, so an act that KIFF
+  opens to a computer one day needs no change here. What isn't sent is what can't be an ask at all: a path with an escape, a
+  query, a fragment, an empty, `.` or `..` segment, and an act of planque's, which has no request here. Two requests have no act
+  and go in one form each (`Ask::of`): Coach's tools batch, and planque's approve of a connection.
+- **A refusal says how the act goes on** (`go_on`, read once in `go_on.rs`): `on_phone` and `not_yet` name the phone's own screen
+  for it (`Act::place_key`), `add_phone` is said as having no phone, and a word this app doesn't know, or none, reads as before.
 - **The ask is the act's own request** (`Ask::of_act`): `{"method", "url", "body"}` in that order,
   the url `https://` on the act's service (`api.kiff.dev` or `cloud.tafs.kiff.dev`), the body
   as text byte for byte, at most 64 KB, the whole ask at most 68 KB. A switch, which this computer
@@ -92,13 +90,15 @@ A `phone` session approves nothing here, but it may ask the phone that paired it
   always says (an answer with none isn't KIFF's, so no wait goes on with no end); a status
   of `open`, `done`, `declined`, `expired` or `ended`, and any other word as not known, never as
   done, and still waited on until the ask's end; refusals `409 ask_open`, `403 asks_paused`, `403 view_only` (its phone removed: the screen that asks keeps the session as view from then on),
-  `400 not_askable` and `503 ask_unavailable`.
+  `400 not_askable`, with its `go_on`, and `503 ask_unavailable`.
 - **Sending and waiting** (`asks::ask`, `asks::check`, over the app's `asks::Calls`): nothing is
-  sent for a session that may not ask or an act no phone is asked for. KIFF's `201` must name an
+  sent for a session that may not ask, or for an act with no request of its own. KIFF's `201` must name an
   id this computer can read again (an id the phone reads, so its path is the ask's own), or it
   isn't an ask. Each read goes to that ask's own path, and an
   answer about another ask, or a failed read, is no answer: the wait goes on, never shown as done.
   A `401` ends the session.
+- **A pause** says how it's ended (`approval.ask_paused_how`: Devices in tafs on the phone), with Ask again beside it, so the card
+  isn't a dead end once it's lifted.
 - **Which held calls offer it** (`CardLines::asks_phone`): only one KIFF serves as `askable: true` on
   `GET /v1/me/card-exceptions`, read whole, with its id and accounting version. KIFF says why not in
   `askable_reason` (`not_held`, `expired`, `not_approvable_once`, `install`, `phone_only`, `unchecked`), and
@@ -141,6 +141,6 @@ computer's certificate authorities, so a network that requires a proxy reaches K
 exact text, the nonce, the proof verified with the public key, the claim's body, every answer the
 contract names, a paired session kept view-only whatever the answer says, and as `phone` when
 KIFF says so, the wait's pace, its end with the code, and a cancel. `cargo test -p tafs-core
-asks`: each askable act's ask byte for byte, every route KIFF never asks refused, paths that
-aren't plain or that the phone doesn't draw, the body's limit, the device key's signature over the ask and never over the act,
+asks`: each act's ask byte for byte, a request written by hand refused, paths that
+aren't plain, KIFF's word for how a refused act goes on, the body's limit, the device key's signature over the ask and never over the act,
 only a `phone` session asking, and KIFF's answers and refusals. No test reaches the network.

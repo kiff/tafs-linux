@@ -372,7 +372,7 @@ pub fn setup_approval_report(
     component: &str,
     ask: &str,
     body: &[u8],
-    signature: &str,
+    signature: Option<&str>,
     proof: Option<&str>,
 ) -> Result<Answer, KiffError> {
     let path = tafs_core::setup_approval::report_path(taf, component, ask);
@@ -385,8 +385,11 @@ pub fn setup_approval_report(
         .set("Accept", "application/json")
         .set("Accept-Language", &accept_language(languages))
         .set("Authorization", &format!("Bearer {token}"))
-        .set("Content-Type", "application/json")
-        .set(tafs_core::device_signed::HEADER, signature);
+        .set("Content-Type", "application/json");
+    // None for a sign-in that a tap opened: nothing was signed, and tafs cloud takes that one's report so.
+    if let Some(signature) = signature {
+        request = request.set(tafs_core::device_signed::HEADER, signature);
+    }
     if let Some(proof) = proof {
         request = request.set(tafs_core::planque::HEADER, proof);
     }
@@ -1026,6 +1029,31 @@ pub fn planque_safe(
             .send_bytes(route.body()),
         _ => request.call(),
     })
+}
+
+/// One of the two steps of a sign-in that gives nothing by itself (`sign_in_tap::Tap::open`, `Tap::confirm`), at planque's own
+/// address as the person's session: the only calls there that carry it.
+pub fn planque_sign_in(
+    token: &str,
+    languages: &[&str],
+    path: &str,
+    body: &[u8],
+) -> Result<Answer, KiffError> {
+    let url = format!("{}{path}", tafs_core::planque::PLANQUE);
+    if !tafs_core::planque::is_planque(&url)
+        || !(path.ends_with("/sign-in/open") || path.ends_with("/sign-in/confirm"))
+    {
+        return Err(KiffError::Unreadable);
+    }
+    Kiff::read(
+        agent()
+            .post(&url)
+            .set("Accept", "application/json")
+            .set("Accept-Language", &accept_language(languages))
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Content-Type", "application/json")
+            .send_bytes(body),
+    )
 }
 
 /// `GET /v1/me/did-this-happen` at KIFF as the session (`didThisHappen`): the money calls KIFF

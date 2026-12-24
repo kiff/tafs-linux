@@ -323,7 +323,7 @@ impl Dial {
                         what,
                         vec![],
                         &self.slot,
-                        Some(Rc::new(move || {
+                        Rc::new(move || {
                             knobs.reload();
                             let slot = slot.clone();
                             crate::needs_you::go_on(
@@ -337,7 +337,7 @@ impl Dial {
                                 // The dial is on the taf's page: it stays.
                                 None,
                             );
-                        })),
+                        }),
                     );
                 }
             }
@@ -918,6 +918,7 @@ impl Dial {
                     p.version,
                     self.slot.clone(),
                 );
+                let again = self.knobs.again();
                 b.connect_clicked(move |_| {
                     crate::approval::refuse(
                         &w,
@@ -927,6 +928,7 @@ impl Dial {
                             version,
                         },
                         &slot,
+                        again.clone(),
                     )
                 });
                 v.append(&b);

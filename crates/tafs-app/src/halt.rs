@@ -329,7 +329,7 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
                             what.clone(),
                             vec![],
                             &slot2,
-                            Some(reread.clone()),
+                            reread.clone(),
                         )
                     });
                     body.append(&b);

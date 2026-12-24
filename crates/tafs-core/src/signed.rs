@@ -713,6 +713,48 @@ impl Act {
         matches!(self, Act::RaiseLimit { .. } | Act::DeclineRequest { .. })
     }
 
+    /// The screen of the phone's app where this act is done, by the key of its title: every app titles it the same.
+    pub fn place_key(&self) -> &'static str {
+        match self {
+            Act::CreateGroup { .. }
+            | Act::RenameGroup { .. }
+            | Act::DeleteGroup { .. }
+            | Act::SetGroupMember { .. }
+            | Act::RemoveGroupMember { .. } => "people.title",
+            Act::SignOutDevice { .. } | Act::RemovePasskey { .. } => "settings.devices.title",
+            Act::SetTimeZone { .. } => "settings.time_zone_title",
+            Act::RaiseLimit { .. } | Act::DeclineRequest { .. } => "usage.title",
+            Act::Disconnect { .. }
+            | Act::ClearRemoved { .. }
+            | Act::SignInAgain { .. }
+            | Act::Connect { .. }
+            | Act::ConnectAgain { .. } => "connect.apps.title",
+            Act::ApproveOnce { .. }
+            | Act::ApproveInstalled { .. }
+            | Act::ExtraRoom { .. }
+            | Act::DismissCardUnit { .. }
+            | Act::AllowFromNowOn { .. }
+            | Act::AnswerStep { .. } => "needs_you.title",
+            // A taf's own: its versions, doors, shares, what it waits for, its removal, and a halt.
+            Act::StopSlackSubscription { .. }
+            | Act::MakeLive { .. }
+            | Act::InstallVersion { .. }
+            | Act::InstallTrial { .. }
+            | Act::RemoveTaf { .. }
+            | Act::Resume { .. }
+            | Act::ConfirmDraft { .. }
+            | Act::EndTrial { .. }
+            | Act::DiscardSettingUp { .. }
+            | Act::ApproveEvent { .. }
+            | Act::Share { .. }
+            | Act::Unshare { .. }
+            | Act::ReopenDoor { .. }
+            | Act::NewDoorKey { .. }
+            | Act::RevokeDoorKey { .. }
+            | Act::RemoveApiDoor { .. } => "home.title",
+        }
+    }
+
     /// The call goes to planque, which this computer never reaches (`session::may_send_to`).
     pub fn at_planque(&self) -> bool {
         matches!(

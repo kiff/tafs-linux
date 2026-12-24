@@ -93,6 +93,16 @@ page is `crates/tafs-app/src/overview.rs`.
 - **"Each line opens the taf."** under it, 12, dim.
 - The column is at most 980 wide, centred, with 24 around it; the cream reaches both edges.
 
+## Read again
+
+Home is read again after something done here (`shell::reread_home`), and a read that began before it is dropped: it would undo
+what the person just did on their screen. Where something moved by itself (`shell::home_moved`: a chat's answer ended, a hold
+came, the window came back), a read that's under way goes on and is shown, and one more follows. Begun anew at each move, it
+would never end on an account where it takes long, and a taf just set up can't be opened before it's read.
+
+What rests on nothing else is read beside the list, and each taf's own reads (its report, its shares, its calls) go six at a time
+(`side_by_side`).
+
 ## Get tafs ready
 
 A checklist at the top of Home, signed in with KIFF from a kept session (`tafs-core/src/ready.rs`,

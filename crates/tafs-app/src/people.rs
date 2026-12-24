@@ -152,7 +152,19 @@ pub fn page(
         ..Default::default()
     }));
     // The tap that would sign: the words where the iPad's error goes, and nothing sent.
+    // The page's own read, set below: held by the page's timer, so it ends with the page.
+    let reads: ReadAgain = Rc::default();
+    let then: crate::approval::Then = {
+        let reads = Rc::downgrade(&reads);
+        Rc::new(move || {
+            let load = reads.upgrade().and_then(|r| r.borrow().clone());
+            if let Some(load) = load {
+                load();
+            }
+        })
+    };
     let refuse: Rc<dyn Fn(Act)> = {
+        let then = then.clone();
         let (w, refused, refused_panel, state) = (
             w.clone(),
             refused.clone(),
@@ -165,11 +177,12 @@ pub fn page(
                 let s = state.borrow();
                 tafs_core::people::prompt(&w, &act, &s.groups, &s.people)
             };
-            crate::approval::refuse_as(&w, mode, &act, what, &refused);
+            crate::approval::refuse_as(&w, mode, &act, what, &refused, then.clone());
             refused_panel.set_visible(refused.get_visible());
         })
     };
     let draw: Rc<dyn Fn()> = {
+        let then = then.clone();
         let (w, list, top, state, known, refuse) = (
             w.clone(),
             list.clone(),
@@ -205,8 +218,8 @@ pub fn page(
                 add.add_css_class("tafs-amber-text");
                 add.set_widget_name("people.add-group");
                 add.update_property(&[gtk::accessible::Property::Label(&l("people.new_group"))]);
-                let w = w.clone();
-                add.connect_clicked(move |b| name_group(&w, mode, None, b, false));
+                let (w, then) = (w.clone(), then.clone());
+                add.connect_clicked(move |b| name_group(&w, mode, None, b, false, then.clone()));
                 top.append(&add);
             }
             if let Some(why) = &s.error {
@@ -276,9 +289,10 @@ pub fn page(
                     more.set_popover(Some(&popover));
                     {
                         let (w, group, p) = (w.clone(), group.clone(), popover.clone());
+                        let then = then.clone();
                         renaming.connect_clicked(move |b| {
                             p.popdown();
-                            name_group(&w, mode, Some(group.clone()), b, false);
+                            name_group(&w, mode, Some(group.clone()), b, false, then.clone());
                         });
                     }
                     {
@@ -371,8 +385,9 @@ pub fn page(
                     add.set_margin_top(6);
                     add.set_margin_bottom(6);
                     let (w, group, people) = (w.clone(), group.clone(), s.people.clone());
+                    let then = then.clone();
                     add.connect_clicked(move |b| {
-                        add_to_group(&w, mode, &group, &people, can_manage, b)
+                        add_to_group(&w, mode, &group, &people, can_manage, b, then.clone())
                     });
                     g.append(&add);
                 }
@@ -395,6 +410,7 @@ pub fn page(
         Rc::new(move || {
             let (words, source) = ((*w).clone(), source.clone());
             let (w, state, draw, list) = (w.clone(), state.clone(), draw.clone(), list.clone());
+            let then = then.clone();
             gtk::glib::spawn_future_local(async move {
                 let got = gtk::gio::spawn_blocking(move || read(&words, &source))
                     .await
@@ -436,9 +452,17 @@ pub fn page(
                         std::time::Duration::from_millis(300),
                         move || {
                             if which == "add" {
-                                add_to_group(&w, mode, &group, &people, can_manage, &list);
+                                add_to_group(
+                                    &w,
+                                    mode,
+                                    &group,
+                                    &people,
+                                    can_manage,
+                                    &list,
+                                    then.clone(),
+                                );
                             } else {
-                                name_group(&w, mode, Some(group), &list, true);
+                                name_group(&w, mode, Some(group), &list, true, then.clone());
                             }
                         },
                     );
@@ -447,6 +471,7 @@ pub fn page(
         })
     };
     load();
+    *reads.borrow_mut() = Some(load.clone());
     // Read again while the screen is open and seen: 20 s, then further apart while nothing
     // changes (40, 60, 120 s, each ±20%); read at once when the window is seen again. The timer
     // is local and reads nothing by itself.
@@ -458,6 +483,7 @@ pub fn page(
         // The read count when a read was asked for, until it's done.
         let asked = std::cell::Cell::new(None::<u64>);
         let tick = tafs_core::follow::TICK;
+        let _reads = reads;
         gtk::glib::timeout_add_local(tick, move || match weak.upgrade() {
             Some(s) if s.parent().is_some() => {
                 if !crate::chat::seen(s.upcast_ref()) {
@@ -492,6 +518,20 @@ pub fn page(
     draw();
     crate::widgets::ground(&scroller);
     scroller.upcast()
+}
+
+/// The page's own read, once it stands.
+type ReadAgain = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
+/// A sheet closed once its act went, and the page under it read again.
+fn close_then(sheet: &adw::Dialog, then: crate::approval::Then) -> crate::approval::Then {
+    let sheet = sheet.downgrade();
+    Rc::new(move || {
+        if let Some(s) = sheet.upgrade() {
+            s.close();
+        }
+        then();
+    })
 }
 
 fn group_box() -> gtk::Box {
@@ -585,11 +625,13 @@ fn name_group(
     group: Option<Group>,
     over: &impl IsA<gtk::Widget>,
     tap_now: bool,
+    then: crate::approval::Then,
 ) {
     let Ok(lines) = name_sheet(w, group.as_ref()) else {
         return;
     };
     let sheet = crate::sheet::new(&lines.title, &lines.cancel, Some(&lines.confirm), 480);
+    let then = close_then(&sheet.dialog, then);
     let confirm = sheet.confirm.clone().expect("the sheet's confirm");
     confirm.set_widget_name("people.name-confirm");
     let field = gtk::Entry::new();
@@ -612,7 +654,7 @@ fn name_group(
         Rc::new(move || {
             if let Some(act) = name_act(group.as_ref(), &field.text()) {
                 let what = tafs_core::people::prompt(&w, &act, group.as_slice(), &[]);
-                crate::approval::refuse_as(&w, mode, &act, what, &refused);
+                crate::approval::refuse_as(&w, mode, &act, what, &refused, then.clone());
             }
         })
     };
@@ -672,11 +714,13 @@ fn add_to_group(
     people: &[Person],
     can_manage: bool,
     over: &impl IsA<gtk::Widget>,
+    then: crate::approval::Then,
 ) {
     let Ok(lines) = add_sheet(w, group, can_manage) else {
         return;
     };
     let sheet = crate::sheet::new(&lines.title, &lines.cancel, None, 480);
+    let then = close_then(&sheet.dialog, then);
     let as_manager = gtk::Switch::new();
     as_manager.set_valign(gtk::Align::Center);
     if let Some((label, explains)) = &lines.as_manager {
@@ -724,10 +768,11 @@ fn add_to_group(
                 vec![(*person).clone()],
             ),
         );
+        let then = then.clone();
         b.connect_clicked(move |_| {
             let act = act_for();
             let what = tafs_core::people::prompt(&w, &act, &named.0, &named.1);
-            crate::approval::refuse_as(&w, mode, &act, what, &refused)
+            crate::approval::refuse_as(&w, mode, &act, what, &refused, then.clone())
         });
         g.append(&b);
     }

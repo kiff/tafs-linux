@@ -1230,7 +1230,7 @@ impl Page {
                 let thread = self.conv.borrow().thread.clone();
                 // It moved with nothing sent from here: an approval given on the phone, a taf made.
                 if thread != before {
-                    crate::shell::reread_home();
+                    crate::shell::home_moved();
                 }
                 self.polls.borrow_mut().read(&thread, glib::random_double());
             }
@@ -1861,7 +1861,7 @@ impl Page {
         // is read again for the sidebar (`refresh`).
         self.conv.borrow_mut().stream_over(&f, &text);
         self.read_thread_now().await;
-        crate::shell::reread_home();
+        crate::shell::home_moved();
         if !here(self, generation) {
             return;
         }
@@ -2618,7 +2618,7 @@ impl Page {
                 &c,
                 &a,
                 &body,
-                &signature,
+                Some(&signature),
                 proof.as_deref(),
             )
         })
@@ -3391,7 +3391,7 @@ fn read_draft_at(
 }
 
 /// tafs cloud's words for a refusal, or the app's plain words for what went wrong.
-fn refusal(w: &WordBook, a: &Answer) -> String {
+pub(crate) fn refusal(w: &WordBook, a: &Answer) -> String {
     tafs_core::signin::refusal(a, Some(w))
         .words(w)
         .unwrap_or_default()
@@ -4928,7 +4928,10 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         p.append(&asks);
     } else if a.approve.is_none() {
         let (ask, gate, unread) = (a.phone_ask.as_ref(), a.gate.as_ref(), a.unread.as_ref());
-        connection_ask(page, &p, ask, gate, unread, a.unread_failed, decline);
+        let failed = a.unread_failed;
+        if !app_page(page, &p, a.tap.as_ref(), ask, gate, decline) {
+            connection_ask(page, &p, ask, gate, unread, failed, decline);
+        }
     }
     if let Some(approve) = a.approve.as_ref().filter(|_| !answered) {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is
@@ -5160,6 +5163,82 @@ fn connection_ask(
     }
 }
 
+/// A sign-in that a tap opens (`crate::app_page`), in the place where any other connection asks the phone, which stays its way
+/// once a signature is wanted after all. False where this card gives no tap, or nobody is signed in.
+fn app_page(
+    page: &Rc<Page>,
+    card: &gtk::Box,
+    tap: Option<&tafs_core::sign_in_tap::Tap>,
+    ask: Option<&tafs_core::coach_lines::GrantAsk>,
+    gate: Option<&tafs_core::approval::NotReady>,
+    refuse: Option<&tafs_core::coach_lines::Refuse>,
+) -> bool {
+    let (
+        Some(tap),
+        Some(r),
+        CoachSource::Cloud {
+            kept, languages, ..
+        },
+    ) = (tap, refuse, &page.source)
+    else {
+        return false;
+    };
+    let (taf, session) = {
+        let c = page.conv.borrow();
+        let shown = c.thread.components.iter().rev();
+        let session = shown
+            .filter(|s| s.component.id == r.id)
+            .map(|s| s.session.clone())
+            .next();
+        match (c.setup.clone(), session) {
+            (Some(taf), Some(session)) => (taf, session),
+            _ => return false,
+        }
+    };
+    let at = crate::app_page::At {
+        tap: tap.clone(),
+        taf,
+        component: r.id.clone(),
+        session,
+        kept: (**kept).clone(),
+        device: page.device.borrow().clone(),
+        languages: languages.clone(),
+    };
+    let changed: Rc<dyn Fn()> = {
+        let p = Rc::downgrade(page);
+        Rc::new(move || {
+            if let Some(p) = p.upgrade() {
+                p.read_grants();
+                glib::spawn_future_local(async move { p.read_thread_now().await });
+            }
+        })
+    };
+    let signed: Rc<dyn Fn(&gtk::Box)> = {
+        let (p, ask, gate, r) = (Rc::downgrade(page), ask.cloned(), gate.cloned(), r.clone());
+        Rc::new(move |b| {
+            if let Some(p) = p.upgrade() {
+                connection_ask(&p, b, ask.as_ref(), gate.as_ref(), None, false, Some(&r));
+            }
+        })
+    };
+    let signed_out: Rc<dyn Fn()> = {
+        let p = Rc::downgrade(page);
+        Rc::new(move || {
+            if let Some(p) = p.upgrade() {
+                p.signed_out();
+            }
+        })
+    };
+    let around = crate::app_page::Around {
+        decline: beside(page, refuse),
+        changed,
+        signed,
+        signed_out,
+    };
+    card.append(&crate::app_page::page_box(&page.w, at, around));
+    true
+}
+
 /// Whether a card here says that its request is being read: from a session that may ask the phone.
 fn reads_here(page: &Page) -> bool {
     matches!(&page.source, CoachSource::Cloud { kept, .. } if crate::ask_phone::offers(Some(kept)))
@@ -5179,8 +5258,10 @@ fn sign_in(page: &Rc<Page>, s: &SignInLines) -> gtk::Widget {
         p.append(&wider_line(w));
     }
     let (ask, gate, unread) = (s.phone_ask.as_ref(), s.gate.as_ref(), s.unread.as_ref());
-    let failed = s.unread_failed;
-    connection_ask(page, &p, ask, gate, unread, failed, s.not_now.as_ref());
+    let (failed, not_now) = (s.unread_failed, s.not_now.as_ref());
+    if !app_page(page, &p, s.tap.as_ref(), ask, gate, not_now) {
+        connection_ask(page, &p, ask, gate, unread, failed, not_now);
+    }
     p.upcast()
 }
 

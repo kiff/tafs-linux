@@ -410,6 +410,7 @@ pub fn page(
                         tafs_core::sidebar::Mode::Kiff,
                         &tafs_core::zones::choose(&here),
                         &refused,
+                        crate::approval::home(),
                     )
                 });
             }

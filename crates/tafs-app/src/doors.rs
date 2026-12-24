@@ -2058,7 +2058,7 @@ impl Ctx {
                     what,
                     vec![],
                     &slot,
-                    Some(Rc::new(move || model.load())),
+                    Rc::new(move || model.load()),
                 );
             })
         };
@@ -2303,7 +2303,7 @@ impl Ctx {
                     None,
                     vec![],
                     &c.slot,
-                    Some(Rc::new(move || model.load())),
+                    Rc::new(move || model.load()),
                 );
                 return;
             }
@@ -2317,6 +2317,10 @@ impl Ctx {
                             trigger: trigger.clone(),
                         },
                         &c.slot,
+                        {
+                            let model = c.model.clone();
+                            Rc::new(move || model.load())
+                        },
                     );
                     return;
                 }

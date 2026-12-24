@@ -912,6 +912,13 @@ mod tests {
                 let report = code.find("async fn report_card(").unwrap();
                 let at = |what: &str| report + code[report..].find(what).unwrap();
                 assert!(at("report_signature(") < at("setup_approval_report("));
+            } else if path.ends_with("app_page.rs") {
+                // A sign-in that a tap opened: its report says nobody signed, and it's the only one that may.
+                assert_eq!(count("report_signature("), 0);
+                assert_eq!(count("setup_approval_report("), 1);
+                let sent = &code[code.find("setup_approval_report(").unwrap()..];
+                assert!(sent[..sent.find(".await").unwrap()]
+                    .contains("&body,\n                    None,"));
             } else if path.ends_with("kiff.rs") {
                 assert_eq!(count("setup_approval_report("), 1, "its definition");
                 assert_eq!(count("report_signature("), 0);

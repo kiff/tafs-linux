@@ -1752,7 +1752,7 @@ fn decline(ctx: &Ctx, r: &PackRequest, u: &KiffUsage, over: &gtk::Widget) {
     });
     b.connect_clicked(move |_| {
         let act = decline_act(&r2, &note.text());
-        crate::approval::refuse_then(&w2, mode, &act, None, vec![], &refused, Some(then.clone()))
+        crate::approval::refuse_then(&w2, mode, &act, None, vec![], &refused, then.clone())
     });
     sheet.column.append(&b);
     sheet.dialog.present(Some(over));

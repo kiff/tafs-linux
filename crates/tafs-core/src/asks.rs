@@ -5,19 +5,15 @@
 //! nothing, so this computer's device key signs it with no security key's check, as it signs the
 //! talks-first draft (`talks_first`).
 //!
-//! Only an act KIFF lists as askable is ever asked ([`ASKABLE`]: confirming a draft, issuing or
-//! widening a Card, and tafs cloud's switch, live and trial install). [`Ask`] is made
-//! only from such an act's own request ([`Ask::of_act`]), so nothing else can be asked from here:
-//! no device, key, passkey, member, sign-in, data export, deletion or ask is ever in the list, and
-//! those KIFF refuses whatever this computer sends ([`NEVER_ASKABLE`] is checked too). This
-//! computer has acts for four of KIFF's six: a draft confirmed (`ConfirmDraft`,
-//! `AllowFromNowOn`), a version switched to (`MakeLive`), made live (`InstallVersion`) and a
-//! trial installed (`InstallTrial`). It draws no Card issue or extra room as an act yet. Going
-//! back from a version is no ask: no phone draws it, so it's refused here.
+//! An [`Ask`] is made from an act's own request ([`Ask::of_act`]), and **KIFF alone says whether it may be asked for**: it holds
+//! the one table of that, and refuses with how the act goes on ([`GoOn`]). No list of routes stands here, so an act that KIFF
+//! opens to a computer one day is asked for with nothing changed in this app. Two requests have no act here, and go in one
+//! form each ([`Ask::of`]): Coach's tools batch, and planque's approve of a connection.
 
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::go_on::GoOn;
 use crate::keys::DeviceKey;
 use crate::session::{KeptSession, KIFF_HOST, TAFS_CLOUD_HOST};
 use crate::signed::Act;
@@ -58,112 +54,11 @@ impl Service {
     }
 }
 
-/// One route, as KIFF lists it: `{name}` stands for one segment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Route {
-    pub service: Service,
-    pub method: &'static str,
-    pub path: &'static str,
-}
-
-const fn route(service: Service, method: &'static str, path: &'static str) -> Route {
-    Route {
-        service,
-        method,
-        path,
-    }
-}
-
-/// The act routes a computer may ask its phone for: KIFF's `asks.Askable`, less going back from a
-/// version, which no phone draws.
-pub const ASKABLE: [Route; 9] = [
-    route(Service::Kiff, "POST", "/v1/me/agent-drafts/{id}/confirm"),
-    route(Service::Kiff, "POST", "/v1/me/mandates"),
-    route(Service::Kiff, "POST", "/v1/me/mandates/{id}/extra-room"),
-    route(Service::Kiff, "POST", APPROVE_ONCE),
-    route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/switch"),
-    route(Service::Tafs, "POST", "/v1/tafs/{taf}/versions/{n}/live"),
-    route(Service::Tafs, "POST", "/v1/tafs/{taf}/trial/install"),
-    // Coach's tools step: only the control server's tools ([`batch_askable`]).
-    route(Service::Gateway, "POST", BATCH),
-    // A Coach connection's approval at planque: one of the account's grants, its body the approve
-    // this computer showed, hashes only ([`grant_approve_askable`]).
-    route(Service::Planque, "POST", GRANT_APPROVE),
-];
-
 /// planque's approve of a grant.
 const GRANT_APPROVE: &str = "/v1/accounts/{tenant}/grants/{id}/approve";
 
 /// Coach's tools batch at KIFF's gateway.
 const BATCH: &str = "/v1/connections/batch";
-
-/// Approving a held call once: askable only with no body ([`NO_BODY`]).
-const APPROVE_ONCE: &str = "/v1/me/card-exceptions/{id}/approve-once";
-
-/// The askable routes asked with no body, zero bytes: approving a held call once. The phone reads
-/// the held call itself and signs its own `kiff.answer.v1` over KIFF's record, so the ask names the
-/// hold and never carries its words or this computer's. KIFF refuses one with any body, `{}`,
-/// `null` and white space included.
-pub const NO_BODY: [Route; 1] = [route(Service::Kiff, "POST", APPROVE_ONCE)];
-
-/// The highest version a phone reads (`vectors/asks-act.json`): an ask past it would wait unseen
-/// until it expires.
-pub const MAX_VERSION: u64 = 2_147_483_647;
-
-/// KIFF's `asks.NeverAskable`: routes no ask names, whatever [`ASKABLE`] says.
-pub const NEVER_ASKABLE: [Route; 22] = [
-    route(Service::Kiff, "POST", "/v1/me/pairings"),
-    route(Service::Kiff, "DELETE", "/v1/me/devices/{id}"),
-    route(Service::Kiff, "POST", "/v1/me/devices/{id}/lift-ask-pause"),
-    route(Service::Kiff, "POST", "/v1/me/device/approval-key"),
-    route(Service::Kiff, "POST", "/v1/me/device/relink"),
-    route(Service::Kiff, "POST", "/v1/me/passkeys"),
-    route(Service::Kiff, "DELETE", "/v1/me/passkeys/{id}"),
-    route(Service::Kiff, "POST", "/v1/keys"),
-    route(Service::Kiff, "POST", "/v1/me/window"),
-    route(Service::Kiff, "PUT", "/v1/groups/{id}/members/{subject}"),
-    route(Service::Kiff, "POST", "/v1/agents/{id}/grants"),
-    route(Service::Kiff, "PUT", "/v1/me/sign-in"),
-    route(Service::Tafs, "POST", "/v1/me/data-export"),
-    route(Service::Kiff, "POST", "/v1/me/delete"),
-    route(Service::Kiff, "POST", "/v1/account-deletions"),
-    route(Service::Tafs, "POST", "/v1/account/delete"),
-    route(Service::Kiff, "POST", ASKS_PATH),
-    route(Service::Kiff, "POST", "/v1/me/asks/{id}/decline"),
-    route(
-        Service::Kiff,
-        "POST",
-        "/v1/me/card-exceptions/{id}/change-card",
-    ),
-    route(
-        Service::Kiff,
-        "POST",
-        "/v1/me/card-exceptions/{id}/allow-draft",
-    ),
-    route(Service::Kiff, "GET", "/v1/me/card-exceptions/{id}"),
-    // A draft's submit: with Cards in it, the phone's submit would issue them, so this computer
-    // would be composing Cards the phone issues in one signature. It submits the draft itself
-    // and asks for its confirm.
-    route(Service::Kiff, "POST", "/v1/me/agent-drafts"),
-];
-
-/// Whether `pattern` matches `path` segment by segment, as the phone that signs it reads one
-/// (`vectors/asks-act.json`): `{n}` a version, a positive whole number written plainly (`3`, never
-/// `03` or `0`), at most [`MAX_VERSION`]; any other `{name}` an id of URL-safe characters (letters, digits, `.`, `_`, `~`,
-/// `-`), 1 to 128 of them.
-fn matches(pattern: &str, path: &str) -> bool {
-    let (p, q): (Vec<&str>, Vec<&str>) = (pattern.split('/').collect(), path.split('/').collect());
-    p.len() == q.len()
-        && p.iter().zip(&q).all(|(p, q)| match *p {
-            "{n}" => {
-                q.bytes().all(|b| b.is_ascii_digit())
-                    && !q.starts_with('0')
-                    && q.parse::<u64>().is_ok_and(|v| v <= MAX_VERSION)
-            }
-            _ if p.starts_with('{') && p.ends_with('}') => is_id(q),
-            _ => p == q,
-        })
-}
 
 /// An id as the phone reads one: 1 to 128 URL-safe characters (letters, digits, `.`, `_`, `~`, `-`).
 pub fn is_id(id: &str) -> bool {
@@ -188,24 +83,6 @@ fn plain(path: &str) -> bool {
 /// an ask (no `%`), though `~` is a character an id may hold and means the same in a path.
 fn tilde_plain(path: &str) -> String {
     path.replace("%7E", "~").replace("%7e", "~")
-}
-
-/// The service an askable act's `method` and `path` go to, or None for anything KIFF won't take
-/// as an ask.
-pub fn askable(method: &str, path: &str) -> Option<Service> {
-    if !plain(path) {
-        return None;
-    }
-    let listed = |routes: &[Route]| {
-        routes
-            .iter()
-            .find(|r| r.method == method && matches(r.path, path))
-            .map(|r| r.service)
-    };
-    match (listed(&ASKABLE), listed(&NEVER_ASKABLE)) {
-        (Some(service), None) => Some(service),
-        _ => None,
-    }
 }
 
 /// KIFF's `asks.BatchAskable`: a tools batch is asked only as the control server's own tools,
@@ -287,7 +164,12 @@ impl<'de> serde::de::Visitor<'de> for OnceEachVisitor {
 /// Whether `method` and `path` are planque's approve of a grant, asked only as
 /// [`grant_approve_askable`].
 pub fn is_grant_approve(method: &str, path: &str) -> bool {
-    method == "POST" && matches(GRANT_APPROVE, path)
+    let (form, named): (Vec<_>, Vec<_>) = (
+        GRANT_APPROVE.split('/').collect(),
+        path.split('/').collect(),
+    );
+    let fits = |(f, n): (&&str, &&str)| if f.starts_with('{') { is_id(n) } else { f == n };
+    method == "POST" && form.len() == named.len() && form.iter().zip(&named).all(fits)
 }
 
 /// The approve this computer asks the phone for, in its JCS bytes: `{"digest":…}`, with
@@ -370,13 +252,6 @@ fn hex_sha256(s: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-/// Whether `method` and `path` are an askable route asked only with no body ([`NO_BODY`]).
-pub fn asked_with_no_body(method: &str, path: &str) -> bool {
-    NO_BODY
-        .iter()
-        .any(|r| r.method == method && matches(r.path, path))
-}
-
 /// An ask's body, in this order.
 #[derive(Serialize)]
 struct Wire<'a> {
@@ -437,28 +312,37 @@ fn request_of(act: &Act) -> Option<(&'static str, String, Vec<u8>)> {
 }
 
 impl Ask {
-    /// The ask for an act, its request as the act would send it: None for an act KIFF won't take
-    /// as an ask, or one this computer draws no request for.
+    /// The ask for an act, its request as the act would send it: None for one this computer draws no request for, or whose
+    /// path KIFF reads as none. Whether it may be asked for is KIFF's to say, with its answer ([`GoOn`]): no list stands here.
     pub fn of_act(act: &Act) -> Option<Ask> {
         let (method, path, body) = request_of(act)?;
-        Ask::of(method, &path, &body)
+        let service = if act.at_cloud() {
+            Service::Tafs
+        } else {
+            Service::Kiff
+        };
+        plain(&path).then(|| Ask::to(service, method, &path, &body))?
     }
 
-    /// The ask for one request: an askable route, a body of text no longer than [`MAX_BODY`], and
-    /// the whole ask no longer than [`MAX_ASK`].
+    /// The ask for one of the two requests that no act here stands for, both signed by the phone alone: Coach's tools batch at
+    /// KIFF's gateway, and planque's approve of a connection. Each in its own form, and nothing else.
     pub fn of(method: &str, path: &str, body: &[u8]) -> Option<Ask> {
-        let service = askable(method, path)?;
-        if body.len() > MAX_BODY || (!body.is_empty() && asked_with_no_body(method, path)) {
-            return None;
-        }
-        if method == "POST" && path == BATCH && !batch_askable(body) {
-            return None;
-        }
-        // A grant's approve names its tenant in the path: [`ask_grant`] holds it to the session's
-        // own.
-        if is_grant_approve(method, path)
-            && !grant_approve_askable(path, path.split('/').nth(3).unwrap_or(""), body)
+        let service = if method == "POST" && path == BATCH && batch_askable(body) {
+            Service::Gateway
+        } else if is_grant_approve(method, path)
+            // It names its tenant in the path: [`ask_grant`] holds it to the session's own.
+            && grant_approve_askable(path, path.split('/').nth(3).unwrap_or(""), body)
         {
+            Service::Planque
+        } else {
+            return None;
+        };
+        Ask::to(service, method, path, body)
+    }
+
+    /// The ask itself: a body of text no longer than [`MAX_BODY`], and the whole no longer than [`MAX_ASK`].
+    fn to(service: Service, method: &str, path: &str, body: &[u8]) -> Option<Ask> {
+        if body.len() > MAX_BODY {
             return None;
         }
         let text = std::str::from_utf8(body).ok()?;
@@ -619,8 +503,11 @@ pub enum Refused {
     Paused,
     /// `403 view_only`: KIFF reads this computer as view now (its phone removed).
     ViewOnly,
-    /// `400 not_askable`: not an act a phone is asked for.
+    /// `400 not_askable`: not an act a phone is asked for, and KIFF doesn't say how it's done.
     NotAskable,
+    /// The same, and KIFF says how it's done: on the phone, on a phone whose app doesn't show it yet, or with this
+    /// computer's own key.
+    GoesOn(GoOn),
     /// `403 no_phone_to_ask`: no phone paired this computer (another computer did, or its phone
     /// is gone).
     NoPhone,
@@ -635,6 +522,10 @@ pub enum Refused {
 
 impl Refused {
     pub fn read(status: u16, body: &[u8]) -> Refused {
+        let word_on = GoOn::read(&Answer {
+            status,
+            body: body.to_vec(),
+        });
         let word = serde_json::from_slice::<Value>(body)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned));
@@ -643,7 +534,12 @@ impl Refused {
             (403, Some("asks_paused")) => Refused::Paused,
             (403, Some("view_only")) => Refused::ViewOnly,
             (403, Some("no_phone_to_ask")) => Refused::NoPhone,
-            (400, Some("not_askable")) => Refused::NotAskable,
+            // An ask is what was just refused: "ask" is no way on.
+            (400, Some("not_askable")) => match word_on {
+                Some(GoOn::Ask) | None => Refused::NotAskable,
+                Some(GoOn::AddPhone) => Refused::NoPhone,
+                Some(on) => Refused::GoesOn(on),
+            },
             (429, Some("asks_stale")) => Refused::StaleCapped,
             (503, _) => Refused::Unavailable,
             _ => Refused::Other,
@@ -696,8 +592,8 @@ pub enum Sent {
 /// the device key with nothing asked of the person, and sent to KIFF. Nothing is sent for a
 /// session that may not ask, or an act no phone is asked for.
 pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) -> Sent {
-    match request_of(act) {
-        Some((method, path, body)) => ask_for(w, kept, method, &path, &body, calls),
+    match Ask::of_act(act) {
+        Some(ask) => send(w, kept, &ask, calls),
         None => Sent::NotAsked,
     }
 }
@@ -743,14 +639,20 @@ fn ask_for(
     body: &[u8],
     calls: &mut impl Calls,
 ) -> Sent {
-    let (true, Some(tenant), Some(key)) = (may_ask(kept), kept.tenant.as_deref(), kept.key())
-    else {
-        return Sent::NotAsked;
-    };
+    let tenant = kept.tenant.as_deref().unwrap_or("");
     if is_grant_approve(method, path) && !grant_approve_askable(path, tenant, body) {
         return Sent::NotAsked;
     }
-    let Some(ask) = Ask::of(method, path, body) else {
+    match Ask::of(method, path, body) {
+        Some(ask) => send(w, kept, &ask, calls),
+        None => Sent::NotAsked,
+    }
+}
+
+/// `ask` signed and sent, for a session that may ask ([`may_ask`]).
+fn send(w: &WordBook, kept: &KeptSession, ask: &Ask, calls: &mut impl Calls) -> Sent {
+    let (true, Some(tenant), Some(key)) = (may_ask(kept), kept.tenant.as_deref(), kept.key())
+    else {
         return Sent::NotAsked;
     };
     let Some(signed) = ask.sign(tenant, &key, &calls.signed_at()) else {
@@ -892,7 +794,7 @@ pub fn offers_again(status: Status) -> bool {
 }
 
 /// The line for an ask KIFF didn't take, where it has its own: a pause, which only the phone
-/// lifts (no Ask again), or no phone to ask.
+/// lifts, or no phone to ask.
 pub fn refused_key(refused: Refused) -> Option<&'static str> {
     match refused {
         Refused::Paused => Some("approval.ask_paused"),
@@ -936,6 +838,18 @@ pub enum HeldAsk {
     Unread(Asked, String),
 }
 
+impl HeldAsk {
+    /// On its way, or with the phone still: the same act pressed again waits on this one. An ask that couldn't be read may
+    /// have been approved, so it's read again and never sent twice.
+    pub fn under_way(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        match self {
+            HeldAsk::Sending | HeldAsk::Unread(..) => true,
+            HeldAsk::Asked(a) => !a.status.is_over() && !past_grace(a, now),
+            HeldAsk::Refused(..) | HeldAsk::Failed(_) => false,
+        }
+    }
+}
+
 /// What the card shows for its ask: a line (who it went to, or how it ended), the countdown under
 /// it, and which buttons stand: "Approve once" that sends it (`asks`, off while
 /// `busy`), Cancel while it's open, and "Ask again" after a decline or no answer.
@@ -947,6 +861,8 @@ pub struct Shown {
     pub busy: bool,
     pub cancel: bool,
     pub ask_again: bool,
+    /// Under a pause's line: how the person ends it on their phone.
+    pub how: Option<String>,
     /// Reads the same ask once more; it sends none.
     pub check_again: bool,
     /// The phone's yes: said as done.
@@ -963,6 +879,39 @@ pub struct Shown {
 /// again.
 pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::Utc>) -> Shown {
     shown_for(w, ask, now, None)
+}
+
+/// Where on the phone `act` is done, for one this computer doesn't ask for.
+pub fn on_the_phone(w: &WordBook, act: &Act) -> Option<String> {
+    let place = w.line(act.place_key()).ok()?;
+    GoOn::OnPhone.line(w, &place).ok().flatten()
+}
+
+/// [`shown`] for any act pressed on its own screen. Where KIFF says that it isn't asked for, the line says where it's done,
+/// and nothing offers to ask again: the same press would be refused again.
+pub fn shown_act(
+    w: &WordBook,
+    ask: Option<&HeldAsk>,
+    now: chrono::DateTime<chrono::Utc>,
+    act: &Act,
+) -> Shown {
+    let line = match ask {
+        Some(HeldAsk::Refused(Refused::GoesOn(on), _)) => w
+            .line(act.place_key())
+            .and_then(|place| on.line(w, &place))
+            .ok()
+            .flatten()
+            .or_else(|| w.line(CANT_APPROVE).ok()),
+        Some(HeldAsk::Refused(Refused::NotAskable, _)) => w.line(CANT_APPROVE).ok(),
+        _ => {
+            let approve = w.line("approval.approve").ok();
+            return shown_for(w, ask, now, approve.as_deref());
+        }
+    };
+    Shown {
+        line,
+        ..Shown::default()
+    }
 }
 
 /// [`shown`] for a button that asks with other words than "Approve once" (`what`, Coach's tools
@@ -1010,6 +959,14 @@ pub fn shown_for(
                 ..Shown::default()
             }
         }
+        // Lifted on the phone, the same ask can go: with no way to ask again, the card would stay a dead end.
+        Some(HeldAsk::Refused(Refused::Paused, phone)) => Shown {
+            line: phone_line(w, "approval.ask_paused", phone),
+            how: w.line("approval.ask_paused_how").ok(),
+            ask_again: true,
+            in_place: true,
+            ..Shown::default()
+        },
         Some(HeldAsk::Refused(refused, phone)) => match refused_key(*refused) {
             Some(key) => Shown {
                 line: phone_line(w, key, phone),

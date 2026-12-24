@@ -248,6 +248,9 @@ pub struct Grant {
     /// Setup's reads asked again on this connection (planque's re-ask): waiting for the owner's
     /// approve, which re-issues Setup's read Card.
     pub setup_reads_ask: Option<SetupReadsAsk>,
+    /// planque says that signing in here gives nothing by itself, so the person's own tap opens it (`crate::sign_in_tap`).
+    /// Anything but its own `true` is no.
+    pub sign_in_tap: bool,
 }
 
 /// A file a connection reaches when only picked ones (`picked[]`), as the Mac's `Grant.Picked`.
@@ -384,6 +387,7 @@ impl Grant {
             request_digest: None,
             profile: None,
             setup_reads_ask: SetupReadsAsk::read(field(o, "setup_reads_ask")),
+            sign_in_tap: field(o, "sign_in_tap") == Some(&Value::Bool(true)),
         })
     }
 
