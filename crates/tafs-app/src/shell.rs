@@ -22,24 +22,36 @@ pub const SIDEBAR_WIDTH: i32 = 320;
 /// An open trial's sidebar row is named this, then its taf's key.
 const TRIAL_ROW: &str = "trial:";
 
+/// Reads Home again: `true` after something done here.
+pub type Reread = Rc<dyn Fn(bool)>;
+
 thread_local! {
-    /// Home read again for the sidebar, in place (`refresh`): set while signed in with KIFF.
-    static HOME_REREAD: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+    /// Home read again for the sidebar, in place (`refresh`): set while signed in with KIFF. Told whether somebody did something
+    /// here, so what was read before it is no answer any more.
+    static HOME_REREAD: RefCell<Option<Reread>> = RefCell::new(None);
     /// The sidebar pulled (`.refreshable { await model.refresh() }`): set while signed in with
     /// KIFF.
     static HOME_PULL: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
 }
 
 /// What reads Home again for the sidebar, or none.
-pub fn set_home_reread(reread: Option<Rc<dyn Fn()>>) {
+pub fn set_home_reread(reread: Option<Reread>) {
     HOME_REREAD.with(|h| *h.borrow_mut() = reread);
 }
 
-/// `refresh`: Home read again and the sidebar drawn from it, in place, when signed in with KIFF;
-/// a chat calls it when an answer's stream ends, as the iPad does.
+/// `refresh`: Home read again and the sidebar drawn from it, in place, when signed in with KIFF, after something done here: a
+/// read that began before it is dropped, since it would undo what the person just did on their screen.
 pub fn reread_home() {
     if let Some(f) = HOME_REREAD.with(|h| h.borrow().clone()) {
-        f();
+        f(true);
+    }
+}
+
+/// The same once something moved by itself: a chat's answer ended, a hold came. A read that's under way goes on and is shown,
+/// and Home is read once more after it: begun anew at each move, it would never end on an account where it takes long.
+pub fn home_moved() {
+    if let Some(f) = HOME_REREAD.with(|h| h.borrow().clone()) {
+        f(false);
     }
 }
 

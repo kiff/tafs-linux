@@ -41,7 +41,8 @@ impl Tap {
             && c.draft.is_none()
             && c.waits.as_deref().is_none_or(|w| w == "owner");
         let bare = g.sign_in_tap
-            && matches!(g.status.as_str(), "pending" | "approved" | "signed_in")
+            // planque takes its mark off once it's connected. Which of its states come before that is planque's to know.
+            && !g.connected()
             && g.request.tools.is_empty()
             && g.request.browser == Browser::None
             && g.profile.is_none()
@@ -313,6 +314,12 @@ mod tests {
     /// Attack: a sign-in that would give something by itself is opened with no signature, on this app's own guess.
     #[test]
     fn a_tap_stands_only_where_planques_grant_says_so() {
+        // A state planque adds one day, its mark still on: opened again, and not a card with no way on.
+        let opened = grant(|g| g["status"] = json!("sign_in_opened"));
+        assert_eq!(
+            Tap::of(&card("approval", |_| {}), Some(&opened)),
+            Some(tap())
+        );
         for kind in ["approval", "sign_in"] {
             assert_eq!(
                 Tap::of(&card(kind, |_| {}), Some(&grant(|_| {}))),

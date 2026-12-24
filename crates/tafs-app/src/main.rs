@@ -781,6 +781,8 @@ fn activate(app: &adw::Application, o: &Options) {
         })),
         account_reads: Cell::new(0),
         home_rereads: Cell::new(0),
+        home_reading: Cell::new(false),
+        home_again: Cell::new(false),
         home_read_at: Cell::new(None),
         home_pulling: Cell::new(false),
         drawn_view_only: Cell::new(None),
@@ -904,7 +906,7 @@ fn activate(app: &adw::Application, o: &Options) {
             };
             let lately = |at: std::time::Instant| at.elapsed() < std::time::Duration::from_secs(60);
             if !me.home_read_at.get().is_some_and(lately) {
-                me.reread_home();
+                me.home_moved();
             }
         });
     }
@@ -1350,6 +1352,9 @@ struct App {
     /// Each in-place reread of Home, numbered: only the newest's answer is drawn, so two that
     /// overlap (a stream's end, then a held call) can't leave the older one on screen.
     home_rereads: Cell<u64>,
+    /// A reread of Home is under way, and whether something moved since it began (`home_moved`).
+    home_reading: Cell<bool>,
+    home_again: Cell<bool>,
     /// When Home was last asked for, so coming back to the window asks again at most once a minute.
     home_read_at: Cell<Option<std::time::Instant>>,
     /// A pull of the sidebar is on its way: another asks nothing more. Any read of Home that
@@ -2541,7 +2546,7 @@ impl App {
                 let seen = me.held_seen.borrow().clone();
                 // One came, or was answered on another device: every screen says so.
                 if seen != Some(holds.iter().map(|h| h.id.clone()).collect()) {
-                    me.reread_home();
+                    me.home_moved();
                 }
                 for hold in hold_alert::gone(seen.as_ref(), &holds) {
                     app.withdraw_notification(&hold_alert::tag(&hold));
@@ -2751,6 +2756,15 @@ impl App {
         self.reread_home_as(false);
     }
 
+    /// Something moved by itself (`shell::home_moved`): read now, or once more after the read that's under way.
+    fn home_moved(self: &Rc<Self>) {
+        if self.home_reading.get() {
+            self.home_again.set(true);
+        } else {
+            self.reread_home();
+        }
+    }
+
     /// The sidebar pulled (`refresh()`, not the app's own `retry`): Home read again in place,
     /// and the tries started over. While Home can't be read, the account's reads again from the
     /// first try (an older try waiting is dropped, as their generation moves on); else, read in
@@ -2784,6 +2798,7 @@ impl App {
         let generation = self.account_reads.get();
         let reread = self.home_rereads.get() + 1;
         self.home_rereads.set(reread);
+        self.home_reading.set(true);
         self.home_read_at.set(Some(std::time::Instant::now()));
         let (me, languages, reading) = (self.clone(), self.languages.clone(), kept.clone());
         let words: WordBook = (*self.words).clone();
@@ -2792,8 +2807,13 @@ impl App {
                 .await
                 .unwrap_or(Read::Unreachable(tafs_core::sidebar::Unreachable::Error));
             me.home_pulling.set(false);
-            // Another account's, or an older reread's answer, since: dropped.
-            if me.account_reads.get() != generation || me.home_rereads.get() != reread {
+            // An older reread's answer, or another account's, since: dropped. The newest one ends the reading.
+            if me.home_rereads.get() != reread {
+                return;
+            }
+            me.home_reading.set(false);
+            let again = me.home_again.replace(false);
+            if me.account_reads.get() != generation {
                 return;
             }
             match read {
@@ -2808,6 +2828,9 @@ impl App {
                     me.unreachable_now(why, kept, view_only, generation);
                 }
                 Read::Unreachable(_) => {}
+            }
+            if again {
+                me.home_moved();
             }
         });
     }
@@ -2850,16 +2873,20 @@ impl App {
         crate::shell::set_home_reread(match (mode, self.kept.borrow().is_some()) {
             (Mode::Kiff, true) => {
                 let me = Rc::downgrade(self);
-                Some(Rc::new(move || {
+                Some(Rc::new(move |did| {
                     if let Some(me) = me.upgrade() {
-                        me.reread_home();
+                        if did {
+                            me.reread_home();
+                        } else {
+                            me.home_moved();
+                        }
                     }
                 }))
             }
             // The sample reads nothing: its sidebar is drawn again from what its chats changed.
             (Mode::Sample, _) => {
                 let me = Rc::downgrade(self);
-                Some(Rc::new(move || {
+                Some(Rc::new(move |_| {
                     if let Some(me) = me.upgrade() {
                         let (model, screens) = me.screens(Mode::Sample, false, None);
                         if let Some(shell) = me.shell.borrow().as_ref() {
@@ -3667,8 +3694,68 @@ fn read_contract(path: &str) -> Option<Home> {
 fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) -> Read {
     let token = kept.token.as_str();
     let signed_out = |a: &tafs_core::signin::Answer| a.status == 401;
-    let me = kiff::me(token, languages).ok();
-    let home = kiff::home(token, languages);
+    let good = |a: Result<tafs_core::signin::Answer, _>| a.ok().filter(|a| a.status == 200);
+    // Everything that rests on nothing else is read beside the list, which alone can take some seconds.
+    let (home, me, held, activity, rest) = std::thread::scope(|on| {
+        let me = on.spawn(|| kiff::me(token, languages).ok());
+        let held = on.spawn(|| kiff::held(token, languages).ok());
+        let activity = on.spawn(|| kiff::activity(token, languages).ok());
+        // `loadRecipes`, then `loadGallery`: one that can't be read lists none.
+        let jobs = on.spawn(|| {
+            let recipes = good(kiff::recipes(token, languages))
+                .and_then(|a| tafs_core::recipes::Recipes::read(&a.body));
+            let gallery = good(kiff::gallery(token, languages))
+                .and_then(|a| tafs_core::recipes::Gallery::read(&a.body));
+            (recipes, gallery)
+        });
+        // The account's halt, for the sidebar's Halt all: none read, it reads running. Then the balance alone, for the plan's
+        // line: quietly, a failure shows none.
+        let account = on.spawn(|| {
+            let halt = good(kiff::halt(token, languages, None, false))
+                .and_then(|a| tafs_core::halt::read(&a.body));
+            let balance = good(kiff::cloud(
+                token,
+                languages,
+                tafs_core::usage::BALANCE_PATH,
+            ))
+            .and_then(|a| tafs_core::usage::Balance::read(&a.body));
+            (halt, balance)
+        });
+        // Your brief, read with the list: tafs cloud answering `/v1/brief` is what turns
+        // it on (a 404, an error or a brief with nothing in it keeps Needs you as today).
+        let brief = on.spawn(|| {
+            let path = tafs_core::brief::Brief::path(None);
+            good(kiff::cloud(token, languages, &path))
+                .and_then(|a| brief::read_answer(&a.body, words))
+        });
+        // The account's connections (`refreshConnections`), read with this computer's device key on
+        // planque's safe route: a taf whose connection its vendor signed out waits on the owner. One
+        // that can't be read gives none, and the rest still is.
+        let grants = on.spawn(|| {
+            home_device(kept, languages)
+                .and_then(|device| {
+                    let grants = tafs_core::planque::Safe::Grants;
+                    kiff::planque_safe(kept, &device, languages, grants).ok()
+                })
+                .filter(|a| (200..300).contains(&a.status))
+                .and_then(|a| tafs_core::connections::Grant::read_all(&a.body))
+                .unwrap_or_default()
+        });
+        let home = kiff::home(token, languages);
+        (
+            home,
+            me.join().unwrap_or_default(),
+            held.join().unwrap_or_default(),
+            activity.join().unwrap_or_default(),
+            (
+                jobs.join().unwrap_or_default(),
+                account.join().unwrap_or_default(),
+                brief.join().unwrap_or_default(),
+                grants.join().unwrap_or_default(),
+            ),
+        )
+    });
+    let ((recipes, gallery), (account_halt, balance), brief, grants) = rest;
     // What a failed read of Home says (`refreshWords`): the network, or an error.
     let home_failed = match &home {
         Err(tafs_core::signin::KiffError::Offline) => {
@@ -3679,8 +3766,6 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         Ok(_) => None,
     };
     let home = home.ok();
-    let held = kiff::held(token, languages).ok();
-    let activity = kiff::activity(token, languages).ok();
     // KIFF ended the session (a 401 on any of them: the computer removed in Devices,
     // the account gone): this computer is signed out (`forgetSession`).
     if [&me, &home, &held, &activity]
@@ -3732,34 +3817,12 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         .filter(|a| a.status == 200)
         .and_then(|a| tafs_core::record::read_activity(&a.body))
         .unwrap_or_default();
-    let call_refs = call_refs(token, languages, &home, &activity);
-    let (access, used_by, reports) = taf_reads(words, token, languages, &home);
-    // `loadRecipes`: read with the rest; one that can't be read lists none.
-    let recipes = kiff::recipes(token, languages)
-        .ok()
-        .filter(|a| a.status == 200)
-        .and_then(|a| tafs_core::recipes::Recipes::read(&a.body));
-    // The account's halt, for the sidebar's Halt all: none read, it reads running.
-    let account_halt = kiff::halt(token, languages, None, false)
-        .ok()
-        .filter(|a| a.status == 200)
-        .and_then(|a| tafs_core::halt::read(&a.body));
-    // `loadGallery`: a read that fails leaves none.
-    let gallery = kiff::gallery(token, languages)
-        .ok()
-        .filter(|a| a.status == 200)
-        .and_then(|a| tafs_core::recipes::Gallery::read(&a.body));
-    // The balance alone, for the plan's line: quietly, a failure shows none.
-    let balance = kiff::cloud(token, languages, tafs_core::usage::BALANCE_PATH)
-        .ok()
-        .filter(|a| a.status == 200)
-        .and_then(|a| tafs_core::usage::Balance::read(&a.body));
-    // Your brief, read with the list: tafs cloud answering `/v1/brief` is what turns
-    // it on (a 404, an error or a brief with nothing in it keeps Needs you as today).
-    let brief = kiff::cloud(token, languages, &tafs_core::brief::Brief::path(None))
-        .ok()
-        .filter(|a| a.status == 200)
-        .and_then(|a| brief::read_answer(&a.body, words));
+    // What's read for each taf, together: neither waits on the other.
+    let (call_refs, (access, used_by, reports)) = std::thread::scope(|on| {
+        let refs = on.spawn(|| call_refs(token, languages, &home, &activity));
+        let tafs = taf_reads(words, token, languages, &home);
+        (refs.join().unwrap_or_default(), tafs)
+    });
     // Coach's id, only when a row's setup stopped partway and this person may use
     // Coach (`canFinishSetup`): a read that fails finishes none here.
     let stopped = home.setting_up().iter().any(|s| s.chat.is_some())
@@ -3780,16 +3843,6 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     } else {
         None
     };
-    // The account's connections (`refreshConnections`), read with this computer's device key on
-    // planque's safe route: a taf whose connection its vendor signed out waits on the owner. One
-    // that can't be read gives none, and the rest still is.
-    let grants = home_device(kept, languages)
-        .and_then(|device| {
-            kiff::planque_safe(kept, &device, languages, tafs_core::planque::Safe::Grants).ok()
-        })
-        .filter(|a| (200..300).contains(&a.status))
-        .and_then(|a| tafs_core::connections::Grant::read_all(&a.body))
-        .unwrap_or_default();
     Read::Cloud(Box::new(Cloud {
         grants,
         coach_setup,
@@ -3918,18 +3971,15 @@ fn taf_reads(w: &WordBook, token: &str, languages: &[&'static str], home: &Home)
         .and_then(|b| tafs_core::people::Person::read_all(&b))
         .unwrap_or_default();
         let (groups, people) = tafs_core::people::arrange(groups, people);
-        for t in managed {
-            if let Some(shares) = ok(kiff::kiff_get(token, languages, &shares_path(&t.agent)))
-                .and_then(|b| read_shares(&b))
-            {
-                if let Ok(line) = used_by(w, &shares, &groups, &people) {
-                    used.insert(t.agent.clone(), line);
-                }
-            }
-        }
+        let lines = side_by_side(&managed, |t| {
+            let shares = ok(kiff::kiff_get(token, languages, &shares_path(&t.agent)))
+                .and_then(|b| read_shares(&b))?;
+            Some((t.agent.clone(), used_by(w, &shares, &groups, &people).ok()?))
+        });
+        used.extend(lines.into_iter().flatten());
     }
-    let mut reports = std::collections::BTreeMap::new();
-    for t in tafs.iter().filter(|t| t.cloud) {
+    let in_cloud: Vec<&tafs_core::home::Taf> = tafs.iter().filter(|t| t.cloud).collect();
+    let reports = side_by_side(&in_cloud, |t| {
         let not_loaded = |why: String| RunReport {
             text: String::new(),
             error: Some(
@@ -3962,8 +4012,9 @@ fn taf_reads(w: &WordBook, token: &str, languages: &[&'static str], home: &Home)
                 .ok_or_else(|| tafs_core::signin::plain_words(w, 200).unwrap_or_default())?;
             Ok(tafs_core::access::reported(&runs, report.text))
         };
-        reports.insert(t.key.clone(), read().unwrap_or_else(not_loaded));
-    }
+        (t.key.clone(), read().unwrap_or_else(not_loaded))
+    });
+    let reports = reports.into_iter().collect();
     (access, used, reports)
 }
 
@@ -4108,6 +4159,37 @@ fn balance_file(path: Option<&str>) -> Option<tafs_core::usage::Balance> {
 /// `nameRecordLines`: the call refs of each tafs cloud taf with a Record line KIFF hashed a
 /// resource for, read as the session. Best effort: a taf whose calls can't be read keeps its
 /// lines without what they acted on.
+/// `f` for each of `items`, at most [`AT_ONCE`] at a time, the answers in the items' order. The reads made for each taf go so: one
+/// after the other, an account of fifty tafs waited three quarters of a minute for its Home, and for a new taf in it.
+fn side_by_side<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    /// As many as a browser opens to one address: the same reads, and never a burst of all of them.
+    const AT_ONCE: usize = 6;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<(usize, R)> = std::thread::scope(|on| {
+        let workers: Vec<_> = (0..AT_ONCE.min(items.len()))
+            .map(|_| {
+                on.spawn(|| {
+                    let mut mine = vec![];
+                    while let Some((i, item)) = {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        items.get(i).map(|item| (i, item))
+                    } {
+                        mine.push((i, f(item)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        let joined = workers.into_iter().map(|w| match w.join() {
+            Ok(mine) => mine,
+            Err(broke) => std::panic::resume_unwind(broke),
+        });
+        joined.flatten().collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
 fn call_refs(
     token: &str,
     languages: &[&str],
@@ -4115,20 +4197,22 @@ fn call_refs(
     activity: &[tafs_core::record::ActivityCall],
 ) -> std::collections::BTreeMap<String, String> {
     let agents = tafs_core::record::agents_to_name(activity);
-    let mut refs = std::collections::BTreeMap::new();
+    let mut named = vec![];
     for t in &home.tafs {
         let Some(id) = t.id.as_deref().filter(|_| agents.contains(&t.kiff_agent)) else {
             continue;
         };
-        let read = kiff::cloud(token, languages, &tafs_core::record::calls_path(id))
+        named.push(id);
+    }
+    let read = side_by_side(&named, |id| {
+        kiff::cloud(token, languages, &tafs_core::record::calls_path(id))
             .ok()
             .filter(|a| a.status == 200)
-            .and_then(|a| tafs_core::record::read_calls(&a.body));
-        for r in read.unwrap_or_default() {
-            refs.insert(r.invocation, r.value);
-        }
-    }
-    refs
+            .and_then(|a| tafs_core::record::read_calls(&a.body))
+            .unwrap_or_default()
+    });
+    let all = read.into_iter().flatten();
+    all.map(|r| (r.invocation, r.value)).collect()
 }
 
 /// `--calls`' answer: one taf's call refs, for the screenshots' Record.
@@ -4293,6 +4377,47 @@ mod tests {
         );
     }
 
+    /// Attack: a taf's report stands under another's name, since the reads end in another order than they began.
+    #[test]
+    fn reads_made_side_by_side_come_back_in_their_own_order_and_never_all_at_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let items: Vec<u64> = (0..40).collect();
+        let read = super::side_by_side(&items, |i| {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis((40 - i) % 7));
+            now.fetch_sub(1, Ordering::SeqCst);
+            i * 2
+        });
+        assert_eq!(read, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+        assert!((2..=6).contains(&most.load(Ordering::SeqCst)));
+        assert!(super::side_by_side(&Vec::<u64>::new(), |i| *i).is_empty());
+    }
+
+    /// Attack: a chat that goes on moving begins Home's read anew each time, and a taf just set up can't be opened for minutes.
+    #[test]
+    fn a_move_never_drops_the_read_under_way_and_an_act_always_does() {
+        let main = include_str!("main.rs");
+        let body = |start: &str| {
+            let f = &main[main.find(start).unwrap()..];
+            f[..f.find("\n    }\n").unwrap()].to_string()
+        };
+        let moved = body("    fn home_moved(self: &Rc<Self>) {");
+        assert!(
+            moved.contains("if self.home_reading.get() {\n            self.home_again.set(true);")
+        );
+        let read = body("    fn reread_home_as(");
+        let at = |what: &str| read.find(what).unwrap();
+        assert!(at("me.home_rereads.get() != reread") < at("me.home_reading.set(false);"));
+        assert!(at("me.home_again.replace(false)") < at("if again {"));
+        // What the person did here reads anew; what a chat brings only asks for one more.
+        assert!(!include_str!("halt.rs").contains("home_moved()"));
+        for chat in [include_str!("coach.rs"), include_str!("taf_chat.rs")] {
+            let code = chat.split("#[cfg(test)]").next().unwrap();
+            assert!(code.contains("crate::shell::home_moved();"));
+        }
+    }
+
     /// The Overview's report read, from its source: the report of a run that started keeps why
     /// that run stopped (`access::reported`), never a report built with no error.
     #[test]
@@ -4325,14 +4450,14 @@ mod tests {
         let watch = &main[main.find("    fn watch_holds(").unwrap()..];
         let watch = &watch[..watch.find("\n    }\n").unwrap()];
         assert!(
-            watch.contains("me.reread_home();"),
+            watch.contains("me.home_moved();"),
             "a held call came or was answered"
         );
         let coach = include_str!("coach.rs");
         let follow = &coach[coach.find("    async fn follow_setup(").unwrap()..];
         let follow = &follow[..follow.find("\n    }\n").unwrap()];
         assert!(follow
-            .contains("if thread != before {\n                    crate::shell::reread_home();"));
+            .contains("if thread != before {\n                    crate::shell::home_moved();"));
     }
 
     /// KIFF's held calls this app couldn't read reach Needs you as a count (`with_unread`), never

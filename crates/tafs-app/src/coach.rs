@@ -1230,7 +1230,7 @@ impl Page {
                 let thread = self.conv.borrow().thread.clone();
                 // It moved with nothing sent from here: an approval given on the phone, a taf made.
                 if thread != before {
-                    crate::shell::reread_home();
+                    crate::shell::home_moved();
                 }
                 self.polls.borrow_mut().read(&thread, glib::random_double());
             }
@@ -1861,7 +1861,7 @@ impl Page {
         // is read again for the sidebar (`refresh`).
         self.conv.borrow_mut().stream_over(&f, &text);
         self.read_thread_now().await;
-        crate::shell::reread_home();
+        crate::shell::home_moved();
         if !here(self, generation) {
             return;
         }
