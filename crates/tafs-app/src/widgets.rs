@@ -539,6 +539,42 @@ fn scrolled_to(at: f64, page: f64, top: f64, height: f64) -> Option<f64> {
     }
 }
 
+/// The most a page's column takes on a wide window, the same on every app (kiff/tafs
+/// `docs/parity.md`, "One layout on every app"): the iPad's and the Mac's caps. A page sets its
+/// width only through `page_column`, never a number of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageColumn {
+    /// Account and its pages, Devices, People, Alerts, Chrome, Needs you, Connect apps, a
+    /// connection, Plan & usage.
+    Reading = 720,
+    /// Overview, an app's connections, and Choose a plan's cards side by side.
+    List = 980,
+    /// The recipe gallery.
+    Gallery = 640,
+    /// The Brief.
+    Brief = 1100,
+    /// Calendar.
+    Calendar = 1180,
+}
+
+impl PageColumn {
+    /// Its cap, in pixels.
+    pub const fn width(self) -> i32 {
+        self as i32
+    }
+}
+
+/// The page's column: at most `column`'s width, centred in the pane, its own rows aligned left.
+/// A pane narrower than the cap is unchanged. Put it in the page's scroller.
+pub fn page_column<W: IsA<gtk::Widget>>(child: &W, column: PageColumn) -> adw::Clamp {
+    let clamp = adw::Clamp::new();
+    clamp.set_maximum_size(column.width());
+    clamp.set_tightening_threshold(column.width());
+    clamp.set_valign(gtk::Align::Start);
+    clamp.set_child(Some(child));
+    clamp
+}
+
 #[cfg(test)]
 mod tests {
     /// Attack: a taf's page is drawn, the taf does its first job, and its Activity still says that nothing happened, since
@@ -813,42 +849,6 @@ mod tests {
         assert_eq!(mode, 0o600);
         std::fs::remove_dir_all(&dir).unwrap();
     }
-}
-
-/// The most a page's column takes on a wide window, the same on every app (kiff/tafs
-/// `docs/parity.md`, "One layout on every app"): the iPad's and the Mac's caps. A page sets its
-/// width only through `page_column`, never a number of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PageColumn {
-    /// Account and its pages, Devices, People, Alerts, Chrome, Needs you, Connect apps, a
-    /// connection, Plan & usage.
-    Reading = 720,
-    /// Overview, an app's connections, and Choose a plan's cards side by side.
-    List = 980,
-    /// The recipe gallery.
-    Gallery = 640,
-    /// The Brief.
-    Brief = 1100,
-    /// Calendar.
-    Calendar = 1180,
-}
-
-impl PageColumn {
-    /// Its cap, in pixels.
-    pub const fn width(self) -> i32 {
-        self as i32
-    }
-}
-
-/// The page's column: at most `column`'s width, centred in the pane, its own rows aligned left.
-/// A pane narrower than the cap is unchanged. Put it in the page's scroller.
-pub fn page_column<W: IsA<gtk::Widget>>(child: &W, column: PageColumn) -> adw::Clamp {
-    let clamp = adw::Clamp::new();
-    clamp.set_maximum_size(column.width());
-    clamp.set_tightening_threshold(column.width());
-    clamp.set_valign(gtk::Align::Start);
-    clamp.set_child(Some(child));
-    clamp
 }
 
 #[cfg(test)]
