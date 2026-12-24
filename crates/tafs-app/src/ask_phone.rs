@@ -489,22 +489,21 @@ fn pressed(
 /// A card's own width in Coach's panel at its least (390 px), its margins and edges taken off.
 const NARROWEST: i32 = 322;
 
-/// Approve, and Decline beside it, at one height, from the card's start.
+/// Approve, and Decline beside it, at one height, from the card's start. Where the two don't fit the narrowest chat with their
+/// words whole, they stand one under the other, each the row's width: an app's name can be long, and a letter's width is the
+/// font's. Only what doesn't fit alone is broken inside a word: a server's address, or a language written without spaces.
 pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gtk::Box {
     const APART: i32 = 10;
     let row = gtk::Box::new(gtk::Orientation::Horizontal, APART);
     row.add_css_class("tafs-answers");
     row.set_halign(gtk::Align::Start);
     let buttons: Vec<gtk::Button> = [approve, decline].into_iter().flatten().collect();
-    // An app's name can make the words longer than the panel is wide: they take a second line, and never push the panel past
-    // the window's edge. Words that nothing can break, a server's address or a language written without spaces, are broken
-    // anywhere, and only where the two don't fit otherwise: the longer of the two, so that a short "Decline" stays whole.
-    // Measured, since a letter's width is the font's, and on a copy: GTK keeps the first width it was asked for.
     let words = |b: &gtk::Button| b.child().and_downcast::<gtk::Label>();
     for l in buttons.iter().filter_map(words) {
         l.set_wrap(true);
         l.set_justify(gtk::Justification::Center);
     }
+    // Measured on a copy, in a row of its own so that it has the same edges: GTK keeps the first width it was asked for.
     let least: Vec<i32> = buttons
         .iter()
         .map(|b| {
@@ -518,18 +517,21 @@ pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gt
             if let Some(l) = words(&copy) {
                 l.set_wrap(true);
             }
-            copy.measure(gtk::Orientation::Horizontal, -1).0
+            let alone = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            alone.add_css_class("tafs-answers");
+            alone.append(&copy);
+            alone.measure(gtk::Orientation::Horizontal, -1).0
         })
         .collect();
-    let tight = least.iter().sum::<i32>() + APART > NARROWEST;
-    // What the longer one keeps, broken: its edges and a few letters a line.
-    const BROKEN: i32 = 110;
-    let longest = least.iter().copied().max().unwrap_or(0);
+    if buttons.len() > 1 && least.iter().sum::<i32>() + APART > NARROWEST {
+        row.set_orientation(gtk::Orientation::Vertical);
+        row.set_homogeneous(true);
+        row.set_halign(gtk::Align::Fill);
+    }
     for (b, least) in buttons.iter().zip(least) {
         b.set_hexpand(false);
         b.set_halign(gtk::Align::Fill);
-        let breaks = tight && (least == longest || least > NARROWEST - APART - BROKEN);
-        if let Some(l) = words(b).filter(|_| breaks) {
+        if let Some(l) = words(b).filter(|_| least > NARROWEST) {
             l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         }
         row.append(b);
@@ -1086,6 +1088,12 @@ mod tools_key_tests {
     #[gtk::test]
     fn a_cards_answers_fit_the_narrowest_chat_in_every_language() {
         use tafs_core::words::WordBook;
+        // With the app's own edges on them, which are wider than the desktop's.
+        crate::style::install(&gtk::gdk::Display::default().unwrap());
+        let wrapped = |b: &gtk::Widget| {
+            let b = b.downcast_ref::<gtk::Button>().unwrap();
+            b.child().and_downcast::<gtk::Label>().unwrap().wrap_mode()
+        };
         let root = WordBook::default_root();
         let mut read = 0;
         for lang in std::fs::read_dir(&root).unwrap().flatten() {
@@ -1115,30 +1123,40 @@ mod tools_key_tests {
                 crate::widgets::primary(&unspaced),
             ] {
                 let row = answers(Some(open), Some(crate::widgets::outline(&decline)));
-                // The refusal's own words stay whole beside it.
-                let no = row.last_child().and_downcast::<gtk::Button>().unwrap();
-                let no = no.child().and_downcast::<gtk::Label>().unwrap();
-                assert_eq!(no.wrap_mode(), gtk::pango::WrapMode::Word, "{lang}");
+                // The refusal's own words stay whole, beside it or under it.
+                assert_eq!(
+                    wrapped(&row.last_child().unwrap()),
+                    gtk::pango::WrapMode::Word,
+                    "{lang}"
+                );
                 let (least, ..) = row.measure(gtk::Orientation::Horizontal, -1);
                 assert!(least <= NARROWEST, "{lang}: {least} px");
             }
         }
         assert!(read >= 44, "{read} languages");
-        // A "Decline" wider than half the row, as another computer's font draws some: it's still the other one that's broken.
-        let width = |b: gtk::Button| b.measure(gtk::Orientation::Horizontal, -1).0;
-        let decline = (1..40)
+        // Two words that fit alone and not together, whatever the font: one under the other, both whole.
+        let half = (1..40)
             .map(|n| "W".repeat(n))
-            .find(|t| width(crate::widgets::outline(t)) > NARROWEST / 2)
+            .find(|t| {
+                let (own, ..) =
+                    crate::widgets::outline(t).measure(gtk::Orientation::Horizontal, -1);
+                own > NARROWEST / 2
+            })
             .unwrap();
-        let wide = answers(
-            Some(crate::widgets::primary(&"W".repeat(60))),
-            Some(crate::widgets::outline(&decline)),
+        let two = answers(
+            Some(crate::widgets::primary(&half)),
+            Some(crate::widgets::outline(&half)),
         );
-        let no = wide.last_child().and_downcast::<gtk::Button>().unwrap();
-        let no = no.child().and_downcast::<gtk::Label>().unwrap();
-        assert_eq!(no.wrap_mode(), gtk::pango::WrapMode::Word);
-        let (least, ..) = wide.measure(gtk::Orientation::Horizontal, -1);
-        assert!(least <= NARROWEST, "{least} px");
+        assert_eq!(two.orientation(), gtk::Orientation::Vertical);
+        for b in [two.first_child().unwrap(), two.last_child().unwrap()] {
+            assert_eq!(wrapped(&b), gtk::pango::WrapMode::Word);
+        }
+        // Short ones stay side by side.
+        let short = answers(
+            Some(crate::widgets::primary("Yes")),
+            Some(crate::widgets::outline("No")),
+        );
+        assert_eq!(short.orientation(), gtk::Orientation::Horizontal);
     }
 
     /// Attack: a card couldn't be read, somebody presses Try again, and the read brings the same answer: the page isn't drawn
