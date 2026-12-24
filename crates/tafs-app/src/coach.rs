@@ -2960,8 +2960,7 @@ impl Page {
 
     /// The grant the waiting approval names that planque's grants, as read, don't hold.
     fn grant_unread(&self) -> Option<String> {
-        tafs_core::setup_shape::grant_unread(&self.conv.borrow(), &self.grants.borrow())
-            .map(str::to_string)
+        tafs_core::setup_shape::grant_unread(&self.conv.borrow()).map(str::to_string)
     }
 
     /// planque's grants, read with this computer's device key, for "Taking shape"'s tools
@@ -2973,6 +2972,8 @@ impl Page {
         };
         let p = self.clone();
         let turn = self.grant_reads.borrow_mut().begin();
+        // The card that waits as the read begins: one that comes since is over a request this read may not have.
+        let waited = self.conv.borrow().waits_for();
         glib::spawn_future_local(async move {
             // A read that failed is an empty list, as none is ever empty while an approval names one.
             let grants = gtk::gio::spawn_blocking(move || crate::chrome::grants(&source))
@@ -2986,7 +2987,7 @@ impl Page {
             }
             if kept {
                 p.conv.borrow_mut().grants_failed = false;
-                p.conv.borrow_mut().grants = Some(grants.clone());
+                p.conv.borrow_mut().took_grants(grants.clone(), waited);
                 *p.grants.borrow_mut() = grants;
                 p.draw_shape();
                 p.draw();
@@ -3002,7 +3003,7 @@ impl Page {
     /// is on screen.
     fn read_grants_again(self: &Rc<Self>, turn: u64) {
         let Some(unread) = self.grant_unread() else {
-            return;
+            return self.grant_reads.borrow_mut().found(turn);
         };
         let wait = self.grant_reads.borrow_mut().wait_for(turn, &unread);
         let Some(wait) = wait else { return };

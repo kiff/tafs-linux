@@ -1283,12 +1283,52 @@ impl Conversation {
     /// have yet, the wait settled, and what Coach's run never read shown as not sent.
     pub fn took(&mut self, mut thread: SetupThread, now: DateTime<Utc>) {
         self.keep_marks(&mut thread);
+        let before = self.waits_for();
         let (messages, waiting) = merge(thread.messages.clone(), &self.sent, now);
         self.sent = waiting;
         self.thread = SetupThread { messages, ..thread };
         self.error = None;
         self.settle_awaiting(now);
         self.settle_steering(now);
+        if self.waits_for() != before {
+            self.forget_the_waiting_grant();
+        }
+    }
+
+    /// Which card waits for the owner, and over what: another card, another request or another draft is another one.
+    pub fn waits_for(&self) -> Option<String> {
+        let s = crate::setup_shape::waiting(self)?;
+        let c = &s.component;
+        Some(
+            [
+                s.card_ref(),
+                s.run.clone(),
+                c.grant.clone().unwrap_or_default(),
+                c.draft.clone().unwrap_or_default(),
+                c.draft_version.clone().unwrap_or_default(),
+            ]
+            .join("/"),
+        )
+    }
+
+    /// planque's list, read while `waited` was the card that waits (`waits_for`). A card that came since may be over a request
+    /// that changed since: Coach chose its tools after its person signed in, say. So its request isn't kept from this list, and
+    /// is read again. The first list of all is kept, unless Coach is at work as it lands: the card was there already.
+    pub fn took_grants(&mut self, grants: Vec<crate::connections::Grant>, waited: Option<String>) {
+        let first = self.grants.is_none() && self.thread.working.is_none();
+        self.grants = Some(grants);
+        if !first && self.waits_for() != waited {
+            self.forget_the_waiting_grant();
+        }
+    }
+
+    /// The waiting card's request, as held here, was read before the card came: it's no longer held, so the card says that it's
+    /// reading and it's read again, where an old one would say that this computer can't approve.
+    fn forget_the_waiting_grant(&mut self) {
+        let id = crate::setup_shape::waiting(self).and_then(|s| s.component.grant.clone());
+        if let (Some(id), Some(grants)) = (id, self.grants.as_mut()) {
+            grants.retain(|g| g.id != id.trim());
+        }
     }
 
     /// An approval that comes without its marks, tafs cloud having read planque's request too late, keeps the ones this very
