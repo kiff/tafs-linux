@@ -207,37 +207,16 @@ pub fn link(w: Rc<WordBook>, taf: VersionsTaf) -> gtk::Box {
         if trial.is_none() && OPEN.with(|o| *o.borrow()) == Some("trial") {
             OPEN.with(|o| *o.borrow_mut() = None);
         }
-        let Ok((title, resume)) = versions::link(&w2, Some(&state), trial.as_ref()) else {
-            return;
-        };
-        let b = gtk::Button::new();
-        b.add_css_class("tafs-plain");
-        let inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let clock = symbol("document-open-recent-symbolic", 13);
-        clock.add_css_class("tafs-soft");
-        inner.append(&clock);
-        inner.append(&text(&title, 13, 600, &["tafs-soft"]));
-        let chevron = symbol("go-next-symbolic", 11);
-        chevron.add_css_class("tafs-dim");
-        inner.append(&chevron);
-        b.set_child(Some(&inner));
         let open = Rc::new(Opener {
             w: w2.clone(),
             source: source.clone(),
             taf: taf.clone(),
         });
-        {
-            let open = open.clone();
-            b.connect_clicked(move |b| open.versions(b));
-        }
-        row2.append(&b);
-        if let (Some(words), Some(t)) = (resume, trial) {
-            let r = gtk::Button::with_label(&words);
-            r.add_css_class("tafs-link");
-            r.set_widget_name("taf.trial");
-            let (open, t2) = (open.clone(), t.clone());
-            r.connect_clicked(move |b| open.trial(&t2, b));
-            row2.append(&r);
+        LINK.with(|l| *l.borrow_mut() = Some((taf.id.clone(), row2.downgrade())));
+        let Some((b, r)) = open.draw_link(&row2, &state, trial.as_ref()) else {
+            return;
+        };
+        if let Some(r) = r {
             if OPEN.with(|o| *o.borrow()) == Some("trial") {
                 OPEN.with(|o| *o.borrow_mut() = None);
                 glib::idle_add_local_once(move || r.emit_clicked());
@@ -256,6 +235,16 @@ pub fn link(w: Rc<WordBook>, taf: VersionsTaf) -> gtk::Box {
     });
     row
 }
+
+thread_local! {
+    /// The open page's Versions link, by its taf: drawn again from what the versions' page reads, so it never names the version
+    /// that was live when the page opened.
+    static LINK: RefCell<Option<(String, glib::WeakRef<gtk::Box>)>> = const { RefCell::new(None) };
+}
+
+/// How often, and how many times, the versions are read after the phone's yes.
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+const LOOKS: u32 = 9;
 
 /// What opens the sheets, for one taf.
 /// The Card tab's "Changes to how it runs" (`PanelLink` to `VersionsScreen`), for whoever
@@ -435,7 +424,7 @@ impl Opener {
                 Mode::Kiff,
                 &version_act(&self.taf.id, n),
                 slot,
-                self.again(body),
+                self.after_yes(body, n, false),
             );
             return;
         }
@@ -492,7 +481,7 @@ impl Opener {
                         Mode::Kiff,
                         &version_act(&me.taf.id, n),
                         &slot,
-                        me.again(&body),
+                        me.after_yes(&body, n, false),
                     );
                     b.set_sensitive(true);
                 }
@@ -688,14 +677,45 @@ impl Opener {
         sheet.dialog.present(Some(over));
     }
 
-    /// The panel and Home read again once a version went live.
-    fn again(self: &Rc<Self>, body: &gtk::Box) -> crate::approval::Then {
+    /// After the phone's yes to version `n`. It's counted before tafs cloud has installed anything, so the versions are read until
+    /// they say what came of it (`VersionState::came_of_yes`), and drawn then. With nothing under way at the last look, and the version
+    /// not live, it was refused after the yes, and that's said. Where they can't be read, or a switch still stands, nothing is claimed.
+    fn after_yes(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        n: i64,
+        card_asked: bool,
+    ) -> crate::approval::Then {
         let (me, body) = (self.clone(), body.downgrade());
         Rc::new(move || {
-            if let Some(body) = body.upgrade() {
-                me.fill(&body);
-            }
-            crate::shell::reread_home();
+            let (me, body) = (me.clone(), body.clone());
+            glib::spawn_future_local(async move {
+                let mut look = 1;
+                let last = loop {
+                    let got = read(&me.w, &me.source, &me.taf.id).await;
+                    let done = matches!(&got, Read::Got(g) if g.0.came_of_yes(n, card_asked))
+                        || matches!(got, Read::SignedOut);
+                    if done || look == LOOKS {
+                        break got;
+                    }
+                    look += 1;
+                    glib::timeout_future(LOOK_EVERY).await;
+                };
+                crate::shell::reread_home();
+                let Some(body) = body.upgrade() else { return };
+                let refused = matches!(&last, Read::Got(g) if g.0.not_live(n));
+                me.draw(&body, last);
+                if refused {
+                    let said =
+                        me.w.get("version.not_live", &[("n", &n.to_string()), ("why", "")]);
+                    body.append(&text(
+                        said.unwrap_or_default().trim(),
+                        13,
+                        400,
+                        &["tafs-no"],
+                    ));
+                }
+            });
         })
     }
 
@@ -703,19 +723,70 @@ impl Opener {
         let (me, body) = (self.clone(), body.clone());
         glib::spawn_future_local(async move {
             let read = read(&me.w, &me.source, &me.taf.id).await;
-            while let Some(c) = body.first_child() {
-                body.remove(&c);
-            }
-            match read {
-                Read::Got(got) => me.panel(&body, &got.0, got.1.as_ref()),
-                Read::Failed(why) => body.append(&text(&why, 13, 400, &["tafs-no"])),
-                Read::SignedOut => {
-                    if let Source::Cloud { signed_out, .. } = &me.source {
-                        signed_out();
-                    }
+            me.draw(&body, read);
+        });
+    }
+
+    fn draw(self: &Rc<Self>, body: &gtk::Box, read: Read) {
+        while let Some(c) = body.first_child() {
+            body.remove(&c);
+        }
+        match read {
+            Read::Got(got) => {
+                self.panel(body, &got.0, got.1.as_ref());
+                let link = LINK.with(|l| {
+                    let l = l.borrow();
+                    let (taf, row) = l.as_ref()?;
+                    (*taf == self.taf.id).then(|| row.upgrade()).flatten()
+                });
+                if let Some(row) = link {
+                    self.draw_link(&row, &got.0, got.1.as_ref());
                 }
             }
+            Read::Failed(why) => body.append(&text(&why, 13, 400, &["tafs-no"])),
+            Read::SignedOut => {
+                if let Source::Cloud { signed_out, .. } = &self.source {
+                    signed_out();
+                }
+            }
+        }
+    }
+
+    /// The Versions link and, with a trial open, its Resume, in place of what `row` held.
+    fn draw_link(
+        self: &Rc<Self>,
+        row: &gtk::Box,
+        state: &VersionState,
+        trial: Option<&OpenTrial>,
+    ) -> Option<(gtk::Button, Option<gtk::Button>)> {
+        let (title, resume) = versions::link(&self.w, Some(state), trial).ok()?;
+        while let Some(c) = row.first_child() {
+            row.remove(&c);
+        }
+        let b = gtk::Button::new();
+        b.add_css_class("tafs-plain");
+        let inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let clock = symbol("document-open-recent-symbolic", 13);
+        clock.add_css_class("tafs-soft");
+        inner.append(&clock);
+        inner.append(&text(&title, 13, 600, &["tafs-soft"]));
+        let chevron = symbol("go-next-symbolic", 11);
+        chevron.add_css_class("tafs-dim");
+        inner.append(&chevron);
+        b.set_child(Some(&inner));
+        let open = self.clone();
+        b.connect_clicked(move |b| open.versions(b));
+        row.append(&b);
+        let r = resume.zip(trial).map(|(words, t)| {
+            let r = gtk::Button::with_label(&words);
+            r.add_css_class("tafs-link");
+            r.set_widget_name("taf.trial");
+            let (open, t) = (self.clone(), t.clone());
+            r.connect_clicked(move |b| open.trial(&t, b));
+            row.append(&r);
+            r
         });
+        Some((b, r))
     }
 
     fn panel(self: &Rc<Self>, body: &gtk::Box, state: &VersionState, trial: Option<&OpenTrial>) {
@@ -736,7 +807,7 @@ impl Opener {
             if let Some(finish) = &sw.finish {
                 let b = outline(finish);
                 if let Some(draft) = waits_for {
-                    self.finish_card(draft, &b, &v, &slot, body);
+                    self.finish_card((sw.n, draft), &b, &v, &slot, body);
                 } else {
                     let (me, n, slot, body) = (self.clone(), sw.n, slot.clone(), body.clone());
                     b.connect_clicked(move |b| me.install_version(b, n, false, &slot, &body));
@@ -825,10 +896,10 @@ impl Opener {
 
     /// Finish, for a switch that waits for its version's Card: the Card is read from KIFF and drawn here, and the press asks for
     /// that very draft's confirm, of the phone or this computer's security key. The version's own yes was the one before it.
-    /// tafs cloud makes the version live once KIFF has the Card, at the next read of the versions, which `again` is.
+    /// tafs cloud makes the version live once KIFF has the Card, at the next read of the versions (`after_yes`).
     fn finish_card(
         self: &Rc<Self>,
-        draft: &str,
+        (n, draft): (i64, &str),
         finish: &gtk::Button,
         into: &gtk::Box,
         slot: &gtk::Box,
@@ -854,7 +925,13 @@ impl Opener {
                     Some(act) => {
                         me.draw_card(&card, &d);
                         finish.connect_clicked(move |_| {
-                            crate::approval::refuse(&me.w, Mode::Kiff, &act, &slot, me.again(&body))
+                            crate::approval::refuse(
+                                &me.w,
+                                Mode::Kiff,
+                                &act,
+                                &slot,
+                                me.after_yes(&body, n, true),
+                            )
                         });
                         finish.set_sensitive(true);
                         return;

@@ -9,6 +9,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **What waits stands in tafs cloud's order.** Steps handed over and held sends were sorted here again, oldest first.
 - **A taf's page says what's left on its Card now.** It kept the number it was opened with, so it could say "2 calls left today" beside an answer that none was. The Card is drawn again when Home is read, and only where it changed.
 - **Finish asks for a version's Card.** A version that changes what the taf may do needs two yeses: one for the version, one for its Card. Finish asked for the first again, so the taf stayed stopped. The Card is drawn there now, and Finish asks for that one; until it's given, Install this version is off.
+- **An installed version is said to be live once it is.** The versions were read once, right after the phone's yes, which is counted before the server has installed anything; so "Finish" could stand over a version that was live a moment later. They're read until they say what came of it, and one refused after the yes is said not to be live. The taf's page names its live version anew with them.
 
 ## v1.2.29
 

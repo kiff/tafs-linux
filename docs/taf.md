@@ -649,6 +649,10 @@ nothing shows until they're read, or when they can't be. A 401 signs this comput
   phone or the key. A Card that can't be read, or that KIFF sent no words for, says so and leaves
   Finish off. tafs cloud makes the version live at the next read of the versions, once KIFF has the
   Card. Until then Install this version is closed for every version.
+- **After a yes on the phone** the versions are read until they say what came of it, up to nine times, two seconds apart
+  (`VersionState::came_of_yes`): the version is live, or its switch waits for its Card. With nothing under way at the last read,
+  "Version 3 isn't live." Where they can't be read, or a switch still stands, nothing is claimed. The page's Versions link is
+  drawn again from what was read.
 - **Trying a version:**
   - Try it opens what trying it means ("While you try it" and its four lines), then its Card, as
     the owner reads it before approving (`trialCard`): tafs cloud prepares it as a KIFF draft

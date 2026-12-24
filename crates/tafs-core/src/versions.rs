@@ -71,6 +71,21 @@ pub struct VersionState {
     pub switching: Option<Switching>,
 }
 
+impl VersionState {
+    /// Whether these versions, read after the phone's yes to version `n`, say what came of it: it's live, or, after the first of
+    /// two yeses (`card_asked` is the second), its switch waits for its Card.
+    pub fn came_of_yes(&self, n: i64, card_asked: bool) -> bool {
+        let waits = |sw: &Switching| sw.n == n && sw.card().is_some();
+        self.versions.iter().any(|v| v.n == n && v.live)
+            || (!card_asked && self.switching.as_ref().is_some_and(waits))
+    }
+
+    /// Version `n` isn't live, and nothing is under way that would make it so.
+    pub fn not_live(&self, n: i64) -> bool {
+        self.switching.is_none() && !self.versions.iter().any(|v| v.n == n && v.live)
+    }
+}
+
 /// The taf's open trial (`OpenTrial`): one per taf.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct OpenTrial {
@@ -778,6 +793,36 @@ mod tests {
         );
         assert_eq!(read_trial(br#"{"trial":null}"#), Some(None));
         assert_eq!(read_trial(b"[]"), None);
+    }
+
+    /// The yes is counted before tafs cloud has installed anything: a read that's too early says nothing yet, and is made again.
+    #[test]
+    fn what_came_of_a_yes_is_read_until_the_versions_say_it() {
+        let mut s = read_versions(STATE.as_bytes()).unwrap();
+        let live = s.versions.iter().find(|v| v.live).unwrap().n;
+        let n = s.versions.iter().find(|v| !v.live).unwrap().n;
+        let switch = |n, draft: Option<&str>| {
+            Some(Switching {
+                n,
+                draft: draft.map(String::from),
+                at: Utc::now(),
+            })
+        };
+        // Under way with no Card to wait for, or another version's: read again, and nothing is claimed.
+        for sw in [switch(n, None), switch(live, Some("drf_1"))] {
+            s.switching = sw;
+            assert!(!s.came_of_yes(n, false) && !s.not_live(n));
+        }
+        // It waits for its Card: that's what the first yes comes to, and not the second.
+        s.switching = switch(n, Some("drf_3"));
+        assert!(s.came_of_yes(n, false));
+        assert!(!s.came_of_yes(n, true) && !s.not_live(n));
+        // Nothing under way, and it isn't live: refused after the yes, once the looks are over.
+        s.switching = None;
+        assert!(!s.came_of_yes(n, false) && s.not_live(n));
+        for card_asked in [false, true] {
+            assert!(s.came_of_yes(live, card_asked) && !s.not_live(live));
+        }
     }
 
     #[test]
