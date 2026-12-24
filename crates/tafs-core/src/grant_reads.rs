@@ -64,6 +64,13 @@ impl GrantReads {
         Some(Duration::from_secs(wait.min(LONGEST_WAIT)))
     }
 
+    /// Read `turn` ended with nothing missing: a grant that's missing again later is read for again, from the first wait.
+    pub fn found(&mut self, turn: u64) {
+        if turn == self.began {
+            self.sought.clear();
+        }
+    }
+
     /// The wait for `unread` is over: the next `wanted` reads for it.
     pub fn waited(&mut self, unread: &str) {
         if let Some(s) = self.sought.get_mut(unread) {
@@ -99,6 +106,22 @@ mod tests {
         // Each draw asks: a read under way isn't begun twice.
         assert!(!r.wanted(Some("g2")));
         assert!(r.wanted(Some("g3")));
+    }
+
+    /// Attack: a card comes over a request that was read for once already, and nothing reads it again.
+    #[test]
+    fn a_grant_found_and_missing_again_is_read_for_again() {
+        let mut r = GrantReads::default();
+        assert!(r.wanted(Some("g2")));
+        let turn = r.begin();
+        assert!(r.land(turn));
+        r.found(turn);
+        assert!(!r.wanted(None));
+        assert!(r.wanted(Some("g2")));
+        // An older read that ends says nothing of the one under way.
+        r.begin();
+        r.found(turn);
+        assert!(!r.wanted(Some("g2")));
     }
 
     #[test]

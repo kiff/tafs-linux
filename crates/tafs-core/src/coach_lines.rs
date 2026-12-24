@@ -4830,7 +4830,7 @@ mod tests {
         let a = approval_of(&c);
         assert!(a.card_on_phone.is_some() && a.phone_ask.is_none());
         let stale = |c: &crate::coach_send::Conversation| {
-            crate::setup_shape::grant_unread(c, c.grants.as_deref().unwrap()).map(str::to_string)
+            crate::setup_shape::grant_unread(c).map(str::to_string)
         };
         assert_eq!(stale(&c), Some("g1".into()), "read again");
         held.status = "connected".into();
