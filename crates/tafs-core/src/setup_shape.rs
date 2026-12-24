@@ -150,18 +150,16 @@ pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {
     })
 }
 
-/// The grant the waiting approval names while the grants as read don't hold it as it is now. Coach asked for it after they
-/// were read, so its card has no words of what it asks; or it was approved since, on the phone, and the card says that its
-/// connection is done while it's held here as still waiting.
-pub fn grant_unread<'a>(
-    c: &'a Conversation,
-    read: &[crate::connections::Grant],
-) -> Option<&'a str> {
+/// The grant the waiting approval or sign-in names while the grants as read (`Conversation::grants`) don't hold it as it is
+/// now. Coach asked for it after they were read, so its card has no words of what it asks (`Conversation::took_grants`); or it
+/// was approved since, on the phone, and the card says that its connection is done while it's held here as still waiting.
+pub fn grant_unread(c: &Conversation) -> Option<&str> {
+    let read = c.grants.as_deref().unwrap_or_default();
     let card = &waiting(c)?.component;
     let id = card.grant.as_deref().map(str::trim)?;
     let done = card.connection.as_ref().and_then(|x| x.done) == Some(true);
     let held = read.iter().any(|g| g.id == id && (g.connected() || !done));
-    (card.kind == Kind::Approval && !id.is_empty() && !held).then_some(id)
+    (matches!(card.kind, Kind::Approval | Kind::SignIn) && !id.is_empty() && !held).then_some(id)
 }
 
 impl SetupShape {
@@ -599,15 +597,81 @@ mod tests {
             )
         };
         // Coach asked after the read: the list has another grant, or none.
-        let c = asked(json!("g2"));
-        assert_eq!(grant_unread(&c, &list("g1")), Some("g2"));
-        assert_eq!(grant_unread(&c, &[]), Some("g2"));
+        let mut c = asked(json!("g2"));
+        assert_eq!(grant_unread(&c), Some("g2"));
+        c.grants = Some(list("g1"));
+        assert_eq!(grant_unread(&c), Some("g2"));
         // Read: nothing more to read.
-        assert_eq!(grant_unread(&c, &list("g2")), None);
+        c.grants = Some(list("g2"));
+        assert_eq!(grant_unread(&c), None);
         // A taf with no app names none, and with nothing waiting there's none to read.
-        assert_eq!(grant_unread(&asked(json!(null)), &[]), None);
-        assert_eq!(grant_unread(&asked(json!(" ")), &[]), None);
-        assert_eq!(grant_unread(&conv(json!([]), json!([])), &[]), None);
+        assert_eq!(grant_unread(&asked(json!(null))), None);
+        assert_eq!(grant_unread(&asked(json!(" "))), None);
+        assert_eq!(grant_unread(&conv(json!([]), json!([]))), None);
+    }
+
+    /// Attack: somebody signs in to an app by one click, and planque lists it with no tools; Coach chooses them and shows the
+    /// card. The list held here is the one from before, so the card says that this computer can't approve, for good.
+    #[test]
+    fn a_card_that_comes_is_never_drawn_over_an_older_reading_of_its_request() {
+        let list = |tools: serde_json::Value| {
+            Grant::read_list(
+                json!([{"id": "g1", "status": "pending", "signed_in": true, "text": "Opens the shop.", "digest": "d",
+                        "request": {"server": "https://shop.example", "agent": "a1", "tools": tools}, "events": []},
+                       {"id": "other", "status": "connected", "text": "Mail.", "digest": "d",
+                        "request": {"server": "https://mail.example", "agent": "a1", "tools": []}, "events": []}])
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let (old, new) = (list(json!([])), list(json!([{"tool": "list_charges"}])));
+        let thread = |id: Option<&str>, version: &str| {
+            let cards: Vec<_> = id
+                .map(|id| {
+                    card(
+                        id,
+                        1,
+                        json!({"type": "approval", "id": id, "grant": "g1", "draft": "d_1",
+                                 "draft_version": version, "waits": "owner"}),
+                    )
+                })
+                .into_iter()
+                .collect();
+            conv(json!([]), json!(cards)).thread
+        };
+        let now = chrono::Utc::now();
+        let holds = |c: &Conversation| {
+            let held = c.grants.as_ref().unwrap();
+            assert!(held.iter().any(|g| g.id == "other"), "only its own goes");
+            held.iter().find(|g| g.id == "g1").cloned()
+        };
+        let mut c = Conversation::default();
+        c.took(thread(None, "v1"), now);
+        c.took_grants(old.clone(), c.waits_for());
+        // The card comes: the older reading goes, and it's read for.
+        c.took(thread(Some("ask"), "v1"), now);
+        assert!(holds(&c).is_none());
+        assert_eq!(grant_unread(&c), Some("g1"));
+        // A read that began before the card came brings the older one too.
+        c.took_grants(old.clone(), None);
+        assert_eq!(grant_unread(&c), Some("g1"));
+        // One that began since is kept, and the same card read again changes nothing.
+        c.took_grants(new.clone(), c.waits_for());
+        c.took(thread(Some("ask"), "v1"), now);
+        assert_eq!(holds(&c).unwrap().request.tools, new[0].request.tools);
+        assert_eq!(grant_unread(&c), None);
+        // Another draft over it, or another card, is another request.
+        c.took(thread(Some("ask"), "v2"), now);
+        assert_eq!(grant_unread(&c), Some("g1"));
+        c.took_grants(new.clone(), c.waits_for());
+        c.took(thread(Some("ask2"), "v2"), now);
+        assert_eq!(grant_unread(&c), Some("g1"));
+        // Coach opened with the card there already: the first list is kept, though it was asked for before the chat came.
+        let mut opened = Conversation::default();
+        opened.took(thread(Some("ask"), "v1"), now);
+        opened.took_grants(new, None);
+        assert_eq!(grant_unread(&opened), None);
     }
 
     #[test]
