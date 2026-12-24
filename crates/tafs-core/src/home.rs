@@ -658,10 +658,10 @@ pub struct Home {
     /// doesn't read is left out, never Home.
     #[serde(default, deserialize_with = "sign_ins")]
     pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
-    /// Steps a taf handed the person in planque's hosted browser (`your_turns`), oldest first.
+    /// Steps a taf handed the person in planque's hosted browser (`your_turns`), in tafs cloud's order.
     #[serde(default, deserialize_with = "your_turns")]
     pub your_turns: Vec<crate::hands::YourTurn>,
-    /// Sends planque's hosted browser held, and those it couldn't show (`held_sends`), oldest first.
+    /// Sends planque's hosted browser held, and those it couldn't show (`held_sends`), in tafs cloud's order.
     #[serde(default, deserialize_with = "held_sends")]
     pub held_sends: Vec<crate::hands::HeldSend>,
     /// A taf's fill and click refused because it's closed on its Card (`refusals`), each read on

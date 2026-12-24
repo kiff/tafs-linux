@@ -43,12 +43,12 @@ fn with(mut v: Value, path: &[&str], to: Option<Value>) -> Value {
 }
 
 #[test]
-fn a_turn_reads_in_tafs_clouds_words_oldest_first() {
+fn a_turn_reads_in_tafs_clouds_words_and_order() {
     let home = json!({"your_turns": [turn("2026-12-16T09:02:00Z"), with(turn("2026-12-16T09:00:00Z"), &["hand"], Some(json!("hh_0")))]});
     let turns = your_turns(&home);
     assert_eq!(turns.len(), 2);
-    assert_eq!(turns[0].hand, "hh_0");
-    let t = &turns[1];
+    assert_eq!(turns[1].hand, "hh_0");
+    let t = &turns[0];
     assert_eq!(
         (t.grant.as_str(), t.hand.as_str(), t.site.as_str()),
         ("grt_1", "hh_1", "shop.example.com")
@@ -100,28 +100,25 @@ fn a_turn_with_no_words_to_draw_is_left_out() {
     }
 }
 
+/// Attack: tafs cloud lists what waits newest first, and this app sorts it again, so what has just come stands last.
 #[test]
-fn oldest_first_and_at_most_twenty() {
-    let many: Vec<Value> = (0..25)
-        .rev()
-        .map(|i| turn(&format!("2026-12-16T09:{i:02}:00Z")))
-        .collect();
-    let turns = your_turns(&json!({"your_turns": many}));
-    assert_eq!(turns.len(), MAX);
-    assert_eq!(turns[0].since, "2026-12-16T09:05:00Z");
-    assert!(turns.windows(2).all(|p| p[0].since <= p[1].since));
-    let many: Vec<Value> = (0..25)
-        .rev()
-        .map(|i| send(&format!("2026-12-16T09:{i:02}:00Z")))
-        .collect();
-    let sends = held_sends(&json!({"held_sends": many}));
-    assert_eq!(sends.len(), MAX);
-    assert!(sends.windows(2).all(|p| p[0].since <= p[1].since));
+fn they_stand_in_tafs_clouds_order_and_at_most_twenty() {
+    let at = |i: u32| format!("2026-12-16T09:{i:02}:00Z");
+    // An order no clock gives, so a sort of any kind shows.
+    let order: Vec<u32> = [24, 3, 17].into_iter().chain((0..25).rev()).collect();
+    let served: Vec<String> = order.iter().map(|i| at(*i)).collect();
+    let turns: Vec<Value> = served.iter().map(|t| turn(t)).collect();
+    let turns = your_turns(&json!({"your_turns": turns}));
+    let sends: Vec<Value> = served.iter().map(|t| send(t)).collect();
+    let sends = held_sends(&json!({"held_sends": sends}));
+    assert_eq!((turns.len(), sends.len()), (MAX, MAX));
+    assert!(turns.iter().zip(&served).all(|(t, at)| &t.since == at));
+    assert!(sends.iter().zip(&served).all(|(s, at)| &s.since == at));
 }
 
 #[test]
 fn a_held_send_and_a_notice_read_with_their_own_words() {
-    let sends = held_sends(&json!({"held_sends": [notice(), send("2026-12-16T09:00:00Z")]}));
+    let sends = held_sends(&json!({"held_sends": [send("2026-12-16T09:00:00Z"), notice()]}));
     assert_eq!(sends.len(), 2);
     let (s, n) = (&sends[0], &sends[1]);
     assert!(s.can_send() && !n.can_send());
