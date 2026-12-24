@@ -483,36 +483,39 @@ pub fn page(
         // The read count when a read was asked for, until it's done.
         let asked = std::cell::Cell::new(None::<u64>);
         let tick = tafs_core::follow::TICK;
-        let _reads = reads;
-        gtk::glib::timeout_add_local(tick, move || match weak.upgrade() {
-            Some(s) if s.parent().is_some() => {
-                if !crate::chat::seen(s.upcast_ref()) {
-                    hidden.set(true);
-                    return gtk::glib::ControlFlow::Continue;
-                }
-                if hidden.replace(false) {
-                    polls.borrow_mut().seen_again();
-                }
-                if let Some(at) = asked.get() {
-                    let st = state.borrow();
-                    if st.reads == at {
+        gtk::glib::timeout_add_local(tick, move || {
+            // Kept by the timer for as long as the page stands: what reads the page again once an act went.
+            let _reads = &reads;
+            match weak.upgrade() {
+                Some(s) if s.parent().is_some() => {
+                    if !crate::chat::seen(s.upcast_ref()) {
+                        hidden.set(true);
                         return gtk::glib::ControlFlow::Continue;
                     }
-                    asked.set(None);
-                    polls
+                    if hidden.replace(false) {
+                        polls.borrow_mut().seen_again();
+                    }
+                    if let Some(at) = asked.get() {
+                        let st = state.borrow();
+                        if st.reads == at {
+                            return gtk::glib::ControlFlow::Continue;
+                        }
+                        asked.set(None);
+                        polls
+                            .borrow_mut()
+                            .read(&st.changes, gtk::glib::random_double());
+                    }
+                    if polls
                         .borrow_mut()
-                        .read(&st.changes, gtk::glib::random_double());
+                        .tick(tick, None, gtk::glib::random_double())
+                    {
+                        asked.set(Some(state.borrow().reads));
+                        load();
+                    }
+                    gtk::glib::ControlFlow::Continue
                 }
-                if polls
-                    .borrow_mut()
-                    .tick(tick, None, gtk::glib::random_double())
-                {
-                    asked.set(Some(state.borrow().reads));
-                    load();
-                }
-                gtk::glib::ControlFlow::Continue
+                _ => gtk::glib::ControlFlow::Break,
             }
-            _ => gtk::glib::ControlFlow::Break,
         });
     }
     draw();
@@ -672,6 +675,8 @@ fn name_group(
     }
     field.connect_activate(move |_| save());
     sheet.dialog.present(Some(over));
+    // Ready to type in: with Cancel holding the keyboard, Return would close the sheet.
+    field.grab_focus();
     // A screenshot's sheet: Save tapped.
     if tap_now {
         confirm.emit_clicked();
@@ -785,4 +790,33 @@ fn add_to_group(
     sheet.column.append(&g);
     sheet.column.append(&refused);
     sheet.dialog.present(Some(over));
+}
+
+#[cfg(test)]
+mod tests {
+    /// Kept outside the timer, it's gone as soon as the page is built, and a group's new name shows only when the page next reads by
+    /// itself: up to two minutes.
+    #[test]
+    fn what_reads_the_page_again_lives_as_long_as_its_timer() {
+        let page = include_str!("people.rs");
+        let timer = page
+            .split("timeout_add_local(tick, move ||")
+            .nth(1)
+            .unwrap();
+        let first = timer.split("match weak.upgrade()").next().unwrap();
+        assert!(first.contains("let _reads = &reads;"));
+    }
+
+    /// Typed as soon as the sheet is there, the name goes into its field.
+    #[test]
+    fn a_groups_name_sheet_is_ready_to_type_in() {
+        let page = include_str!("people.rs");
+        let sheet = page.split("fn name_group(").nth(1).unwrap();
+        let shown = sheet.split("dialog.present(Some(over));").nth(1).unwrap();
+        assert!(shown
+            .split("\n}\n")
+            .next()
+            .unwrap()
+            .contains("field.grab_focus();"));
+    }
 }

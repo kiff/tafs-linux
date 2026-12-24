@@ -638,9 +638,9 @@ pub fn tint_bar(bar: &gtk::Box, color: &str) {
     name_rule(bar, &format!("#{name} {{ background-color: {color}; }}"));
 }
 
-/// A menu where nothing can be seen through a window.
-const PLAIN_MENUS: &str = "popover.background { background: @tafs_line; padding: 0; } \
-    popover.background > contents { margin: 0; border-radius: 0; box-shadow: none; border: 1px solid @tafs_line; } \
+/// A menu where nothing can be seen through a window: each colour is a solid one, since what shows through is black.
+const PLAIN_MENUS: &str = "popover.background { background: @tafs_panel; padding: 0; border: 1px solid mix(@tafs_panel, @tafs_ink, 0.15); } \
+    popover.background > contents { margin: 0; border-radius: 0; box-shadow: none; border: none; } \
     popover.background > arrow { background: none; border: none; min-height: 0; min-width: 0; } \
     tooltip.background { border-radius: 0; box-shadow: none; margin: 0; }";
 
@@ -677,6 +677,22 @@ pub fn install(display: &gtk::gdk::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app's lines are partly clear, and with no window effects what's behind a menu is black: its edge came out black.
+    #[test]
+    fn a_plain_menu_has_solid_colours() {
+        assert!(!PLAIN_MENUS.contains("tafs_line"));
+        for dark in [false, true] {
+            for name in ["panel", "ink"] {
+                let css = super::css(dark);
+                let line = css
+                    .lines()
+                    .find(|l| l.starts_with(&format!("@define-color tafs_{name} ")))
+                    .unwrap();
+                assert!(line.contains('#') || line.contains("rgb("), "{line}");
+            }
+        }
+    }
 
     /// A shadow is dark in both appearances: in the text's colour it would glow round a box in the dark.
     #[test]

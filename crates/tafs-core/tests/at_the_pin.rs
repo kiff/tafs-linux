@@ -27,7 +27,7 @@ const LINES: &[(&str, &[&str])] = &[
     ("common.try_again", &[]),
     ("common.cancel", &[]),
     ("device.linux", &[]),
-    ("pair.device_name", &["device"]),
+    ("pair.device_name_of", &["name"]),
     ("pair.view_only.title", &[]),
     ("pair.view_only.lead", &["device"]),
     ("pair.view_only.add", &["device"]),
@@ -579,11 +579,30 @@ fn every_line_at_the_pin_fills_with_no_hole_left() {
 
 #[test]
 fn the_device_is_named_in_each_language() {
-    assert_eq!(device_name(&book("en")).unwrap(), "tafs on this computer");
+    // Long names, one of pairs among them, are cut, and the line around them stays whole wherever the language puts the name.
+    let long = [
+        "x".repeat(200),
+        "x".repeat(40) + &"\u{1F5A5}".repeat(40),
+        "Reception".into(),
+    ];
     for lang in SHIPPED {
-        let name = device_name(&book(lang)).unwrap();
-        assert!((1..=64).contains(&name.chars().count()), "{lang}: {name}");
-        assert!(!name.chars().any(char::is_control));
+        let w = book(lang);
+        let around = w.get("pair.device_name_of", &[("name", "\n")]).unwrap();
+        let seen = |s: &str| s.replace(['\u{2068}', '\u{2069}', '\u{200E}', '\u{200F}'], "");
+        let (before, after) = around.split_once('\n').unwrap();
+        for computer in &long {
+            let name = device_name(&w, computer).unwrap();
+            assert!(name.encode_utf16().count() <= 64, "{lang}: {name}");
+            assert_eq!(seen(&name), name, "{lang}: nothing in it that nobody sees");
+            assert!(
+                name.starts_with(&seen(before)) && name.ends_with(&seen(after)),
+                "{lang}: {name}"
+            );
+        }
+        assert!(
+            device_name(&w, "Reception").unwrap().contains("Reception"),
+            "{lang}"
+        );
     }
 }
 

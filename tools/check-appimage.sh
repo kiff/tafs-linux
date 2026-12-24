@@ -9,6 +9,7 @@
 # - a library the app finds in neither the AppImage nor that base;
 # - an image loader that can't find its own libraries. GTK opens those at run time with no
 #   LD_LIBRARY_PATH, so each must find them by its own RUNPATH; the SVG one draws every icon;
+# - a GTK theme forced as it starts, with which libadwaita's own styles are left out;
 # - an icon GTK can't load, in any of the three screens it saves: the first screen, the sign-in,
 #   and the sample signed in, whose sidebar draws the app's own icons, then the first screen again
 #   with GTK's own renderer (GL), failing on a GL library it can't open, and once more with no GL
@@ -71,6 +72,13 @@ done
 if [ -n "$broken" ]; then
   echo "An image loader can't find its libraries by itself, so GTK can't open it:" >&2
   echo "$broken" >&2
+  exit 1
+fi
+# What the AppImage sets as it starts: with a GTK theme forced, libadwaita leaves its styles out, and a sheet is drawn with no ground.
+forced=$(GTK_THEME=Adwaita:light APPDIR="$PWD/squashfs-root" bash -c 'source "$1" >&2; echo "${GTK_THEME-}"' _ \
+  squashfs-root/apprun-hooks/linuxdeploy-plugin-gtk.sh)
+if [ -n "$forced" ]; then
+  echo "The AppImage starts with a GTK theme forced: $forced" >&2
   exit 1
 fi
 rm -rf squashfs-root

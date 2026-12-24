@@ -160,10 +160,51 @@ pub fn start_body(device_key_spki_b64: &str, device_name: &str) -> Value {
     })
 }
 
-/// The device's name in KIFF's list: "tafs on this computer", in the person's language.
-pub fn device_name(w: &WordBook) -> Result<String, WordsError> {
-    let device = w.line("device.linux")?;
-    w.get("pair.device_name", &[("device", &device)])
+/// The most KIFF takes of a device's name, in UTF-16 units, as every app counts it.
+const NAME_LIMIT: usize = 64;
+
+/// The name this computer goes by at KIFF, "tafs on Reception": it's read on other devices, the phone it asks first of all, so it
+/// says the computer's own name (`this_computer`) and never "this computer". With no control character, which KIFF refuses, and no
+/// direction mark, which nobody sees. A long name is cut to the room its line leaves, and never the line around it. With no name to
+/// read, "tafs on Linux".
+pub fn device_name(w: &WordBook, computer: &str) -> Result<String, WordsError> {
+    let seen = |s: &str| -> String {
+        s.chars()
+            .filter(|c| {
+                !c.is_control()
+                    && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
+            })
+            .collect()
+    };
+    let line =
+        |of: &str| Ok::<_, WordsError>(seen(&w.get("pair.device_name_of", &[("name", of)])?));
+    let units = |s: &str| s.encode_utf16().count();
+    let named = seen(computer);
+    let named = match named.trim() {
+        "" => "Linux",
+        name => name,
+    };
+    let mut room = NAME_LIMIT.saturating_sub(units(&line("")?));
+    let fits: String = named
+        .chars()
+        .take_while(|c| {
+            let left = room.checked_sub(c.len_utf16());
+            room = left.unwrap_or_default();
+            left.is_some()
+        })
+        .collect();
+    line(fits.trim_end())
+}
+
+/// This computer's name: the one its person gave it (`PRETTY_HOSTNAME`, as the system's settings write it), else the system's own.
+/// `machine_info` is `/etc/machine-info` as read; empty where there's none.
+pub fn this_computer(machine_info: &str, host: &str) -> String {
+    machine_info
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("PRETTY_HOSTNAME="))
+        .map(|v| v.trim().trim_matches(['"', '\'']).replace("\\", ""))
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| host.to_string())
 }
 
 /// Whether a link may be opened: https, on KIFF's own domain (`kiff.dev` or a host under it),
@@ -245,5 +286,29 @@ mod tests {
             }
         }
         assert!(read > 100, "both crates' files were read: {read}");
+    }
+
+    /// It's read on the phone, where "this computer" would point at nothing.
+    #[test]
+    fn a_computer_goes_by_its_own_name() {
+        let given = "ICON_NAME=computer-laptop\nPRETTY_HOSTNAME=\"Ana's laptop\"\n";
+        assert_eq!(this_computer(given, "ana-hp"), "Ana's laptop");
+        for none in [
+            "",
+            "ICON_NAME=x",
+            "PRETTY_HOSTNAME=",
+            "PRETTY_HOSTNAME=\"\"",
+        ] {
+            assert_eq!(this_computer(none, "ana-hp"), "ana-hp", "{none:?}");
+        }
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        for (computer, name) in [
+            ("Reception", "tafs on Reception"),
+            (" \t", "tafs on Linux"),
+            ("a\u{7}b ", "tafs on ab"),
+            ("\u{202E}ab\u{2069}", "tafs on ab"),
+        ] {
+            assert_eq!(device_name(&w, computer).unwrap(), name);
+        }
     }
 }

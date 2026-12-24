@@ -161,7 +161,8 @@ Both ways name it the same (`signin::start_body`, `pairing::Payload`):
 - this computer's device key, standard base64 of SPKI DER, P-256;
 - `"approval": "passkey"` in place of an approval key, which Linux doesn't hold, and
   `"key_store": "software"`, since the key isn't in hardware (see [keys](keys.md));
-- "tafs on this computer", in the person's language (`pair.device_name`);
+- "tafs on Reception", in the person's language (`pair.device_name_of`), by the computer's own name: the one its person gave it
+  (`PRETTY_HOSTNAME` in `/etc/machine-info`), else the system's; a computer that's signed in keeps the name it signed in with;
 - `platform: linux`, `kind: other`.
 
 The token is handed over once and never printed. Once signed in, the window opens the sidebar,

@@ -764,6 +764,11 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
             // Signed here and taken: as after the phone's yes, the screen reads what changed.
             Sent::DoneHere => {
                 set(&call, None);
+                // It's done: no "Approve" stands there any more, as if something were still to come.
+                if let Some(b) = b.upgrade() {
+                    crate::widgets::let_go(&b);
+                    b.set_visible(false);
+                }
                 if let What::Act { done, .. } = &act {
                     done();
                 }
@@ -1177,6 +1182,17 @@ mod tools_key_tests {
             Some(crate::widgets::outline("No")),
         );
         assert_eq!(short.orientation(), gtk::Orientation::Horizontal);
+    }
+
+    /// Done by this computer's own key, an act leaves no "Approve" standing: on the time zone's page it read as if something were
+    /// still to come.
+    #[test]
+    fn an_act_done_here_leaves_no_approve_behind() {
+        let app = include_str!("ask_phone.rs");
+        let here = app.split("Sent::DoneHere => {").nth(1).unwrap();
+        let here = here.split("Sent::Refused(").next().unwrap();
+        let gone = here.find("b.set_visible(false);").unwrap();
+        assert!(gone < here.find("done();").unwrap());
     }
 
     /// Attack: a card couldn't be read, somebody presses Try again, and the read brings the same answer: the page isn't drawn

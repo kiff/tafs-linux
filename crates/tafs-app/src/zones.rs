@@ -74,6 +74,9 @@ fn fetch(w: &WordBook, source: &ZonesSource, q: &str) -> Result<Vec<Zone>, Strin
     }
 }
 
+/// Each zone's check on the page, shown on the account's own.
+type Checks = Rc<RefCell<Vec<(String, gtk::Image)>>>;
+
 pub fn page(
     w: Rc<WordBook>,
     source: ZonesSource,
@@ -136,10 +139,28 @@ pub fn page(
     let refused = crate::approval::refusal_slot();
     refused.set_margin_bottom(10);
     first.append(&refused);
+    // Once a zone is taken, its row has the check at once, as on the iPad, and the account is read again.
+    let chosen = Rc::new(RefCell::new(current));
+    let checks: Checks = Rc::default();
+    let took = {
+        let (chosen, checks, refused) = (chosen.clone(), checks.clone(), refused.clone());
+        move |id: &str| -> crate::approval::Then {
+            let (chosen, checks, refused) = (chosen.clone(), checks.clone(), refused.clone());
+            let (id, home) = (id.to_string(), crate::approval::home());
+            Rc::new(move || {
+                refused.set_visible(false);
+                for (zone, check) in checks.borrow().iter() {
+                    check.set_visible(*zone == id);
+                }
+                chosen.replace(Some(id.clone()));
+                home();
+            })
+        }
+    };
     {
-        let (w, refused, here) = (w.clone(), refused.clone(), here.clone());
+        let (w, refused, here, took) = (w.clone(), refused.clone(), here.clone(), took.clone());
         use_here.connect_clicked(move |_| {
-            crate::approval::refuse(&w, mode, &choose(&here), &refused, crate::approval::home())
+            crate::approval::refuse(&w, mode, &choose(&here), &refused, took(&here))
         });
     }
     if TAP_USE_HERE.with(|t| t.replace(false)) {
@@ -169,6 +190,7 @@ pub fn page(
             while let Some(c) = list.first_child() {
                 list.remove(&c);
             }
+            checks.borrow_mut().clear();
             let s = state.borrow();
             error.set_visible(s.error.is_some());
             error.set_label(s.error.as_deref().unwrap_or(""));
@@ -186,25 +208,20 @@ pub fn page(
                 let t = one_line(&z.title, 17, 400, &["tafs-amber"]);
                 t.set_hexpand(true);
                 row.append(&t);
-                if current.as_deref() == Some(z.id.as_str()) {
-                    let check = symbol("tafs-checkmark-symbolic", 17);
-                    check.add_css_class("tafs-amber");
-                    row.append(&check);
-                }
+                let check = symbol("tafs-checkmark-symbolic", 17);
+                check.add_css_class("tafs-amber");
+                check.set_visible(chosen.borrow().as_deref() == Some(z.id.as_str()));
+                row.append(&check);
+                checks.borrow_mut().push((z.id.clone(), check));
                 // A zone is a button: choosing it would sign.
                 let b = gtk::Button::new();
                 b.set_child(Some(&row));
                 b.add_css_class("tafs-plain");
                 b.set_widget_name(&format!("zones.{}", z.id));
                 let (w, refused, id) = (w.clone(), refused.clone(), z.id.clone());
+                let took = took.clone();
                 b.connect_clicked(move |_| {
-                    crate::approval::refuse(
-                        &w,
-                        mode,
-                        &choose(&id),
-                        &refused,
-                        crate::approval::home(),
-                    )
+                    crate::approval::refuse(&w, mode, &choose(&id), &refused, took(&id))
                 });
                 list.append(&b);
             }
@@ -253,4 +270,23 @@ pub fn page(
     draw();
     crate::widgets::ground(&scroller);
     scroller.upcast()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Both presses, a zone of the list and "Use this computer's", move the check as the zone is taken. With Home read again and no
+    /// more, the page showed nothing of it.
+    #[test]
+    fn a_zone_that_is_taken_has_its_check_at_once() {
+        let page = include_str!("zones.rs").split("mod tests").next().unwrap();
+        assert_eq!(page.matches("crate::approval::refuse(").count(), 2);
+        for press in page.split("crate::approval::refuse(").skip(1) {
+            let press = press.split('}').next().unwrap();
+            assert!(press.contains(", took("), "{press}");
+        }
+        let took = page.split("let took = {").nth(1).unwrap();
+        let took = took.split("home();").next().unwrap();
+        assert!(took.contains("refused.set_visible(false);"));
+        assert!(took.contains("check.set_visible(*zone == id);"));
+    }
 }

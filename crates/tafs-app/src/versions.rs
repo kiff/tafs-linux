@@ -22,6 +22,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use tafs_core::drafts::CardShown;
 use tafs_core::sidebar::Mode;
 use tafs_core::signed::Act;
 use tafs_core::versions::{self, Offers, OpenTrial, Version, VersionState};
@@ -643,17 +644,57 @@ impl Opener {
         });
     }
 
-    /// A draft's Cards, as the owner reads them before the key (`DraftCardsView`): each Card's
-    /// lines in a panel, under "Its Card".
+    /// A draft's Cards, as the owner reads them before the key or the phone (`DraftCardsView`), under "Its Card", each in a panel:
+    /// its new ones as one, a changed one as it is now and after, and one it takes away struck through (`AgentDraft::shown`).
     fn draw_card(&self, into: &gtk::Box, draft: &tafs_core::drafts::AgentDraft) {
         while let Some(c) = into.first_child() {
             into.remove(&c);
         }
         into.append(&eyebrow(&self.l("card.its_card"), false));
-        for lines in draft.card_lines(&self.w).unwrap_or_default() {
+        for shown in draft.shown(&self.w).unwrap_or_default() {
             let p = panel(false);
-            for line in lines {
-                p.append(&text(&line, 14, 400, &["tafs-ink"]));
+            let head = |key: &str| p.append(&eyebrow(&self.l(key), false));
+            let small = |key: &str| p.append(&text(&self.l(key), 12, 600, &["tafs-dim"]));
+            let say = |lines: &[String], weight: u16, class: &str| {
+                for line in lines {
+                    p.append(&text(line, 14, weight, &[class]));
+                }
+            };
+            match &shown {
+                CardShown::New(lines) => {
+                    head("version.new_card");
+                    say(lines, 600, "tafs-ink");
+                }
+                CardShown::Changes { now, after } => {
+                    head("version.changes_card");
+                    small("version.now");
+                    say(now, 400, "tafs-soft");
+                    small("version.after");
+                    say(after, 600, "tafs-ink");
+                }
+                CardShown::Unchanged(lines) => {
+                    head("version.unchanged");
+                    say(lines, 400, "tafs-soft");
+                }
+                CardShown::Removes(lines) => {
+                    head("version.removes_card");
+                    for line in lines {
+                        let gone = text(line, 14, 400, &["tafs-soft"]);
+                        let struck = gtk::pango::AttrList::new();
+                        if let Some(was) = gone.attributes() {
+                            was.attributes().into_iter().for_each(|a| struck.insert(a));
+                        }
+                        struck.insert(gtk::pango::AttrInt::new_strikethrough(true));
+                        gone.set_attributes(Some(&struck));
+                        p.append(&gone);
+                    }
+                    p.append(&text(
+                        &self.l("version.cant_any_more"),
+                        12,
+                        400,
+                        &["tafs-dim"],
+                    ));
+                }
             }
             into.append(&p);
         }
@@ -811,7 +852,7 @@ impl Opener {
                     self.finish_card((sw.n, draft), &b, &v, &slot, body);
                 } else {
                     let (me, n, slot, body) = (self.clone(), sw.n, slot.clone(), body.clone());
-                    b.connect_clicked(move |b| me.install_version(b, n, false, &slot, &body));
+                    b.connect_clicked(move |b| me.finish(b, n, &slot, &body));
                 }
                 buttons.append(&b);
             }
@@ -893,6 +934,21 @@ impl Opener {
         }
         p.append(&slot);
         body.append(&p);
+    }
+
+    /// Finish, for a switch with no Card to wait for. The versions are looked at first: one that's live by now, after a yes that took
+    /// longer than it was waited for, is shown so, and nobody is asked for it again.
+    fn finish(self: &Rc<Self>, b: &gtk::Button, n: i64, slot: &gtk::Box, body: &gtk::Box) {
+        b.set_sensitive(false);
+        let (me, b, slot, body) = (self.clone(), b.clone(), slot.clone(), body.clone());
+        glib::spawn_future_local(async move {
+            let now = read(&me.w, &me.source, &me.taf.id).await;
+            if matches!(&now, Read::Got(g) if g.0.came_of_yes(n, false)) {
+                return me.draw(&body, now);
+            }
+            b.set_sensitive(true);
+            me.install_version(&b, n, false, &slot, &body);
+        });
     }
 
     /// Finish, for a switch that waits for its version's Card: the Card is read from KIFF and drawn here, and the press asks for
@@ -1686,4 +1742,26 @@ fn ask(
         }
     });
     a.present(Some(over));
+}
+
+#[cfg(test)]
+mod tests {
+    /// A yes can take longer than it's waited for, and then "Finish" stands over a version that's live by now: with the versions
+    /// not read first, its person was asked for a second yes that nothing needs.
+    #[test]
+    fn finish_looks_before_it_asks() {
+        let page = include_str!("versions.rs")
+            .split("mod tests")
+            .next()
+            .unwrap();
+        assert_eq!(page.matches("me.finish(b, n, &slot, &body)").count(), 1);
+        // Asked for as it's pressed in one place alone: Install, on a version that isn't under way.
+        assert_eq!(page.matches("move |b| me.install_version(").count(), 1);
+        let finish = page.split("fn finish(").nth(1).unwrap();
+        let finish = finish.split("\n    }\n").next().unwrap();
+        let at = |what: &str| finish.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(at("read(&me.w") < at("came_of_yes(n, false)"));
+        assert!(at("came_of_yes(n, false)") < at("return me.draw("));
+        assert!(at("return me.draw(") < at("me.install_version("));
+    }
 }

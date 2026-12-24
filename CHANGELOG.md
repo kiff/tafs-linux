@@ -3,6 +3,16 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.31
+
+- **A sheet has its ground.** The AppImage's start script forced a GTK theme, and libadwaita then left its own styles out: a sheet's words stood on the page behind it. The line is taken out as the file is packed, and a file that starts with a theme forced is refused before it's a draft.
+- **A version's Card is drawn as it is now and after.** A changed Card says both, a new one is said to be new, and what the version takes away is struck through, with a line that the taf can't do it any more. A Card that goes and whose terms didn't come is said too, and such a version isn't asked for here.
+- **A computer goes by its own name on the phone that it asks:** "tafs on Reception", where "tafs on this computer" pointed at nothing. The name its person gave it, else the system's, cut to KIFF's limit, with no control character and no direction mark in it. It's sent as somebody signs in or pairs, so a computer that's signed in keeps the old one until then.
+- **Finish on a version that's live by now asks nobody.** The versions are looked at first.
+- **What's done here is seen here at once.** A time zone has its check as it's taken, with no grey "Approve" left under it. People & groups is read again as soon as a change is saved: what was to do that was let go as the page was built, so a group's new name came with the page's own timer.
+- **A menu's edge is no longer black** on a desktop with no window effects: its colour was partly clear, over black.
+- **A group's name can be typed as its sheet opens.** Cancel held the keyboard, so Return closed the sheet.
+
 ## v1.2.30
 
 - **What KIFF leaves to a computer's own key is signed here.** A press on its own screen is asked of the phone, and where KIFF answers `go_on: sign` to that very request, this computer's device key signs it, once. Any other answer leaves it as it was, and nothing that KIFF keeps on the phone can be signed here.
