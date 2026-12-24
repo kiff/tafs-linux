@@ -6,6 +6,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 ## v1.2.29
 
 - **One door for every signature this computer can't give.** Whatever is pressed, on any screen, is asked of the phone from there. KIFF says whether it may be asked, and with a refusal how else it goes on (`go_on`), and the app's own lists of what may and may never be asked are gone. An act that's done on the phone says so and names its screen.
+- **A press asks anew.** A pause that's over, or a phone added since, no longer leaves the button saying the old refusal. A paused computer says how the pause is ended on the phone, with Ask again beside it.
+- **What the phone did is seen here.** Every screen reads itself again once the phone gave its yes, and several people a taf is shared with are asked for one after the other, where only the first was.
 - **An app's sign-in opens in this computer's browser,** by a tap and with no signature, where planque's grant says that signing in gives nothing by itself (`sign_in_tap`). Its link back is taken once, for that account and that connection, in the session that opened it, within the hour. What a taf may do there is still signed with its Card.
 - **What a press answers is brought into view.** Under the window's edge, a button seemed to do nothing.
 - **Home is read side by side,** at most six of the tafs' own reads at a time: 47 seconds became 13 on an account of some fifty tafs, once each. A chat that moves no longer begins that read anew, so a taf just set up can be opened sooner.

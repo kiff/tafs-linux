@@ -63,6 +63,7 @@ pub fn ask_box(w: &Rc<WordBook>, act: PhoneAsk, languages: Vec<String>) -> gtk::
 pub fn act_box(
     w: &Rc<WordBook>,
     act: &Act,
+    more: bool,
     done: Rc<dyn Fn()>,
     languages: Vec<String>,
 ) -> Option<gtk::Box> {
@@ -71,13 +72,20 @@ pub fn act_box(
     }
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
     b.set_widget_name("approval.ask-phone");
+    // It has more to do beside what's signed (a removed taf's Cards go first), which the phone wouldn't: it's done there whole.
+    if more {
+        let line = asks::on_the_phone(w, act)?;
+        b.append(&crate::widgets::text(&line, 14, 400, &[]));
+        return Some(b);
+    }
     let what = What::Act {
         act: act.clone(),
         done,
     };
     draw(&b, w, &what, &languages);
-    // One that's under way already goes on, and isn't asked twice.
-    if now_of(&call_of(&what)).is_none() {
+    // One that's under way goes on, and isn't asked twice. One that ended or was refused is asked anew: a pause may be over
+    // since, or a phone added.
+    if !now_of(&call_of(&what)).is_some_and(|a| a.under_way(chrono::Utc::now())) {
         send(b.downgrade(), w.clone(), what, languages);
     }
     Some(b)
@@ -396,6 +404,11 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
     if let Some(line) = &line {
         said.append(line);
     }
+    if let Some(how) = &shown.how {
+        let l = crate::widgets::text(how, 13, 400, &["tafs-soft"]);
+        l.set_widget_name(&act.name("held.ask-how", "coach-tools.ask-how"));
+        said.append(&l);
+    }
     if let (Some(wait), Some(HeldAsk::Asked(asked))) = (&shown.wait, &ask) {
         let l = crate::widgets::text(wait, 13, 400, &["tafs-soft"]);
         l.set_widget_name(&act.name("held.ask-wait-left", "coach-tools.ask-wait-left"));
@@ -473,29 +486,50 @@ fn pressed(
     });
 }
 
+/// A card's own width in Coach's panel at its least (390 px), its margins and edges taken off.
+const NARROWEST: i32 = 322;
+
 /// Approve, and Decline beside it, at one height, from the card's start.
 pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    const APART: i32 = 10;
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, APART);
     row.add_css_class("tafs-answers");
     row.set_halign(gtk::Align::Start);
-    for button in [approve, decline].into_iter().flatten() {
-        button.set_hexpand(false);
-        button.set_halign(gtk::Align::Fill);
-        // An app's name can make the words longer than the panel is wide: they take a second line, and never push the panel past
-        // the window's edge.
-        if let Some(words) = button.child().and_downcast::<gtk::Label>() {
-            words.set_wrap(true);
-            // A server of somebody's own is named by its address, one long word: that one is broken, and never a word of ours.
-            if words
-                .label()
-                .split_whitespace()
-                .any(|w| w.chars().count() > 24)
-            {
-                words.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    let buttons: Vec<gtk::Button> = [approve, decline].into_iter().flatten().collect();
+    // An app's name can make the words longer than the panel is wide: they take a second line, and never push the panel past
+    // the window's edge. Words that nothing can break, a server's address or a language written without spaces, are broken
+    // anywhere, and only where the two don't fit otherwise: the longer of the two, so that a short "Decline" stays whole.
+    // Measured, since a letter's width is the font's, and on a copy: GTK keeps the first width it was asked for.
+    let words = |b: &gtk::Button| b.child().and_downcast::<gtk::Label>();
+    for l in buttons.iter().filter_map(words) {
+        l.set_wrap(true);
+        l.set_justify(gtk::Justification::Center);
+    }
+    let least: Vec<i32> = buttons
+        .iter()
+        .map(|b| {
+            let copy = gtk::Button::with_label(&words(b).map(|l| l.label()).unwrap_or_default());
+            copy.set_css_classes(
+                &b.css_classes()
+                    .iter()
+                    .map(|c| c.as_str())
+                    .collect::<Vec<_>>(),
+            );
+            if let Some(l) = words(&copy) {
+                l.set_wrap(true);
             }
-            words.set_justify(gtk::Justification::Center);
+            copy.measure(gtk::Orientation::Horizontal, -1).0
+        })
+        .collect();
+    let tight = least.iter().sum::<i32>() + APART > NARROWEST;
+    let half = (NARROWEST - APART) / 2;
+    for (b, least) in buttons.iter().zip(least) {
+        b.set_hexpand(false);
+        b.set_halign(gtk::Align::Fill);
+        if let Some(l) = words(b).filter(|_| tight && least > half) {
+            l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         }
-        row.append(&button);
+        row.append(b);
     }
     row
 }
@@ -1049,8 +1083,6 @@ mod tools_key_tests {
     #[gtk::test]
     fn a_cards_answers_fit_the_narrowest_chat_in_every_language() {
         use tafs_core::words::WordBook;
-        // A card's own width in Coach's panel at its least (390 px), its margins and edges taken off.
-        const CARD: i32 = 322;
         let root = WordBook::default_root();
         let mut read = 0;
         for lang in std::fs::read_dir(&root).unwrap().flatten() {
@@ -1071,10 +1103,13 @@ mod tools_key_tests {
             let decline = w.line("coach.approval.decline").unwrap();
             let server = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6.lambda-url.eu-west-1.example.net";
             let own = w.get("connect.v2.sign_in_to", &[("app", server)]).unwrap();
+            // Khmer's words have no spaces, and another computer's font draws them wider than this one's.
+            let unspaced = "\u{1785}\u{17bc}\u{179b}".repeat(30);
             for open in [
                 crate::widgets::outline(&again),
                 crate::widgets::primary(&first),
                 crate::widgets::primary(&own),
+                crate::widgets::primary(&unspaced),
             ] {
                 let row = answers(Some(open), Some(crate::widgets::outline(&decline)));
                 // The refusal's own words stay whole beside it.
@@ -1082,7 +1117,7 @@ mod tools_key_tests {
                 let no = no.child().and_downcast::<gtk::Label>().unwrap();
                 assert_eq!(no.wrap_mode(), gtk::pango::WrapMode::Word, "{lang}");
                 let (least, ..) = row.measure(gtk::Orientation::Horizontal, -1);
-                assert!(least <= CARD, "{lang}: {least} px");
+                assert!(least <= NARROWEST, "{lang}: {least} px");
             }
         }
         assert!(read >= 44, "{read} languages");

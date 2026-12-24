@@ -165,6 +165,30 @@ struct State {
     read: Read,
 }
 
+/// Each change signed in its turn, by the key or on the phone, and `done` once the last went. One that isn't given stops there:
+/// what went before it stands, and the sheet says why.
+fn each(
+    w: &WordBook,
+    mode: Mode,
+    mut acts: std::collections::VecDeque<tafs_core::signed::Act>,
+    what: Option<String>,
+    slot: &gtk::Box,
+    done: crate::approval::Then,
+) {
+    let Some(act) = acts.pop_front() else {
+        return done();
+    };
+    let next: crate::approval::Then = {
+        let (w, what, slot) = (w.clone(), what.clone(), slot.downgrade());
+        Rc::new(move || {
+            if let Some(slot) = slot.upgrade() {
+                each(&w, mode, acts.clone(), what.clone(), &slot, done.clone());
+            }
+        })
+    };
+    crate::approval::refuse_as(w, mode, &act, what, slot, next);
+}
+
 /// `ShareTafSheet`: Share {taf}, in two steps. One: who uses it, each group (its people under it)
 /// and each person, picked with a circle; Next once something changed. Two: who gets it and what
 /// that means; Share there is signed, so its tap says this computer can't approve and sends
@@ -225,6 +249,15 @@ pub fn sheet(
         chosen: vec![],
         read: Read::default(),
     }));
+    let close: crate::approval::Then = {
+        let dialog = dialog.downgrade();
+        Rc::new(move || {
+            if let Some(d) = dialog.upgrade() {
+                d.close();
+            }
+        })
+    };
+    let close2 = close.clone();
     let draw: Rc<RefCell<Option<Draw>>> = Rc::default();
     let redraw = {
         let draw = draw.clone();
@@ -425,12 +458,10 @@ pub fn sheet(
                 redraw();
                 return;
             }
-            // `save`: one Face ID for every change on the iPad. Here the first of them says this
-            // computer can't approve, and none is sent.
+            // `save`: one Face ID for every change on the iPad. Here each is asked in its turn, and the sheet closes after the last.
             let s = state.borrow();
-            if let Some(act) = tafs_core::share::acts(&agent, &s.had, &s.chosen).first() {
-                crate::approval::refuse_as(&w, mode, act, what.clone(), &refused);
-            }
+            let acts = tafs_core::share::acts(&agent, &s.had, &s.chosen);
+            each(&w, mode, acts.into(), what.clone(), &refused, close.clone());
         });
     }
     redraw();
@@ -460,15 +491,18 @@ pub fn sheet(
                 );
             }
             s.step = 2;
-            let act = tafs_core::share::acts(&agent, &s.had, &s.chosen)
-                .into_iter()
-                .next();
+            let acts = tafs_core::share::acts(&agent, &s.had, &s.chosen);
             drop(s);
             redraw2();
             // And Share tapped: the can't-approve line, nothing sent.
-            if let Some(act) = act {
-                crate::approval::refuse_as(&w, mode, &act, what.clone(), &refused);
-            }
+            each(
+                &w,
+                mode,
+                acts.into(),
+                what.clone(),
+                &refused,
+                close2.clone(),
+            );
         }
     });
 }

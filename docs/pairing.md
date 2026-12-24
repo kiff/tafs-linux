@@ -97,6 +97,8 @@ A `phone` session approves nothing here, but it may ask the phone that paired it
   isn't an ask. Each read goes to that ask's own path, and an
   answer about another ask, or a failed read, is no answer: the wait goes on, never shown as done.
   A `401` ends the session.
+- **A pause** says how it's ended (`approval.ask_paused_how`: Devices in tafs on the phone), with Ask again beside it, so the card
+  isn't a dead end once it's lifted.
 - **Which held calls offer it** (`CardLines::asks_phone`): only one KIFF serves as `askable: true` on
   `GET /v1/me/card-exceptions`, read whole, with its id and accounting version. KIFF says why not in
   `askable_reason` (`not_held`, `expired`, `not_approvable_once`, `install`, `phone_only`, `unchecked`), and

@@ -898,7 +898,6 @@ fn the_panel_takes_the_buttons_place_only_once_the_phone_is_asked() {
     for ask in [
         HeldAsk::Sending,
         HeldAsk::Failed("No connection.".into()),
-        HeldAsk::Refused(Refused::Paused, String::new()),
         held(Status::Cancelled, "Pixel 9"),
         held(Status::Ended, "Pixel 9"),
     ] {
@@ -1020,14 +1019,58 @@ fn this_computers_own_cancel_puts_the_card_back_as_it_was() {
 }
 
 #[test]
-fn a_pause_says_so_and_offers_no_way_to_ask_from_here() {
+fn a_pause_says_how_its_ended_and_asks_again_once_it_is() {
     let s = shown_at(Some(&HeldAsk::Refused(Refused::Paused, String::new())));
     assert!(s
         .line
         .as_deref()
         .unwrap()
         .starts_with("This computer can't ask your phone for now."));
-    assert!(!s.asks && !s.ask_again);
+    assert!(s.how.unwrap().contains("Let this computer ask again"));
+    assert!(!s.asks && s.ask_again && s.in_place);
+}
+
+/// Attack: an ask was refused for a pause, or there was no phone; that's mended on the phone, and the same button says the
+/// old refusal for good. Only an ask that's on its way or may have been answered isn't sent anew.
+#[test]
+fn a_press_asks_anew_unless_an_ask_is_under_way() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T17:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let HeldAsk::Asked(open) = held(Status::Open, "Pixel 9") else {
+        unreachable!()
+    };
+    let end = chrono::DateTime::parse_from_rfc3339(&open.expires_at)
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let before = end - chrono::Duration::seconds(30);
+    assert!(HeldAsk::Sending.under_way(now));
+    assert!(HeldAsk::Unread(open.clone(), "Offline.".into()).under_way(now));
+    assert!(HeldAsk::Asked(open.clone()).under_way(before));
+    assert!(!HeldAsk::Asked(open).under_way(end + chrono::Duration::hours(1)));
+    use crate::go_on::GoOn;
+    for r in [
+        Refused::Paused,
+        Refused::NoPhone,
+        Refused::GoesOn(GoOn::NotYet),
+        Refused::NotAskable,
+    ] {
+        assert!(!HeldAsk::Refused(r, String::new()).under_way(now), "{r:?}");
+    }
+    for s in [Status::Done, Status::Declined, Status::Expired] {
+        assert!(!held(s, "Pixel 9").under_way(before), "{s:?}");
+    }
+}
+
+/// A taf's removal takes its Cards with it, which the phone's yes alone wouldn't: it's named, and not asked.
+#[test]
+fn an_act_with_more_to_do_says_where_on_the_phone_its_done() {
+    let act = Act::RemoveTaf { taf: "t".into() };
+    let line = on_the_phone(&words(), &act).unwrap();
+    assert!(
+        line.starts_with("This is done on your phone, in "),
+        "{line}"
+    );
 }
 
 #[test]

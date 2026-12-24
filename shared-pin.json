@@ -1,6 +1,6 @@
 {
   "repo": "kiff/tafs",
-  "commit": "5143cb6fa0355f3e495979b6be57925a8821ad1f",
+  "commit": "7242da1258e31cabc07ba9226c5bc23f713bb307",
   "paths": [
     "app/hosts.json",
     "app/strings",

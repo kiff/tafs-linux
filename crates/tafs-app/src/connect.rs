@@ -122,6 +122,17 @@ pub(crate) struct Ctx {
 }
 
 impl Ctx {
+    /// The connections read again once an act went, by the key here or on the phone, for as long as the page stands.
+    pub(crate) fn again(self: &Rc<Self>) -> crate::approval::Then {
+        let ctx = Rc::downgrade(self);
+        Rc::new(move || {
+            let reread = ctx.upgrade().and_then(|c| c.reread.borrow().clone());
+            if let Some(f) = reread {
+                f();
+            }
+        })
+    }
+
     pub(crate) fn mode(&self) -> Mode {
         self.source.mode()
     }
@@ -489,7 +500,7 @@ pub fn page(
                 entry: app.entry.clone(),
                 taf,
             };
-            crate::approval::refuse(&ctx.w, ctx.mode(), &act, &refused);
+            crate::approval::refuse(&ctx.w, ctx.mode(), &act, &refused, ctx.again());
             refused_panel.set_visible(refused.get_visible());
         })
     };

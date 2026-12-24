@@ -1501,7 +1501,7 @@ fn ask_discard(
                 what.clone(),
                 vec![],
                 &slot,
-                Some(Rc::new(reread_home)),
+                Rc::new(reread_home),
             );
         }
     });

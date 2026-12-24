@@ -794,7 +794,7 @@ pub fn offers_again(status: Status) -> bool {
 }
 
 /// The line for an ask KIFF didn't take, where it has its own: a pause, which only the phone
-/// lifts (no Ask again), or no phone to ask.
+/// lifts, or no phone to ask.
 pub fn refused_key(refused: Refused) -> Option<&'static str> {
     match refused {
         Refused::Paused => Some("approval.ask_paused"),
@@ -838,6 +838,18 @@ pub enum HeldAsk {
     Unread(Asked, String),
 }
 
+impl HeldAsk {
+    /// On its way, or with the phone still: the same act pressed again waits on this one. An ask that couldn't be read may
+    /// have been approved, so it's read again and never sent twice.
+    pub fn under_way(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        match self {
+            HeldAsk::Sending | HeldAsk::Unread(..) => true,
+            HeldAsk::Asked(a) => !a.status.is_over() && !past_grace(a, now),
+            HeldAsk::Refused(..) | HeldAsk::Failed(_) => false,
+        }
+    }
+}
+
 /// What the card shows for its ask: a line (who it went to, or how it ended), the countdown under
 /// it, and which buttons stand: "Approve once" that sends it (`asks`, off while
 /// `busy`), Cancel while it's open, and "Ask again" after a decline or no answer.
@@ -849,6 +861,8 @@ pub struct Shown {
     pub busy: bool,
     pub cancel: bool,
     pub ask_again: bool,
+    /// Under a pause's line: how the person ends it on their phone.
+    pub how: Option<String>,
     /// Reads the same ask once more; it sends none.
     pub check_again: bool,
     /// The phone's yes: said as done.
@@ -865,6 +879,12 @@ pub struct Shown {
 /// again.
 pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::Utc>) -> Shown {
     shown_for(w, ask, now, None)
+}
+
+/// Where on the phone `act` is done, for one this computer doesn't ask for.
+pub fn on_the_phone(w: &WordBook, act: &Act) -> Option<String> {
+    let place = w.line(act.place_key()).ok()?;
+    GoOn::OnPhone.line(w, &place).ok().flatten()
 }
 
 /// [`shown`] for any act pressed on its own screen. Where KIFF says that it isn't asked for, the line says where it's done,
@@ -939,6 +959,14 @@ pub fn shown_for(
                 ..Shown::default()
             }
         }
+        // Lifted on the phone, the same ask can go: with no way to ask again, the card would stay a dead end.
+        Some(HeldAsk::Refused(Refused::Paused, phone)) => Shown {
+            line: phone_line(w, "approval.ask_paused", phone),
+            how: w.line("approval.ask_paused_how").ok(),
+            ask_again: true,
+            in_place: true,
+            ..Shown::default()
+        },
         Some(HeldAsk::Refused(refused, phone)) => match refused_key(*refused) {
             Some(key) => Shown {
                 line: phone_line(w, key, phone),

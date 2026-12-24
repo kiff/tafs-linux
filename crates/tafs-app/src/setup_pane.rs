@@ -267,6 +267,7 @@ fn draw(
                     grant: grant.clone(),
                 },
                 &slot2,
+                crate::approval::home(),
             )
         });
         p.append(&b);
@@ -413,7 +414,7 @@ fn ask_remove(
                 what.clone(),
                 cards.clone(),
                 &slot,
-                Some(std::rc::Rc::new(crate::shell::reread_home)),
+                std::rc::Rc::new(crate::shell::reread_home),
             );
         }
     });
@@ -766,7 +767,13 @@ fn app_sheet(
     let refuse = |act: tafs_core::signed::Act| {
         let (w, slot) = (w.clone(), slot.clone());
         move || {
-            crate::approval::refuse(&w, tafs_core::sidebar::Mode::Kiff, &act, &slot);
+            crate::approval::refuse(
+                &w,
+                tafs_core::sidebar::Mode::Kiff,
+                &act,
+                &slot,
+                crate::approval::home(),
+            );
         }
     };
     let first = section(None);
@@ -1092,7 +1099,7 @@ fn disconnect_question(
                     Some(what.clone()),
                     vec![],
                     &slot,
-                    Some(then.clone()),
+                    then.clone(),
                 );
             }
         });
@@ -1220,7 +1227,7 @@ fn check_unused(
                 Some(ask.unused.confirm_title.clone()),
                 vec![],
                 &ask.slot,
-                Some(ask.then.clone()),
+                ask.then.clone(),
             ),
             Ok(c) => {
                 say(c

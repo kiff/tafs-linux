@@ -277,6 +277,21 @@ impl Waiting {
     }
 }
 
+/// A link that came back, held against the one sign-in that waits: its code, and the sign-in taken out, so the same link says
+/// nothing a second time. One past its hour is put away, and any other link leaves what waits as it was.
+pub fn take<T>(
+    away: &mut Option<T>,
+    waiting: impl Fn(&T) -> &Waiting,
+    link: &str,
+    now: Instant,
+) -> Option<(T, String)> {
+    if away.as_ref().is_some_and(|w| waiting(w).expired(now)) {
+        *away = None;
+    }
+    let code = waiting(away.as_ref()?).code(link, now)?;
+    away.take().map(|w| (w, code))
+}
+
 /// Whether a link the desktop handed the app is planque's return from an app's sign-in page.
 pub fn is_return(link: &str) -> bool {
     url::Url::parse(link).is_ok_and(|u| {
@@ -493,6 +508,28 @@ mod tests {
             read(502, json!({"error": no, "code": "vendor_refused_client"})),
             Opened::No(Some(no.into()))
         );
+    }
+
+    /// Attack: the browser is told to open the same link twice, or another account's link comes first and uses up the sign-in.
+    #[test]
+    fn a_link_back_is_taken_once_and_anothers_leaves_the_sign_in_waiting() {
+        let now = Instant::now();
+        let link = |tenant: &str| {
+            format!(
+                "tafs://planque/signed-in?tenant={tenant}&grant={}&confirm={}",
+                tap().grant,
+                "c".repeat(32)
+            )
+        };
+        let mut away = Some(("Notion", Waiting::new(tap(), "t_1", now)));
+        let mut back = |l: &str, at| take(&mut away, |w| &w.1, l, at).map(|(w, c)| (w.0, c));
+        assert_eq!(back(&link("t_2"), now), None);
+        assert_eq!(back("https://planque/signed-in", now), None);
+        assert_eq!(back(&link("t_1"), now), Some(("Notion", "c".repeat(32))));
+        assert_eq!(back(&link("t_1"), now), None);
+        let mut late = Some(Waiting::new(tap(), "t_1", now));
+        let after = now + LIFETIME + std::time::Duration::from_secs(1);
+        assert!(take(&mut late, |w| w, &link("t_1"), after).is_none() && late.is_none());
     }
 
     #[test]

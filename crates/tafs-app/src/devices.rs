@@ -103,6 +103,16 @@ pub fn page(w: Rc<WordBook>, source: DevicesSource, back: Rc<dyn Fn()>) -> gtk::
     // again once one was, set below with the source.
     let key_refused = crate::approval::refusal_slot();
     let read_passkeys: ReadAgain = Rc::new(RefCell::new(None));
+    let read_devices: ReadAgain = Rc::new(RefCell::new(None));
+    let then: crate::approval::Then = {
+        let reads = Rc::downgrade(&read_devices);
+        Rc::new(move || {
+            let load = reads.upgrade().and_then(|r| r.borrow().clone());
+            if let Some(load) = load {
+                load();
+            }
+        })
+    };
     let draw: Rc<dyn Fn()> = {
         let (w, list, state, refused, refused_panel, key_refused, read_passkeys) = (
             w.clone(),
@@ -169,8 +179,9 @@ pub fn page(w: Rc<WordBook>, source: DevicesSource, back: Rc<dyn Fn()>) -> gtk::
                     out.set_widget_name(&format!("devices.sign-out.{}", d.id));
                     let (w, refused, refused_panel) =
                         (w.clone(), refused.clone(), refused_panel.clone());
+                    let then = then.clone();
                     let ask: Rc<dyn Fn(&gtk::Widget)> = Rc::new(move |over: &gtk::Widget| {
-                        sign_out(&w, mode, &q, over, &refused, &refused_panel)
+                        sign_out(&w, mode, &q, over, &refused, &refused_panel, then.clone())
                     });
                     {
                         let ask = ask.clone();
@@ -294,63 +305,69 @@ pub fn page(w: Rc<WordBook>, source: DevicesSource, back: Rc<dyn Fn()>) -> gtk::
             );
             let (words, token, languages) = ((*w).clone(), token.clone(), languages.clone());
             let (state, draw) = (state.clone(), draw.clone());
-            gtk::glib::spawn_future_local(async move {
-                let read = gtk::gio::spawn_blocking(move || {
-                    let why = |why: String| {
-                        words
-                            .get("settings.devices.not_loaded", &[("why", &why)])
-                            .unwrap_or(why)
-                    };
-                    let a = crate::kiff::devices(&token, &languages)
-                        .map_err(|e| why(e.words(&words).unwrap_or_default()))?;
-                    if !(200..300).contains(&a.status) {
-                        return Err(why(tafs_core::signin::refusal(&a, Some(&words))
-                            .words(&words)
-                            .unwrap_or_default()));
-                    }
-                    let devices = Device::read_all(&a.body).ok_or_else(|| {
-                        why(tafs_core::signin::plain_words(&words, 200).unwrap_or_default())
-                    })?;
-                    let passkeys = passkeys_read(&token, &languages, &words);
-                    // The person's role on the account (`/v1/me`'s `member_role`); none read, no
-                    // Remove, as the iPad's `canAddPasskey` with no role.
-                    let role = crate::kiff::me(&token, &languages)
-                        .ok()
-                        .and_then(|a| tafs_core::account::Account::read(&a).ok())
-                        .and_then(|a| a.member_role);
-                    // The session approves with this computer's security key (`can_approve`).
-                    let kept = crate::store::load(chrono::Utc::now().timestamp());
-                    let approves = crate::key_approval::can_approve(
-                        kept.as_ref(),
-                        &tafs_core::signed::Act::RemovePasskey {
-                            passkey: String::new(),
-                        },
-                    );
-                    Ok((devices, passkeys, role, approves))
-                })
-                .await
-                .unwrap_or_else(|_| Err(String::new()));
-                {
-                    let mut s = state.borrow_mut();
-                    match read {
-                        Ok((d, passkeys, role, approves)) => {
-                            s.devices = d;
-                            s.error = None;
-                            s.role = role;
-                            s.approves = approves;
-                            match passkeys {
-                                Ok(p) => {
-                                    s.passkeys = Some(p);
-                                    s.passkeys_error = None;
-                                }
-                                Err(e) => s.passkeys_error = Some(e),
-                            }
+            let load: Rc<dyn Fn()> = Rc::new(move || {
+                let (words, token, languages) = (words.clone(), token.clone(), languages.clone());
+                let (state, draw) = (state.clone(), draw.clone());
+                gtk::glib::spawn_future_local(async move {
+                    let read = gtk::gio::spawn_blocking(move || {
+                        let why = |why: String| {
+                            words
+                                .get("settings.devices.not_loaded", &[("why", &why)])
+                                .unwrap_or(why)
+                        };
+                        let a = crate::kiff::devices(&token, &languages)
+                            .map_err(|e| why(e.words(&words).unwrap_or_default()))?;
+                        if !(200..300).contains(&a.status) {
+                            return Err(why(tafs_core::signin::refusal(&a, Some(&words))
+                                .words(&words)
+                                .unwrap_or_default()));
                         }
-                        Err(e) => s.error = Some(e),
+                        let devices = Device::read_all(&a.body).ok_or_else(|| {
+                            why(tafs_core::signin::plain_words(&words, 200).unwrap_or_default())
+                        })?;
+                        let passkeys = passkeys_read(&token, &languages, &words);
+                        // The person's role on the account (`/v1/me`'s `member_role`); none read, no
+                        // Remove, as the iPad's `canAddPasskey` with no role.
+                        let role = crate::kiff::me(&token, &languages)
+                            .ok()
+                            .and_then(|a| tafs_core::account::Account::read(&a).ok())
+                            .and_then(|a| a.member_role);
+                        // The session approves with this computer's security key (`can_approve`).
+                        let kept = crate::store::load(chrono::Utc::now().timestamp());
+                        let approves = crate::key_approval::can_approve(
+                            kept.as_ref(),
+                            &tafs_core::signed::Act::RemovePasskey {
+                                passkey: String::new(),
+                            },
+                        );
+                        Ok((devices, passkeys, role, approves))
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err(String::new()));
+                    {
+                        let mut s = state.borrow_mut();
+                        match read {
+                            Ok((d, passkeys, role, approves)) => {
+                                s.devices = d;
+                                s.error = None;
+                                s.role = role;
+                                s.approves = approves;
+                                match passkeys {
+                                    Ok(p) => {
+                                        s.passkeys = Some(p);
+                                        s.passkeys_error = None;
+                                    }
+                                    Err(e) => s.passkeys_error = Some(e),
+                                }
+                            }
+                            Err(e) => s.error = Some(e),
+                        }
                     }
-                }
-                draw();
+                    draw();
+                });
             });
+            load();
+            *read_devices.borrow_mut() = Some(load);
             // `refreshPasskeys`, once a passkey was removed: only the newest read's list is kept.
             let (words, token, languages, state, draw) = again;
             *read_passkeys.borrow_mut() = Some(Rc::new(move || {
@@ -387,6 +404,10 @@ pub fn page(w: Rc<WordBook>, source: DevicesSource, back: Rc<dyn Fn()>) -> gtk::
         }
     }
     draw();
+    // Kept for as long as the page stands.
+    scroller.connect_destroy(move |_| {
+        read_devices.take();
+    });
     crate::widgets::ground(&scroller);
     scroller.upcast()
 }
@@ -400,6 +421,7 @@ fn sign_out(
     over: &gtk::Widget,
     refused: &gtk::Box,
     refused_panel: &gtk::Box,
+    then: crate::approval::Then,
 ) {
     let ask = adw::AlertDialog::new(Some(&q.title), None);
     ask.add_response("cancel", &q.cancel);
@@ -416,7 +438,14 @@ fn sign_out(
     );
     ask.connect_response(None, move |_, response| {
         if response == "sign-out" {
-            crate::approval::refuse_as(&w, mode, &act, Some(prompt.clone()), &refused);
+            crate::approval::refuse_as(
+                &w,
+                mode,
+                &act,
+                Some(prompt.clone()),
+                &refused,
+                then.clone(),
+            );
             refused_panel.set_visible(refused.get_visible());
         }
     });
@@ -479,7 +508,14 @@ fn remove_passkey(
         let kept = crate::store::load(chrono::Utc::now().timestamp())
             .filter(|k| crate::key_approval::can_approve(Some(k), &act));
         let Some(kept) = kept else {
-            crate::approval::refuse_as(&w, mode, &act, Some(prompt.clone()), &refused);
+            crate::approval::refuse_as(
+                &w,
+                mode,
+                &act,
+                Some(prompt.clone()),
+                &refused,
+                read_again.clone().unwrap_or_else(crate::approval::home),
+            );
             return;
         };
         let (passkey, state, read_again) = (passkey.clone(), state.clone(), read_again.clone());

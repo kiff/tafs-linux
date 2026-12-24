@@ -138,8 +138,9 @@ pub fn page(
     first.append(&refused);
     {
         let (w, refused, here) = (w.clone(), refused.clone(), here.clone());
-        use_here
-            .connect_clicked(move |_| crate::approval::refuse(&w, mode, &choose(&here), &refused));
+        use_here.connect_clicked(move |_| {
+            crate::approval::refuse(&w, mode, &choose(&here), &refused, crate::approval::home())
+        });
     }
     if TAP_USE_HERE.with(|t| t.replace(false)) {
         use_here.connect_map(|b| b.emit_clicked());
@@ -197,7 +198,13 @@ pub fn page(
                 b.set_widget_name(&format!("zones.{}", z.id));
                 let (w, refused, id) = (w.clone(), refused.clone(), z.id.clone());
                 b.connect_clicked(move |_| {
-                    crate::approval::refuse(&w, mode, &choose(&id), &refused)
+                    crate::approval::refuse(
+                        &w,
+                        mode,
+                        &choose(&id),
+                        &refused,
+                        crate::approval::home(),
+                    )
                 });
                 list.append(&b);
             }

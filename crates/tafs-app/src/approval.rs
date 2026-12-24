@@ -50,14 +50,23 @@ pub fn refusal_slot() -> gtk::Box {
     slot
 }
 
+/// What's read again once an act went, by the key here or on the phone. Every caller says it: with none, the screen would go on
+/// showing the state before, with the same button to press again.
+pub type Then = std::rc::Rc<dyn Fn()>;
+
+/// Home read again, and every screen drawn from it.
+pub fn home() -> Then {
+    std::rc::Rc::new(crate::shell::reread_home)
+}
+
 /// The tap that would sign `act` (`tafs_core::signed::tap`): this computer sends nothing, and
 /// `slot` says it can't approve here. In the sample, which signs nothing, `slot` says it isn't in
 /// the sample (`sample.not_in_sample`).
 ///
 /// With this computer's security key on (`key_approval`), signed in with a session that approves
 /// with it, the tap asks the key instead, and `slot` says why when KIFF or the key refused.
-pub fn refuse(w: &WordBook, mode: Mode, act: &tafs_core::signed::Act, slot: &gtk::Box) {
-    refuse_as(w, mode, act, None, slot)
+pub fn refuse(w: &WordBook, mode: Mode, act: &tafs_core::signed::Act, slot: &gtk::Box, then: Then) {
+    refuse_as(w, mode, act, None, slot, then)
 }
 
 /// `refuse`, with the act named as the iPad names it to Face ID (`what`: "Sign the iPad out of
@@ -68,25 +77,13 @@ pub fn refuse_as(
     act: &tafs_core::signed::Act,
     what: Option<String>,
     slot: &gtk::Box,
+    then: Then,
 ) {
-    refuse_with(w, mode, act, what, vec![], slot)
+    refuse_then(w, mode, act, what, vec![], slot, then)
 }
 
 /// `refuse_as`, revoking `cards` at KIFF once the key approved and before the act goes: a taf
-/// removed for good (`AppModel.removeTaf`).
-pub fn refuse_with(
-    w: &WordBook,
-    mode: Mode,
-    act: &tafs_core::signed::Act,
-    what: Option<String>,
-    cards: Vec<String>,
-    slot: &gtk::Box,
-) {
-    refuse_then(w, mode, act, what, cards, slot, None)
-}
-
-/// `refuse_with`, and `then` once the security key approved and the act went: what's shown is
-/// read again (a door reopened, a key revoked, a door removed).
+/// removed for good (`AppModel.removeTaf`). `then` once the act went: what's shown is read again.
 pub fn refuse_then(
     w: &WordBook,
     mode: Mode,
@@ -94,7 +91,7 @@ pub fn refuse_then(
     what: Option<String>,
     cards: Vec<String>,
     slot: &gtk::Box,
-    then: Option<std::rc::Rc<dyn Fn()>>,
+    then: Then,
 ) {
     while let Some(c) = slot.first_child() {
         slot.remove(&c);
@@ -109,7 +106,7 @@ pub fn refuse_then(
         // Raise the limit and Decline: the key's touch and PIN, then the device key, every time.
         let signs = crate::key_approval::can_sign(kept.as_ref(), act);
         if let (true, Some(kept)) = (approves || ends || signs, kept) {
-            let slot2 = slot.clone();
+            let (slot2, then) = (slot.clone(), then.clone());
             let languages =
                 tafs_core::language::screen_languages(&tafs_core::language::preferred_from_env());
             let done: crate::key_approval::Approved =
@@ -120,9 +117,7 @@ pub fn refuse_then(
                     }
                     Some(Ok(())) => {
                         slot2.set_visible(false);
-                        if let Some(then) = &then {
-                            then();
-                        }
+                        then();
                     }
                     None => slot2.set_visible(false),
                 });
@@ -136,7 +131,7 @@ pub fn refuse_then(
                     languages,
                     act,
                     what.as_deref(),
-                    cards,
+                    cards.clone(),
                     done,
                 );
             } else if signs {
@@ -172,9 +167,9 @@ pub fn refuse_then(
                 .iter()
                 .map(|l| l.to_string())
                 .collect();
-        let done = then.clone().unwrap_or_else(|| std::rc::Rc::new(|| {}));
         let w = std::rc::Rc::new(w.clone());
-        if let Some(asked) = crate::ask_phone::act_box(&w, act, done, languages) {
+        if let Some(asked) = crate::ask_phone::act_box(&w, act, !cards.is_empty(), then, languages)
+        {
             slot.append(&asked);
             slot.set_visible(true);
             crate::widgets::into_view(slot);

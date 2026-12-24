@@ -284,6 +284,7 @@ pub(crate) fn step_card(
                     handoff: handoff.clone(),
                 },
                 &slot,
+                crate::approval::home(),
             )
         });
     }
@@ -939,6 +940,7 @@ pub fn card_unit_panel(w: &Rc<WordBook>, ask: &tafs_core::needs_you::CardUnitLin
                     exception: exception.clone(),
                 },
                 &slot,
+                crate::approval::home(),
             )
         });
     }
@@ -1172,12 +1174,12 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                         what.clone(),
                         vec![],
                         &slot2,
-                        Some(Rc::new(move || {
+                        Rc::new(move || {
                             if let Some(card) = card.upgrade() {
                                 card.set_visible(false);
                             }
                             go_on(&w3, &taf, &call, say_on_card(card.clone()), back.clone());
-                        })),
+                        }),
                     );
                 });
                 p.append(&b);
@@ -1207,12 +1209,12 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                         what.clone(),
                         vec![],
                         &slot2,
-                        Some(Rc::new(move || {
+                        Rc::new(move || {
                             if let Some(card) = card.upgrade() {
                                 card.set_visible(false);
                             }
                             go_on(&w3, &taf, &call, say_on_card(card.clone()), back.clone());
-                        })),
+                        }),
                     );
                 });
                 p.append(&b);

@@ -279,6 +279,8 @@ async fn tap(w: Rc<WordBook>, at: At, around: Around) {
                 gio::Cancellable::NONE,
                 move |went| {
                     if went.is_err() {
+                        // No page opened, so no link of its is waited for.
+                        forget(&at);
                         set(
                             &w,
                             &at,
@@ -292,6 +294,16 @@ async fn tap(w: Rc<WordBook>, at: At, around: Around) {
     }
 }
 
+/// The sign-in that waits is `at`'s: not waited for any more.
+fn forget(at: &At) {
+    AWAY.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.as_ref().is_some_and(|w| w.at.key() == at.key()) {
+            *a = None;
+        }
+    });
+}
+
 fn not_opened(w: &WordBook, at: &At) -> Option<String> {
     match &at.tap.app {
         Some(app) => w.get("connect.no_sign_in_link", &[("vendor", app)]).ok(),
@@ -302,14 +314,7 @@ fn not_opened(w: &WordBook, at: &At) -> Option<String> {
 /// The link the browser brought back (`tafs://planque/signed-in`): the waiting sign-in's own, once. Any other says nothing.
 pub fn link(uri: &str) {
     let now = Instant::now();
-    let away = AWAY.with(|a| {
-        let mut a = a.borrow_mut();
-        if a.as_ref().is_some_and(|w| w.waiting.expired(now)) {
-            *a = None;
-        }
-        let code = a.as_ref().and_then(|w| w.waiting.code(uri, now))?;
-        a.take().map(|w| (w, code))
-    });
+    let away = AWAY.with(|a| sign_in_tap::take(&mut a.borrow_mut(), |w| &w.waiting, uri, now));
     let Some((away, code)) = away.filter(|(a, _)| still(&a.at)) else {
         return;
     };
@@ -410,7 +415,7 @@ mod tests {
         let this = include_str!("app_page.rs");
         let link = &this[this.find("\npub fn link(").unwrap()..];
         let link = &link[..link.find("\n}\n").unwrap()];
-        assert!(link.contains("waiting.code(uri, now)") && link.contains("a.take()"));
+        assert!(link.contains("sign_in_tap::take(&mut a.borrow_mut()"));
         assert!(link.contains("filter(|(a, _)| still(&a.at))"));
     }
 

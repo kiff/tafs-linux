@@ -272,6 +272,15 @@ impl Knobs {
         &self.w
     }
 
+    /// The dial and Home read again once an act went: the version it made live is on both.
+    pub(crate) fn again(&self) -> crate::approval::Then {
+        let me = self.clone();
+        Rc::new(move || {
+            me.reload();
+            crate::shell::reread_home();
+        })
+    }
+
     pub fn reload(&self) {
         let me = self.clone();
         glib::spawn_future_local(async move { me.load().await });
@@ -729,6 +738,7 @@ impl Screens {
                     version,
                 },
                 &c.slot,
+                c.knobs.again(),
             );
         });
         p.append(&b);

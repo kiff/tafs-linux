@@ -82,7 +82,7 @@ fn refusal(ctx: &Rc<Ctx>, column: &gtk::Box) -> Refuse {
     let ctx = ctx.clone();
     Rc::new(move |act: Act, what: Option<String>| {
         // Once the key approved and the act went, the connections are read again, as the iPad's.
-        let then = ctx.reread.borrow().clone();
+        let then = ctx.again();
         crate::approval::refuse_then(&ctx.w, ctx.mode(), &act, what, vec![], &slot, then);
         panel.set_visible(slot.get_visible());
     })
@@ -402,6 +402,7 @@ fn row(ctx: &Rc<Ctx>, app: &App, g: &Grant, refuse: &Refuse) -> gtk::Widget {
                         grant: grant.id.clone(),
                     },
                     &slot,
+                    ctx.again(),
                 );
             }
         });
@@ -593,7 +594,7 @@ fn take(ctx: &Rc<Ctx>, g: &Grant, action: &Action, b: &gtk::Button, slot_column:
             panel.append(&slot);
             slot_column.append(&panel);
             // Once the key approved and the act went, the connections are read again, as the iPad's.
-            let then = ctx.reread.borrow().clone();
+            let then = ctx.again();
             crate::approval::refuse_then(&ctx.w, ctx.mode(), &act, what, vec![], &slot, then);
             panel.set_visible(slot.get_visible());
         }

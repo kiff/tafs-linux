@@ -420,12 +420,12 @@ fn confirm(
             w.line("needs_you.allow_title").ok(),
             vec![],
             &refused,
-            Some(Rc::new(move || {
+            Rc::new(move || {
                 if let Some(d) = dialog.upgrade() {
                     d.close();
                 }
                 done(send);
-            })),
+            }),
         );
     });
     button.upcast()
