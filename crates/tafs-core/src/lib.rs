@@ -105,6 +105,7 @@ pub mod setup_shape;
 pub mod share;
 pub mod sidebar;
 pub mod sign_in_needs;
+pub mod sign_in_tap;
 pub mod signed;
 pub mod signin;
 pub mod stream;
