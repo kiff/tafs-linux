@@ -405,6 +405,29 @@ fn kiffs_refusals_read_by_status_and_word() {
     assert_eq!(r(403, "asks_paused"), Refused::Paused);
     assert_eq!(r(403, "view_only"), Refused::ViewOnly);
     assert_eq!(r(403, "no_phone_to_ask"), Refused::NoPhone);
+    // With the phone's name, that phone is there and signed out: said with what to do, and asked again once it's done.
+    for (name, line) in [
+        (
+            json!("Pixel 9"),
+            "You're signed out of tafs on Pixel 9. Sign in there again, then ask again.",
+        ),
+        (
+            json!(""),
+            "You're signed out of tafs on your phone. Sign in there again, then ask again.",
+        ),
+        (
+            json!("\u{200b}"),
+            "You're signed out of tafs on your phone. Sign in there again, then ask again.",
+        ),
+    ] {
+        let body = json!({"error": "no_phone_to_ask", "phone_name": name, "go_on": "add_phone", "detail": "x"});
+        let body = serde_json::to_vec(&body).unwrap();
+        let refused = Refused::read(403, &body);
+        assert_eq!(refused, Refused::PhoneSignedOut);
+        let s = shown_at(Some(&HeldAsk::Refused(refused, Refused::phone(403, &body))));
+        assert_eq!(s.line.as_deref(), Some(line));
+        assert!(s.ask_again && s.in_place && !s.asks && !s.approved);
+    }
     assert_eq!(r(400, "not_askable"), Refused::NotAskable);
     assert_eq!(r(429, "asks_stale"), Refused::StaleCapped);
     assert_eq!(r(429, "too_many"), Refused::Other);

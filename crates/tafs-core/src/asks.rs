@@ -539,6 +539,9 @@ pub enum Refused {
     /// `403 no_phone_to_ask`: no phone paired this computer (another computer did, or its phone
     /// is gone).
     NoPhone,
+    /// The same, with the phone's name (`phone_name`): it's still this account's, and signed out of tafs. Signed in there again,
+    /// it can be asked.
+    PhoneSignedOut,
     /// `429 asks_stale`: five of this computer's asks went stale within the hour (what it asked
     /// about kept changing). It can ask again an hour after the first of them.
     StaleCapped,
@@ -554,13 +557,15 @@ impl Refused {
             status,
             body: body.to_vec(),
         });
-        let word = serde_json::from_slice::<Value>(body)
-            .ok()
-            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned));
-        match (status, word.as_deref()) {
+        let said = serde_json::from_slice::<Value>(body).unwrap_or_default();
+        let text = |k: &str| said.get(k).and_then(Value::as_str);
+        match (status, text("error")) {
             (409, Some("ask_open")) => Refused::AskOpen,
             (403, Some("asks_paused")) => Refused::Paused,
             (403, Some("view_only")) => Refused::ViewOnly,
+            (403, Some("no_phone_to_ask")) if text("phone_name").is_some() => {
+                Refused::PhoneSignedOut
+            }
             (403, Some("no_phone_to_ask")) => Refused::NoPhone,
             // An ask is what was just refused: "ask" is no way on.
             (400, Some("not_askable")) => match word_on {
@@ -574,10 +579,13 @@ impl Refused {
         }
     }
 
-    /// The phone KIFF names in a pause (`403 asks_paused`'s `phone_name`), drawn as an ask's
+    /// The phone KIFF names in a pause (`403 asks_paused`'s `phone_name`), or that is signed out, drawn as an ask's
     /// ([`phone_name`]); empty for any other refusal, or when KIFF named none.
     pub fn phone(status: u16, body: &[u8]) -> String {
-        if Refused::read(status, body) != Refused::Paused {
+        if !matches!(
+            Refused::read(status, body),
+            Refused::Paused | Refused::PhoneSignedOut
+        ) {
             return String::new();
         }
         serde_json::from_slice::<Value>(body)
@@ -913,7 +921,8 @@ pub fn refused_key(refused: Refused) -> Option<&'static str> {
 /// The lines that name the phone (`{device}`), each with its own whole line for a phone KIFF sends
 /// no name for (`<key>_unnamed`, "your phone"), since the ask only goes to the phone this computer
 /// pairs with.
-const NAMES_PHONE: [&str; 9] = [
+const NAMES_PHONE: [&str; 10] = [
+    "approval.phone_signed_out",
     "approval.sent_to_device",
     "approval.ask_approved_on",
     "approval.ask_approved_finishing",
@@ -1078,6 +1087,13 @@ pub fn shown_for(
         Some(HeldAsk::Refused(Refused::Paused, phone)) => Shown {
             line: phone_line(w, "approval.ask_paused", phone),
             how: w.line("approval.ask_paused_how").ok(),
+            ask_again: true,
+            in_place: true,
+            ..Shown::default()
+        },
+        // Signed in there again, the same ask can go.
+        Some(HeldAsk::Refused(Refused::PhoneSignedOut, phone)) => Shown {
+            line: phone_line(w, "approval.phone_signed_out", phone),
             ask_again: true,
             in_place: true,
             ..Shown::default()
