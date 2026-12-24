@@ -441,21 +441,23 @@ type Why = Rc<dyn Fn() -> Option<String>>;
 const NOT_READ_AFTER: Duration = Duration::from_secs(60);
 
 /// In Approve's place while what there is to approve isn't read ([`tafs_core::coach_lines::ApprovalLines::unread`]), shown
-/// `since`: that it's being read, and after a minute that it couldn't be, with Try again. Never that this computer can't
+/// `since`: that it's being read, and after a minute, or once its read `failed`, that it couldn't be, with Try again. Never that this computer can't
 /// approve, and never a wait with no end. It draws itself: a read that brings the same answer draws the page no anew. `why`
 /// is asked as it says that it couldn't: the reason of a read that failed, else that it's on our side.
 pub fn reading_box(
     w: &Rc<WordBook>,
     since: std::time::Instant,
+    failed: bool,
     why: Why,
     again: Rc<dyn Fn()>,
 ) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
     b.set_widget_name("approval.reading");
+    let left = NOT_READ_AFTER.saturating_sub(since.elapsed());
     reading(
         &b,
         w,
-        NOT_READ_AFTER.saturating_sub(since.elapsed()),
+        if failed { Duration::ZERO } else { left },
         &why,
         &again,
     );
@@ -991,7 +993,7 @@ mod tools_key_tests {
             let failed = failed.clone();
             Rc::new(move || failed.borrow().clone())
         };
-        let b = reading_box(&w, long_ago, why.clone(), again.clone());
+        let b = reading_box(&w, long_ago, false, why.clone(), again.clone());
         for pressed in 1..=2 {
             assert!(says(&b).starts_with("Couldn't read what to approve."));
             let button = b.last_child().and_downcast::<gtk::Button>().unwrap();
@@ -1010,8 +1012,25 @@ mod tools_key_tests {
         assert_eq!(says(&b), "Couldn't read what to approve. You're offline.");
         // One just shown says that it reads, whatever another said before.
         assert_eq!(
-            says(&reading_box(&w, std::time::Instant::now(), why, again)),
+            says(&reading_box(
+                &w,
+                std::time::Instant::now(),
+                false,
+                why.clone(),
+                again.clone()
+            )),
             "Reading the request…"
+        );
+        // Unless its read has failed: there's nothing to wait a minute for.
+        assert_eq!(
+            says(&reading_box(
+                &w,
+                std::time::Instant::now(),
+                true,
+                why,
+                again
+            )),
+            "Couldn't read what to approve. You're offline."
         );
     }
 

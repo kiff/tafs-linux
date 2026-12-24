@@ -110,6 +110,8 @@ fn unreachable_line(slot: &gtk::Box, line: Option<&tafs_core::sidebar::Unreachab
 
 /// The screens ported so far, as they read now, and what Account's actions do.
 pub struct Screens {
+    /// Whether the account's first read ended: before, every screen says what it can without it.
+    pub read: bool,
     pub overview: OverviewLines,
     pub needs_you: NeedsYouLines,
     pub account: AccountLines,
@@ -201,6 +203,10 @@ impl Now {
     /// what the person is doing in them.
     fn outdates(&self, was: &Now, open: &Selection) -> bool {
         let (now, was_) = (&self.screens, &was.screens);
+        // Opened while the account was still being read, it said so, or drew what it had: now there's more, once.
+        if now.read && !was_.read {
+            return true;
+        }
         let brief = |s: &Screens| s.brief.as_ref().map(|b| b.brief.clone());
         match open {
             Selection::Overview => {

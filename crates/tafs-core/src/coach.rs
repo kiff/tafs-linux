@@ -1201,6 +1201,11 @@ pub enum Item<'a> {
 }
 
 impl Item<'_> {
+    /// The owner's message on its way: this device dated it.
+    pub fn on_its_way(&self) -> bool {
+        matches!(self, Item::Message(m) if m.from == From::Owner && m.session == PENDING)
+    }
+
     pub fn id(&self) -> String {
         match self {
             Item::Message(m) => format!("m|{}", m.id()),
@@ -1459,6 +1464,14 @@ impl SetupThread {
                     && end.is_none_or(|e| m.at < e)
             })
             .map_or(c.first_at, |m| m.at)
+    }
+
+    /// The time an item is drawn at: a card that waits, under what Coach wrote with it.
+    pub fn drawn_at(&self, item: &Item) -> DateTime<Utc> {
+        match item {
+            Item::Component(c) => self.placed_at(c),
+            _ => item.at(),
+        }
     }
 
     /// The thread in order (`items`), the plan left out, each once by its id.
@@ -1720,16 +1733,18 @@ pub struct Entry {
     pub owner_text: Option<String>,
 }
 
-/// `SteadyOrder.order`: what's on screen never moves while Coach answers. Items drawn keep their
-/// places, new ones go after them in the thread's order, and any earlier than the first drawn go
-/// before. An owner's message drawn from this device and gone now (another id and time, the same
-/// words) gives its place to tafs cloud's copy. Nothing drawn: the thread's own order.
+/// What's on screen never moves while Coach answers, as Android's `Chat.steady`. Items drawn keep their places; a new one goes
+/// in at its own time, after the last drawn that isn't later, so an earlier page goes before them all. It never goes just above
+/// an owner's message on its way (`on_its_way`: this device dated it), since what comes while Coach answers belongs under it. An
+/// owner's message drawn from this device and gone now (another id and time, the same words) gives its place to tafs cloud's
+/// copy. Nothing drawn: the thread's own order.
 pub fn steady_order<T>(
     items: Vec<T>,
     drawn: &[Entry],
     id: impl Fn(&T) -> String,
     at: impl Fn(&T) -> DateTime<Utc>,
     owner_text: impl Fn(&T) -> Option<String>,
+    on_its_way: impl Fn(&T) -> bool,
 ) -> Vec<T> {
     if drawn.is_empty() {
         return items;
@@ -1759,11 +1774,15 @@ pub fn steady_order<T>(
         items.into_iter().partition(|x| slot.contains_key(&id(x)));
     // A stable sort, as Swift's `sorted` on distinct slots.
     known.sort_by_key(|x| slot[&id(x)]);
-    let start = known.iter().map(&at).min();
-    let (before, after): (Vec<T>, Vec<T>) = fresh
-        .into_iter()
-        .partition(|x| start.is_some_and(|s| at(x) < s));
-    before.into_iter().chain(known).chain(after).collect()
+    for x in fresh {
+        let last = known
+            .iter()
+            .rposition(|k| !on_its_way(k) && at(k) <= at(&x))
+            .map_or(0, |i| i + 1);
+        let waiting = known[last..].iter().take_while(|k| on_its_way(k)).count();
+        known.insert(last + waiting, x);
+    }
+    known
 }
 
 /// `KIFFMapping.vendorWords`: "stripe-mcp" or "mcp.stripe.com" → "Stripe".
@@ -2224,10 +2243,18 @@ mod tests {
             (id.to_string(), t(at), owner.map(str::to_string))
         };
         let order = |items: Vec<(String, DateTime<Utc>, Option<String>)>, drawn: &[Entry]| {
-            steady_order(items, drawn, |x| x.0.clone(), |x| x.1, |x| x.2.clone())
-                .into_iter()
-                .map(|x| x.0)
-                .collect::<Vec<_>>()
+            let on_its_way = |x: &(String, DateTime<Utc>, Option<String>)| x.0 == "m|pending";
+            steady_order(
+                items,
+                drawn,
+                |x| x.0.clone(),
+                |x| x.1,
+                |x| x.2.clone(),
+                on_its_way,
+            )
+            .into_iter()
+            .map(|x| x.0)
+            .collect::<Vec<_>>()
         };
         let entry = |id: &str, owner: Option<&str>| Entry {
             id: id.into(),
@@ -2260,6 +2287,48 @@ mod tests {
         );
         // Nothing drawn: the thread's own order.
         assert_eq!(order(items, &[])[0], "m|coach");
+        // Attack: two lines of 22:56 first come with the read at 23:12, and stand under the card of 23:12, last in the chat.
+        let late = vec![
+            item("m|ask", "2026-12-23T21:56:14Z", Some("List them")),
+            item("m|looking", "2026-12-23T21:56:20Z", None),
+            item("m|now-the-card", "2026-12-23T21:56:58Z", None),
+            item("m|waiting", "2026-12-23T21:57:04Z", None),
+            item("c|set-up", "2026-12-23T22:12:40Z", None),
+            item("m|ready", "2026-12-23T22:12:55Z", None),
+        ];
+        let seen = [
+            entry("m|ask", Some("List them")),
+            entry("m|waiting", None),
+            entry("c|set-up", None),
+        ];
+        assert_eq!(
+            order(late, &seen),
+            [
+                "m|ask",
+                "m|looking",
+                "m|now-the-card",
+                "m|waiting",
+                "c|set-up",
+                "m|ready"
+            ]
+        );
+        // What comes while Coach answers goes under the message on its way, though this device's clock runs ahead; the first
+        // message of a chat too.
+        let answering = vec![
+            item("c|rules", "2026-10-16T12:00:09Z", None),
+            item("m|pending", "2026-10-16T12:00:10Z", Some("Hi")),
+        ];
+        let sent = [entry("m|pending", Some("Hi"))];
+        assert_eq!(order(answering, &sent), ["m|pending", "c|rules"]);
+        // Two new ones at the same time keep the order they came in.
+        let same = vec![
+            item("m|a", "2026-10-16T12:00:00Z", None),
+            item("c|b", "2026-10-16T12:00:05Z", None),
+            item("m|c", "2026-10-16T12:00:05Z", None),
+            item("m|d", "2026-10-16T12:00:09Z", None),
+        ];
+        let ends = [entry("m|a", None), entry("m|d", None)];
+        assert_eq!(order(same, &ends), ["m|a", "c|b", "m|c", "m|d"]);
     }
 
     #[test]

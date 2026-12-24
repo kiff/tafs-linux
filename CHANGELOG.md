@@ -3,6 +3,13 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.28
+
+- **What was opened while tafs starts stays open.** The account's first read drew the window anew, so Coach, or any screen opened meanwhile, closed when the list of tafs came, or when it couldn't be read. The window that opened takes the first read in place, as it takes every later one, and an empty chat opened early lists what that read brought.
+- **A request that couldn't be read says so at once.** The card said that it was reading for a whole minute after its read had failed. It's the shared table's rule, on every row of it, for an approval and for a sign-in, and Try again begins a new minute.
+- **A line of Coach's that comes late goes in at its own time.** It was put last, and the ones on screen moved when the chat was read again. A tool's name no longer shows the mark of its connection.
+- **An answer refused without words says so while its card stands open.** The press seemed to have done nothing. A card that went on meanwhile says it by its answer.
+
 ## v1.2.27
 
 - **A taf with no app whose draft holds Cards has its card here.** What it may do stands in KIFF's own lines, any monthly cost among them, read whole or not at all; Approve goes to the phone, or is signed by a security key here. It's never offered beside a text of the chat's, which could say that there's no Card, nor when a line is missing. The chat's read now says that this app draws such a card (`no_app_cards`), since the server offers one only to an app that does.

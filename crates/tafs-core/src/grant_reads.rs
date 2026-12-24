@@ -47,6 +47,11 @@ impl GrantReads {
         newer
     }
 
+    /// Whether read `turn`, which failed, is news: not where a newer read's answer has landed since.
+    pub fn failed(&self, turn: u64) -> bool {
+        turn > self.landed
+    }
+
     /// Read `turn` ended with `unread` still missing: how long to wait before reading for it again.
     /// None while a later read is still to end.
     pub fn wait_for(&mut self, turn: u64, unread: &str) -> Option<Duration> {
@@ -70,6 +75,18 @@ impl GrantReads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: a slow read fails after a newer one brought the list, and the card says again that it couldn't be read.
+    #[test]
+    fn an_older_read_that_fails_late_is_no_news() {
+        let mut r = GrantReads::default();
+        let (slow, quick) = (r.begin(), r.begin());
+        assert!(r.failed(slow), "none has landed");
+        assert!(r.land(quick));
+        assert!(!r.failed(slow));
+        let next = r.begin();
+        assert!(r.failed(next), "a later one that fails is said");
+    }
 
     #[test]
     fn read_once_then_for_each_grant_asked_for_since() {

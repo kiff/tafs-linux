@@ -86,12 +86,13 @@ pub fn set_recipes(recipes: Option<tafs_core::recipes::Recipes>) {
     RECIPES.with(|r| *r.borrow_mut() = recipes.map(Rc::new));
 }
 
-/// Home read again: the page on screen knows the tafs there are now, so what it set up opens.
+/// Home read again: the page on screen knows the tafs there are now, so what it set up opens, and an empty chat opened before
+/// the first read lists what that read brought. Nothing new, and nothing is drawn (`Drawn`).
 pub fn home_read(listed: Rc<Vec<Listed>>) {
     let Some(page) = ON_SCREEN.with(|p| p.borrow().upgrade()) else {
         return;
     };
-    if page.open() && *page.listed.borrow() != listed {
+    if page.open() {
         *page.listed.borrow_mut() = listed;
         page.draw();
     }
@@ -272,6 +273,8 @@ struct Drawn {
     notes: Vec<(String, String)>,
     chatting: Vec<String>,
     selections: Vec<(String, QuestionSelection)>,
+    /// An empty chat's own: whether the person has one taf at most, and the recipes it lists.
+    empty: Option<(bool, Option<Rc<tafs_core::recipes::Recipes>>)>,
 }
 
 /// The page, and what it reads.
@@ -2086,6 +2089,7 @@ impl Page {
                 return;
             }
             let note = p.w.line("coach.answer_did_not_reach_setup").ok();
+            let mut unsaid = None;
             match answer {
                 Ok(a) if a.status == 401 => return p.signed_out(),
                 Ok(a) if (200..300).contains(&a.status) => {
@@ -2103,15 +2107,21 @@ impl Page {
                         p.conv.borrow_mut().answer_not_taken(&send, None);
                         p.consent(&a.body);
                     } else {
-                        p.conv
-                            .borrow_mut()
-                            .answer_not_taken(&send, r.under_card(note));
+                        let says = r.under_card(note.clone());
+                        if says.is_none() {
+                            unsaid = note;
+                        }
+                        p.conv.borrow_mut().answer_not_taken(&send, says);
                     }
                 }
                 Err(_) => p.conv.borrow_mut().answer_not_taken(&send, note),
             }
             p.draw();
             p.load_thread().await;
+            if unsaid.is_some() && p.conv.borrow().generation == generation {
+                p.conv.borrow_mut().refused_and_open(&send, unsaid);
+                p.draw();
+            }
         });
     }
 
@@ -2969,7 +2979,13 @@ impl Page {
                 .await
                 .unwrap_or_default();
             let kept = !grants.is_empty() && p.grant_reads.borrow_mut().land(turn);
+            // Said at once on a card that lacks its request, an approval's or a sign-in's. Any other card draws the same.
+            if grants.is_empty() && p.grant_reads.borrow().failed(turn) {
+                p.conv.borrow_mut().grants_failed = true;
+                p.draw();
+            }
             if kept {
+                p.conv.borrow_mut().grants_failed = false;
                 p.conv.borrow_mut().grants = Some(grants.clone());
                 *p.grants.borrow_mut() = grants;
                 p.draw_shape();
@@ -3078,6 +3094,7 @@ impl Page {
             .map(|(r, s)| (r.clone(), s.clone()))
             .collect();
         selections.sort_by(|a, b| a.0.cmp(&b.0));
+        let empty = lines.as_ref().is_ok_and(|l| l.starts.is_some());
         let now = Drawn {
             lines,
             unsent,
@@ -3086,6 +3103,10 @@ impl Page {
             notes,
             chatting,
             selections,
+            empty: empty.then(|| {
+                let recipes = RECIPES.with(|r| r.borrow().clone());
+                (self.listed.borrow().len() <= 1, recipes)
+            }),
         };
         // The card waiting for the owner (`setupWaiting`), for its bar.
         let waiting = tafs_core::setup_shape::waiting(&c).and_then(|s| {
@@ -4907,7 +4928,7 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         p.append(&asks);
     } else if a.approve.is_none() {
         let (ask, gate, unread) = (a.phone_ask.as_ref(), a.gate.as_ref(), a.unread.as_ref());
-        connection_ask(page, &p, ask, gate, unread, decline);
+        connection_ask(page, &p, ask, gate, unread, a.unread_failed, decline);
     }
     if let Some(approve) = a.approve.as_ref().filter(|_| !answered) {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is
@@ -5067,6 +5088,7 @@ fn connection_ask(
     ask: Option<&tafs_core::coach_lines::GrantAsk>,
     gate: Option<&tafs_core::approval::NotReady>,
     unread: Option<&String>,
+    failed: bool,
     refuse: Option<&tafs_core::coach_lines::Refuse>,
 ) {
     let asks = match (ask, &page.source) {
@@ -5105,6 +5127,7 @@ fn connection_ask(
                 Rc::new(move || {
                     if let Some(p) = p.upgrade() {
                         // Its minute and its reads by itself begin again.
+                        tafs_core::coach_lines::read_anew(&mut p.conv.borrow_mut(), &request);
                         p.unread.borrow_mut().remove(&request);
                         p.unread_since(&request);
                         p.mark_reads.set(0);
@@ -5123,7 +5146,7 @@ fn connection_ask(
                 })
             };
             let since = page.unread_since(request);
-            let reading = crate::ask_phone::reading_box(&page.w, since, why, again);
+            let reading = crate::ask_phone::reading_box(&page.w, since, failed, why, again);
             card.append(&reading);
         }
         (Some(g), None) => card.append(&crate::approval::not_ready(g)),
@@ -5156,7 +5179,8 @@ fn sign_in(page: &Rc<Page>, s: &SignInLines) -> gtk::Widget {
         p.append(&wider_line(w));
     }
     let (ask, gate, unread) = (s.phone_ask.as_ref(), s.gate.as_ref(), s.unread.as_ref());
-    connection_ask(page, &p, ask, gate, unread, s.not_now.as_ref());
+    let failed = s.unread_failed;
+    connection_ask(page, &p, ask, gate, unread, failed, s.not_now.as_ref());
     p.upcast()
 }
 
@@ -6280,6 +6304,18 @@ mod tests {
                     .unwrap()
         );
         assert!(f.contains("p.mark_reads.set(0);") && f.contains("p.read_thread_now().await;"));
+    }
+
+    /// Attack: Coach is opened before the account's first read, and its empty chat goes on without the jobs that read brought,
+    /// since neither the tafs it knows nor its lines changed.
+    #[test]
+    fn an_empty_chat_opened_early_draws_what_the_first_read_brought() {
+        let s = src();
+        let read = &s[s.find("pub fn home_read(").unwrap()..];
+        let read = &read[..read.find("\n}\n").unwrap()];
+        assert!(read.contains("if page.open() {") && read.contains("page.draw();"));
+        let draw = body_of(s, "    fn draw(self: &Rc<Self>) {");
+        assert!(draw.contains("empty: empty.then(|| {") && draw.contains("RECIPES.with("));
     }
 
     #[test]

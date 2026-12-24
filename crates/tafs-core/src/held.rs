@@ -641,6 +641,20 @@ pub fn says(action: &str, title: Option<&str>) -> String {
     }
 }
 
+/// Whether `mark` is planque's own for the connection, after a name `own` that the app writes in capitals
+/// ("OUTLOOK_QUERY_EMAILS_hz35"): four small letters and digits, a letter among them, and up to two digits more. It says nothing
+/// to a person. After a name in small letters nothing tells it from a word ("read_data"), so it stays. As tafs cloud's `toolNamed`.
+fn connection_mark(own: &str, mark: &str) -> bool {
+    own.chars().any(char::is_uppercase)
+        && !own.chars().any(char::is_lowercase)
+        && (4..=6).contains(&mark.len())
+        && mark
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && mark.chars().any(|c| c.is_ascii_lowercase())
+        && mark.chars().skip(4).all(|c| c.is_ascii_digit())
+}
+
 /// `toolWords`: past a server's prefix and the grant's own, separators as spaces.
 pub fn tool_words(tool: &str) -> String {
     let after = tool.rsplit("__").next().unwrap_or(tool);
@@ -655,6 +669,11 @@ pub fn tool_words(tool: &str) -> String {
             && prefix.chars().any(|c| c.is_ascii_digit());
         if is_grant && i + 1 < name.len() {
             name = name[i + 1..].to_string();
+        }
+    }
+    if let Some((own, mark)) = name.rsplit_once('_') {
+        if connection_mark(own, mark) {
+            name = own.to_string();
         }
     }
     let words: Vec<&str> = name.split(['_', '-']).filter(|s| !s.is_empty()).collect();
@@ -1277,6 +1296,25 @@ mod tests {
         assert_eq!(tool_words("stripe.create_refund"), "create refund");
         assert_eq!(tool_words("kiff__refund_order"), "refund order");
         assert_eq!(tool_words("refund"), "refund");
+        // planque's mark for the connection, on a set-up card: "OUTLOOK QUERY EMAILS hz35".
+        assert_eq!(
+            tool_words("OUTLOOK_QUERY_EMAILS_hz35"),
+            "OUTLOOK QUERY EMAILS"
+        );
+        assert_eq!(
+            tool_words("OUTLOOK_SEARCH_MESSAGES_rrkx2"),
+            "OUTLOOK SEARCH MESSAGES"
+        );
+        // A word, a year or the app's own ending is no mark.
+        for (kept, words) in [
+            ("read_data", "read data"),
+            ("GMAIL_SEND_EMAIL", "GMAIL SEND EMAIL"),
+            ("REPORT_2026", "REPORT 2026"),
+            ("LIST_ALL", "LIST ALL"),
+            ("List_mail", "List mail"),
+        ] {
+            assert_eq!(tool_words(kept), words);
+        }
     }
 
     #[test]
