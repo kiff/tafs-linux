@@ -83,6 +83,12 @@ impl Kiff {
     }
 }
 
+/// This computer's own name, as its person or its system has it (`tafs_core::signin::this_computer`).
+pub fn this_computer() -> String {
+    let given = std::fs::read_to_string("/etc/machine-info").unwrap_or_default();
+    tafs_core::signin::this_computer(&given, &gtk::glib::host_name())
+}
+
 /// `GET /v1/home` on tafs cloud as the session, in the app's language (`TafsCloud.home`). The
 /// token goes only to tafs cloud's exact host.
 pub fn home(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {

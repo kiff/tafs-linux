@@ -497,7 +497,8 @@ pub fn body(
                     eprintln!("the keyring refused before pairing: {}", refused.0);
                     return show(&ui, &w, &keyring_step(&w));
                 }
-                let name = signin::device_name(&w).unwrap_or_else(|e| panic!("{e}"));
+                let name = signin::device_name(&w, &crate::kiff::this_computer())
+                    .unwrap_or_else(|e| panic!("{e}"));
                 let key = Arc::new(DeviceKey::generate());
                 let nonce = pairing::nonce();
                 let mut payload = pairing::Payload::new(&key, &name, &nonce, chrono::Utc::now());
@@ -616,7 +617,7 @@ pub fn body(
         let (ui, w) = (ui.clone(), w.clone());
         move || {
             let key = DeviceKey::generate();
-            let name = signin::device_name(&w).unwrap_or_default();
+            let name = signin::device_name(&w, &crate::kiff::this_computer()).unwrap_or_default();
             let payload = pairing::Payload::new(&key, &name, &pairing::nonce(), chrono::Utc::now());
             show(
                 &ui,

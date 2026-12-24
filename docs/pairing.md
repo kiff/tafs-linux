@@ -37,7 +37,7 @@ signs this computer's key. The iPad has no computer side to port (it has the pho
 3. **The QR code's text**, `kiff.pair.v1`, keys sorted, slashes as they are:
    `{"exp","key_store":"software","kind":"passkey","name","nonce","platform":"linux","pub","v"}`.
    `pub` is base64url (no padding) of the key's SPKI DER; `exp` is RFC 3339 UTC to the second, 5
-   minutes ahead; `name` is "tafs on this computer" in the person's language. Linux's key is in
+   minutes ahead; `name` is "tafs on Reception", by the computer's own name, in the person's language. Linux's key is in
    software, so the code says so and carries **no approval key**: KIFF never lets that key approve.
 4. **The QR code** is the text as bytes (byte mode), error correction M, black on white with a
    white margin, drawn as squares so it stays sharp at any scale. A test reads it back from the

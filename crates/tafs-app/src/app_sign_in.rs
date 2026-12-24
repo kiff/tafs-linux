@@ -150,7 +150,8 @@ fn redeem(
     ends: Rc<Ends>,
 ) {
     glib::spawn_future_local(async move {
-        let name = signin::device_name(&w).unwrap_or_else(|e| panic!("{e}"));
+        let name = signin::device_name(&w, &crate::kiff::this_computer())
+            .unwrap_or_else(|e| panic!("{e}"));
         let words: WordBook = (*w).clone();
         let (a, c, stopping) = (attempt.clone(), code.clone(), stop.clone());
         let done = gio::spawn_blocking(move || {
