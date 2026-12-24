@@ -215,6 +215,22 @@ first connection, `connect-remove` its Remove access question. Signed in with KI
 needed by Rae) with `--page connect-which-taf` draws "Which taf?", and `connect-approve` Rae
 picked, with the can't-approve line; a fixture's read never sends.
 
+## An app's sign-in, opened here by a tap
+
+`tafs-core/src/sign_in_tap.rs`, `tafs-app/src/app_page.rs`, on Coach's approval and sign-in cards. Only where planque's grant
+says `sign_in_tap`: signing in there gives nothing by itself. Nothing is signed, and nobody is sent to their phone.
+
+1. **Pressed,** tafs cloud is asked, as for any approval: its ask must say `tap: true`, for this very connection and request.
+2. **planque gives the page** (`POST …/grants/{id}/sign-in/open`, with the person's session) and the browser opens it. Only an
+   `https` address with no user in it is ever opened. Its `409 signature_required` leads back to the phone's way.
+3. **The browser comes back** to `tafs://planque/signed-in` with a one-use code, which is taken once, for this account and this
+   connection, in the session that opened the page, within the hour (`Waiting::code`). Any other link says nothing.
+4. **planque takes the code** (`…/sign-in/confirm`), and tafs cloud is told, unsigned. It reads planque's own record and answers
+   Coach: no answer is built here.
+
+What a taf may do there waits for its Card, signed as ever. A window opened anew has forgotten the page it opened: pressed again,
+the page opens again.
+
 ## Not on Linux
 
 - **Starting a connection** (`startConnect`): it exists only to be approved, which is done on the

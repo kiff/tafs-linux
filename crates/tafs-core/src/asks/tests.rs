@@ -124,84 +124,6 @@ fn an_id_with_a_tilde_is_asked_with_the_tilde_as_itself() {
     assert!(Ask::of_act(&spaced).is_none());
 }
 
-#[test]
-fn only_kiffs_askable_routes_are_asked() {
-    for (method, path, service) in [
-        ("POST", "/v1/me/agent-drafts/d1/confirm", Service::Kiff),
-        ("POST", "/v1/me/mandates", Service::Kiff),
-        ("POST", "/v1/me/mandates/m1/extra-room", Service::Kiff),
-        ("POST", "/v1/tafs/t1/versions/2/switch", Service::Tafs),
-        ("POST", "/v1/tafs/t1/versions/2/live", Service::Tafs),
-        ("POST", "/v1/tafs/t1/trial/install", Service::Tafs),
-        (
-            "POST",
-            "/v1/me/mandates/inbox.v2~a-b_c/extra-room",
-            Service::Kiff,
-        ),
-        ("POST", "/v1/tafs/t1/versions/10/live", Service::Tafs),
-        (
-            "POST",
-            "/v1/tafs/t1/versions/2147483647/live",
-            Service::Tafs,
-        ),
-    ] {
-        assert_eq!(askable(method, path), Some(service), "{method} {path}");
-    }
-    let long = |n: usize| format!("/v1/me/agent-drafts/{}/confirm", "a".repeat(n));
-    assert!(askable("POST", &long(128)).is_some());
-    assert!(askable("POST", &long(129)).is_none());
-    for (method, path) in [
-        // Another method on an askable path.
-        ("PUT", "/v1/me/mandates"),
-        ("DELETE", "/v1/me/agent-drafts/d1/confirm"),
-        // Every route KIFF never lets an ask name.
-        ("POST", "/v1/me/pairings"),
-        ("DELETE", "/v1/me/devices/x"),
-        ("POST", "/v1/me/devices/x/lift-ask-pause"),
-        ("POST", "/v1/me/device/approval-key"),
-        ("POST", "/v1/me/passkeys"),
-        ("POST", "/v1/keys"),
-        ("PUT", "/v1/groups/g/members/s"),
-        ("POST", "/v1/agents/a/grants"),
-        ("PUT", "/v1/me/sign-in"),
-        ("POST", "/v1/me/data-export"),
-        ("POST", "/v1/me/delete"),
-        ("POST", "/v1/account/delete"),
-        ("POST", "/v1/me/asks"),
-        ("POST", "/v1/me/asks/a1/decline"),
-        // Going back from a version: no phone draws it, so it is never asked.
-        ("POST", "/v1/tafs/t1/versions/2/go-back"),
-        // An act this computer signs that isn't askable.
-        ("POST", "/v1/me/card-exceptions/c1/change-card"),
-        ("DELETE", "/v1/tafs/t1"),
-        // Paths that aren't plain, or not one segment where KIFF reads one.
-        ("POST", "/v1/me/agent-drafts//confirm"),
-        ("POST", "/v1/me/agent-drafts/a%2Fb/confirm"),
-        ("POST", "/v1/me/agent-drafts/../confirm"),
-        ("POST", "/v1/me/agent-drafts/./confirm"),
-        ("POST", "/v1/me/agent-drafts/a/b/confirm"),
-        ("POST", "/v1/me/mandates?x=1"),
-        ("POST", "/v1/me/mandates#x"),
-        ("POST", "/v1/me/mandates/"),
-        ("POST", "v1/me/mandates"),
-        ("POST", "/v2/me/mandates"),
-        // What the phone never draws: a version not written plainly, an id it doesn't read.
-        ("POST", "/v1/tafs/t1/versions/0/live"),
-        ("POST", "/v1/tafs/t1/versions/03/switch"),
-        ("POST", "/v1/tafs/t1/versions/2147483648/live"),
-        ("POST", "/v1/tafs/t1/versions/99999999999999999999/live"),
-        ("POST", "/v1/tafs/t1/versions/+1/live"),
-        ("POST", "/v1/tafs/t1/versions/-1/live"),
-        ("POST", "/v1/tafs/t1/versions/v2/live"),
-        ("POST", "/v1/tafs/t1/versions/1234567890123456789/live"),
-        ("POST", "/v1/me/agent-drafts/a+b/confirm"),
-        ("POST", "/v1/me/agent-drafts/a@b/confirm"),
-    ] {
-        assert_eq!(askable(method, path), None, "{method} {path}");
-        assert!(Ask::of(method, path, b"{}").is_none(), "{method} {path}");
-    }
-}
-
 /// Attack: an act stands on a list of this app's that KIFF's has moved on from, and its person reads that it can't be done.
 /// The ask goes to KIFF, which decides, and it names the act's own server and nothing else.
 #[test]
@@ -271,16 +193,19 @@ fn a_refused_ask_says_how_the_act_goes_on() {
 #[test]
 fn a_body_kiff_wont_take_isnt_asked() {
     let path = "/v1/me/mandates";
-    assert!(Ask::of("POST", path, &vec![b' '; MAX_BODY]).is_some());
-    assert!(Ask::of("POST", path, &vec![b' '; MAX_BODY + 1]).is_none());
-    assert!(Ask::of("POST", path, &[0xff, 0xfe]).is_none(), "not text");
+    assert!(Ask::to(Service::Kiff, "POST", path, &vec![b' '; MAX_BODY]).is_some());
+    assert!(Ask::to(Service::Kiff, "POST", path, &vec![b' '; MAX_BODY + 1]).is_none());
+    assert!(
+        Ask::to(Service::Kiff, "POST", path, &[0xff, 0xfe]).is_none(),
+        "not text"
+    );
     // A body within KIFF's limit whose escaping puts the whole ask past it.
     let quotes = vec![b'"'; MAX_BODY - 1024];
     assert!(
-        Ask::of("POST", path, &quotes).is_none(),
+        Ask::to(Service::Kiff, "POST", path, &quotes).is_none(),
         "escaped past the ask's limit"
     );
-    assert!(Ask::of("POST", path, &vec![b'"'; 2048]).is_some());
+    assert!(Ask::to(Service::Kiff, "POST", path, &vec![b'"'; 2048]).is_some());
 }
 
 #[test]
@@ -692,7 +617,13 @@ fn checking_reads_the_ask_again_and_only_its_own_answer_counts() {
 fn approving_a_held_call_once_is_asked_with_no_body_at_kiff() {
     // The phone reads the held call itself and signs its own answer over KIFF's record: the ask
     // names the hold, never its words.
-    let ask = Ask::of("POST", "/v1/me/card-exceptions/c_1/approve-once", b"").unwrap();
+    let ask = Ask::to(
+        Service::Kiff,
+        "POST",
+        "/v1/me/card-exceptions/c_1/approve-once",
+        b"",
+    )
+    .unwrap();
     let v: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
     assert_eq!(
         v,
@@ -716,55 +647,6 @@ fn approving_a_held_call_once_is_asked_with_no_body_at_kiff() {
         accounting_version: Some(3),
     };
     assert!(Ask::of_act(&installed).is_none());
-}
-
-#[test]
-fn approving_a_held_call_once_with_any_body_is_never_asked() {
-    for body in [
-        "{}",
-        "null",
-        " ",
-        "\n",
-        r#"{"note":"go ahead"}"#,
-        r#"{"answer":"approve-once"}"#,
-    ] {
-        assert!(
-            Ask::of(
-                "POST",
-                "/v1/me/card-exceptions/c_1/approve-once",
-                body.as_bytes()
-            )
-            .is_none(),
-            "{body:?}"
-        );
-    }
-}
-
-#[test]
-fn no_other_act_on_a_held_call_is_asked() {
-    for (method, path) in [
-        ("POST", "/v1/me/card-exceptions/c_1/change-card"),
-        ("POST", "/v1/me/card-exceptions/c_1/allow-draft"),
-        ("GET", "/v1/me/card-exceptions/c_1"),
-        ("POST", "/v1/me/card-exceptions/c_1/reject"),
-        ("GET", "/v1/me/card-exceptions/c_1/approve-once"),
-        ("POST", "/v1/me/card-exceptions/c_1/approve-once/x"),
-    ] {
-        assert_eq!(askable(method, path), None, "{method} {path}");
-        assert!(Ask::of(method, path, b"").is_none(), "{method} {path}");
-    }
-    for (method, path) in [
-        ("POST", "/v1/me/card-exceptions/{id}/change-card"),
-        ("POST", "/v1/me/card-exceptions/{id}/allow-draft"),
-        ("GET", "/v1/me/card-exceptions/{id}"),
-    ] {
-        assert!(
-            NEVER_ASKABLE
-                .iter()
-                .any(|r| r.service == Service::Kiff && r.method == method && r.path == path),
-            "{method} {path}"
-        );
-    }
 }
 
 #[test]
@@ -1303,19 +1185,6 @@ fn coachs_tools_step_is_asked_at_the_gateway_only_as_the_control_servers_tools()
     let r: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
     assert_eq!(r["url"], "https://mcp.kiff.dev/v1/connections/batch");
     assert_eq!(r["body"], batch);
-    assert_eq!(
-        askable("POST", "/v1/connections/batch"),
-        Some(Service::Gateway)
-    );
-    // A draft this computer composed is never asked: the phone's submit would issue its Cards.
-    // This computer submits it and asks for its confirm.
-    assert_eq!(askable("POST", "/v1/me/agent-drafts"), None);
-    assert!(Ask::of(
-        "POST",
-        "/v1/me/agent-drafts",
-        br#"{"agent_id":"agt_coach"}"#
-    )
-    .is_none());
     for bad in [
         "",
         "{}",
@@ -1334,24 +1203,6 @@ fn coachs_tools_step_is_asked_at_the_gateway_only_as_the_control_servers_tools()
             "{bad}"
         );
     }
-    assert_eq!(askable("POST", "/v1/connections"), None);
-    assert_eq!(askable("POST", "/v1/connections/coach"), None);
-    assert_eq!(askable("DELETE", "/v1/connections/batch"), None);
-}
-
-#[test]
-fn a_drafts_submit_is_never_asked_since_this_computer_submits_it_itself() {
-    // With Cards in it, the phone's submit would issue them: this computer would compose Cards the
-    // phone issues in one signature. It submits the draft itself and asks for its confirm.
-    assert_eq!(askable("POST", "/v1/me/agent-drafts"), None);
-    assert!(Ask::of("POST", "/v1/me/agent-drafts", b"{}").is_none());
-    assert!(NEVER_ASKABLE.iter().any(|r| r.service == Service::Kiff
-        && r.method == "POST"
-        && r.path == "/v1/me/agent-drafts"));
-    assert_eq!(
-        askable("POST", "/v1/me/agent-drafts/drf_1/confirm"),
-        Some(Service::Kiff)
-    );
 }
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -1381,7 +1232,6 @@ fn a_grants_approve_is_asked_at_planque_as_its_jcs_bytes() {
         assert_eq!(v["url"], format!("https://planque.kiff.dev{GRANT}"));
         assert_eq!(v["body"], std::str::from_utf8(body).unwrap());
     }
-    assert_eq!(askable("POST", GRANT), Some(Service::Planque));
 }
 
 #[test]
@@ -1567,4 +1417,23 @@ fn an_act_that_isnt_asked_for_says_where_its_done_and_never_asks_again() {
     }
     // One that didn't get there may be asked again.
     assert!(shown_act(&w, Some(&HeldAsk::Failed("Offline.".into())), now, &device).asks);
+}
+
+/// Attack: a request written by hand goes to the phone in an act's place. Two have no act here, each in its own form; every
+/// other ask is made from its act.
+#[test]
+fn a_request_with_no_act_of_its_own_is_the_tools_batch_or_a_grants_approve() {
+    for (method, path) in [
+        ("POST", "/v1/me/agent-drafts"),
+        ("POST", "/v1/me/agent-drafts/d1/confirm"),
+        ("POST", "/v1/me/mandates"),
+        ("POST", "/v1/me/devices/x/lift-ask-pause"),
+        ("POST", "/v1/connections"),
+        ("POST", "/v1/connections/coach"),
+        ("DELETE", "/v1/connections/batch"),
+        ("POST", "/v1/me/asks"),
+    ] {
+        assert!(Ask::of(method, path, b"{}").is_none(), "{method} {path}");
+        assert!(Ask::of(method, path, b"").is_none(), "{method} {path}");
+    }
 }

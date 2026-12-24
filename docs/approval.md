@@ -21,6 +21,16 @@ This computer has no Face ID or Touch ID, and its key is in software, so it is a
 - **`ApprovalNotice`** and `approvalBlocked` (`approval::notice`, `approval::approval_blocked`):
   the same words for a button that stays where it is, disabled.
 
+## What this computer can't sign
+
+Every button whose act this computer can't sign goes one way (`approval::refuse_then`): the act is asked of the phone at once,
+since the press was the asking (`ask_phone::act_box`, for a session that may ask), and the button's place says who was asked,
+the time left and how it ended, as on a card. Once the phone did it, what stood there is read again. Where KIFF says that the
+act isn't asked for, the line names where on the phone it's done ("This is done on your phone, in Devices."), and nothing offers
+to ask again. `ApprovalNotReady`'s line stays where there's no phone to ask, or no request to ask with.
+
+What a press answers is brought into view (`widgets::into_view`): under the window's edge, the button seemed to do nothing.
+
 Linux draws it in place of "Did this happen?"'s No and Yes (`docs/needs-you.md`).
 
 ## A view-only computer
