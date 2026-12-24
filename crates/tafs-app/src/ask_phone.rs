@@ -481,6 +481,12 @@ pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gt
     for button in [approve, decline].into_iter().flatten() {
         button.set_hexpand(false);
         button.set_halign(gtk::Align::Fill);
+        // An app's name can make the words longer than the panel is wide: they take a second line, and never push the panel past
+        // the window's edge.
+        if let Some(words) = button.child().and_downcast::<gtk::Label>() {
+            words.set_wrap(true);
+            words.set_justify(gtk::Justification::Center);
+        }
         row.append(&button);
     }
     row
@@ -1027,6 +1033,44 @@ mod tools_key_tests {
         let reads = stale + send[stale..].find("return done();").unwrap();
         assert!(reads < send.find("crate::first_yes::before(").unwrap());
         assert!(send[stale..reads].contains("set(&call, None);"));
+    }
+
+    /// Attack: "Open Google Calendar's sign-in again" beside "Decline", in the narrowest chat, pushes the panel past the window's
+    /// edge, and its Send with it. Measured in every language that ships.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_cards_answers_fit_the_narrowest_chat_in_every_language() {
+        use tafs_core::words::WordBook;
+        // A card's own width in Coach's panel at its least (390 px), its margins and edges taken off.
+        const CARD: i32 = 322;
+        let root = WordBook::default_root();
+        let mut read = 0;
+        for lang in std::fs::read_dir(&root).unwrap().flatten() {
+            let lang = lang.file_name().to_string_lossy().to_string();
+            let Ok(w) = WordBook::load(&root, &lang) else {
+                continue;
+            };
+            let Ok(again) = w.get(
+                "coach.sign_in.open_again_app",
+                &[("app", "Google Calendar")],
+            ) else {
+                continue;
+            };
+            read += 1;
+            let first = w
+                .get("connect.v2.sign_in_to", &[("app", "Google Calendar")])
+                .unwrap();
+            let decline = w.line("coach.approval.decline").unwrap();
+            for open in [
+                crate::widgets::outline(&again),
+                crate::widgets::primary(&first),
+            ] {
+                let row = answers(Some(open), Some(crate::widgets::outline(&decline)));
+                let (least, ..) = row.measure(gtk::Orientation::Horizontal, -1);
+                assert!(least <= CARD, "{lang}: {least} px");
+            }
+        }
+        assert!(read >= 44, "{read} languages");
     }
 
     /// Attack: a card couldn't be read, somebody presses Try again, and the read brings the same answer: the page isn't drawn
