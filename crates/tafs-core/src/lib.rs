@@ -48,6 +48,7 @@ pub mod files;
 pub mod first_pages;
 pub mod first_welcome;
 pub mod follow;
+pub mod go_on;
 pub mod grant_reads;
 pub mod halt;
 pub mod handling;
