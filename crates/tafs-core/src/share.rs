@@ -198,6 +198,20 @@ pub fn acts(agent: &str, had: &[Share], chosen: &[Share]) -> Vec<Act> {
     add.chain(remove).collect()
 }
 
+/// `act` went, so who has the taf is `had` with it: asked again after one that was refused, only what's left is.
+pub fn went(had: &mut Vec<Share>, act: &Act) {
+    match act {
+        Act::Share { group, subject, .. } => had.push(Share {
+            group: group.clone(),
+            subject: subject.clone(),
+        }),
+        Act::Unshare { group, subject, .. } => {
+            had.retain(|s| (&s.group, &s.subject) != (group, subject))
+        }
+        _ => {}
+    }
+}
+
 /// The sheet's words (`ShareTafSheet`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetWords {
@@ -395,6 +409,24 @@ mod tests {
             assert!(crate::signed::Unsigned::new(method, path, vec![]).is_none());
         }
         assert!(acts_none_when_unchanged());
+    }
+
+    /// Attack: two changes in one press, the first went and the second was refused; pressed again, the first is asked for once
+    /// more.
+    #[test]
+    fn a_change_that_went_isnt_asked_for_again() {
+        let one = |s: &str| Share {
+            group: None,
+            subject: Some(s.into()),
+        };
+        let (mut had, chosen) = (vec![one("old")], vec![one("ann"), one("ben")]);
+        let first = acts("a", &had, &chosen);
+        assert_eq!(first.len(), 3);
+        went(&mut had, &first[0]);
+        assert_eq!(acts("a", &had, &chosen), first[1..]);
+        went(&mut had, &first[1]);
+        went(&mut had, &first[2]);
+        assert!(acts("a", &had, &chosen).is_empty());
     }
 
     fn acts_none_when_unchanged() -> bool {

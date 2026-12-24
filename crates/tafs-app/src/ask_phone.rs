@@ -522,11 +522,14 @@ pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gt
         })
         .collect();
     let tight = least.iter().sum::<i32>() + APART > NARROWEST;
-    let half = (NARROWEST - APART) / 2;
+    // What the longer one keeps, broken: its edges and a few letters a line.
+    const BROKEN: i32 = 110;
+    let longest = least.iter().copied().max().unwrap_or(0);
     for (b, least) in buttons.iter().zip(least) {
         b.set_hexpand(false);
         b.set_halign(gtk::Align::Fill);
-        if let Some(l) = words(b).filter(|_| tight && least > half) {
+        let breaks = tight && (least == longest || least > NARROWEST - APART - BROKEN);
+        if let Some(l) = words(b).filter(|_| breaks) {
             l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         }
         row.append(b);
@@ -1121,6 +1124,21 @@ mod tools_key_tests {
             }
         }
         assert!(read >= 44, "{read} languages");
+        // A "Decline" wider than half the row, as another computer's font draws some: it's still the other one that's broken.
+        let width = |b: gtk::Button| b.measure(gtk::Orientation::Horizontal, -1).0;
+        let decline = (1..40)
+            .map(|n| "W".repeat(n))
+            .find(|t| width(crate::widgets::outline(t)) > NARROWEST / 2)
+            .unwrap();
+        let wide = answers(
+            Some(crate::widgets::primary(&"W".repeat(60))),
+            Some(crate::widgets::outline(&decline)),
+        );
+        let no = wide.last_child().and_downcast::<gtk::Button>().unwrap();
+        let no = no.child().and_downcast::<gtk::Label>().unwrap();
+        assert_eq!(no.wrap_mode(), gtk::pango::WrapMode::Word);
+        let (least, ..) = wide.measure(gtk::Orientation::Horizontal, -1);
+        assert!(least <= NARROWEST, "{least} px");
     }
 
     /// Attack: a card couldn't be read, somebody presses Try again, and the read brings the same answer: the page isn't drawn

@@ -173,16 +173,26 @@ fn each(
     mut acts: std::collections::VecDeque<tafs_core::signed::Act>,
     what: Option<String>,
     slot: &gtk::Box,
+    went: Rc<dyn Fn(&tafs_core::signed::Act)>,
     done: crate::approval::Then,
 ) {
     let Some(act) = acts.pop_front() else {
         return done();
     };
     let next: crate::approval::Then = {
-        let (w, what, slot) = (w.clone(), what.clone(), slot.downgrade());
+        let (w, what, slot, act) = (w.clone(), what.clone(), slot.downgrade(), act.clone());
         Rc::new(move || {
+            went(&act);
             if let Some(slot) = slot.upgrade() {
-                each(&w, mode, acts.clone(), what.clone(), &slot, done.clone());
+                each(
+                    &w,
+                    mode,
+                    acts.clone(),
+                    what.clone(),
+                    &slot,
+                    went.clone(),
+                    done.clone(),
+                );
             }
         })
     };
@@ -257,7 +267,15 @@ pub fn sheet(
             }
         })
     };
-    let close2 = close.clone();
+    let went: Rc<dyn Fn(&tafs_core::signed::Act)> = {
+        let state = Rc::downgrade(&state);
+        Rc::new(move |act| {
+            if let Some(s) = state.upgrade() {
+                tafs_core::share::went(&mut s.borrow_mut().had, act);
+            }
+        })
+    };
+    let (close2, went2) = (close.clone(), went.clone());
     let draw: Rc<RefCell<Option<Draw>>> = Rc::default();
     let redraw = {
         let draw = draw.clone();
@@ -461,7 +479,15 @@ pub fn sheet(
             // `save`: one Face ID for every change on the iPad. Here each is asked in its turn, and the sheet closes after the last.
             let s = state.borrow();
             let acts = tafs_core::share::acts(&agent, &s.had, &s.chosen);
-            each(&w, mode, acts.into(), what.clone(), &refused, close.clone());
+            each(
+                &w,
+                mode,
+                acts.into(),
+                what.clone(),
+                &refused,
+                went.clone(),
+                close.clone(),
+            );
         });
     }
     redraw();
@@ -501,6 +527,7 @@ pub fn sheet(
                 acts.into(),
                 what.clone(),
                 &refused,
+                went2.clone(),
                 close2.clone(),
             );
         }
