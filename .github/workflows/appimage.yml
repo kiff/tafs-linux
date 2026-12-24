@@ -10,6 +10,7 @@ on:
     paths:
       - tools/appimage.sh
       - tools/check-appimage.sh
+      - tools/clean-ubuntu.sh
       - tools/sign.sh
       - tools/verify-signature.sh
       - tools/release-json.sh
@@ -47,6 +48,8 @@ jobs:
         with:
           # The token isn't written into .git/config, where the build's code could read it.
           persist-credentials: false
+      - name: The clean Ubuntu it's tried on, fetched before the build
+        run: tools/clean-ubuntu.sh
       - name: GTK 4, libadwaita, and the icon theme to bundle
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev adwaita-icon-theme shared-mime-info file patchelf
       - name: Rust
@@ -67,7 +70,7 @@ jobs:
         # tools/check-appimage.sh, in a container with no GTK. Its screenshots aren't kept.
         run: |
           mkdir -p shots
-          docker run --rm -v "$PWD:/w" -w /w public.ecr.aws/docker/library/ubuntu:24.04 tools/check-appimage.sh "$(ls tafs-*-x86_64.AppImage)" shots
+          docker run --rm -v "$PWD:/w" -w /w "$(tools/clean-ubuntu.sh)" tools/check-appimage.sh "$(ls tafs-*-x86_64.AppImage)" shots
       - name: Signing, as a dry run with a throwaway key
         # The release's signing step, run with a key made here and thrown away, so the step is
         # known to work before the real key exists. Nothing signed here is kept.
@@ -137,6 +140,8 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: tools/release-version.sh "$VERSION"
+      - name: The clean Ubuntu it's tried on, fetched before the build
+        run: tools/clean-ubuntu.sh
       - name: GTK 4, libadwaita, and the icon theme to bundle
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev adwaita-icon-theme shared-mime-info file patchelf
       - name: Rust
@@ -158,7 +163,7 @@ jobs:
         # No draft is made of an AppImage that fails here. Its screenshots aren't kept.
         run: |
           mkdir -p shots
-          docker run --rm -v "$PWD:/w" -w /w public.ecr.aws/docker/library/ubuntu:24.04 tools/check-appimage.sh "$(ls tafs-*-x86_64.AppImage)" shots
+          docker run --rm -v "$PWD:/w" -w /w "$(tools/clean-ubuntu.sh)" tools/check-appimage.sh "$(ls tafs-*-x86_64.AppImage)" shots
       - name: Its SHA-256, for the owner to check the download against
         run: sha256sum tafs-*-x86_64.AppImage | tee SHA256SUMS
       - name: SHA256SUMS signed, once the signing key exists

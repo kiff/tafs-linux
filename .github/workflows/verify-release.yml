@@ -76,7 +76,7 @@ jobs:
           cd release && sha256sum -c SHA256SUMS
       - name: On a clean Ubuntu 24.04, its screens with every icon, with GL and with no GL ES
         run: |
-          docker run --rm -v "$PWD:/w" -w /w public.ecr.aws/docker/library/ubuntu:24.04 \
+          docker run --rm -v "$PWD:/w" -w /w "$(src/tools/clean-ubuntu.sh)" \
             src/tools/check-appimage.sh "$(ls release/tafs-*-x86_64.AppImage)" release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
