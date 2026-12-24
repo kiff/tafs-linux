@@ -39,6 +39,8 @@ jobs:
         run: tools/direction-marks.sh
       - name: The version, the changelog and the release notes agree
         run: tools/release-check.sh
+      - name: The retries that fetch the clean Ubuntu
+        run: tools/clean-ubuntu.sh --test
       - name: A release's version is refused unless it's v and three numbers, and Cargo.toml's own
         # tools/release-version.sh, which the AppImage workflow runs ahead of the signing gate:
         # planted copies refuse a bare number, a fourth part, and another version, and take their own;
