@@ -10,6 +10,10 @@
 set -euo pipefail
 image=public.ecr.aws/docker/library/ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
+# Only by its digest: a tag can be moved, and what it names then would run beside the build.
+by_digest() { [[ "$1" =~ ^public\.ecr\.aws/docker/library/ubuntu@sha256:[0-9a-f]{64}$ ]]; }
+by_digest "$image" || { echo "clean-ubuntu.sh: $image isn't an Ubuntu by its digest" >&2; exit 1; }
+
 fetch() {
   local wait
   if docker image inspect "$image" >/dev/null 2>&1; then echo "$image"; return 0; fi
@@ -39,6 +43,9 @@ if [ "${1:-}" = --test ]; then
     [ "$pulls" = "$3" ] && [ "$status" = "$4" ] || { echo "clean-ubuntu.sh: $1: $pulls pulls, exit $status"; exit 1; }
     [ "$status" != 0 ] || [ "$(cat "$out")" = "$image" ] || { echo "clean-ubuntu.sh: $1: printed another name"; exit 1; }
   }
+  for moved in public.ecr.aws/docker/library/ubuntu:24.04 "${image%?}" "${image/ubuntu/debian}" "$image x"; do
+    ! by_digest "$moved" || { echo "clean-ubuntu.sh: takes $moved"; exit 1; }
+  done
   try "at once" 1 1 0
   try "refused twice" 3 3 0
   try "refused for good" 9 5 1
