@@ -18,6 +18,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::go_on::GoOn;
 use crate::keys::DeviceKey;
 use crate::session::{KeptSession, KIFF_HOST, TAFS_CLOUD_HOST};
 use crate::signed::Act;
@@ -437,11 +438,16 @@ fn request_of(act: &Act) -> Option<(&'static str, String, Vec<u8>)> {
 }
 
 impl Ask {
-    /// The ask for an act, its request as the act would send it: None for an act KIFF won't take
-    /// as an ask, or one this computer draws no request for.
+    /// The ask for an act, its request as the act would send it: None for one this computer draws no request for, or whose
+    /// path KIFF reads as none. Whether it may be asked for is KIFF's to say, with its answer ([`GoOn`]): no list stands here.
     pub fn of_act(act: &Act) -> Option<Ask> {
         let (method, path, body) = request_of(act)?;
-        Ask::of(method, &path, &body)
+        let service = if act.at_cloud() {
+            Service::Tafs
+        } else {
+            Service::Kiff
+        };
+        plain(&path).then(|| Ask::to(service, method, &path, &body))?
     }
 
     /// The ask for one request: an askable route, a body of text no longer than [`MAX_BODY`], and
@@ -459,6 +465,14 @@ impl Ask {
         if is_grant_approve(method, path)
             && !grant_approve_askable(path, path.split('/').nth(3).unwrap_or(""), body)
         {
+            return None;
+        }
+        Ask::to(service, method, path, body)
+    }
+
+    /// The ask itself: a body of text no longer than [`MAX_BODY`], and the whole no longer than [`MAX_ASK`].
+    fn to(service: Service, method: &str, path: &str, body: &[u8]) -> Option<Ask> {
+        if body.len() > MAX_BODY {
             return None;
         }
         let text = std::str::from_utf8(body).ok()?;
@@ -619,8 +633,11 @@ pub enum Refused {
     Paused,
     /// `403 view_only`: KIFF reads this computer as view now (its phone removed).
     ViewOnly,
-    /// `400 not_askable`: not an act a phone is asked for.
+    /// `400 not_askable`: not an act a phone is asked for, and KIFF doesn't say how it's done.
     NotAskable,
+    /// The same, and KIFF says how it's done: on the phone, on a phone whose app doesn't show it yet, or with this
+    /// computer's own key.
+    GoesOn(GoOn),
     /// `403 no_phone_to_ask`: no phone paired this computer (another computer did, or its phone
     /// is gone).
     NoPhone,
@@ -635,6 +652,10 @@ pub enum Refused {
 
 impl Refused {
     pub fn read(status: u16, body: &[u8]) -> Refused {
+        let word_on = GoOn::read(&Answer {
+            status,
+            body: body.to_vec(),
+        });
         let word = serde_json::from_slice::<Value>(body)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned));
@@ -643,7 +664,12 @@ impl Refused {
             (403, Some("asks_paused")) => Refused::Paused,
             (403, Some("view_only")) => Refused::ViewOnly,
             (403, Some("no_phone_to_ask")) => Refused::NoPhone,
-            (400, Some("not_askable")) => Refused::NotAskable,
+            // An ask is what was just refused: "ask" is no way on.
+            (400, Some("not_askable")) => match word_on {
+                Some(GoOn::Ask) | None => Refused::NotAskable,
+                Some(GoOn::AddPhone) => Refused::NoPhone,
+                Some(on) => Refused::GoesOn(on),
+            },
             (429, Some("asks_stale")) => Refused::StaleCapped,
             (503, _) => Refused::Unavailable,
             _ => Refused::Other,
@@ -696,8 +722,8 @@ pub enum Sent {
 /// the device key with nothing asked of the person, and sent to KIFF. Nothing is sent for a
 /// session that may not ask, or an act no phone is asked for.
 pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) -> Sent {
-    match request_of(act) {
-        Some((method, path, body)) => ask_for(w, kept, method, &path, &body, calls),
+    match Ask::of_act(act) {
+        Some(ask) => send(w, kept, &ask, calls),
         None => Sent::NotAsked,
     }
 }
@@ -743,14 +769,20 @@ fn ask_for(
     body: &[u8],
     calls: &mut impl Calls,
 ) -> Sent {
-    let (true, Some(tenant), Some(key)) = (may_ask(kept), kept.tenant.as_deref(), kept.key())
-    else {
-        return Sent::NotAsked;
-    };
+    let tenant = kept.tenant.as_deref().unwrap_or("");
     if is_grant_approve(method, path) && !grant_approve_askable(path, tenant, body) {
         return Sent::NotAsked;
     }
-    let Some(ask) = Ask::of(method, path, body) else {
+    match Ask::of(method, path, body) {
+        Some(ask) => send(w, kept, &ask, calls),
+        None => Sent::NotAsked,
+    }
+}
+
+/// `ask` signed and sent, for a session that may ask ([`may_ask`]).
+fn send(w: &WordBook, kept: &KeptSession, ask: &Ask, calls: &mut impl Calls) -> Sent {
+    let (true, Some(tenant), Some(key)) = (may_ask(kept), kept.tenant.as_deref(), kept.key())
+    else {
         return Sent::NotAsked;
     };
     let Some(signed) = ask.sign(tenant, &key, &calls.signed_at()) else {

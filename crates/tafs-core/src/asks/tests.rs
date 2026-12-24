@@ -202,29 +202,70 @@ fn only_kiffs_askable_routes_are_asked() {
     }
 }
 
+/// Attack: an act stands on a list of this app's that KIFF's has moved on from, and its person reads that it can't be done.
+/// The ask goes to KIFF, which decides, and it names the act's own server and nothing else.
 #[test]
-fn acts_off_the_list_are_never_asked() {
+fn any_act_with_a_request_of_its_own_is_put_to_kiff() {
+    for (act, url) in [
+        (
+            Act::SignOutDevice { device: "d".into() },
+            "https://api.kiff.dev/v1/me/devices/d",
+        ),
+        (
+            Act::CreateGroup { name: "n".into() },
+            "https://api.kiff.dev/v1/groups",
+        ),
+        (
+            Act::Resume {
+                agent: Some("a1".into()),
+            },
+            "https://api.kiff.dev/v1/agents/a1/resume",
+        ),
+        (
+            Act::RemoveTaf { taf: "t1".into() },
+            "https://cloud.tafs.kiff.dev/v1/tafs/t1",
+        ),
+    ] {
+        let ask = Ask::of_act(&act).unwrap_or_else(|| panic!("{act:?}"));
+        let v: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
+        assert_eq!(v["url"], url, "{act:?}");
+        let (method, _, body) = act.request().unwrap();
+        assert_eq!(
+            (v["method"].as_str(), v["body"].as_str()),
+            (Some(method), std::str::from_utf8(&body).ok())
+        );
+    }
     for act in [
-        Act::SignOutDevice { device: "d".into() },
-        Act::RemovePasskey {
-            passkey: "p".into(),
-        },
-        Act::CreateGroup { name: "n".into() },
-        Act::RemoveTaf { taf: "t1".into() },
-        // An id that has to be escaped is a path KIFF won't take.
-        Act::ConfirmDraft {
-            draft: "a/b".into(),
-            version: "v".into(),
-            trial: false,
-            kinds: None,
-        },
-        Act::MakeLive {
-            taf: "..".into(),
-            version: 2,
+        // planque's, and one whose id would have to be escaped: this computer has no request to put to KIFF.
+        Act::Disconnect { grant: "g1".into() },
+        Act::SignOutDevice {
+            device: "a/b".into(),
         },
     ] {
         assert!(Ask::of_act(&act).is_none(), "{act:?}");
     }
+}
+
+/// Attack: a refused ask is offered again though it's done elsewhere, or KIFF's "ask" is taken for a way on from an ask.
+#[test]
+fn a_refused_ask_says_how_the_act_goes_on() {
+    use crate::go_on::GoOn;
+    let read = |word: &str| {
+        Refused::read(
+            400,
+            format!(r#"{{"error":"not_askable","go_on":"{word}"}}"#).as_bytes(),
+        )
+    };
+    assert_eq!(read("on_phone"), Refused::GoesOn(GoOn::OnPhone));
+    assert_eq!(read("not_yet"), Refused::GoesOn(GoOn::NotYet));
+    assert_eq!(read("sign"), Refused::GoesOn(GoOn::Sign));
+    assert_eq!(read("add_phone"), Refused::NoPhone);
+    assert_eq!(read("ask"), Refused::NotAskable);
+    assert_eq!(read("later"), Refused::NotAskable);
+    assert_eq!(
+        Refused::read(409, br#"{"error":"ask_open","go_on":"on_phone"}"#),
+        Refused::AskOpen
+    );
 }
 
 #[test]
