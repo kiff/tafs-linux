@@ -386,16 +386,8 @@ pub fn may_ask(kept: &KeptSession) -> bool {
 pub enum Status {
     /// Waiting on the phone.
     Open,
-    /// The phone signed it, and the act was taken where it's done; or KIFF doesn't say what came of it (a KIFF or a service that
-    /// doesn't yet). What follows from the act is read from the thing itself.
+    /// The phone signed it: the act is the phone's to finish, not run from here.
     Done,
-    /// The phone signed it, and the act isn't through yet (`came_to` `acting`): read on.
-    Finishing,
-    /// The phone signed it, and the act was refused: it wasn't done.
-    NotDone,
-    /// The phone signed it, and nobody knows whether it was done: the service failed or never said, or said it in a word this app
-    /// doesn't know.
-    Unsure,
     /// The phone declined it.
     Declined,
     /// No one answered in time.
@@ -426,25 +418,10 @@ impl Status {
         }
     }
 
-    /// What a yes came to, as KIFF says it beside `done` (`came_to`). None there is how it was: done.
-    fn after_yes(came_to: Option<&str>) -> Status {
-        match came_to {
-            None | Some("taken") => Status::Done,
-            Some("acting") => Status::Finishing,
-            Some("refused") => Status::NotDone,
-            Some(_) => Status::Unsure,
-        }
-    }
-
-    /// Whether there's nothing more to read of the ask. Open, a yes that's still being carried out, or a word this app doesn't
-    /// know, is read on.
+    /// Whether the ask is over: done, declined, expired, ended, cancelled or stale. Open, or a word this app
+    /// doesn't know, waits on until the ask's end.
     pub fn is_over(self) -> bool {
-        !matches!(self, Status::Open | Status::Finishing | Status::NotKnown)
-    }
-
-    /// Whether the act may have been done, so what it changes is read again.
-    pub fn may_be_done(self) -> bool {
-        matches!(self, Status::Done | Status::Unsure)
+        !matches!(self, Status::Open | Status::NotKnown)
     }
 }
 
@@ -491,12 +468,7 @@ impl Asked {
         };
         Some(Asked {
             id: text("id")?,
-            status: match Status::of(&text("status")?) {
-                Status::Done => {
-                    Status::after_yes(v.get("came_to").map(|c| c.as_str().unwrap_or("?")))
-                }
-                status => status,
-            },
+            status: Status::of(&text("status")?),
             expires_at: text("expires_at")
                 .filter(|t| chrono::DateTime::parse_from_rfc3339(t).is_ok())?,
             phone_name: v
@@ -862,9 +834,6 @@ pub fn left(asked: &Asked, now: chrono::DateTime<chrono::Utc>) -> Option<String>
 /// answer came, whatever the last read said (a read that failed for the last minute included).
 pub const GRACE_SECONDS: i64 = 30;
 
-/// How long a yes that's being carried out is read on for: KIFF says within the minute what came of it, or that nobody knows.
-pub const FINISHING_SECONDS: i64 = 75;
-
 /// Whether `asked`, still open by KIFF's last word, is past its end and [`GRACE_SECONDS`] at
 /// `now`, its end never later than 5 minutes ahead. An end that isn't a time is never past.
 pub fn past_grace(asked: &Asked, now: chrono::DateTime<chrono::Utc>) -> bool {
@@ -882,9 +851,6 @@ const CANT_APPROVE: &str = "approval.device_can_not_approve_approve";
 pub fn end_key(status: Status) -> Option<&'static str> {
     match status {
         Status::Done => Some("approval.ask_approved_on"),
-        Status::Finishing => Some("approval.ask_approved_finishing"),
-        Status::NotDone => Some("approval.ask_approved_not_done"),
-        Status::Unsure => Some("approval.ask_approved_unknown"),
         Status::Declined => Some("approval.ask_declined_on"),
         Status::Expired => Some("approval.ask_no_answer"),
         Status::Ended => Some(CANT_APPROVE),
@@ -913,12 +879,9 @@ pub fn refused_key(refused: Refused) -> Option<&'static str> {
 /// The lines that name the phone (`{device}`), each with its own whole line for a phone KIFF sends
 /// no name for (`<key>_unnamed`, "your phone"), since the ask only goes to the phone this computer
 /// pairs with.
-const NAMES_PHONE: [&str; 9] = [
+const NAMES_PHONE: [&str; 6] = [
     "approval.sent_to_device",
     "approval.ask_approved_on",
-    "approval.ask_approved_finishing",
-    "approval.ask_approved_not_done",
-    "approval.ask_approved_unknown",
     "approval.ask_declined_on",
     "approval.ask_no_answer",
     "approval.ask_paused",
@@ -954,9 +917,7 @@ impl HeldAsk {
     pub fn under_way(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
         match self {
             HeldAsk::Sending | HeldAsk::Unread(..) => true,
-            HeldAsk::Asked(a) => {
-                a.status == Status::Finishing || !a.status.is_over() && !past_grace(a, now)
-            }
+            HeldAsk::Asked(a) => !a.status.is_over() && !past_grace(a, now),
             HeldAsk::Refused(..) | HeldAsk::Failed(_) => false,
         }
     }
@@ -1046,16 +1007,13 @@ pub fn shown_for(
             if asked.status == Status::Cancelled {
                 return asks;
             }
-            // Open past its end and the grace: no answer came, as KIFF's own expiry says it. A yes that's being carried out came.
-            let status = if !asked.status.is_over()
-                && asked.status != Status::Finishing
-                && past_grace(asked, now)
-            {
+            // Open past its end and the grace: no answer came, as KIFF's own expiry says it.
+            let status = if !asked.status.is_over() && past_grace(asked, now) {
                 Status::Expired
             } else {
                 asked.status
             };
-            if !status.is_over() && status != Status::Finishing {
+            if !status.is_over() {
                 return Shown {
                     line: phone_line(w, "approval.sent_to_device", phone),
                     wait: left(asked, now)
@@ -1068,7 +1026,7 @@ pub fn shown_for(
             Shown {
                 line: end_key(status).and_then(|k| phone_line(w, k, phone)),
                 ask_again: offers_again(status),
-                approved: matches!(status, Status::Done | Status::Finishing),
+                approved: status == Status::Done,
                 // Ended with no answer to come and none to ask for: the card's own buttons are what's left.
                 in_place: status != Status::Ended,
                 ..Shown::default()
