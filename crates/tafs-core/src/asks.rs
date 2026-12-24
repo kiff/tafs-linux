@@ -568,6 +568,8 @@ pub trait Calls {
     /// `POST` at KIFF of this path ([`Asked::cancel_path`]) with no body,
     /// `KIFF-Device-Signature` (`header`) beside it.
     fn cancel(&mut self, path: &str, header: &str) -> Result<Answer, String>;
+    /// An act's own request to KIFF, signed by this computer's device key where KIFF said it may be ([`SignedHere`]).
+    fn sign_here(&mut self, signed: &SignedHere) -> Result<Answer, String>;
     /// A `signed_at` from every approval's clock, never repeated.
     fn signed_at(&mut self) -> String;
 }
@@ -582,6 +584,8 @@ pub enum Sent {
     /// Nothing sent: this session may not ask ([`may_ask`]), or the act isn't one a phone is asked
     /// for.
     NotAsked,
+    /// KIFF said that this computer's own key signs it, and took it so: it's done.
+    DoneHere,
     /// KIFF's `401`: the session ended.
     SignedOut,
     /// It didn't get there, or KIFF's answer wasn't one: in the app's words.
@@ -595,6 +599,75 @@ pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) 
     match Ask::of_act(act) {
         Some(ask) => send(w, kept, &ask, calls),
         None => Sent::NotAsked,
+    }
+}
+
+/// An act's own request, signed by this computer's device key. Made in one place, [`press`], from KIFF's `sign` to that very
+/// request, so nothing KIFF asks the phone for, or keeps on it, can be signed here.
+///
+/// ```compile_fail
+/// let s = tafs_core::asks::SignedHere { method: "PUT", path: String::new(), body: vec![], header: String::new() };
+/// ```
+#[derive(Debug, PartialEq, Eq)]
+pub struct SignedHere {
+    method: &'static str,
+    path: String,
+    body: Vec<u8>,
+    header: String,
+}
+
+impl SignedHere {
+    pub fn method(&self) -> &'static str {
+        self.method
+    }
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+    pub fn header(&self) -> &str {
+        &self.header
+    }
+}
+
+/// An act the person pressed on its own screen: asked of the phone ([`ask`]), and where KIFF answers that this computer's own
+/// key signs it (`go_on: sign`), signed here and sent, once. The press is the act, so nothing more is asked of the person.
+pub fn press(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) -> Sent {
+    let asked = ask(w, kept, act, calls);
+    if !matches!(asked, Sent::Refused(Refused::GoesOn(GoOn::Sign), _)) || act.at_cloud() {
+        return asked;
+    }
+    let (Some(tenant), Some(key), Some((method, path, body))) =
+        (kept.tenant.as_deref(), kept.key(), request_of(act))
+    else {
+        return asked;
+    };
+    let at = calls.signed_at();
+    let message = crate::passkey::request_v1(tenant, method, &path, &body, &at);
+    let signed = SignedHere {
+        header: format!("t={at},v1={}", key.sign_b64(&message)),
+        method,
+        path,
+        body,
+    };
+    let answer = match calls.sign_here(&signed) {
+        Ok(a) => a,
+        Err(why) => return Sent::Failed(why),
+    };
+    match (answer.status, GoOn::read(&answer)) {
+        (200..=299, _) => Sent::DoneHere,
+        (401, _) => Sent::SignedOut,
+        // KIFF reads this computer another way since: its newer word stands. "sign" again is no way on, and it's sent once.
+        (_, Some(on @ (GoOn::OnPhone | GoOn::NotYet))) => {
+            Sent::Refused(Refused::GoesOn(on), String::new())
+        }
+        (_, Some(GoOn::AddPhone)) => Sent::Refused(Refused::NoPhone, String::new()),
+        _ => Sent::Failed(
+            crate::signin::refusal(&answer, Some(w))
+                .words(w)
+                .unwrap_or_default(),
+        ),
     }
 }
 
