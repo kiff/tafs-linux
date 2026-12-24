@@ -271,3 +271,22 @@ pub fn page(
     crate::widgets::ground(&scroller);
     scroller.upcast()
 }
+
+#[cfg(test)]
+mod tests {
+    /// Both presses, a zone of the list and "Use this computer's", move the check as the zone is taken. With Home read again and no
+    /// more, the page showed nothing of it.
+    #[test]
+    fn a_zone_that_is_taken_has_its_check_at_once() {
+        let page = include_str!("zones.rs").split("mod tests").next().unwrap();
+        assert_eq!(page.matches("crate::approval::refuse(").count(), 2);
+        for press in page.split("crate::approval::refuse(").skip(1) {
+            let press = press.split('}').next().unwrap();
+            assert!(press.contains(", took("), "{press}");
+        }
+        let took = page.split("let took = {").nth(1).unwrap();
+        let took = took.split("home();").next().unwrap();
+        assert!(took.contains("refused.set_visible(false);"));
+        assert!(took.contains("check.set_visible(*zone == id);"));
+    }
+}

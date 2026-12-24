@@ -232,11 +232,12 @@ pub struct AgentDraft {
     pub label: Option<String>,
     /// The Cards it retires, by id.
     pub retires: Option<Vec<String>>,
-    /// Those Cards' terms in force, in the same order: what stops with this draft. One that came without them has none here.
-    pub retired: Vec<DraftCard>,
+    /// Those Cards' terms in force, in the same order: what stops with this draft. None for one that came without them: KIFF
+    /// couldn't read it, or no longer finds it.
+    pub retired: Vec<Option<DraftCard>>,
     /// The held call it was made from (`allow-draft`), when KIFF says.
     pub from_hold: Option<String>,
-    /// A Card it retires whose terms only KIFF's lines can word was sent without them (`words_missing`).
+    /// A Card it retires was sent without its terms, or without KIFF's lines for them (`words_missing`).
     pub retires_unworded: bool,
     /// What its owner reads, by category (KIFF's `category_lines` on the draft, design/card-lines.md;
     /// a top-level `lines` is no longer read, as KIFF no longer sends it): each
@@ -547,14 +548,17 @@ impl AgentDraft {
         let retired = std::cell::RefCell::new(Vec::new());
         let retires = array_if(o, "retires", |r| {
             let r = object(r)?;
-            if let Some(c) = field(r, "current") {
-                let t = terms(object(c)?)?;
-                if t.has_terms() && !t.kiff_worded() {
-                    retires_unworded.set(true);
-                }
-                retired.borrow_mut().push(t);
+            let id = text(r, "id")?;
+            let now = match field(r, "current") {
+                Some(c) => Some(terms(object(c)?)?),
+                None => None,
+            };
+            // What goes has to be said: with no terms, or none of KIFF's words for them, nobody can read what they'd lose.
+            if now.as_ref().is_none_or(DraftCard::unworded) {
+                retires_unworded.set(true);
             }
-            text(r, "id")
+            retired.borrow_mut().push(now);
+            Ok(id)
         })?;
         Ok(AgentDraft {
             retires,
@@ -653,7 +657,10 @@ impl AgentDraft {
             }
         }
         for card in &self.retired {
-            all.push(CardShown::Removes(card.lines(w)?));
+            all.push(CardShown::Removes(match card {
+                Some(card) => card.lines(w)?,
+                None => vec![w.line("approval.card_words_missing")?],
+            }));
         }
         Ok(all)
     }
@@ -1008,8 +1015,11 @@ mod tests {
                 },
                 CardShown::Unchanged(lines(&["Finds an email", "Opens a file"])),
                 CardShown::Removes(lines(&["Sends an email"])),
+                // One that KIFF sends by its id alone goes too: it's said, and never left out.
+                CardShown::Removes(vec![w.line("approval.card_words_missing").unwrap()]),
             ]
         );
+        assert!(d.words_missing(), "nobody can read what they'd lose by m3");
         assert_eq!(d.retires.as_ref().unwrap().len(), 2);
         // A Card that goes with no words of KIFF's says that they're missing, and the draft is never asked for.
         let bare = draft(

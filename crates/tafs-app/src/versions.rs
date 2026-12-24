@@ -1743,3 +1743,25 @@ fn ask(
     });
     a.present(Some(over));
 }
+
+#[cfg(test)]
+mod tests {
+    /// A yes can take longer than it's waited for, and then "Finish" stands over a version that's live by now: with the versions
+    /// not read first, its person was asked for a second yes that nothing needs.
+    #[test]
+    fn finish_looks_before_it_asks() {
+        let page = include_str!("versions.rs")
+            .split("mod tests")
+            .next()
+            .unwrap();
+        assert_eq!(page.matches("me.finish(b, n, &slot, &body)").count(), 1);
+        // Asked for as it's pressed in one place alone: Install, on a version that isn't under way.
+        assert_eq!(page.matches("move |b| me.install_version(").count(), 1);
+        let finish = page.split("fn finish(").nth(1).unwrap();
+        let finish = finish.split("\n    }\n").next().unwrap();
+        let at = |what: &str| finish.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(at("read(&me.w") < at("came_of_yes(n, false)"));
+        assert!(at("came_of_yes(n, false)") < at("return me.draw("));
+        assert!(at("return me.draw(") < at("me.install_version("));
+    }
+}
