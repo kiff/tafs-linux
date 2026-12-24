@@ -232,6 +232,8 @@ pub struct AgentDraft {
     pub label: Option<String>,
     /// The Cards it retires, by id.
     pub retires: Option<Vec<String>>,
+    /// Those Cards' terms in force, in the same order: what stops with this draft. One that came without them has none here.
+    pub retired: Vec<DraftCard>,
     /// The held call it was made from (`allow-draft`), when KIFF says.
     pub from_hold: Option<String>,
     /// A Card it retires whose terms only KIFF's lines can word was sent without them (`words_missing`).
@@ -244,6 +246,22 @@ pub struct AgentDraft {
     /// The apps its one approval connects too, as planque stated them when it was drafted (`connections`); empty for a draft
     /// whose apps are approved by themselves. One that doesn't read leaves the draft unread.
     pub connections: Vec<JobConnection>,
+}
+
+/// How one of a draft's Cards is shown (`AgentDraft::shown`), with KIFF's own lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardShown {
+    /// Its new Cards, together.
+    New(Vec<String>),
+    /// A Card in force that it changes: as it is, and as it will be.
+    Changes {
+        now: Vec<String>,
+        after: Vec<String>,
+    },
+    /// Issued again as it is.
+    Unchanged(Vec<String>),
+    /// A Card in force that goes: what it allows stops.
+    Removes(Vec<String>),
 }
 
 /// An app a draft's one approval connects: planque's request, at the digest the draft holds.
@@ -526,6 +544,7 @@ impl AgentDraft {
         let from_hold = text_if(o, "from_hold")?;
         // `array_if` takes an `Fn`, so the flag is a `Cell` set from inside it.
         let retires_unworded = std::cell::Cell::new(false);
+        let retired = std::cell::RefCell::new(Vec::new());
         let retires = array_if(o, "retires", |r| {
             let r = object(r)?;
             if let Some(c) = field(r, "current") {
@@ -533,11 +552,13 @@ impl AgentDraft {
                 if t.has_terms() && !t.kiff_worded() {
                     retires_unworded.set(true);
                 }
+                retired.borrow_mut().push(t);
             }
             text(r, "id")
         })?;
         Ok(AgentDraft {
             retires,
+            retired: retired.into_inner(),
             retires_unworded: retires_unworded.get(),
             from_hold,
             id: text(o, "id")?,
@@ -600,6 +621,41 @@ impl AgentDraft {
             .iter()
             .map(|c| c.lines(w))
             .collect()
+    }
+
+    /// `DraftCardsView.shown`: its Cards as the owner reads them. The new ones as one, where the first of them stands, since KIFF's
+    /// draft has one for each tool, and five panels read as five Cards to approve; one whose lines are exactly an earlier new one's
+    /// is said once, and a single line is never dropped for being said before. A changed or an unchanged Card alone, in its
+    /// place, and each Card it takes away last.
+    pub fn shown(&self, w: &WordBook) -> Result<Vec<CardShown>, WordsError> {
+        let mut all = Vec::new();
+        let mut fresh: Option<usize> = None;
+        let mut said: Vec<Vec<String>> = Vec::new();
+        for card in self.cards.as_deref().unwrap_or_default() {
+            let lines = card.lines(w)?;
+            match &card.current {
+                Some(_) if card.unchanged == Some(true) => all.push(CardShown::Unchanged(lines)),
+                Some(now) => all.push(CardShown::Changes {
+                    now: now.lines(w)?,
+                    after: lines,
+                }),
+                None if said.contains(&lines) => {}
+                None => {
+                    said.push(lines.clone());
+                    match fresh.map(|i| &mut all[i]) {
+                        Some(CardShown::New(together)) => together.extend(lines),
+                        _ => {
+                            fresh = Some(all.len());
+                            all.push(CardShown::New(lines));
+                        }
+                    }
+                }
+            }
+        }
+        for card in &self.retired {
+            all.push(CardShown::Removes(card.lines(w)?));
+        }
+        Ok(all)
     }
 
     /// `lines`: every Card's lines in one list.
@@ -903,5 +959,69 @@ mod tests {
             assert_eq!(d.lines(&w).unwrap().len(), 4);
             assert!(!d.card_title(&w).unwrap().is_empty());
         }
+    }
+
+    /// What changes and what goes are said, and not only what will be: the owner of a version reads what their taf loses by it.
+    #[test]
+    fn a_draft_says_what_changes_and_what_goes() {
+        let w = words("en");
+        let card = |lines: &str, more: &str| {
+            format!(
+                r#"{{"lines":[{lines}],"grants":[{{"action":"x__read","title":"Read"}}]{more}}}"#
+            )
+        };
+        let draft = |cards: &[String], retires: &str| {
+            let body = format!(
+                r#"{{"id":"d","agent_id":"a","status":"draft","version":"1","cards":[{}],"retires":[{retires}]}}"#,
+                cards.join(",")
+            );
+            AgentDraft::read(body.as_bytes()).unwrap()
+        };
+        let lines = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let current = r#","revises":"m1","current":{"lines":["Finds an email","Opens a file"],"grants":[{"action":"x__read","title":"Read"}]}"#;
+        let d = draft(
+            &[
+                card(r#""Reads a sheet","20 a day""#, ""),
+                card(r#""Finds an email""#, current),
+                card(r#""Reads a sheet","20 a day""#, ""),
+                card(r#""Adds a row","20 a day""#, ""),
+                card(
+                    r#""Finds an email","Opens a file""#,
+                    &format!("{current},\"unchanged\":true"),
+                ),
+            ],
+            r#"{"id":"m2","current":{"lines":["Sends an email"],"grants":[{"action":"x__send","title":"Send"}]}},{"id":"m3"}"#,
+        );
+        assert_eq!(
+            d.shown(&w).unwrap(),
+            [
+                // The new ones as one, the same Card said once, and a line said of two Cards said of both.
+                CardShown::New(lines(&[
+                    "Reads a sheet",
+                    "20 a day",
+                    "Adds a row",
+                    "20 a day"
+                ])),
+                CardShown::Changes {
+                    now: lines(&["Finds an email", "Opens a file"]),
+                    after: lines(&["Finds an email"]),
+                },
+                CardShown::Unchanged(lines(&["Finds an email", "Opens a file"])),
+                CardShown::Removes(lines(&["Sends an email"])),
+            ]
+        );
+        assert_eq!(d.retires.as_ref().unwrap().len(), 2);
+        // A Card that goes with no words of KIFF's says that they're missing, and the draft is never asked for.
+        let bare = draft(
+            &[],
+            r#"{"id":"m2","current":{"grants":[{"action":"x__send","title":"Send"}]}}"#,
+        );
+        assert_eq!(
+            bare.shown(&w).unwrap(),
+            [CardShown::Removes(vec![w
+                .line("approval.card_words_missing")
+                .unwrap()])]
+        );
+        assert!(bare.words_missing());
     }
 }

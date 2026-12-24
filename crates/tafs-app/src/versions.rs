@@ -22,6 +22,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use tafs_core::drafts::CardShown;
 use tafs_core::sidebar::Mode;
 use tafs_core::signed::Act;
 use tafs_core::versions::{self, Offers, OpenTrial, Version, VersionState};
@@ -643,17 +644,57 @@ impl Opener {
         });
     }
 
-    /// A draft's Cards, as the owner reads them before the key (`DraftCardsView`): each Card's
-    /// lines in a panel, under "Its Card".
+    /// A draft's Cards, as the owner reads them before the key or the phone (`DraftCardsView`), under "Its Card", each in a panel:
+    /// its new ones as one, a changed one as it is now and after, and one it takes away struck through (`AgentDraft::shown`).
     fn draw_card(&self, into: &gtk::Box, draft: &tafs_core::drafts::AgentDraft) {
         while let Some(c) = into.first_child() {
             into.remove(&c);
         }
         into.append(&eyebrow(&self.l("card.its_card"), false));
-        for lines in draft.card_lines(&self.w).unwrap_or_default() {
+        for shown in draft.shown(&self.w).unwrap_or_default() {
             let p = panel(false);
-            for line in lines {
-                p.append(&text(&line, 14, 400, &["tafs-ink"]));
+            let head = |key: &str| p.append(&eyebrow(&self.l(key), false));
+            let small = |key: &str| p.append(&text(&self.l(key), 12, 600, &["tafs-dim"]));
+            let say = |lines: &[String], weight: u16, class: &str| {
+                for line in lines {
+                    p.append(&text(line, 14, weight, &[class]));
+                }
+            };
+            match &shown {
+                CardShown::New(lines) => {
+                    head("version.new_card");
+                    say(lines, 600, "tafs-ink");
+                }
+                CardShown::Changes { now, after } => {
+                    head("version.changes_card");
+                    small("version.now");
+                    say(now, 400, "tafs-soft");
+                    small("version.after");
+                    say(after, 600, "tafs-ink");
+                }
+                CardShown::Unchanged(lines) => {
+                    head("version.unchanged");
+                    say(lines, 400, "tafs-soft");
+                }
+                CardShown::Removes(lines) => {
+                    head("version.removes_card");
+                    for line in lines {
+                        let gone = text(line, 14, 400, &["tafs-soft"]);
+                        let struck = gtk::pango::AttrList::new();
+                        if let Some(was) = gone.attributes() {
+                            was.attributes().into_iter().for_each(|a| struck.insert(a));
+                        }
+                        struck.insert(gtk::pango::AttrInt::new_strikethrough(true));
+                        gone.set_attributes(Some(&struck));
+                        p.append(&gone);
+                    }
+                    p.append(&text(
+                        &self.l("version.cant_any_more"),
+                        12,
+                        400,
+                        &["tafs-dim"],
+                    ));
+                }
             }
             into.append(&p);
         }
