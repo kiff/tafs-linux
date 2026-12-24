@@ -678,8 +678,9 @@ impl Opener {
     }
 
     /// After the phone's yes to version `n`. It's counted before tafs cloud has installed anything, so the versions are read until
-    /// they say what came of it (`VersionState::came_of_yes`), and drawn then. With nothing under way at the last look, and the version
-    /// not live, it was refused after the yes, and that's said. Where they can't be read, or a switch still stands, nothing is claimed.
+    /// they say what came of it (`VersionState::came_of_yes`), and drawn then. At the last look, a version that isn't live and won't be
+    /// by itself (`VersionState::not_live`) is said not to be: refused after the yes, or its Card's yes didn't go through. Where the
+    /// versions can't be read, or a switch is still under way, nothing is claimed.
     fn after_yes(
         self: &Rc<Self>,
         body: &gtk::Box,
@@ -703,7 +704,7 @@ impl Opener {
                 };
                 crate::shell::reread_home();
                 let Some(body) = body.upgrade() else { return };
-                let refused = matches!(&last, Read::Got(g) if g.0.not_live(n));
+                let refused = matches!(&last, Read::Got(g) if g.0.not_live(n, card_asked));
                 me.draw(&body, last);
                 if refused {
                     let said =
@@ -924,14 +925,15 @@ impl Opener {
                 Ok(d) => match Act::confirm_draft(&d, false) {
                     Some(act) => {
                         me.draw_card(&card, &d);
+                        // Confirmed already, here or on another device: nobody is asked again, and what came of it is read.
+                        let signed = d.signed();
                         finish.connect_clicked(move |_| {
-                            crate::approval::refuse(
-                                &me.w,
-                                Mode::Kiff,
-                                &act,
-                                &slot,
-                                me.after_yes(&body, n, true),
-                            )
+                            let then = me.after_yes(&body, n, true);
+                            if signed {
+                                then();
+                            } else {
+                                crate::approval::refuse(&me.w, Mode::Kiff, &act, &slot, then);
+                            }
                         });
                         finish.set_sensitive(true);
                         return;

@@ -80,9 +80,12 @@ impl VersionState {
             || (!card_asked && self.switching.as_ref().is_some_and(waits))
     }
 
-    /// Version `n` isn't live, and nothing is under way that would make it so.
-    pub fn not_live(&self, n: i64) -> bool {
-        self.switching.is_none() && !self.versions.iter().any(|v| v.n == n && v.live)
+    /// Version `n` isn't live and won't be by itself: nothing is under way, or, after the second of two yeses (`card_asked`), its
+    /// switch waits for that same Card still.
+    pub fn not_live(&self, n: i64, card_asked: bool) -> bool {
+        let still = |sw: &Switching| card_asked && sw.n == n && sw.card().is_some();
+        self.switching.as_ref().is_none_or(still)
+            && !self.versions.iter().any(|v| v.n == n && v.live)
     }
 }
 
@@ -811,17 +814,19 @@ mod tests {
         // Under way with no Card to wait for, or another version's: read again, and nothing is claimed.
         for sw in [switch(n, None), switch(live, Some("drf_1"))] {
             s.switching = sw;
-            assert!(!s.came_of_yes(n, false) && !s.not_live(n));
+            assert!(!s.came_of_yes(n, false) && !s.not_live(n, false) && !s.not_live(n, true));
         }
         // It waits for its Card: that's what the first yes comes to, and not the second.
         s.switching = switch(n, Some("drf_3"));
         assert!(s.came_of_yes(n, false));
-        assert!(!s.came_of_yes(n, true) && !s.not_live(n));
+        assert!(!s.not_live(n, false));
+        // After the second, the same Card waiting still is a yes that didn't go through.
+        assert!(!s.came_of_yes(n, true) && s.not_live(n, true));
         // Nothing under way, and it isn't live: refused after the yes, once the looks are over.
         s.switching = None;
-        assert!(!s.came_of_yes(n, false) && s.not_live(n));
+        assert!(!s.came_of_yes(n, false) && s.not_live(n, false));
         for card_asked in [false, true] {
-            assert!(s.came_of_yes(live, card_asked) && !s.not_live(live));
+            assert!(s.came_of_yes(live, card_asked) && !s.not_live(live, card_asked));
         }
     }
 
