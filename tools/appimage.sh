@@ -50,6 +50,12 @@ PATH="$PWD/$tools:$PATH" "$tools/linuxdeploy-x86_64.AppImage" \
   --plugin gtk \
   --desktop-file "$appdir/usr/share/applications/dev.kiff.tafs.desktop" \
   --icon-file "$appdir/usr/share/icons/hicolor/192x192/apps/dev.kiff.tafs.png"
+# The plugin's hook forces GTK's own theme (GTK_THEME). libadwaita then leaves its styles out: a sheet has no ground and no shade
+# behind it, and a menu has black edges. The app brings its own look, so the hook's line goes; one that changed isn't passed over.
+hook="$appdir/apprun-hooks/linuxdeploy-plugin-gtk.sh"
+test "$(grep -c '^export GTK_THEME=' "$hook")" = 1
+sed -i '/^export GTK_THEME=/d' "$hook"
+echo 'unset GTK_THEME' >> "$hook"
 # The plugin copies the image loaders as they are on this system, with no RUNPATH. GTK opens them
 # at run time, and the SVG one, which draws every icon, would then look for librsvg on the system
 # only. Each loader is told to look in the AppImage's usr/lib, three levels up from it, first.
