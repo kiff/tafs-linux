@@ -58,6 +58,31 @@ pub fn ask_box(w: &Rc<WordBook>, act: PhoneAsk, languages: Vec<String>) -> gtk::
     b
 }
 
+/// An act pressed on its own screen, asked of the phone there and then: the press was the asking, so no second button stands
+/// before it. None where this computer has no request of its own to put to KIFF, or this session may not ask.
+pub fn act_box(
+    w: &Rc<WordBook>,
+    act: &Act,
+    done: Rc<dyn Fn()>,
+    languages: Vec<String>,
+) -> Option<gtk::Box> {
+    if !offers(kept().as_ref()) || asks::Ask::of_act(act).is_none() {
+        return None;
+    }
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.set_widget_name("approval.ask-phone");
+    let what = What::Act {
+        act: act.clone(),
+        done,
+    };
+    draw(&b, w, &what, &languages);
+    // One that's under way already goes on, and isn't asked twice.
+    if now_of(&call_of(&what)).is_none() {
+        send(b.downgrade(), w.clone(), what, languages);
+    }
+    Some(b)
+}
+
 /// Coach's tools step asked of the phone while they're another device's to give: its Give sends
 /// KIFF the batch exactly as tafs cloud served it, signed by the device key with nothing asked of
 /// the person, then shows who it went to and the time left, with Cancel, then how it ended.
@@ -158,6 +183,12 @@ pub enum What {
         act: Option<Act>,
         done: Rc<dyn Fn()>,
     },
+    /// Any other act this computer can't sign, pressed on its own screen: KIFF says whether the phone is asked for it, and
+    /// what was pressed is read again once the phone did it.
+    Act {
+        act: Act,
+        done: Rc<dyn Fn()>,
+    },
 }
 
 impl What {
@@ -166,7 +197,7 @@ impl What {
         match self {
             What::Held(_) => w.line("needs_you.approve_once").unwrap_or_default(),
             What::Tools { give, .. } => give.clone(),
-            What::Grant { .. } | What::Card { .. } => {
+            What::Grant { .. } | What::Card { .. } | What::Act { .. } => {
                 w.line("approval.approve").unwrap_or_default()
             }
         }
@@ -175,7 +206,7 @@ impl What {
     /// The card's own Decline, beside the button that asks: a held call's and the tools step's stand elsewhere.
     fn decline(&self) -> Option<gtk::Button> {
         let made = match self {
-            What::Held(_) | What::Tools { .. } => &None,
+            What::Held(_) | What::Tools { .. } | What::Act { .. } => &None,
             What::Grant { decline, .. } => decline,
             What::Card { card, .. } => &card.decline,
         };
@@ -188,10 +219,12 @@ impl What {
         match self {
             What::Held(_) => held.to_string(),
             What::Tools { .. } => tools.to_string(),
-            What::Grant { .. } | What::Card { .. } => match held.strip_prefix("held.") {
-                Some(rest) => format!("approval.phone-{rest}"),
-                None => format!("approval.phone-{}", held.replace('.', "-")),
-            },
+            What::Grant { .. } | What::Card { .. } | What::Act { .. } => {
+                match held.strip_prefix("held.") {
+                    Some(rest) => format!("approval.phone-{rest}"),
+                    None => format!("approval.phone-{}", held.replace('.', "-")),
+                }
+            }
         }
     }
 }
@@ -205,7 +238,24 @@ fn call_of(act: &What) -> String {
         What::Tools { batch, .. } => tools_key(kept().as_ref(), batch),
         What::Grant { ask, .. } => grant_key(kept().as_ref(), ask),
         What::Card { card, .. } => card_key(kept().as_ref(), card),
+        What::Act { act, .. } => act_key(kept().as_ref(), act),
     }
+}
+
+/// Where any other act's ask is kept while it's open: for the signed-in account and the very request it asked, so pressed
+/// again on another screen it's the same one, and another act starts with nothing asked.
+fn act_key(kept: Option<&KeptSession>, act: &Act) -> String {
+    let who = kept
+        .map(|k| {
+            format!(
+                "{}/{}",
+                k.tenant.as_deref().unwrap_or(""),
+                k.subject.as_deref().unwrap_or("")
+            )
+        })
+        .unwrap_or_default();
+    let request = asks::Ask::of_act(act).map(|a| tafs_core::attach::sha256(a.body()));
+    format!("act:{who}:{}", request.unwrap_or_default())
 }
 
 /// Where a connection's ask is kept while it's open: for the signed-in account, the grant and the
@@ -301,7 +351,7 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         What::Tools { give, .. } => {
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), Some(give))
         }
-        What::Grant { .. } | What::Card { .. } => {
+        What::Grant { .. } | What::Card { .. } | What::Act { .. } => {
             let approve = w.line("approval.approve").ok();
             asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), approve.as_deref())
         }
@@ -601,10 +651,11 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
         What::Held(held) => (Some(held.clone()), None, None),
         What::Tools { batch, .. } => (None, Some(batch.clone()), None),
         What::Grant { ask, .. } => (None, None, Some(ask.clone())),
-        What::Card { .. } => (None, None, None),
+        What::Card { .. } | What::Act { .. } => (None, None, None),
     };
     let card = match &act {
         What::Card { act, .. } => act.clone(),
+        What::Act { act, .. } => Some(act.clone()),
         _ => None,
     };
     glib::spawn_future_local(async move {
@@ -722,7 +773,10 @@ async fn wait(
                 // and what's read again says so (never the ask's word alone).
                 if let (
                     Status::Done,
-                    What::Tools { done, .. } | What::Grant { done, .. } | What::Card { done, .. },
+                    What::Tools { done, .. }
+                    | What::Grant { done, .. }
+                    | What::Card { done, .. }
+                    | What::Act { done, .. },
                 ) = (asked.status, &act)
                 {
                     set(&call, None);

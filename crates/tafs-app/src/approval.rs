@@ -164,6 +164,22 @@ pub fn refuse_then(
             return;
         }
     }
+    // This computer can't sign it. The phone is asked for it, whatever it is: KIFF says whether it may be, and how else it's
+    // done. Only where there's no phone to ask, or nothing to ask it with, does the line below stand.
+    if mode == Mode::Kiff {
+        let languages =
+            tafs_core::language::screen_languages(&tafs_core::language::preferred_from_env())
+                .iter()
+                .map(|l| l.to_string())
+                .collect();
+        let done = then.clone().unwrap_or_else(|| std::rc::Rc::new(|| {}));
+        let w = std::rc::Rc::new(w.clone());
+        if let Some(asked) = crate::ask_phone::act_box(&w, act, done, languages) {
+            slot.append(&asked);
+            slot.set_visible(true);
+            return;
+        }
+    }
     match tafs_core::signed::tap(w, mode, act) {
         Ok(Some(n)) => {
             slot.append(&not_ready(&n));
