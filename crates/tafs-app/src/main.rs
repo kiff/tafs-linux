@@ -8,6 +8,7 @@ mod align_check;
 mod allow_sheet;
 mod app_build;
 mod app_event_sheet;
+mod app_page;
 mod app_sign_in;
 mod approval;
 mod ask_phone;
@@ -481,6 +482,8 @@ fn main() -> glib::ExitCode {
             let uri = f.uri();
             if tafs_core::whatsapp_signup::is_return(&uri) {
                 doors::whatsapp_link(&uri);
+            } else if tafs_core::sign_in_tap::is_return(&uri) {
+                app_page::link(&uri);
             } else {
                 app_sign_in::link(&uri);
             }
@@ -495,7 +498,9 @@ fn main() -> glib::ExitCode {
 
 /// A link back the desktop hands tafs: KIFF's after its sign-in page, or WhatsApp's signup's.
 fn is_link(a: &str) -> bool {
-    a.starts_with("dev.kiff.tafs:") || tafs_core::whatsapp_signup::is_return(a)
+    a.starts_with("dev.kiff.tafs:")
+        || tafs_core::whatsapp_signup::is_return(a)
+        || tafs_core::sign_in_tap::is_return(a)
 }
 
 /// The link back, if the desktop launched tafs with one.

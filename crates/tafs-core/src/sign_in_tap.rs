@@ -27,6 +27,8 @@ const NEEDS_SIGNATURE: &str = "signature_required";
 pub struct Tap {
     pub grant: String,
     pub digest: String,
+    /// The app, as the card names it, else as planque does.
+    pub app: Option<String>,
 }
 
 impl Tap {
@@ -47,6 +49,11 @@ impl Tap {
         (mine && bare && g.digest_matches && crate::asks::is_grant_id(&g.id)).then(|| Tap {
             grant: g.id.clone(),
             digest: g.digest.clone(),
+            app: [c.service.as_deref(), Some(g.vendor())]
+                .into_iter()
+                .flatten()
+                .find(|a| !a.trim().is_empty())
+                .map(str::to_string),
         })
     }
 
@@ -261,10 +268,9 @@ pub fn is_return(link: &str) -> bool {
 /// What tafs cloud is told once planque took the code, or didn't: `connected` or `listed` as planque says, else that it isn't
 /// connected. It's read against planque's record there, so it can claim nothing.
 pub fn report_body(status: Option<&str>, session: &str) -> Vec<u8> {
-    let result = match status {
-        Some(s @ ("connected" | "listed")) => s,
-        _ => "not_connected",
-    };
+    let result = status
+        .filter(|s| matches!(*s, "connected" | "listed"))
+        .unwrap_or("not_connected");
     object(&[
         ("result", result),
         ("status", status.unwrap_or_default()),
@@ -291,8 +297,7 @@ mod tests {
     }
 
     fn card(kind: &str, change: impl Fn(&mut Value)) -> Component {
-        let mut c =
-            json!({"id": "c1", "type": kind, "grant": "grt_AAAAAAAAAAAAAAA1", "waits": "owner"});
+        let mut c = json!({"id": "c1", "type": kind, "grant": "grt_AAAAAAAAAAAAAAA1", "waits": "owner", "service": "Gmail"});
         change(&mut c);
         Component::read(&c).unwrap()
     }
@@ -301,6 +306,7 @@ mod tests {
         Tap {
             grant: "grt_AAAAAAAAAAAAAAA1".into(),
             digest: "sha256:aa".into(),
+            app: Some("Gmail".into()),
         }
     }
 

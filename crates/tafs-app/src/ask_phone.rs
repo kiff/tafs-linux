@@ -595,7 +595,7 @@ impl asks::Calls for KiffCalls<'_> {
     }
 }
 
-fn kept() -> Option<KeptSession> {
+pub(crate) fn kept() -> Option<KeptSession> {
     crate::store::load(chrono::Utc::now().timestamp())
 }
 
