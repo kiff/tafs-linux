@@ -32,7 +32,74 @@
           "unit": "EUR",
           "scale": 2
         }
+      ],
+      "lines": [
+        "Refund a payment: up to €50.00 each",
+        "At most €300.00 a day in all",
+        "Read payments"
+      ],
+      "revises": "mnd_refunds",
+      "current": {
+        "lines": [
+          "Refund a payment: up to €20.00 each",
+          "At most €300.00 a day in all",
+          "Read payments"
+        ],
+        "grants": [
+          {
+            "action": "stripe__create_refund",
+            "title": "Refund a payment",
+            "per_action_max": [
+              {
+                "quantity": "sum(amount)",
+                "max": 5000,
+                "unit": "EUR",
+                "scale": 2
+              }
+            ]
+          },
+          {
+            "action": "stripe__list_charges",
+            "title": "Read payments"
+          }
+        ],
+        "aggregates": [
+          {
+            "quantity": "sum(amount)",
+            "limit": 30000,
+            "window": "calendar_day",
+            "unit": "EUR",
+            "scale": 2
+          }
+        ]
+      }
+    },
+    {
+      "grants": [
+        {
+          "action": "gmail__create_draft",
+          "title": "Write a draft reply"
+        }
+      ],
+      "lines": [
+        "Write a draft reply"
       ]
+    }
+  ],
+  "retires": [
+    {
+      "id": "mnd_ship",
+      "current": {
+        "lines": [
+          "Tell the shop that an order shipped"
+        ],
+        "grants": [
+          {
+            "action": "shop__mark_shipped",
+            "title": "Tell the shop that an order shipped"
+          }
+        ]
+      }
     }
   ]
 }
