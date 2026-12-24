@@ -852,7 +852,7 @@ impl Opener {
                     self.finish_card((sw.n, draft), &b, &v, &slot, body);
                 } else {
                     let (me, n, slot, body) = (self.clone(), sw.n, slot.clone(), body.clone());
-                    b.connect_clicked(move |b| me.install_version(b, n, false, &slot, &body));
+                    b.connect_clicked(move |b| me.finish(b, n, &slot, &body));
                 }
                 buttons.append(&b);
             }
@@ -934,6 +934,21 @@ impl Opener {
         }
         p.append(&slot);
         body.append(&p);
+    }
+
+    /// Finish, for a switch with no Card to wait for. The versions are looked at first: one that's live by now, after a yes that took
+    /// longer than it was waited for, is shown so, and nobody is asked for it again.
+    fn finish(self: &Rc<Self>, b: &gtk::Button, n: i64, slot: &gtk::Box, body: &gtk::Box) {
+        b.set_sensitive(false);
+        let (me, b, slot, body) = (self.clone(), b.clone(), slot.clone(), body.clone());
+        glib::spawn_future_local(async move {
+            let now = read(&me.w, &me.source, &me.taf.id).await;
+            if matches!(&now, Read::Got(g) if g.0.came_of_yes(n, false)) {
+                return me.draw(&body, now);
+            }
+            b.set_sensitive(true);
+            me.install_version(&b, n, false, &slot, &body);
+        });
     }
 
     /// Finish, for a switch that waits for its version's Card: the Card is read from KIFF and drawn here, and the press asks for
