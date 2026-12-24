@@ -57,6 +57,13 @@ pub struct Switching {
     pub at: DateTime<Utc>,
 }
 
+impl Switching {
+    /// The Card draft it waits for, by id; none for a version that changes nothing the taf may do.
+    pub fn card(&self) -> Option<&str> {
+        self.draft.as_deref().filter(|d| !d.trim().is_empty())
+    }
+}
+
 /// The taf's versions, oldest first, and a switch under way (`VersionState`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct VersionState {
@@ -422,7 +429,10 @@ pub fn lines(
                 try_open: trial.is_none(),
                 install: w.line("version.install_this")?,
                 install_open: trial.is_none()
-                    && state.switching.as_ref().is_none_or(|sw| sw.n == v.n),
+                    && state
+                        .switching
+                        .as_ref()
+                        .is_none_or(|sw| sw.n == v.n && sw.card().is_none()),
             }
         };
         rows.push(Row {
@@ -780,7 +790,7 @@ mod tests {
             at: Utc::now(),
         });
         let l = lines(&w, &s, None).unwrap();
-        let sw = l.switching.unwrap();
+        let sw = l.switching.as_ref().unwrap();
         assert_eq!(sw.title, "Installing version 3");
         assert_eq!(sw.finish.as_deref(), Some("Finish"));
         // Only the version being switched to may be installed meanwhile.
@@ -791,13 +801,19 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(
-            l.rows[0].offers,
-            Offers::TryAndInstall {
-                install_open: true,
-                ..
-            }
-        ));
+        // That one waits for its Card, which Finish asks for: asked again, the version's own yes would change nothing.
+        let install_open = |l: &VersionsLines| match l.rows[0].offers {
+            Offers::TryAndInstall { install_open, .. } => install_open,
+            _ => panic!("no install offered"),
+        };
+        assert_eq!(s.switching.as_ref().unwrap().card(), Some("drf_3"));
+        assert!(!install_open(&l));
+        // With no Card to wait for, the version's own yes is the whole of it.
+        for draft in [None, Some(String::new()), Some(" ".into())] {
+            s.switching.as_mut().unwrap().draft = draft;
+            assert_eq!(s.switching.as_ref().unwrap().card(), None);
+            assert!(install_open(&lines(&w, &s, None).unwrap()));
+        }
         let none = read_versions(br#"{"versions":[],"switching":null}"#).unwrap();
         assert!(lines(&w, &none, None).unwrap().first_only.is_some());
         assert_eq!(cancel_switch_path("t 1"), "/v1/tafs/t%201/switching");

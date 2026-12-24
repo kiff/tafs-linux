@@ -8,6 +8,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **What KIFF leaves to a computer's own key is signed here.** A press on its own screen is asked of the phone, and where KIFF answers `go_on: sign` to that very request, this computer's device key signs it, once. Any other answer leaves it as it was, and nothing that KIFF keeps on the phone can be signed here.
 - **What waits stands in tafs cloud's order.** Steps handed over and held sends were sorted here again, oldest first.
 - **A taf's page says what's left on its Card now.** It kept the number it was opened with, so it could say "2 calls left today" beside an answer that none was. The Card is drawn again when Home is read, and only where it changed.
+- **Finish asks for a version's Card.** A version that changes what the taf may do needs two yeses: one for the version, one for its Card. Finish asked for the first again, so the taf stayed stopped. The Card is drawn there now, and Finish asks for that one; until it's given, Install this version is off.
 
 ## v1.2.29
 

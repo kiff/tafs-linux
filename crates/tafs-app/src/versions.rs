@@ -730,18 +730,17 @@ impl Opener {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
             v.append(&text(&sw.title, 15, 600, &["tafs-amber-text"]));
             v.append(&text(&sw.waits, 13, 400, &["tafs-soft"]));
+            let waits_for = state.switching.as_ref().and_then(|s| s.card());
             let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             buttons.set_homogeneous(true);
             if let Some(finish) = &sw.finish {
                 let b = outline(finish);
-                let (me, n, card, slot, body) = (
-                    self.clone(),
-                    sw.n,
-                    state.switching.as_ref().is_none_or(|s| s.draft.is_some()),
-                    slot.clone(),
-                    body.clone(),
-                );
-                b.connect_clicked(move |b| me.install_version(b, n, card, &slot, &body));
+                if let Some(draft) = waits_for {
+                    self.finish_card(draft, &b, &v, &slot, body);
+                } else {
+                    let (me, n, slot, body) = (self.clone(), sw.n, slot.clone(), body.clone());
+                    b.connect_clicked(move |b| me.install_version(b, n, false, &slot, &body));
+                }
                 buttons.append(&b);
             }
             let cancel = outline(&sw.cancel);
@@ -822,6 +821,52 @@ impl Opener {
         }
         p.append(&slot);
         body.append(&p);
+    }
+
+    /// Finish, for a switch that waits for its version's Card: the Card is read from KIFF and drawn here, and the press asks for
+    /// that very draft's confirm, of the phone or this computer's security key. The version's own yes was the one before it.
+    /// tafs cloud makes the version live once KIFF has the Card, at the next read of the versions, which `again` is.
+    fn finish_card(
+        self: &Rc<Self>,
+        draft: &str,
+        finish: &gtk::Button,
+        into: &gtk::Box,
+        slot: &gtk::Box,
+        body: &gtk::Box,
+    ) {
+        finish.set_sensitive(false);
+        // A screenshot's file: nothing is read.
+        if self.session().is_none() {
+            return;
+        }
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        into.append(&card);
+        let (me, id, finish, slot, body) = (
+            self.clone(),
+            draft.to_string(),
+            finish.clone(),
+            slot.clone(),
+            body.clone(),
+        );
+        glib::spawn_future_local(async move {
+            let why = match me.draft(&id).await {
+                Ok(d) => match Act::confirm_draft(&d, false) {
+                    Some(act) => {
+                        me.draw_card(&card, &d);
+                        finish.connect_clicked(move |_| {
+                            crate::approval::refuse(&me.w, Mode::Kiff, &act, &slot, me.again(&body))
+                        });
+                        finish.set_sensitive(true);
+                        return;
+                    }
+                    // KIFF sent no words for it: never drawn in the app's own, and never asked for.
+                    None => me.l("approval.card_words_missing"),
+                },
+                Err(why) => why,
+            };
+            let said = me.w.get("version.card_not_read", &[("why", &why)]);
+            card.append(&text(&said.unwrap_or(why), 13, 400, &["tafs-no"]));
+        });
     }
 
     /// `cancelSwitch`: the switch dropped at tafs cloud, as the session, then read again.

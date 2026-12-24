@@ -642,9 +642,13 @@ nothing shows until they're read, or when they can't be. A 401 signs this comput
   (`Act::InstallVersion`, "Use version 3 of Rae"), sent with `KIFF-Passkey-Assertion`, and tafs
   cloud has KIFF check it. The key's sheet closed drops the switch, so the taf runs as it was; tafs
   cloud refusing it leaves the switch, with Finish and Cancel. The versions are read again after.
-  A version that brings a Card (or a switch that waits on one) is installed on the phone: the tap
-  shows the can't-approve line, and its switch isn't begun (one begun is dropped). Without a key,
-  the same line.
+  Without a key, or for a version that brings a Card, the switch itself is asked of the phone.
+- **A version that brings a Card takes two yeses:** the version's, which begins the switch, then its
+  Card's. While the switch waits for it, the Card is read from KIFF and drawn over Finish and Cancel,
+  and Finish asks for that very draft's confirm (`POST /v1/me/agent-drafts/{id}/confirm`), of the
+  phone or the key. A Card that can't be read, or that KIFF sent no words for, says so and leaves
+  Finish off. tafs cloud makes the version live at the next read of the versions, once KIFF has the
+  Card. Until then Install this version is closed for every version.
 - **Trying a version:**
   - Try it opens what trying it means ("While you try it" and its four lines), then its Card, as
     the owner reads it before approving (`trialCard`): tafs cloud prepares it as a KIFF draft
