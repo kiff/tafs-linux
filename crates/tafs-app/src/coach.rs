@@ -2086,6 +2086,7 @@ impl Page {
                 return;
             }
             let note = p.w.line("coach.answer_did_not_reach_setup").ok();
+            let mut unsaid = None;
             match answer {
                 Ok(a) if a.status == 401 => return p.signed_out(),
                 Ok(a) if (200..300).contains(&a.status) => {
@@ -2103,15 +2104,21 @@ impl Page {
                         p.conv.borrow_mut().answer_not_taken(&send, None);
                         p.consent(&a.body);
                     } else {
-                        p.conv
-                            .borrow_mut()
-                            .answer_not_taken(&send, r.under_card(note));
+                        let says = r.under_card(note.clone());
+                        if says.is_none() {
+                            unsaid = note;
+                        }
+                        p.conv.borrow_mut().answer_not_taken(&send, says);
                     }
                 }
                 Err(_) => p.conv.borrow_mut().answer_not_taken(&send, note),
             }
             p.draw();
             p.load_thread().await;
+            if unsaid.is_some() && p.conv.borrow().generation == generation {
+                p.conv.borrow_mut().refused_and_open(&send, unsaid);
+                p.draw();
+            }
         });
     }
 
@@ -2969,7 +2976,13 @@ impl Page {
                 .await
                 .unwrap_or_default();
             let kept = !grants.is_empty() && p.grant_reads.borrow_mut().land(turn);
+            // Said at once on a card that lacks its request, an approval's or a sign-in's. Any other card draws the same.
+            if grants.is_empty() {
+                p.conv.borrow_mut().grants_failed = true;
+                p.draw();
+            }
             if kept {
+                p.conv.borrow_mut().grants_failed = false;
                 p.conv.borrow_mut().grants = Some(grants.clone());
                 *p.grants.borrow_mut() = grants;
                 p.draw_shape();
@@ -4907,7 +4920,7 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         p.append(&asks);
     } else if a.approve.is_none() {
         let (ask, gate, unread) = (a.phone_ask.as_ref(), a.gate.as_ref(), a.unread.as_ref());
-        connection_ask(page, &p, ask, gate, unread, decline);
+        connection_ask(page, &p, ask, gate, unread, a.unread_failed, decline);
     }
     if let Some(approve) = a.approve.as_ref().filter(|_| !answered) {
         // The Card's step, on this computer's security key (`setup_approval`): its connection is
@@ -5067,6 +5080,7 @@ fn connection_ask(
     ask: Option<&tafs_core::coach_lines::GrantAsk>,
     gate: Option<&tafs_core::approval::NotReady>,
     unread: Option<&String>,
+    failed: bool,
     refuse: Option<&tafs_core::coach_lines::Refuse>,
 ) {
     let asks = match (ask, &page.source) {
@@ -5105,6 +5119,7 @@ fn connection_ask(
                 Rc::new(move || {
                     if let Some(p) = p.upgrade() {
                         // Its minute and its reads by itself begin again.
+                        tafs_core::coach_lines::read_anew(&mut p.conv.borrow_mut(), &request);
                         p.unread.borrow_mut().remove(&request);
                         p.unread_since(&request);
                         p.mark_reads.set(0);
@@ -5123,7 +5138,7 @@ fn connection_ask(
                 })
             };
             let since = page.unread_since(request);
-            let reading = crate::ask_phone::reading_box(&page.w, since, why, again);
+            let reading = crate::ask_phone::reading_box(&page.w, since, failed, why, again);
             card.append(&reading);
         }
         (Some(g), None) => card.append(&crate::approval::not_ready(g)),
@@ -5156,7 +5171,8 @@ fn sign_in(page: &Rc<Page>, s: &SignInLines) -> gtk::Widget {
         p.append(&wider_line(w));
     }
     let (ask, gate, unread) = (s.phone_ask.as_ref(), s.gate.as_ref(), s.unread.as_ref());
-    connection_ask(page, &p, ask, gate, unread, s.not_now.as_ref());
+    let failed = s.unread_failed;
+    connection_ask(page, &p, ask, gate, unread, failed, s.not_now.as_ref());
     p.upcast()
 }
 

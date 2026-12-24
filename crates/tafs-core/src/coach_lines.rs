@@ -150,6 +150,8 @@ pub struct ApprovalLines {
     pub gate: Option<NotReady>,
     /// What there is to approve isn't read yet ([`unread`]): said in the gate's place where the phone can be asked.
     pub unread: Option<String>,
+    /// The read of what isn't here has failed ([`unread_failed`]): the card says so at once, and not after a minute.
+    pub unread_failed: bool,
     /// Approve, for the Card's step on this computer's security key (`setup_approval`): the
     /// connection is made, the Card comes next and its draft is read. In the gate's place.
     pub approve: Option<CardApprove>,
@@ -269,6 +271,14 @@ fn unread(c: &Component, grant: bool, draft: bool) -> Option<String> {
     })
 }
 
+/// Whether the read of a part that a waiting card lacks has failed: planque's list, or KIFF's draft. There's nothing left to
+/// wait for then, so the card says that it couldn't be read, with Try again, and never that it's reading.
+fn unread_failed(c: &Component, grant: bool, draft: bool, drafts: &Drafts) -> bool {
+    let d = nonblank(c.draft.as_deref());
+    let list = nonblank(c.grant.as_deref()).is_some() && !grant && drafts.grants_failed;
+    list || !draft && d.is_some_and(|d| drafts.errors.contains_key(&d.to_string()))
+}
+
 impl ApprovalLines {
     /// Whether the line that says the request is being read, or couldn't be, stands for its draft too: KIFF's draft isn't
     /// here, and nothing on the card can be approved. Two lines for one fault had two Try agains, one of which read half.
@@ -287,6 +297,14 @@ fn unread_draft(request: &str) -> Option<&str> {
         .rsplit_once('/')
         .map(|(_, d)| d)
         .filter(|d| !d.is_empty())
+}
+
+/// Somebody pressed Try again on `request`: what failed before is no answer to the read that begins now.
+pub fn read_anew(c: &mut crate::coach_send::Conversation, request: &str) {
+    c.grants_failed = false;
+    if let Some(d) = unread_draft(request) {
+        c.draft_errors.remove(d);
+    }
 }
 
 /// Why an unread request's draft isn't here, in KIFF's words or the network's, as its read last ended. None while no read of
@@ -441,6 +459,8 @@ pub struct Drafts<'a> {
     pub errors: &'a HashMap<String, String>,
     /// planque's grants, once read (`AppModel.grants`): None until then.
     pub grants: Option<&'a [crate::connections::Grant]>,
+    /// planque's list couldn't be read, the last time it was asked for.
+    pub grants_failed: bool,
     /// Each dial card's taf's dial, by tafs cloud's id, as read.
     pub knobs: Option<&'a HashMap<String, crate::knob::Knob>>,
     /// This computer approves with its security key: an approval's Card step is offered here.
@@ -472,6 +492,7 @@ pub struct SignInLines {
     pub gate: Option<NotReady>,
     /// As an approval's ([`ApprovalLines::unread`]).
     pub unread: Option<String>,
+    pub unread_failed: bool,
     /// The connection's approve, asked of the phone in the gate's place where this session may ask it: a sign-in starts
     /// with an approval, and only the device that approved may finish it, so the phone approves and signs in there.
     pub phone_ask: Option<GrantAsk>,
@@ -1755,6 +1776,7 @@ fn approval_lines(
         } else {
             None
         },
+        unread_failed: unread_failed(c, grant.is_some(), draft.is_some(), &drafts),
         gate: if asks && approve.is_none() && drafts.approving != Some(c.id.as_str()) {
             if reask && mode == Mode::Kiff {
                 Some(NotReady {
@@ -1855,6 +1877,14 @@ fn sign_in(
                         unread(c, grant.is_some(), draft)
                     })
                     .flatten(),
+                unread_failed: unread_failed(
+                    c,
+                    grant.is_some(),
+                    c.draft
+                        .as_ref()
+                        .is_some_and(|d| drafts.read.contains_key(d)),
+                    &drafts,
+                ),
                 phone_ask,
                 not_now: Some(Refuse {
                     kind: Kind::SignIn,
@@ -2505,6 +2535,7 @@ pub fn lines(
                 read: &HashMap::new(),
                 errors: &HashMap::new(),
                 grants: None,
+                grants_failed: false,
                 knobs: None,
                 key_approves: false,
                 approving: None,
@@ -2582,6 +2613,7 @@ pub fn conversation_lines(
                 read: &c.drafts,
                 errors: &c.draft_errors,
                 grants: c.grants.as_deref(),
+                grants_failed: c.grants_failed,
                 knobs: Some(&c.knobs),
                 key_approves: c.key_approves,
                 approving: c.approving.as_deref(),
@@ -4993,6 +5025,93 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What a card shows while a part of it isn't here, as the table all apps read says (`late`).
+    #[test]
+    fn a_card_with_a_part_missing_shows_what_the_shared_table_says() {
+        let path = format!(
+            "{}/../../shared/vectors/cards-for-the-phone.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let table: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut wrong = vec![];
+        for late in table["late"].as_array().unwrap() {
+            let of = format!("{} ", late["of"].as_str().unwrap());
+            let row = table["cards"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"].as_str().unwrap().starts_with(&of))
+                .unwrap();
+            let id = row["card"].as_str().unwrap();
+            let missing = late["missing"].as_str();
+            let mut thread = row["thread"].clone();
+            if missing == Some("mark") {
+                for c in thread.as_array_mut().unwrap() {
+                    c["component"].as_object_mut().unwrap().remove("signs");
+                }
+            }
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(read(&json!({"messages": [], "components": thread})), now());
+            let grants = if missing == Some("connection") || row["grant"].is_null() {
+                json!([])
+            } else {
+                json!([row["grant"]])
+            };
+            c.grants = crate::connections::Grant::read_all(
+                json!({ "grants": grants }).to_string().as_bytes(),
+            );
+            if missing != Some("draft") && !row["draft"].is_null() {
+                let d = AgentDraft::read(row["draft"].to_string().as_bytes()).unwrap();
+                c.drafts.insert(d.id.clone(), d);
+            }
+            // A read that failed, as the app hears of one.
+            if late["failed"] == true {
+                match missing {
+                    Some("draft") => {
+                        let id = row["draft"]["id"].as_str().unwrap();
+                        c.took_draft(id, Err("Offline.".into()));
+                    }
+                    _ => c.grants_failed = true,
+                }
+            }
+            let lines = conversation_lines(&book(), &c, &[], Mode::Kiff, now()).unwrap();
+            let mut got = "nothing";
+            for l in &lines.lines {
+                let (asks, unread, failed) = match l {
+                    Line::Card {
+                        card: Card::Approval(a),
+                        card_ref,
+                    } if card_ref.ends_with(&format!("#{id}")) => (
+                        a.approve.is_some() || a.phone_ask.is_some() || a.card_on_phone.is_some(),
+                        a.unread.is_some(),
+                        a.unread_failed,
+                    ),
+                    Line::Card {
+                        card: Card::SignIn(s),
+                        ..
+                    } => (s.phone_ask.is_some(), s.unread.is_some(), s.unread_failed),
+                    _ => continue,
+                };
+                got = if asks {
+                    "asks"
+                } else if !unread {
+                    got
+                } else if late["since"].as_u64().unwrap() < 60 && !failed {
+                    "reading"
+                } else {
+                    "not_read"
+                };
+            }
+            if got != late["shows"].as_str().unwrap() {
+                wrong.push(format!(
+                    "{}: {got}, the table {}",
+                    late["name"], late["shows"]
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// Attack: a job's draft whose lines don't name each app it connects, the person's own kinds on it, or a request this

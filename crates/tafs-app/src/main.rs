@@ -4249,6 +4249,26 @@ fn view_only_as_read(cloud: &Cloud, kept: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Attack: Coach, or any screen, is opened while the account is still being read, and the first read throws the window away
+    /// with it. The window that opened is the one that takes the read, whether it came or failed.
+    #[test]
+    fn the_first_read_never_throws_away_what_was_opened() {
+        let main = include_str!("main.rs");
+        let body = |of: &str| {
+            let from = &main[main.find(of).unwrap()..];
+            &from[..from.find("\n    }\n").unwrap()]
+        };
+        for read in ["    fn read_account(", "    fn unreachable_now("] {
+            assert!(body(read).contains("account_was_read(view_only"), "{read}");
+            assert!(!body(read).contains("open_shell("), "{read}");
+        }
+        let taken = body("    fn account_was_read(");
+        assert!(
+            taken.find("self.home_was_read(cloud, view_only);").unwrap()
+                < taken.find("self.open_shell(").unwrap()
+        );
+    }
+
     /// Attack: tafs is started again while it's open, and a second window opens, which reads and asks for itself in the
     /// language it began with. Only a language picked in Account draws another, and closes the first.
     #[test]

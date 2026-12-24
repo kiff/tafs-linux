@@ -594,7 +594,8 @@ impl Refusal {
 
     /// What to say under a card whose answer was refused: tafs cloud's words for the person, whatever it refused for. Never
     /// its `error`, which is English written for a program. With no words, nothing for a card that doesn't wait any more
-    /// (409: the thread is read again), else `fixed`, this app's line.
+    /// (409: the thread is read again, and a card still open then says it: `Conversation::refused_and_open`), else `fixed`,
+    /// this app's line.
     pub fn under_card(&self, fixed: Option<String>) -> Option<String> {
         self.words
             .clone()
@@ -912,6 +913,8 @@ pub struct Conversation {
     pub setup_reads_why: HashMap<String, (String, String)>,
     /// planque's grants as this computer read them (`AppModel.grants`): None until read.
     pub grants: Option<Vec<crate::connections::Grant>>,
+    /// planque's list couldn't be read, the last time it was asked for. What was read before stays.
+    pub grants_failed: bool,
     /// Each dial card's taf's dial as tafs cloud read it, by tafs cloud's id (`knobs`).
     pub knobs: HashMap<String, crate::knob::Knob>,
     /// The taf this new conversation improves, until its first message has gone
@@ -1891,6 +1894,20 @@ impl Conversation {
         }
     }
 
+    /// The chat was read again after `card`'s answer was refused with no words, and the card still stands there open: `note` goes
+    /// under it, or the press would seem to have done nothing. A card that went on meanwhile says so by itself.
+    pub fn refused_and_open(&mut self, card: &CardSend, note: Option<String>) {
+        let open = self.thread.answer_to(&card.id).is_none()
+            && self
+                .thread
+                .components
+                .iter()
+                .any(|s| s.card_ref() == card.card_ref && s.answer.is_none());
+        if open && !self.notes.contains_key(&card.id) {
+            self.answer_not_taken(card, note);
+        }
+    }
+
     /// Nothing in it yet (`coachChatIsEmpty`): no message, card or answer, sent or on its way.
     /// New conversation keeps it.
     pub fn is_empty(&self) -> bool {
@@ -2762,6 +2779,28 @@ mod tests {
             let r = Refusal::read(status, body.as_bytes());
             assert_eq!(r.under_card(fixed()).as_deref(), says, "{status} {body}");
         }
+    }
+
+    /// Attack: an answer is refused with no words, the card stands there open as before, and the press seems to have done
+    /// nothing. One answered meanwhile is told by its answer alone, and words that came with a refusal stay.
+    #[test]
+    fn a_card_refused_without_words_says_so_only_while_it_stands_open() {
+        let mut c = conversation();
+        let send = c
+            .answer("limits", Kind::Questions, r#"{"limit":{"value":"50"}}"#)
+            .unwrap();
+        c.answer_not_taken(&send, None);
+        c.refused_and_open(&send, Some("Tap it again.".into()));
+        assert_eq!(c.notes.get("limits"), None, "it went on meanwhile");
+        for s in &mut c.thread.components {
+            if s.component.id == "limits" {
+                s.answer = None;
+            }
+        }
+        c.refused_and_open(&send, Some("Tap it again.".into()));
+        assert_eq!(c.notes["limits"], "Tap it again.");
+        c.refused_and_open(&send, Some("Another.".into()));
+        assert_eq!(c.notes["limits"], "Tap it again.", "what it says stays");
     }
 
     #[test]

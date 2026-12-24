@@ -526,6 +526,7 @@ mod tests {
     #[test]
     fn the_contracts_tools_read_as_the_ipad_reads_them() {
         let w = book();
+        let served: Value = serde_json::from_slice(&contract()).unwrap();
         let t = CoachTools::read(&contract()).unwrap();
         assert!(t.to_give() && !t.given());
         let step = t.step.as_ref().unwrap();
@@ -538,7 +539,7 @@ mod tests {
         );
         assert_eq!(
             row(&w, Some(&t)).unwrap().as_deref(),
-            Some("Coach's tools are waiting for you · Give them")
+            served["tools"]["coach_tools_step"]["row"].as_str()
         );
         let s = sheet(&w, &t).unwrap();
         assert_eq!(s.title, "Give Coach its tools");
