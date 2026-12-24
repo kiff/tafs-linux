@@ -2980,7 +2980,7 @@ impl Page {
                 .unwrap_or_default();
             let kept = !grants.is_empty() && p.grant_reads.borrow_mut().land(turn);
             // Said at once on a card that lacks its request, an approval's or a sign-in's. Any other card draws the same.
-            if grants.is_empty() {
+            if grants.is_empty() && p.grant_reads.borrow().failed(turn) {
                 p.conv.borrow_mut().grants_failed = true;
                 p.draw();
             }
