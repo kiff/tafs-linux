@@ -90,7 +90,9 @@ impl Shell {
     /// choice kept, and each screen opens on what was read. What's open beside it is drawn again
     /// only where it would say something that's no longer so (`Now::outdates`).
     pub fn home_read(&self, model: &SidebarModel, screens: Screens) {
+        let tafs = screens.tafs.clone();
         (self.redraw)(model, screens);
+        crate::taf::cards_read(&tafs);
     }
 }
 

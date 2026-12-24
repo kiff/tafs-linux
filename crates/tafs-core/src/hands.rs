@@ -136,7 +136,7 @@ fn list<'a>(home: &'a Value, key: &str) -> &'a [Value] {
         .unwrap_or_default()
 }
 
-/// Home's `your_turns`, oldest first. None, null or anything not a list is none. Each one is read
+/// Home's `your_turns`, in tafs cloud's order. None, null or anything not a list is none. Each one is read
 /// alone, and one with no grant or hand that reads as an id, no taf, or no title, Open or Not now
 /// to draw is left out.
 pub fn your_turns(home: &Value) -> Vec<YourTurn> {
@@ -145,16 +145,14 @@ pub fn your_turns(home: &Value) -> Vec<YourTurn> {
 
 /// `your_turns` itself: none when it isn't a list.
 pub fn your_turns_list(items: &Value) -> Vec<YourTurn> {
-    let mut turns: Vec<YourTurn> = items
+    items
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
         .take(MAX)
         .filter_map(your_turn)
-        .collect();
-    turns.sort_by(|a, b| a.since.cmp(&b.since));
-    turns
+        .collect()
 }
 
 fn your_turn(t: &Value) -> Option<YourTurn> {
@@ -181,7 +179,7 @@ fn your_turn(t: &Value) -> Option<YourTurn> {
     })
 }
 
-/// Home's `held_sends`, oldest first. None, null or anything not a list is none. Each one is read
+/// Home's `held_sends`, in tafs cloud's order. None, null or anything not a list is none. Each one is read
 /// alone, and one that is malformed is left out, never drawn: a kind this doesn't know, an id or
 /// host that doesn't read as one, no taf, or missing the words its kind is drawn with (a send's
 /// title, line, Open and Not now; a notice's title, line and OK).
@@ -191,16 +189,14 @@ pub fn held_sends(home: &Value) -> Vec<HeldSend> {
 
 /// `held_sends` itself: none when it isn't a list.
 pub fn held_sends_list(items: &Value) -> Vec<HeldSend> {
-    let mut sends: Vec<HeldSend> = items
+    items
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
         .take(MAX)
         .filter_map(held_send)
-        .collect();
-    sends.sort_by(|a, b| a.since.cmp(&b.since));
-    sends
+        .collect()
 }
 
 fn held_send(h: &Value) -> Option<HeldSend> {

@@ -405,6 +405,7 @@ struct Fake {
     sent: Vec<SignedAsk>,
     read: Vec<String>,
     cancelled: Vec<(String, String)>,
+    here: Vec<(String, String, Vec<u8>, String)>,
     answers: Vec<Result<Answer, String>>,
 }
 
@@ -414,6 +415,7 @@ impl Fake {
             sent: vec![],
             read: vec![],
             cancelled: vec![],
+            here: vec![],
             answers: answers
                 .into_iter()
                 .map(|a| {
@@ -445,6 +447,16 @@ impl Calls for Fake {
 
     fn cancel(&mut self, path: &str, header: &str) -> Result<Answer, String> {
         self.cancelled.push((path.into(), header.into()));
+        self.next()
+    }
+
+    fn sign_here(&mut self, s: &SignedHere) -> Result<Answer, String> {
+        self.here.push((
+            s.method().into(),
+            s.path().into(),
+            s.body().to_vec(),
+            s.header().into(),
+        ));
         self.next()
     }
 
@@ -1479,4 +1491,109 @@ fn a_request_with_no_act_of_its_own_is_the_tools_batch_or_a_grants_approve() {
         assert!(Ask::of(method, path, b"{}").is_none(), "{method} {path}");
         assert!(Ask::of(method, path, b"").is_none(), "{method} {path}");
     }
+}
+
+/// A phone-mode computer's plain act, and one that the phone signs.
+fn plain_act() -> Act {
+    Act::CreateGroup {
+        name: "Workshop".into(),
+    }
+}
+
+#[test]
+fn an_act_is_signed_here_only_on_kiffs_own_sign_and_once() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key.to_kept());
+    let sign = || Ok((400, json!({"error": "not_askable", "go_on": "sign"})));
+    let act = plain_act();
+    let (method, path, body) = request_of(&act).unwrap();
+
+    let mut kiff = Fake::answering(vec![sign(), Ok((201, json!({"id": "grp_1"})))]);
+    assert_eq!(press(&w, &kept, &act, &mut kiff), Sent::DoneHere);
+    assert_eq!(kiff.sent.len(), 1, "asked first");
+    let [(m, p, b, header)] = &kiff.here[..] else {
+        panic!("sent {} times", kiff.here.len());
+    };
+    assert_eq!((m.as_str(), p, b), (method, &path, &body));
+    // The device key's own signature, over this request and no other.
+    let message = crate::passkey::request_v1("t_acme", method, &path, &body, AT);
+    let signature = header.strip_prefix(&format!("t={AT},v1=")).unwrap();
+    use base64::Engine;
+    use p256::ecdsa::signature::Verifier;
+    use p256::pkcs8::DecodePublicKey;
+    let signature = base64::engine::general_purpose::STANDARD
+        .decode(signature)
+        .unwrap();
+    let signature = p256::ecdsa::DerSignature::try_from(&signature[..]).unwrap();
+    p256::ecdsa::VerifyingKey::from_public_key_der(&key.public_spki_der())
+        .unwrap()
+        .verify(&message, &signature)
+        .unwrap();
+
+    // Asked, kept on the phone, shut, or not said: never signed here.
+    for (status, body) in [
+        (201, open()),
+        (400, json!({"error": "not_askable", "go_on": "ask"})),
+        (400, json!({"error": "not_askable", "go_on": "on_phone"})),
+        (400, json!({"error": "not_askable", "go_on": "not_yet"})),
+        (400, json!({"error": "not_askable", "go_on": "add_phone"})),
+        (400, json!({"error": "not_askable", "go_on": "Sign"})),
+        (400, json!({"error": "not_askable"})),
+        (403, json!({"error": "asks_paused", "go_on": "sign"})),
+        (403, json!({"error": "view_only", "go_on": "sign"})),
+        (409, json!({"error": "ask_open", "go_on": "sign"})),
+        (401, json!({"go_on": "sign"})),
+        (503, json!({"go_on": "sign"})),
+    ] {
+        let mut kiff = Fake::answering(vec![Ok((status, body.clone()))]);
+        press(&w, &kept, &act, &mut kiff);
+        assert!(kiff.here.is_empty(), "{status} {body}");
+    }
+    // tafs cloud takes no device key for its own acts, whatever was said.
+    let mut kiff = Fake::answering(vec![sign()]);
+    let at_cloud = Act::RemoveTaf {
+        taf: "taf_1".into(),
+    };
+    assert!(at_cloud.at_cloud());
+    press(&w, &kept, &at_cloud, &mut kiff);
+    assert!(kiff.here.is_empty());
+}
+
+#[test]
+fn a_signature_kiff_does_not_take_says_why_and_is_not_sent_again() {
+    let w = words();
+    let key = DeviceKey::generate().to_kept();
+    let kept = session(ApprovalMode::Phone, Some("t_acme"), &key);
+    for (answer, want) in [
+        (Ok((401, json!({}))), Sent::SignedOut),
+        (
+            Ok((403, json!({"error": "view_only", "go_on": "on_phone"}))),
+            Sent::Refused(Refused::GoesOn(GoOn::OnPhone), String::new()),
+        ),
+        (
+            Ok((403, json!({"error": "view_only", "go_on": "add_phone"}))),
+            Sent::Refused(Refused::NoPhone, String::new()),
+        ),
+        (
+            Err("no way there".into()),
+            Sent::Failed("no way there".into()),
+        ),
+    ] {
+        let mut kiff = Fake::answering(vec![
+            Ok((400, json!({"error": "not_askable", "go_on": "sign"}))),
+            answer,
+        ]);
+        assert_eq!(press(&w, &kept, &plain_act(), &mut kiff), want);
+        assert_eq!(kiff.here.len(), 1);
+    }
+    let mut kiff = Fake::answering(vec![
+        Ok((400, json!({"error": "not_askable", "go_on": "sign"}))),
+        Ok((403, json!({"error": "signature_required", "go_on": "sign"}))),
+    ]);
+    let Sent::Failed(why) = press(&w, &kept, &plain_act(), &mut kiff) else {
+        panic!("said as done");
+    };
+    assert!(!why.is_empty());
+    assert_eq!(kiff.here.len(), 1);
 }

@@ -643,6 +643,11 @@ impl asks::Calls for KiffCalls<'_> {
             .map_err(|e| e.words(self.w).unwrap_or_default())
     }
 
+    fn sign_here(&mut self, signed: &asks::SignedHere) -> Result<Answer, String> {
+        crate::kiff::send_signed_here(self.token, self.languages, signed)
+            .map_err(|e| e.words(self.w).unwrap_or_default())
+    }
+
     fn signed_at(&mut self) -> String {
         crate::key_approval::signed_at()
     }
@@ -712,6 +717,11 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
         What::Act { act, .. } => Some(act.clone()),
         _ => None,
     };
+    // Pressed on its own screen: the press is the act, so where KIFF says that this computer's key signs it, it does.
+    let pressed = match &act {
+        What::Act { act, .. } => Some(act.clone()),
+        _ => None,
+    };
     glib::spawn_future_local(async move {
         let sent = gio::spawn_blocking(move || {
             let languages: Vec<&str> = langs.iter().map(String::as_str).collect();
@@ -720,6 +730,9 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
                 languages: &languages,
                 w: &words,
             };
+            if let Some(act) = pressed {
+                return asks::press(&words, &kept, &act, &mut calls);
+            }
             if let Some(card) = card {
                 return asks::ask(&words, &kept, &card, &mut calls);
             }
@@ -747,6 +760,13 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
                 set(&call, Some(HeldAsk::Asked(asked.clone())));
                 redraw(&b, &w, &act, &languages);
                 wait(b, w, act, languages, asked).await;
+            }
+            // Signed here and taken: as after the phone's yes, the screen reads what changed.
+            Sent::DoneHere => {
+                set(&call, None);
+                if let What::Act { done, .. } = &act {
+                    done();
+                }
             }
             Sent::Refused(refused, phone) => {
                 set(&call, Some(HeldAsk::Refused(refused, phone)));

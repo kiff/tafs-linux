@@ -57,11 +57,36 @@ pub struct Switching {
     pub at: DateTime<Utc>,
 }
 
+impl Switching {
+    /// The Card draft it waits for, by id; none for a version that changes nothing the taf may do.
+    pub fn card(&self) -> Option<&str> {
+        self.draft.as_deref().filter(|d| !d.trim().is_empty())
+    }
+}
+
 /// The taf's versions, oldest first, and a switch under way (`VersionState`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct VersionState {
     pub versions: Vec<Version>,
     pub switching: Option<Switching>,
+}
+
+impl VersionState {
+    /// Whether these versions, read after the phone's yes to version `n`, say what came of it: it's live, or, after the first of
+    /// two yeses (`card_asked` is the second), its switch waits for its Card.
+    pub fn came_of_yes(&self, n: i64, card_asked: bool) -> bool {
+        let waits = |sw: &Switching| sw.n == n && sw.card().is_some();
+        self.versions.iter().any(|v| v.n == n && v.live)
+            || (!card_asked && self.switching.as_ref().is_some_and(waits))
+    }
+
+    /// Version `n` isn't live and won't be by itself: nothing is under way, or, after the second of two yeses (`card_asked`), its
+    /// switch waits for that same Card still.
+    pub fn not_live(&self, n: i64, card_asked: bool) -> bool {
+        let still = |sw: &Switching| card_asked && sw.n == n && sw.card().is_some();
+        self.switching.as_ref().is_none_or(still)
+            && !self.versions.iter().any(|v| v.n == n && v.live)
+    }
 }
 
 /// The taf's open trial (`OpenTrial`): one per taf.
@@ -422,7 +447,10 @@ pub fn lines(
                 try_open: trial.is_none(),
                 install: w.line("version.install_this")?,
                 install_open: trial.is_none()
-                    && state.switching.as_ref().is_none_or(|sw| sw.n == v.n),
+                    && state
+                        .switching
+                        .as_ref()
+                        .is_none_or(|sw| sw.n == v.n && sw.card().is_none()),
             }
         };
         rows.push(Row {
@@ -770,6 +798,38 @@ mod tests {
         assert_eq!(read_trial(b"[]"), None);
     }
 
+    /// The yes is counted before tafs cloud has installed anything: a read that's too early says nothing yet, and is made again.
+    #[test]
+    fn what_came_of_a_yes_is_read_until_the_versions_say_it() {
+        let mut s = read_versions(STATE.as_bytes()).unwrap();
+        let live = s.versions.iter().find(|v| v.live).unwrap().n;
+        let n = s.versions.iter().find(|v| !v.live).unwrap().n;
+        let switch = |n, draft: Option<&str>| {
+            Some(Switching {
+                n,
+                draft: draft.map(String::from),
+                at: Utc::now(),
+            })
+        };
+        // Under way with no Card to wait for, or another version's: read again, and nothing is claimed.
+        for sw in [switch(n, None), switch(live, Some("drf_1"))] {
+            s.switching = sw;
+            assert!(!s.came_of_yes(n, false) && !s.not_live(n, false) && !s.not_live(n, true));
+        }
+        // It waits for its Card: that's what the first yes comes to, and not the second.
+        s.switching = switch(n, Some("drf_3"));
+        assert!(s.came_of_yes(n, false));
+        assert!(!s.not_live(n, false));
+        // After the second, the same Card waiting still is a yes that didn't go through.
+        assert!(!s.came_of_yes(n, true) && s.not_live(n, true));
+        // Nothing under way, and it isn't live: refused after the yes, once the looks are over.
+        s.switching = None;
+        assert!(!s.came_of_yes(n, false) && s.not_live(n, false));
+        for card_asked in [false, true] {
+            assert!(s.came_of_yes(live, card_asked) && !s.not_live(live, card_asked));
+        }
+    }
+
     #[test]
     fn a_switch_under_way_waits() {
         let w = en();
@@ -780,7 +840,7 @@ mod tests {
             at: Utc::now(),
         });
         let l = lines(&w, &s, None).unwrap();
-        let sw = l.switching.unwrap();
+        let sw = l.switching.as_ref().unwrap();
         assert_eq!(sw.title, "Installing version 3");
         assert_eq!(sw.finish.as_deref(), Some("Finish"));
         // Only the version being switched to may be installed meanwhile.
@@ -791,13 +851,19 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(
-            l.rows[0].offers,
-            Offers::TryAndInstall {
-                install_open: true,
-                ..
-            }
-        ));
+        // That one waits for its Card, which Finish asks for: asked again, the version's own yes would change nothing.
+        let install_open = |l: &VersionsLines| match l.rows[0].offers {
+            Offers::TryAndInstall { install_open, .. } => install_open,
+            _ => panic!("no install offered"),
+        };
+        assert_eq!(s.switching.as_ref().unwrap().card(), Some("drf_3"));
+        assert!(!install_open(&l));
+        // With no Card to wait for, the version's own yes is the whole of it.
+        for draft in [None, Some(String::new()), Some(" ".into())] {
+            s.switching.as_mut().unwrap().draft = draft;
+            assert_eq!(s.switching.as_ref().unwrap().card(), None);
+            assert!(install_open(&lines(&w, &s, None).unwrap()));
+        }
         let none = read_versions(br#"{"versions":[],"switching":null}"#).unwrap();
         assert!(lines(&w, &none, None).unwrap().first_only.is_some());
         assert_eq!(cancel_switch_path("t 1"), "/v1/tafs/t%201/switching");

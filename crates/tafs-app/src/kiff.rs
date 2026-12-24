@@ -637,6 +637,28 @@ pub fn send_ask(
     )
 }
 
+/// An act's own request, signed by this computer's device key where KIFF said that it may be (`asks::press` alone makes one).
+pub fn send_signed_here(
+    token: &str,
+    languages: &[&str],
+    signed: &tafs_core::asks::SignedHere,
+) -> Result<Answer, KiffError> {
+    let url = format!("{KIFF_API}{}", signed.path());
+    if !tafs_core::signed::signed(signed.method(), signed.path()) || !may_send_to(&url) {
+        return Err(KiffError::Unreadable);
+    }
+    Kiff::read(
+        agent()
+            .request(signed.method(), &url)
+            .set("Accept", "application/json")
+            .set("Accept-Language", &accept_language(languages))
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Content-Type", "application/json")
+            .set(tafs_core::device_signed::HEADER, signed.header())
+            .send_bytes(signed.body()),
+    )
+}
+
 /// This computer's Cancel of its ask (`POST /v1/me/asks/{id}/cancel`), with no body and the device
 /// key's header: only that route, for an id that names no other.
 pub fn cancel_ask(

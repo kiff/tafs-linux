@@ -4394,6 +4394,28 @@ mod tests {
         assert!(super::side_by_side(&Vec::<u64>::new(), |i| *i).is_empty());
     }
 
+    /// Attack: a taf's page says "2 calls left today of 3" while the taf in it says that all three are used. Seen by hand on
+    /// 24 December: Home was read again after each answer, and the open page's Cards weren't drawn from it.
+    #[test]
+    fn a_fresh_home_draws_the_open_pages_cards_again() {
+        let shell = include_str!("shell.rs");
+        let read = &shell[shell.find("    pub fn home_read(").unwrap()..];
+        let read = &read[..read.find("\n    }\n").unwrap()];
+        let sidebar = read.find("(self.redraw)(model, screens);").unwrap();
+        assert!(read[sidebar..].contains("crate::taf::cards_read(&tafs);"));
+        let taf = include_str!("taf.rs");
+        let again = &taf[taf.find("let again: Rc<dyn Fn(&TafPage)>").unwrap()..];
+        let again = &again[..again.find("\n        });").unwrap()];
+        // A Card that says what it said doesn't move under its reader; one that changed is drawn beside the chat and on its tab.
+        let same = again.find("if *cards.borrow() == t.cards {").unwrap();
+        for drawn in [
+            "scroller.set_child(Some(&side(&w, t, &tab)));",
+            "cards_drawn();",
+        ] {
+            assert!(again[same..].contains(drawn), "{drawn}");
+        }
+    }
+
     /// Attack: a chat that goes on moving begins Home's read anew each time, and a taf just set up can't be opened for minutes.
     #[test]
     fn a_move_never_drops_the_read_under_way_and_an_act_always_does() {

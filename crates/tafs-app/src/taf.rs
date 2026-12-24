@@ -18,6 +18,23 @@ use crate::widgets::{eyebrow, one_line, symbol, text};
 /// Draws the filters and the days again, after a choice.
 type Redraw = Rc<dyn Fn()>;
 
+/// The taf page that's open, by its taf's key, and what draws its Cards again from a fresh read.
+type CardsAgain = (String, Rc<dyn Fn(&TafPage)>);
+
+thread_local! {
+    static CARDS_AGAIN: RefCell<Option<CardsAgain>> = const { RefCell::new(None) };
+}
+
+/// Home was read again: the open page's Cards say what's left on them now. The page itself stays, with what's being written.
+pub fn cards_read(tafs: &[TafPage]) {
+    let open = CARDS_AGAIN.with(|c| c.borrow().clone());
+    if let Some((key, again)) = open {
+        if let Some(t) = tafs.iter().find(|t| t.key == key) {
+            again(t);
+        }
+    }
+}
+
 /// What a taf's page draws.
 pub struct TafPage {
     pub key: String,
@@ -539,7 +556,8 @@ pub fn page(
     scroller.set_vexpand(true);
     let card_scroller = gtk::ScrolledWindow::new();
     card_scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
-    let card = card_pane(&w, t, &open_coach, &open_usage);
+    let cards = Rc::new(RefCell::new(t.cards.clone()));
+    let (card, cards_drawn) = card_pane(&w, t, &cards, &open_coach, &open_usage);
     // `HaltRow(tafID:framed:)`, as on the iPad: after the Card's own lines and How this is
     // counted, before Changes to how it runs, Usage and Revoke.
     if let Some(row) = halt_row {
@@ -763,6 +781,23 @@ pub fn page(
     // activity.
     side_scroller.set_hexpand(false);
     side_scroller.set_child(Some(&side(&w, t, &card_tab)));
+    {
+        let (w, side_scroller, card_tab) =
+            (w.clone(), side_scroller.downgrade(), card_tab.downgrade());
+        let again: Rc<dyn Fn(&TafPage)> = Rc::new(move |t| {
+            let (Some(scroller), Some(tab)) = (side_scroller.upgrade(), card_tab.upgrade()) else {
+                return;
+            };
+            // As they were, nothing is drawn again: a Card somebody is reading doesn't move.
+            if *cards.borrow() == t.cards {
+                return;
+            }
+            *cards.borrow_mut() = t.cards.clone();
+            scroller.set_child(Some(&side(&w, t, &tab)));
+            cards_drawn();
+        });
+        CARDS_AGAIN.with(|c| *c.borrow_mut() = Some((t.key.clone(), again)));
+    }
     side_scroller.set_visible(false);
     side_scroller.set_widget_name("taf.side");
     row.append(&side_scroller);
@@ -885,9 +920,10 @@ pub fn column(page: &gtk::Widget) -> Option<gtk::Box> {
 fn card_pane(
     w: &Rc<WordBook>,
     t: &TafPage,
+    cards: &Rc<RefCell<Vec<tafs_core::cards::FullCard>>>,
     open_coach: &Rc<dyn Fn()>,
     open_usage: &Rc<dyn Fn()>,
-) -> gtk::Box {
+) -> (gtk::Box, Redraw) {
     // `offersReconnect`: signed in, for whoever manages the taf and may use Coach.
     let reconnect: Option<Rc<dyn Fn()>> =
         (!t.sample && t.manages && t.may_use_coach).then(|| open_coach.clone());
@@ -907,7 +943,6 @@ fn card_pane(
     let lines_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pane.append(&stack_box);
     pane.append(&lines_box);
-    let cards = Rc::new(t.cards.clone());
     let (color, issued_by, revoked) = (t.color, t.issued_by.clone(), t.revoked);
     let draw: Rc<RefCell<Option<Redraw>>> = Rc::new(RefCell::new(None));
     *draw.borrow_mut() = Some(Rc::new({
@@ -927,6 +962,7 @@ fn card_pane(
             while let Some(c) = lines_box.first_child() {
                 lines_box.remove(&c);
             }
+            let cards = cards.borrow().clone();
             let order = tafs_core::cards::stack(&cards, front.borrow().as_deref());
             let overlay = gtk::Overlay::new();
             let n = order.len() as i32;
@@ -986,10 +1022,13 @@ fn card_pane(
             }
         }
     }));
-    let f = draw.borrow().clone();
-    if let Some(f) = f {
-        f();
-    }
+    let drawn: Redraw = Rc::new(move || {
+        let f = draw.borrow().clone();
+        if let Some(f) = f {
+            f();
+        }
+    });
+    drawn();
     // Changes to how it runs: its versions, for whoever manages a tafs cloud taf.
     if let (false, true, Some(id)) = (t.sample, t.manages, &t.cloud_id) {
         pane.append(&crate::versions::changes_row(
@@ -1063,7 +1102,7 @@ fn card_pane(
             pane.append(&why);
         }
     }
-    pane
+    (pane, drawn)
 }
 
 /// Revoke's question; its yes revokes each of the taf's Cards at KIFF as the session
