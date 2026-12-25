@@ -790,6 +790,18 @@ pub enum Ended {
     Failed { retry: String },
 }
 
+/// Whether a kept message waits for the internet, to go by itself once it's back ([`crate::waiting`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Waits {
+    /// It didn't go for another reason: only its person sends it again.
+    #[default]
+    No,
+    /// Written with no internet, and never tried.
+    Written,
+    /// On its way as the internet went: tafs cloud may have it.
+    Tried,
+}
+
 /// A message that didn't go through (`UnsentMessage`), kept where it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsent {
@@ -806,6 +818,7 @@ pub struct Unsent {
     pub busy: bool,
     /// Its `client_message_id`: Retry sends it again under the same one.
     pub client_id: Option<String>,
+    pub waits: Waits,
 }
 
 /// The next unsent message's id: one of its own in every conversation, so rows kept from two never pass for each other.
@@ -1400,6 +1413,7 @@ impl Conversation {
             settle,
             busy: false,
             client_id: None,
+            waits: crate::coach_send::Waits::No,
         });
     }
 
@@ -1848,6 +1862,29 @@ impl Conversation {
         }
         let at = at.min(self.unsent.len());
         self.unsent.insert(at, message);
+    }
+
+    /// Written with no internet, or behind what waits for it: kept in the chat, and it goes by itself ([`crate::waiting`]).
+    pub fn wait(&mut self, text: &str, now: DateTime<Utc>) {
+        let id = next_unsent();
+        self.unsent.push(crate::waiting::row(id, text, now));
+    }
+
+    /// The message just kept as not sent was cut off by the internet going: it goes again by itself, under its id.
+    pub fn cut_off(&mut self) {
+        if let Some(u) = self.unsent.last_mut().filter(|u| u.client_id.is_some()) {
+            u.waits = crate::coach_send::Waits::Tried;
+        }
+    }
+
+    /// The next message that waited, to send now under its own id: none while one is on its way or a run is at work.
+    pub fn next_waiting(&mut self, here: bool) -> Option<Unsent> {
+        if self.sending || self.thinking() {
+            return None;
+        }
+        let message = crate::waiting::next(here, &mut self.unsent)?;
+        self.reuse_id = message.client_id.clone();
+        Some(message)
     }
 
     /// Delete (`discardUnsent`): out of the thread, not sent. An answer's card can be answered

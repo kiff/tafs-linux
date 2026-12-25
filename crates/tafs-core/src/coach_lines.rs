@@ -753,6 +753,8 @@ pub fn needs_you_bar(w: &WordBook, c: &crate::coach::Component) -> Result<String
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsentLines {
     pub id: u64,
+    /// It waits for the internet: a dashed edge, `note` and Don't send (`edit`), and no Retry.
+    pub waits: bool,
     pub words: String,
     pub note: String,
     pub edit: Option<String>,
@@ -776,14 +778,24 @@ pub fn unsent(
         .map(|u| {
             // Coach's chat is no taf's: only an account's halt offers Resume.
             let account = u.halted.as_deref() == Some("account");
+            let waits = u.waits != crate::coach_send::Waits::No;
             Ok(UnsentLines {
                 id: u.id,
+                waits,
                 words: owner_words(w, thread, &u.text)?,
-                note: format!("{} · {}", w.line("setup.not_sent")?, u.why),
+                note: if waits {
+                    w.line("chat.queued.waiting")?
+                } else {
+                    format!("{} · {}", w.line("setup.not_sent")?, u.why)
+                },
                 edit: if account {
                     None
                 } else {
-                    Some(w.line("setup.edit")?)
+                    Some(w.line(if waits {
+                        "chat.queued.dont_send"
+                    } else {
+                        "setup.edit"
+                    })?)
                 },
                 retry: w.line("chat.retry")?,
                 resume: if account {

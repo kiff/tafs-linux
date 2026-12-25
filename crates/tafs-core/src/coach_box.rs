@@ -271,6 +271,7 @@ mod tests {
             settle: None,
             busy: false,
             client_id: Some(format!("m{id}")),
+            waits: crate::coach_send::Waits::No,
         }
     }
 

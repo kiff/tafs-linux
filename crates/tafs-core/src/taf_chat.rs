@@ -616,6 +616,7 @@ impl TafChat {
             settle,
             busy,
             client_id: None,
+            waits: crate::coach_send::Waits::No,
         });
     }
 
@@ -1246,6 +1247,30 @@ impl TafChat {
         }
     }
 
+    /// Written with no internet, or behind what waits for it: kept in the chat, and it goes by itself ([`crate::waiting`]).
+    pub fn wait(&mut self, text: &str, now: DateTime<Utc>) {
+        self.next_unsent += 1;
+        let id = self.next_unsent;
+        self.unsent.push(crate::waiting::row(id, text, now));
+    }
+
+    /// The message just kept as not sent was cut off by the internet going: it goes again by itself, under its id.
+    pub fn cut_off(&mut self) {
+        if let Some(u) = self.unsent.last_mut().filter(|u| u.client_id.is_some()) {
+            u.waits = crate::coach_send::Waits::Tried;
+        }
+    }
+
+    /// The next message that waited, to send now under its own id: none while one is on its way or a run is at work.
+    pub fn next_waiting(&mut self, here: bool) -> Option<Unsent> {
+        if self.sending || self.thinking() {
+            return None;
+        }
+        let message = crate::waiting::next(here, &mut self.unsent)?;
+        self.reuse_id = message.client_id.clone();
+        Some(message)
+    }
+
     /// Delete (`discardUnsentChat`): out of the thread, not sent.
     pub fn discard(&mut self, id: u64) {
         if let Some(m) = self.unsent.iter().find(|u| u.id == id).cloned() {
@@ -1784,6 +1809,8 @@ pub enum Line {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsentLines {
     pub id: u64,
+    /// It waits for the internet: a dashed edge, `note` and Don't send (`edit`), and no Retry.
+    pub waits: bool,
     pub words: String,
     /// "Not sent · why", or "{taf} is halted" for an older tafs cloud's halt.
     pub note: String,
@@ -2291,6 +2318,7 @@ fn unsent(w: &WordBook, u: &Unsent, name: Option<&str>) -> Result<UnsentLines, W
     if matches!(u.halted.as_deref(), Some("account") | Some("taf")) {
         return Ok(UnsentLines {
             id: u.id,
+            waits: false,
             words: u.text.clone(),
             note: not_sent,
             halted: true,
@@ -2306,6 +2334,7 @@ fn unsent(w: &WordBook, u: &Unsent, name: Option<&str>) -> Result<UnsentLines, W
     if let (Some(n), true) = (name, halted_words(&u.why)) {
         return Ok(UnsentLines {
             id: u.id,
+            waits: false,
             words: u.text.clone(),
             note: w.get("coach.taf_halted", &[("taf", n)])?,
             halted: true,
@@ -2317,15 +2346,25 @@ fn unsent(w: &WordBook, u: &Unsent, name: Option<&str>) -> Result<UnsentLines, W
             delete: w.line("chat.delete")?,
         });
     }
+    let waits = u.waits != crate::coach_send::Waits::No;
     Ok(UnsentLines {
         id: u.id,
+        waits,
         words: u.text.clone(),
-        note: not_sent,
+        note: if waits {
+            w.line("chat.queued.waiting")?
+        } else {
+            not_sent
+        },
         halted: false,
         resume_note: None,
         cant: None,
-        edit: Some(w.line("setup.edit")?),
-        retry: Some(w.line("chat.retry")?),
+        edit: Some(w.line(if waits {
+            "chat.queued.dont_send"
+        } else {
+            "setup.edit"
+        })?),
+        retry: (!waits).then(|| w.line("chat.retry")).transpose()?,
         copy: w.line("common.copy")?,
         delete: w.line("chat.delete")?,
     })
