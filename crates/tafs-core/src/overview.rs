@@ -35,8 +35,7 @@ pub struct CloudRun {
     /// Its latest run's report, as text, once read.
     pub report: Option<String>,
     pub error: Option<String>,
-    /// When it last ran, as a time of day already in the account's zone.
-    pub last_run: Option<String>,
+    pub last_run: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,7 +163,11 @@ pub fn shows_rest(count: i64, held: usize) -> bool {
 /// `lastResult`: the first line of its last run's report, its Markdown's `**` and `#` dropped,
 /// else that run's error, else when it last ran, else "Nothing yet". "–" for a taf tafs cloud
 /// doesn't run.
-pub fn last_result(w: &WordBook, cloud: Option<&CloudRun>) -> Result<String, WordsError> {
+pub fn last_result<U: chrono::TimeZone>(
+    w: &WordBook,
+    cloud: Option<&CloudRun>,
+    now: &chrono::DateTime<U>,
+) -> Result<String, WordsError> {
     let Some(cloud) = cloud else {
         return Ok("–".into());
     };
@@ -178,7 +181,9 @@ pub fn last_result(w: &WordBook, cloud: Option<&CloudRun>) -> Result<String, Wor
         }
     }
     match &cloud.last_run {
-        Some(time) => w.get("people.last_ran", &[("time", time)]),
+        Some(at) => {
+            crate::account_time::said(w, ("people.last_ran", "people.last_ran_day"), at, now)
+        }
         None => w.line("overview.nothing_yet"),
     }
 }
@@ -219,7 +224,7 @@ pub fn lines(
             Some(c) => c.line(w)?,
             None => None,
         };
-        let last = last_result(w, t.cloud.as_ref())?;
+        let last = last_result(w, t.cloud.as_ref(), &now)?;
         let accessible = [
             Some(t.name.clone()),
             Some(t.now.clone()),

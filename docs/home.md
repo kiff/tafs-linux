@@ -85,7 +85,7 @@ page is `crates/tafs-app/src/overview.rs`.
     today of 10", "€23,760 left this week of €25,000"; a use KIFF couldn't read shows the limit
     and "use unavailable", never zero. "–" with no Card.
   - **LAST RESULT** (13, soft, two lines at most, `lastResult`): the first line of its latest
-    run's report with its `**` and `#` dropped, else that run's error, else "Last ran at 09:00",
+    run's report with its `**` and `#` dropped, else that run's error, else "Last ran at 09:00" (on another day "Last ran on Mon, Dec 21 at 09:00"),
     else "Nothing yet"; "–" for a taf tafs cloud doesn't run, as the sample's.
   - Every cell of a line opens its taf; a screen reader reads the line as one ("Deploys, Waiting
     for you · …, 9 calls left today of 10, –"), and Enter on it opens it.

@@ -157,7 +157,12 @@ pub fn headline(w: &WordBook, h: &Halt) -> Result<String, WordsError> {
 }
 
 /// `HaltScreen.explanation`: the time it was halted at in the account's zone.
-pub fn explanation(w: &WordBook, h: &Halt, all: bool) -> Result<String, WordsError> {
+pub fn explanation(
+    w: &WordBook,
+    h: &Halt,
+    all: bool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<String, WordsError> {
     match h.state {
         State::Running => {
             let who = w.line(if all {
@@ -169,9 +174,11 @@ pub fn explanation(w: &WordBook, h: &Halt, all: bool) -> Result<String, WordsErr
         }
         State::Halting => w.line("halt.explain.halting"),
         State::Halted => match h.halted_at {
-            Some(t) => w.get(
-                "halt.explain.halted_since",
-                &[("time", &crate::account_time::short_time(w.language(), &t))],
+            Some(t) => crate::account_time::said(
+                w,
+                ("halt.explain.halted_since", "halt.explain.halted_since_day"),
+                &t,
+                &now,
             ),
             None => w.line("halt.explain.halted"),
         },
@@ -235,7 +242,7 @@ pub fn lines(w: &WordBook, h: &Halt, taf: Option<&str>) -> Result<HaltLines, Wor
         },
         stopped: h.state != State::Running,
         headline: headline(w, h)?,
-        explanation: explanation(w, h, all)?,
+        explanation: explanation(w, h, all, chrono::Utc::now())?,
         with_all: (h.state != State::Running && with_account)
             .then(|| w.line("taf.halt.halted_with_all"))
             .transpose()?,

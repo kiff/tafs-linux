@@ -1,7 +1,7 @@
 //! Photos in a chat, seen and opened (the page of kiff/tafs, the same in every app): which of a message's files are drawn as
 //! pictures, how large, and what the opened one's Zoom and arrows do. The drawing is the app's.
 
-use chrono::{DateTime, Datelike, TimeZone};
+use chrono::{DateTime, TimeZone};
 
 use crate::coach::Attachment;
 use crate::words::{WordBook, WordsError};
@@ -38,13 +38,7 @@ pub fn sent<T: TimeZone, U: TimeZone>(
     at: &DateTime<T>,
     now: &DateTime<U>,
 ) -> Result<String, WordsError> {
-    let time = crate::chat_time::time(w.language(), at);
-    let (day, today) = (crate::account_time::day(at), crate::account_time::day(now));
-    if day == today {
-        return w.get("attachment.sent_at", &[("time", &time)]);
-    }
-    let date = crate::chat_time::dated(w.language(), day, day.year() != today.year());
-    w.get("attachment.sent_on", &[("date", &date), ("time", &time)])
+    crate::account_time::said(w, ("attachment.sent_at", "attachment.sent_on"), at, now)
 }
 
 /// The opened photo's Zoom, in the menu's order.
