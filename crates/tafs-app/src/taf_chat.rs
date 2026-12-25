@@ -219,6 +219,27 @@ pub fn forget() {
     OPEN.with(|o| o.borrow_mut().clear());
 }
 
+/// Which page sees to what waits in a chat: `last`, the one drawn last for it. A chat opened again has a new page while the one
+/// before still lives, and both hear that the internet is back: with each taking the other's place, neither sent. What's
+/// let go is given back, to be dropped once `kept` is free.
+fn sees_to_it<T>(
+    kept: &mut HashMap<String, Rc<T>>,
+    last: Option<&Rc<T>>,
+    key: &str,
+    me: &Rc<T>,
+    waits: bool,
+) -> Option<Rc<T>> {
+    if waits && last.is_some_and(|l| Rc::ptr_eq(l, me)) {
+        return kept.insert(key.to_string(), me.clone());
+    }
+    let mine = kept.get(key).is_some_and(|p| Rc::ptr_eq(p, me));
+    if mine && !waits {
+        kept.remove(key)
+    } else {
+        None
+    }
+}
+
 /// The pane and what it holds while it's open.
 /// What hears whether a drawn chat holds anything (`on_drawn`).
 type Drawn = Rc<dyn Fn(bool)>;
@@ -1679,16 +1700,9 @@ impl Page {
         }
         let key = self.taf.key();
         let waits = tafs_core::waiting::count(&self.chat.borrow().unsent) > 0;
-        let left = WAITS.with(|k| {
-            let mut k = k.borrow_mut();
-            if waits {
-                k.insert(key, self.clone())
-            } else if k.get(&key).is_some_and(|p| Rc::ptr_eq(p, self)) {
-                k.remove(&key)
-            } else {
-                None
-            }
-        });
+        let last = OPEN.with(|o| o.borrow().get(&key).and_then(|p| p.upgrade()));
+        let left =
+            WAITS.with(|k| sees_to_it(&mut k.borrow_mut(), last.as_ref(), &key, self, waits));
         drop(left);
     }
 
@@ -3453,6 +3467,28 @@ fn door_stamp(words: &str, from_owner: bool, failed: bool) -> gtk::Label {
 
 #[cfg(test)]
 mod tests {
+    /// Attack: a message waits, its chat is opened again and left, and the internet comes back. The page from before took the new
+    /// one's place, each saw the other in it, and the message stayed until somebody looked. Seen by hand on 25 December.
+    #[test]
+    fn the_page_drawn_last_sees_to_what_waits_and_the_one_before_never_takes_its_place() {
+        use super::{sees_to_it, HashMap, Rc};
+        let (before, last) = (Rc::new("before"), Rc::new("last"));
+        let mut kept = HashMap::new();
+        sees_to_it(&mut kept, Some(&before), "taf", &before, true);
+        assert!(Rc::ptr_eq(&kept["taf"], &before));
+        // Opened again: the new page is the last one drawn.
+        kept.remove("taf");
+        sees_to_it(&mut kept, Some(&last), "taf", &last, true);
+        // Told that the internet is back, the page from before looks too, whether it still sees a message or not.
+        for waits in [true, false] {
+            assert!(sees_to_it(&mut kept, Some(&last), "taf", &before, waits).is_none());
+            assert!(Rc::ptr_eq(&kept["taf"], &last), "waits: {waits}");
+        }
+        // Gone: its page is let go.
+        assert!(sees_to_it(&mut kept, Some(&last), "taf", &last, false).is_some());
+        assert!(kept.is_empty());
+    }
+
     /// The body of `fn name` in this file, to its closing brace at the start of a line.
     fn body(name: &str) -> &'static str {
         let src = include_str!("taf_chat.rs");
