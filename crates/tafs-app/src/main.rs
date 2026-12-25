@@ -1291,6 +1291,36 @@ fn activate(app: &adw::Application, o: &Options) {
             }
         }));
     }
+    // Closing it while a message waits for the internet asks once. A window closed for another language's isn't the last one, and
+    // what waits goes on in that one.
+    {
+        let words = app_state.words.clone();
+        let sure = Rc::new(Cell::new(false));
+        window.connect_close_request(move |window| {
+            let last = window.application().is_none_or(|a| a.windows().len() == 1);
+            let waiting = coach::waiting() + taf_chat::waiting();
+            let asks = tafs_core::waiting::on_closing(waiting).filter(|_| last && !sure.get());
+            let Some([line, keep, close]) = asks else {
+                return glib::Propagation::Proceed;
+            };
+            let l = |k: &str| words.line(k).unwrap_or_default();
+            let asked = adw::AlertDialog::new(None, Some(&l(line)));
+            asked.add_response("keep", &l(keep));
+            asked.add_response("close", &l(close));
+            asked.set_response_appearance("close", adw::ResponseAppearance::Destructive);
+            asked.set_default_response(Some("keep"));
+            asked.set_close_response("keep");
+            let (sure, closing) = (sure.clone(), window.downgrade());
+            asked.connect_response(Some("close"), move |_, _| {
+                sure.set(true);
+                if let Some(w) = closing.upgrade() {
+                    w.close();
+                }
+            });
+            asked.present(Some(window));
+            glib::Propagation::Stop
+        });
+    }
     window.present();
     // `--page guide:<step>`: the guide that adds a phone, at one step, for its picture.
     if let Some(step) = o.page.as_deref().and_then(|p| p.strip_prefix("guide:")) {

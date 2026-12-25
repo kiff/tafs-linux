@@ -21,6 +21,16 @@ pub fn approve_off(here: bool) -> Option<&'static str> {
     (!here).then_some("chat.offline.approve")
 }
 
+/// What closing tafs asks first while something waits (`waiting`: in any chat): its sentence, the button that keeps it open, which
+/// is the one Return presses, and the one that closes. What waits is kept in the running app alone, so closed, it isn't sent.
+pub fn on_closing(waiting: usize) -> Option<[&'static str; 3]> {
+    (waiting > 0).then_some([
+        "chat.offline.close_waiting",
+        "chat.offline.keep_open",
+        "chat.offline.close_anyway",
+    ])
+}
+
 /// How many of a chat's rows wait for the internet.
 pub fn count(rows: &[Unsent]) -> usize {
     rows.iter().filter(|u| u.waits != Waits::No).count()
@@ -133,6 +143,23 @@ mod tests {
         let mut r = rows(&["first", "cut off"]);
         r[1].waits = Waits::Tried;
         assert_eq!(next(true, &mut r).unwrap().text, "first");
+    }
+
+    /// Attack: somebody writes on a train, closes tafs and thinks it went. Asked once, in every language, and only while
+    /// something waits.
+    #[test]
+    fn closing_asks_only_while_something_waits_and_says_that_it_wont_be_sent() {
+        use crate::words::{WordBook, SHIPPED};
+        assert_eq!(on_closing(0), None);
+        let [line, keep, close] = on_closing(1).unwrap();
+        assert_eq!(on_closing(3), Some([line, keep, close]));
+        let en = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        assert!(en.line(line).unwrap().contains("it won't be sent"));
+        for lang in SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            assert!(w.line(line).unwrap().contains("tafs"), "{lang}");
+            assert_ne!(w.line(keep).unwrap(), w.line(close).unwrap(), "{lang}");
+        }
     }
 
     #[test]

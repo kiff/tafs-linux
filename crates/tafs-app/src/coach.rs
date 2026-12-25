@@ -275,6 +275,11 @@ pub fn set_draft(words: &str) {
     BROUGHT.with(|b| *b.borrow_mut() = Some(words.to_string()));
 }
 
+/// In how many of Coach's chats a message waits for the internet, the one on screen too: each draw keeps its rows here.
+pub fn waiting() -> usize {
+    BOXES.with(|b| b.borrow().waiting_away(None).len())
+}
+
 /// Signed out: nothing written for the last account stays.
 pub fn forget() {
     BOXES.with(|b| b.borrow_mut().forget());

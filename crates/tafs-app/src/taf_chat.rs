@@ -206,6 +206,17 @@ pub fn sample_paused(key: &str) -> Option<bool> {
     SAMPLE_PAUSED.with(|s| s.borrow().get(key).copied())
 }
 
+/// How many messages wait for the internet in the tafs' chats, on screen or not.
+pub fn waiting() -> usize {
+    CHATS.with(|c| {
+        c.borrow()
+            .values()
+            .filter_map(|chat| chat.try_borrow().ok())
+            .map(|chat| tafs_core::waiting::count(&chat.unsent))
+            .sum()
+    })
+}
+
 /// Signed out: nothing written for the last account stays.
 pub fn forget() {
     SAMPLE_PAUSED.with(|s| s.borrow_mut().clear());
