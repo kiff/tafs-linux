@@ -583,6 +583,7 @@ pub fn page(
         crate::internet::on_change(move || match p.upgrade() {
             Some(p) => {
                 p.composer_state();
+                p.read_what_wasnt();
                 p.send_waiting();
                 true
             }
@@ -943,6 +944,24 @@ impl Page {
                 self.draw();
             }
         }
+    }
+
+    /// The internet is back: what couldn't be read while it was gone is read by itself, and nobody has to open Coach again.
+    fn read_what_wasnt(self: &Rc<Self>) {
+        let unread = self.conv.borrow().error.is_some();
+        if !(crate::internet::here() && unread) {
+            return;
+        }
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            let set_up = p.conv.borrow().setup.is_some();
+            if set_up {
+                p.load_thread().await;
+            } else {
+                p.load_setup().await;
+            }
+            p.send_waiting();
+        });
     }
 
     fn not_loaded(&self, why: &str) -> String {

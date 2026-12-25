@@ -80,6 +80,7 @@ time), so does Linux, when the account's clock isn't this computer's at that mom
 | `--signed-in` | with `--sample`: the account's items too, as the iPad's reference set draws them |
 | `--home contract.json` | the account's screens from a contract file's Home (`shared/contracts/home.json`), in place of tafs cloud |
 | `--view-only` | a signed-in session KIFF says is view-only, with no tafs read |
+| `--page guide:<step>` | the guide that adds a phone, at `yes`, `phone`, `add` or `done`, over the page; its code is made here and never claimed |
 | `--no-internet 60` | as with no internet for that many seconds, for a picture or a try; then it's looked for |
 | `--unproven answers.json` | with `--home`: KIFF's "Did this happen?" answer from a file, in place of KIFF |
 | `--recipes answers.json` | with `--home`: tafs cloud's recipes answer from a file, for Home with no taf ([recipes](recipes.md)) |

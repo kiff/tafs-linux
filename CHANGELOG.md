@@ -3,6 +3,15 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.34
+
+- **With no internet, one quiet line above the message box** says so, in Coach's chats and the tafs'. What's written waits in its chat, with its photos, under "Waiting to send", and goes by itself once, in order, when the internet is back, with its chat closed too. "Don't send" gives the words back. Whether there's internet is the system's word, and tafs cloud tried where the system says no.
+- **An approval never waits.** Approve is off meanwhile, "Approve works again when the internet is back.", and a yes on its way when the internet goes isn't sent.
+- **Closing tafs while a message waits asks once:** "What you wrote hasn't been sent yet. If you close tafs now, it won't be sent.", Keep open first. A language picked in Account keeps what waits, so nothing is asked there.
+- **A yes that finds no phone to ask opens the guide that adds one,** in the four steps of `contracts/flows/welcome.json`, where the card said that this device can't approve. The phone added, the account opens at the same place with its new session, and what wanted a yes is asked from its card as it's drawn then. Another person's phone: nothing is asked.
+- **What couldn't be read while the internet was gone is read by itself** once it's back, on the open page of Coach and of a taf's chat. Its error stayed until the page was opened again.
+- **Tried by hand with `--no-internet <seconds>`,** which acts as with none and touches no network.
+
 ## v1.2.33
 
 - **A computer that nobody paired asks too.** Signed in through the browser, a press on Approve goes to its person's own phone, as KIFF has let it since 23 December: that phone says that the computer isn't paired with it, and has "This wasn't me". The app wanted a pairing before it asked KIFF anything. Each act still has its own yes on the phone.

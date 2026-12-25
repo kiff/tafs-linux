@@ -1121,6 +1121,11 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
             Some(p) => {
                 p.composer_state();
                 if p.open() {
+                    // What couldn't be read while it was gone is read by itself.
+                    if crate::internet::here() && p.chat.borrow().error.is_some() {
+                        let p = p.clone();
+                        glib::spawn_future_local(async move { p.load().await });
+                    }
                     p.send_waiting();
                 } else {
                     p.go_on_away();
