@@ -1688,3 +1688,71 @@ fn a_signature_kiff_does_not_take_says_why_and_is_not_sent_again() {
     assert!(!why.is_empty());
     assert_eq!(kiff.here.len(), 1);
 }
+
+/// Attack: a computer that nobody paired asks again right after a decline. KIFF says when it may (`429 asks_wait`), and the card
+/// said only that it didn't go through, with a button that fails for ten minutes.
+#[test]
+fn asked_again_too_soon_says_when_it_can() {
+    let read = |body: Value| Refused::read(429, &serde_json::to_vec(&body).unwrap());
+    let until = "2026-12-15T17:10:00Z";
+    let at = chrono::DateTime::parse_from_rfc3339(until)
+        .unwrap()
+        .to_utc();
+    let refused = read(json!({"error": "asks_wait", "retry_at": until, "detail": "x"}));
+    assert_eq!(refused, Refused::TooSoon(at.timestamp()));
+    // No time, or none that can be read: nothing is promised.
+    for body in [
+        json!({"error": "asks_wait"}),
+        json!({"error": "asks_wait", "retry_at": "soon"}),
+        json!({"error": "asks_wait", "retry_at": 7}),
+    ] {
+        assert_eq!(read(body), Refused::Other);
+    }
+    let w = ask_words();
+    let ask = HeldAsk::Refused(refused, String::new());
+    let time = crate::account_time::short_time("en", &at);
+    let s = shown_at(Some(&ask));
+    assert_eq!(
+        s.line,
+        Some(format!(
+            "Your phone was asked a moment ago. You can ask again at {time}."
+        ))
+    );
+    assert!(s.in_place && s.ask_again && s.decline && !s.asks && !s.approved && !s.cancel);
+    assert_eq!(
+        shown_card(&w, Some(&ask), at - chrono::Duration::minutes(3), None),
+        s
+    );
+}
+
+/// Attack: nobody answered in time, a yes on the card in the phone's own chat still counts, and the computer says that nothing was
+/// approved. Said of a card in Coach's chat alone: what a computer asks by itself ends with its ask.
+#[test]
+fn a_card_in_the_chat_can_still_be_answered_there() {
+    let w = ask_words();
+    let end = chrono::DateTime::parse_from_rfc3339("2026-12-15T17:04:12Z")
+        .unwrap()
+        .to_utc();
+    for (phone, line) in [
+        ("Pixel 9", "No answer from Pixel 9 yet. The card is still in the chat there, and you can answer it."),
+        ("", "No answer from your phone yet. The card is still in the chat there, and you can answer it."),
+    ] {
+        for (status, now) in [(Status::Expired, end), (Status::Open, end + chrono::Duration::seconds(GRACE_SECONDS))] {
+            let ask = held(status, phone);
+            let (card, act) = (shown_card(&w, Some(&ask), now, None), shown_for(&w, Some(&ask), now, None));
+            assert_eq!(card.line.as_deref(), Some(line));
+            assert!(act.line.as_deref().unwrap().ends_with("Nothing was approved."));
+            assert_eq!(card, Shown { line: card.line.clone(), ..act }, "the line alone");
+        }
+        // Any other end, and one that's still open, reads as everywhere.
+        for status in [Status::Open, Status::Declined, Status::Stale, Status::Done, Status::NotDone, Status::Unsure, Status::Finishing] {
+            let ask = held(status, phone);
+            let now = end - chrono::Duration::minutes(1);
+            assert_eq!(shown_card(&w, Some(&ask), now, None), shown_for(&w, Some(&ask), now, None), "{status:?}");
+        }
+    }
+    assert_eq!(
+        shown_card(&w, None, end, None),
+        shown_for(&w, None, end, None)
+    );
+}
