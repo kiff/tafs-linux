@@ -35,8 +35,10 @@ mod fido_key;
 mod files;
 mod first_yes;
 mod fold;
+mod guide;
 mod halt;
 mod illustrations;
+mod internet;
 mod items_panel;
 mod key_approval;
 mod kiff;
@@ -169,6 +171,8 @@ struct Options {
     sample: bool,
     signed_in: bool,
     view_only: bool,
+    /// As with no internet, for this many seconds.
+    no_internet: Option<u64>,
     /// With `--view-only`: a computer already added with the phone.
     paired: bool,
     home: Option<String>,
@@ -301,7 +305,7 @@ struct Options {
     link: Option<String>,
 }
 
-const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]]
+const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]] [--no-internet seconds]
      [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|welcome-ticked|welcome-waiting|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-first-card|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|first:<page>|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
@@ -400,6 +404,13 @@ fn options() -> Result<Options, String> {
             "--sample" => o.sample = true,
             "--signed-in" => o.signed_in = true,
             "--view-only" => o.view_only = true,
+            "--no-internet" => {
+                o.no_internet = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "--no-internet takes a number of seconds")?,
+                )
+            }
             "--paired" => o.paired = true,
             "--help" | "-h" => return Err(USAGE.into()),
             link if is_link(link) => o.link = Some(link.to_string()),
@@ -654,6 +665,10 @@ fn activate(app: &adw::Application, o: &Options) {
     // `--align-check`: the shared file's lines drawn and checked, and no app.
     if let Some(file) = align_check::FILE.with(|f| f.borrow().clone()) {
         return align_check::run(app, &file);
+    }
+    // A picture asks nobody whether there's internet.
+    if o.no_internet.is_some() || o.screenshot.is_none() {
+        internet::start(o.no_internet.map(std::time::Duration::from_secs));
     }
     let preferred = language::preferred_from_env();
     let redrawn = REDRAWN_FOR_LANGUAGE.with(|r| r.replace(false));
@@ -1267,7 +1282,53 @@ fn activate(app: &adw::Application, o: &Options) {
         (_, Some(kept)) => app_state.open_account(kept),
     }
 
+    // A phone added from the guide gives this computer a new session: this window takes it.
+    {
+        let me = Rc::downgrade(&app_state);
+        guide::on_added(Rc::new(move |kept| {
+            if let Some(me) = me.upgrade() {
+                me.added_by_guide(kept);
+            }
+        }));
+    }
+    // Closing it while a message waits for the internet asks once. A window closed for another language's isn't the last one, and
+    // what waits goes on in that one.
+    {
+        let words = app_state.words.clone();
+        let sure = Rc::new(Cell::new(false));
+        window.connect_close_request(move |window| {
+            let last = window.application().is_none_or(|a| a.windows().len() == 1);
+            let waiting = coach::waiting() + taf_chat::waiting();
+            let asks = tafs_core::waiting::on_closing(waiting).filter(|_| last && !sure.get());
+            let Some([line, keep, close]) = asks else {
+                return glib::Propagation::Proceed;
+            };
+            let l = |k: &str| words.line(k).unwrap_or_default();
+            let asked = adw::AlertDialog::new(None, Some(&l(line)));
+            asked.add_response("keep", &l(keep));
+            asked.add_response("close", &l(close));
+            asked.set_response_appearance("close", adw::ResponseAppearance::Destructive);
+            asked.set_default_response(Some("keep"));
+            asked.set_close_response("keep");
+            let (sure, closing) = (sure.clone(), window.downgrade());
+            asked.connect_response(Some("close"), move |_, _| {
+                sure.set(true);
+                if let Some(w) = closing.upgrade() {
+                    w.close();
+                }
+            });
+            asked.present(Some(window));
+            glib::Propagation::Stop
+        });
+    }
     window.present();
+    // `--page guide:<step>`: the guide that adds a phone, at one step, for its picture.
+    if let Some(step) = o.page.as_deref().and_then(|p| p.strip_prefix("guide:")) {
+        let sheet = guide::drawn(&app_state.words, step, app_state.languages.clone());
+        if let Some(sheet) = sheet {
+            sheet.present(Some(&window));
+        }
+    }
     // `--page pin-sheet`: the security key's PIN sheet, for its screenshot. Its answers are
     // canned (five tries left; no key plugged in): no key is asked, nothing is signed.
     if matches!(o.page.as_deref(), Some("pin-sheet") | Some("pin-sheet-add")) {
@@ -1644,7 +1705,7 @@ impl App {
                     signed_in.clone(),
                     // A screenshot shows a code made here, never claimed.
                     me.screenshot,
-                    true,
+                    pairing::Look::Half,
                 );
                 let u = ui.clone();
                 p.connect_restarted(move || {
@@ -1768,6 +1829,20 @@ impl App {
             done,
             preview,
         );
+    }
+
+    /// A phone added from the guide: the account opens with its session, on what was open. No first pages: they've been here.
+    fn added_by_guide(self: &Rc<Self>, kept: KeptSession) {
+        app_sign_in::forget();
+        let open = self
+            .shell
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.selection.borrow().clone());
+        if let Some(open) = open {
+            *self.first.borrow_mut() = open;
+        }
+        self.open_account(kept);
     }
 
     /// Signed in just now, by KIFF or by pairing: the account opens, and the first two pages show

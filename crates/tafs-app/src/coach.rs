@@ -71,6 +71,9 @@ thread_local! {
     /// What the owner is typing to Coach, not sent yet (`setupDraft`), one box for each conversation:
     /// kept while the app runs, so leaving Coach and coming back keeps it. Signing out forgets them.
     static BOXES: RefCell<Boxes> = RefCell::default();
+    /// What the chats that aren't on screen are sent from; none while signed out.
+    static AWAY: RefCell<Option<Rc<Away>>> = const { RefCell::new(None) };
+    static GOING_ON: Cell<bool> = const { Cell::new(false) };
     /// The files picked for each, by its box.
     static TRAYS: RefCell<HashMap<BoxId, Rc<crate::attach::Tray>>> = RefCell::default();
     /// The page on screen, the last one made: told when its box or its files change.
@@ -96,6 +99,110 @@ pub fn home_read(listed: Rc<Vec<Listed>>) {
         *page.listed.borrow_mut() = listed;
         page.draw();
     }
+}
+
+/// What a message that waits in a chat with Coach needs to go while that chat isn't on screen.
+struct Away {
+    w: Rc<WordBook>,
+    token: String,
+    languages: Vec<&'static str>,
+    /// Coach's taf at tafs cloud.
+    setup: String,
+}
+
+/// How often those chats are looked at while something waits in one, and the longest a send takes.
+const AWAY_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+const AWAY_SEND: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What waits in the chats that aren't on screen goes, until nothing does or the internet is gone again.
+fn go_on_away() {
+    if GOING_ON.with(|g| g.replace(true)) {
+        return;
+    }
+    glib::spawn_future_local(async {
+        while crate::internet::here() {
+            let Some(away) = AWAY.with(|a| a.borrow().clone()) else {
+                break;
+            };
+            let shown = ON_SCREEN
+                .with(|p| p.borrow().upgrade())
+                .filter(|p| p.open())
+                .map(|p| p.at.get());
+            let waiting = BOXES.with(|b| b.borrow().waiting_away(shown));
+            if waiting.is_empty() {
+                break;
+            }
+            for (id, target) in waiting {
+                one_away(&away, id, target).await;
+            }
+            glib::timeout_future(AWAY_AGAIN).await;
+        }
+        GOING_ON.with(|g| g.set(false));
+    });
+}
+
+/// The next message of box `id`, sent to its own chat. It stays kept as tried until tafs cloud has answered: opened meanwhile,
+/// its chat shows it, and sends it again under the same id, which is acted on once.
+async fn one_away(away: &Rc<Away>, id: BoxId, target: coach_send::ChatTarget) {
+    let mut rows = BOXES.with(|b| b.borrow().unsent(id).to_vec());
+    crate::attach::waiting_now(&mut rows);
+    let next = tafs_core::waiting::next(true, &mut rows);
+    let Some(mut message) = next else {
+        return BOXES.with(|b| b.borrow_mut().keep_unsent(id, &rows));
+    };
+    message.waits = coach_send::Waits::Tried;
+    rows.push(message.clone());
+    rows.sort_by_key(|u| u.at);
+    BOXES.with(|b| b.borrow_mut().keep_unsent(id, &rows));
+    let body = coach_send::message_body(
+        &message.text,
+        &target,
+        &message.attachments().unwrap_or_default(),
+        message.client_id.as_deref(),
+    );
+    let a = away.clone();
+    let (token, languages, path) = (
+        a.token.clone(),
+        a.languages.clone(),
+        coach_send::messages_path(&a.setup),
+    );
+    let answer = gtk::gio::spawn_blocking(move || {
+        crate::kiff::cloud_send_within(
+            &token,
+            &languages,
+            "POST",
+            &path,
+            Some(&body),
+            Some(AWAY_SEND),
+        )
+    })
+    .await;
+    // Not reached, it waits on under its id; at 401 the session is over, and the next read says so.
+    let Ok(Ok(answer)) = answer else { return };
+    if answer.status == 401 {
+        return;
+    }
+    let mut rows = BOXES.with(|b| b.borrow().unsent(id).to_vec());
+    let Some(at) = rows.iter().position(|u| u.id == message.id) else {
+        return;
+    };
+    if (200..300).contains(&answer.status) {
+        rows.remove(at);
+        if let Some(sent) = message.client_id.as_deref() {
+            crate::attach::waited(sent);
+        }
+        BOXES.with(|b| b.borrow_mut().keep_unsent(id, &rows));
+        if let Went::Taken(Some(session)) = coach_send::went(answer.status, &answer.body) {
+            change_box(id, |b| b.named(id, &session));
+        }
+        return;
+    }
+    let r = Refusal::read(answer.status, &answer.body);
+    // Refused: only its person sends it again, and it says why.
+    rows[at].waits = coach_send::Waits::No;
+    rows[at].why = r.words(&away.w).unwrap_or_default();
+    rows[at].halted = r.halted.clone();
+    BOXES.with(|b| b.borrow_mut().keep_unsent(id, &rows));
 }
 
 /// The files picked for the conversation in box `at`.
@@ -168,10 +275,17 @@ pub fn set_draft(words: &str) {
     BROUGHT.with(|b| *b.borrow_mut() = Some(words.to_string()));
 }
 
+/// In how many of Coach's chats a message waits for the internet, the one on screen too: each draw keeps its rows here.
+pub fn waiting() -> usize {
+    BOXES.with(|b| b.borrow().waiting_away(None).len())
+}
+
 /// Signed out: nothing written for the last account stays.
 pub fn forget() {
     BOXES.with(|b| b.borrow_mut().forget());
     TRAYS.with(|t| t.borrow_mut().clear());
+    crate::attach::forget_waiting();
+    AWAY.with(|a| a.borrow_mut().take());
     BROUGHT.with(|b| b.borrow_mut().take());
 }
 
@@ -466,6 +580,18 @@ pub fn page(
     wire_composer(&page);
     {
         let p = Rc::downgrade(&page);
+        crate::internet::on_change(move || match p.upgrade() {
+            Some(p) => {
+                p.composer_state();
+                p.read_what_wasnt();
+                p.send_waiting();
+                true
+            }
+            None => false,
+        });
+    }
+    {
+        let p = Rc::downgrade(&page);
         page.attach.on_change(Rc::new(move || {
             if let Some(p) = p.upgrade() {
                 p.composer_state();
@@ -712,6 +838,10 @@ impl Page {
         });
         self.at.set(at);
         self.show_box();
+        // What still waits in the chat that was on screen before goes from there.
+        if crate::internet::here() {
+            go_on_away();
+        }
     }
 
     /// This page's box and files as they're kept.
@@ -774,6 +904,24 @@ impl Page {
                         taf: id.clone(),
                     }));
                 }
+                if let CoachSource::Cloud {
+                    kept, languages, ..
+                } = &self.source
+                {
+                    let away = Away {
+                        w: self.w.clone(),
+                        token: kept.token.clone(),
+                        languages: languages.clone(),
+                        setup: id.clone(),
+                    };
+                    let first = AWAY.with(|a| a.borrow_mut().replace(Rc::new(away)));
+                    if first.is_none() {
+                        crate::internet::on_change(|| {
+                            go_on_away();
+                            AWAY.with(|a| a.borrow().is_some())
+                        });
+                    }
+                }
                 self.conv.borrow_mut().setup = Some(id);
                 *self.coach_tools.borrow_mut() = tools;
                 self.load_thread().await;
@@ -796,6 +944,24 @@ impl Page {
                 self.draw();
             }
         }
+    }
+
+    /// The internet is back: what couldn't be read while it was gone is read by itself, and nobody has to open Coach again.
+    fn read_what_wasnt(self: &Rc<Self>) {
+        let unread = self.conv.borrow().error.is_some();
+        if !(crate::internet::here() && unread) {
+            return;
+        }
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            let set_up = p.conv.borrow().setup.is_some();
+            if set_up {
+                p.load_thread().await;
+            } else {
+                p.load_setup().await;
+            }
+            p.send_waiting();
+        });
     }
 
     fn not_loaded(&self, why: &str) -> String {
@@ -1560,6 +1726,29 @@ impl Page {
             self.start_talking();
             return;
         }
+        if self.waits() {
+            if (!self.attach.held().is_empty() || !words.trim().is_empty())
+                && self.attach.can_wait()
+            {
+                let files = self.attach.take_all();
+                let now = chrono::Utc::now();
+                let id = {
+                    let mut c = self.conv.borrow_mut();
+                    let row = c.wait(&words, files.clone(), now);
+                    c.unsent
+                        .iter()
+                        .find(|u| u.id == row)
+                        .and_then(|u| u.client_id.clone())
+                };
+                if let Some(id) = id {
+                    self.attach.wait_with(&id, files);
+                }
+                self.set_draft("");
+                self.follow.set(true);
+                self.draw();
+            }
+            return;
+        }
         // Where the words and files are from: back there if the message doesn't go.
         let (from, held) = (self.at.get(), self.attach.held());
         // A message with files goes as a message of its own (`deliverSetup(text, files:)`);
@@ -1636,6 +1825,81 @@ impl Page {
                 });
             }
         }
+    }
+
+    /// Whether what's written now waits for the internet. An improvement's first message doesn't: it has no id of its own.
+    fn waits(&self) -> bool {
+        let c = self.conv.borrow();
+        matches!(self.source, CoachSource::Cloud { .. })
+            && c.setup.is_some()
+            && c.improving.is_none()
+            && tafs_core::waiting::waits(crate::internet::here(), &c.unsent)
+    }
+
+    /// The files of what waits, as they are now; each change of them draws the chat again.
+    fn look_at_waiting(self: &Rc<Self>) {
+        let mut c = self.conv.borrow_mut();
+        crate::attach::waiting_now(&mut c.unsent);
+        for id in c
+            .unsent
+            .iter()
+            .filter(|u| !u.files.is_empty())
+            .filter_map(|u| u.client_id.as_deref())
+        {
+            let p = Rc::downgrade(self);
+            crate::attach::tell_waiting(
+                id,
+                Rc::new(move || {
+                    if let Some(p) = p.upgrade() {
+                        p.draw();
+                    }
+                }),
+            );
+        }
+    }
+
+    /// What waited goes, once the internet is back and Coach is free. Looked at each time the chat is drawn.
+    fn send_waiting(self: &Rc<Self>) {
+        if !matches!(self.source, CoachSource::Cloud { .. }) {
+            return;
+        }
+        self.look_at_waiting();
+        let next = self.conv.borrow_mut().next_waiting(crate::internet::here());
+        let Some(message) = next else { return };
+        let gone = message.client_id.as_deref().map(crate::attach::waited);
+        let files = message.attachments().unwrap_or_default();
+        let from = self.at.get();
+        let submit = if files.is_empty() {
+            self.conv
+                .borrow_mut()
+                .submit(&message.text, chrono::Utc::now())
+        } else {
+            self.conv
+                .borrow_mut()
+                .deliver_with(&message.text, files, chrono::Utc::now())
+                .map_or(Submit::Stay, Submit::Send)
+        };
+        self.conv.borrow_mut().same_message(None);
+        self.follow.set(true);
+        self.draw();
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            let (taken, tried) = match submit {
+                Submit::Send(d) => {
+                    let tried = came_back(&d);
+                    (p.deliver(d, from).await, Some(tried))
+                }
+                _ => (false, None),
+            };
+            // Not taken: its words are its person's again, in the box, and nothing tries them by itself.
+            if !taken {
+                give_back(from, &message.text, tried);
+                tray_of(from).put_back(gone.unwrap_or_default());
+                if same_box(from, p.at.get()) {
+                    p.show_box();
+                }
+            }
+        });
     }
 
     /// `deliverSetupOnce`'s send, from box `from`: true once the message is taken (sent, or kept on
@@ -1772,6 +2036,9 @@ impl Page {
             }
             Err(why) => {
                 self.conv.borrow_mut().not_sent(&d, &why, None, None, now);
+                if !crate::internet::here() && improving.is_none() {
+                    self.conv.borrow_mut().cut_off();
+                }
                 true
             }
         };
@@ -2702,9 +2969,14 @@ impl Page {
 
     /// Edit (`editUnsent`): out of the thread, its words back in the box.
     fn edit(self: &Rc<Self>, id: u64) {
-        let words = self.conv.borrow_mut().edit(id, &self.w);
+        let (words, files) = {
+            let mut c = self.conv.borrow_mut();
+            let row = c.unsent.iter().find(|u| u.id == id).cloned();
+            (c.edit(id, &self.w), row.map(crate::attach::back_from))
+        };
+        self.attach.put_back(files.unwrap_or_default());
         if let Some(words) = words {
-            self.set_draft(&words);
+            self.set_draft(&crate::attach::before(&words, &self.draft()));
             self.composer.view.grab_focus();
         }
         self.draw();
@@ -2712,6 +2984,10 @@ impl Page {
 
     /// The box's placeholder and button: Stop while Coach works and nothing is written.
     fn composer_state(&self) {
+        self.composer.internet(
+            &self.w,
+            tafs_core::waiting::count(&self.conv.borrow().unsent),
+        );
         let c = self.conv.borrow();
         let thinking = c.thinking();
         let Ok(ComposerLines {
@@ -2740,6 +3016,11 @@ impl Page {
             .set_visible(!improving && c.setup.is_some());
         let (ready, held) = if files_wait {
             (false, None)
+        } else if self.waits() {
+            (
+                !self.attach.held().is_empty() && self.attach.can_wait(),
+                None,
+            )
         } else {
             self.attach.send_state(&send, thinking)
         };
@@ -3046,6 +3327,14 @@ impl Page {
 
     /// Draws what the conversation holds now, unless it's what's drawn already.
     fn draw(self: &Rc<Self>) {
+        {
+            let p = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(p) = p.upgrade() {
+                    p.send_waiting();
+                }
+            });
+        }
         self.name_box();
         self.composer_state();
         let c = self.conv.borrow();
@@ -3965,8 +4254,12 @@ pub(crate) fn unsent_menu(
 fn unsent(page: &Rc<Page>, u: &UnsentLines, busy: bool) -> gtk::Widget {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let b = owner(&u.words, None, false);
-    b.add_css_class("tafs-unsent");
-    v.append(&b);
+    b.add_css_class(if u.waits { "tafs-waits" } else { "tafs-unsent" });
+    v.append(&crate::attach::with_files(
+        b.upcast(),
+        &u.files,
+        !u.words.is_empty(),
+    ));
     unsent_menu(&v, &u.copy, &u.text, &u.delete, {
         let (p, id) = (Rc::downgrade(page), u.id);
         move || {
@@ -3988,8 +4281,15 @@ fn unsent(page: &Rc<Page>, u: &UnsentLines, busy: bool) -> gtk::Widget {
     m.add_css_class("tafs-no");
     m.set_valign(gtk::Align::Start);
     m.set_accessible_role(gtk::AccessibleRole::Presentation);
-    h.append(&m);
-    let note = text(&u.note, 13, 400, &["tafs-no"]);
+    if !u.waits {
+        h.append(&m);
+    }
+    let note = text(
+        &u.note,
+        13,
+        400,
+        &[if u.waits { "tafs-dim" } else { "tafs-no" }],
+    );
     note.set_xalign(1.0);
     note.set_justify(gtk::Justification::Right);
     h.append(&note);
@@ -4022,6 +4322,7 @@ fn unsent(page: &Rc<Page>, u: &UnsentLines, busy: bool) -> gtk::Widget {
         row.append(&b);
     }
     let retry = link(&u.retry, u.resume.is_none());
+    retry.set_visible(!u.waits);
     retry.set_sensitive(!busy);
     let p = Rc::downgrade(page);
     retry.connect_clicked(move |_| {
@@ -4893,7 +5194,10 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
             let pg = page.clone();
             glib::idle_add_local_once(move || {
                 if let Some(root) = pg.composer.view.root() {
-                    crate::first_yes::picture_card(&pg.w, &root, own);
+                    let to = pg.clone();
+                    crate::first_yes::picture_card(&pg.w, &root, own, move || {
+                        to.composer.view.grab_focus();
+                    });
                 }
             });
         }

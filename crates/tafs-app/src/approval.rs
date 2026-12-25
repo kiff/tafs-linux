@@ -38,7 +38,7 @@ pub fn not_ready(n: &NotReady) -> gtk::Box {
 pub fn gate(w: &WordBook, mode: Mode, button: &impl IsA<gtk::Widget>) -> gtk::Widget {
     match approval::gate(w, mode, approval::THIS_COMPUTER) {
         Ok(Gate::NotReady(n)) => not_ready(&n).upcast(),
-        _ => button.clone().upcast(),
+        _ => crate::internet::held(w, button).upcast(),
     }
 }
 

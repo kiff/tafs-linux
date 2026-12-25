@@ -350,6 +350,9 @@ pub async fn open_stream(
 /// The message box (`composer`) and its button, Send or Stop.
 pub struct Composer {
     pub bar: gtk::Box,
+    /// The one quiet line above the words while there's no internet.
+    offline: gtk::Box,
+    offline_words: gtk::Label,
     /// The row under the words: the paperclip at its start, Send or Stop at its end.
     pub row: gtk::Box,
     pub view: gtk::TextView,
@@ -422,6 +425,22 @@ pub fn composer(whose: Whose) -> Composer {
     };
     let bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
     bar.add_css_class("tafs-composer-bar");
+    let offline = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    offline.add_css_class("tafs-offline");
+    offline.set_margin_start(12);
+    offline.set_margin_end(12);
+    offline.set_margin_top(10);
+    offline.set_visible(false);
+    offline.set_widget_name(&format!("{name}.offline"));
+    let mark = symbol("tafs-no-internet-symbolic", 16);
+    mark.set_accessible_role(gtk::AccessibleRole::Presentation);
+    offline.append(&mark);
+    let offline_words = text("", 13, 400, &[]);
+    offline_words.set_hexpand(true);
+    offline.append(&offline_words);
+    // The line and the box are one piece of the bar: a taf's chat holds that piece to the chat's width.
+    let both = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    both.append(&offline);
     let field = gtk::Box::new(gtk::Orientation::Vertical, 4);
     field.add_css_class("tafs-composer");
     field.set_margin_start(12);
@@ -483,9 +502,12 @@ pub fn composer(whose: Whose) -> Composer {
     row.append(&send);
     row.append(&stop);
     field.append(&row);
-    bar.append(&field);
+    both.append(&field);
+    bar.append(&both);
     Composer {
         bar,
+        offline,
+        offline_words,
         row,
         view,
         placeholder,
@@ -495,6 +517,14 @@ pub fn composer(whose: Whose) -> Composer {
 }
 
 impl Composer {
+    /// The line while there's no internet, with `waiting` messages that go once it's back; gone when it is.
+    pub fn internet(&self, w: &tafs_core::words::WordBook, waiting: usize) {
+        let words = tafs_core::waiting::line(crate::internet::here(), waiting)
+            .and_then(|key| w.line(key).ok());
+        self.offline.set_visible(words.is_some());
+        self.offline_words.set_label(&words.unwrap_or_default());
+    }
+
     pub fn draft(&self) -> String {
         let b = self.view.buffer();
         b.text(&b.start_iter(), &b.end_iter(), false).to_string()

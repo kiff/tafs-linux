@@ -790,6 +790,18 @@ pub enum Ended {
     Failed { retry: String },
 }
 
+/// Whether a kept message waits for the internet, to go by itself once it's back ([`crate::waiting`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Waits {
+    /// It didn't go for another reason: only its person sends it again.
+    #[default]
+    No,
+    /// Written with no internet, and never tried.
+    Written,
+    /// On its way as the internet went: tafs cloud may have it.
+    Tried,
+}
+
 /// A message that didn't go through (`UnsentMessage`), kept where it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsent {
@@ -806,6 +818,16 @@ pub struct Unsent {
     pub busy: bool,
     /// Its `client_message_id`: Retry sends it again under the same one.
     pub client_id: Option<String>,
+    pub waits: Waits,
+    /// The files it goes with: a message never goes without one its person sees beside it.
+    pub files: Vec<crate::attach::Pending>,
+}
+
+impl Unsent {
+    /// Its files as the message names them; none while one isn't up.
+    pub fn attachments(&self) -> Option<Vec<Attachment>> {
+        self.files.iter().map(|f| f.attachment().cloned()).collect()
+    }
 }
 
 /// The next unsent message's id: one of its own in every conversation, so rows kept from two never pass for each other.
@@ -1400,6 +1422,8 @@ impl Conversation {
             settle,
             busy: false,
             client_id: None,
+            waits: crate::coach_send::Waits::No,
+            files: Vec::new(),
         });
     }
 
@@ -1719,6 +1743,9 @@ impl Conversation {
         self.sending = false;
         self.drop_local(&d.local);
         self.keep_unsent(&d.text, why, halted, None, now);
+        if let Some(u) = self.unsent.last_mut() {
+            u.files = d.files.iter().map(crate::attach::Pending::up).collect();
+        }
         if retry_keeps_id(answered) {
             self.unsent_id(&d.client_id);
         }
@@ -1848,6 +1875,42 @@ impl Conversation {
         }
         let at = at.min(self.unsent.len());
         self.unsent.insert(at, message);
+    }
+
+    /// Written with no internet, or behind what waits for it: kept in the chat, and it goes by itself ([`crate::waiting`]).
+    pub fn wait(
+        &mut self,
+        text: &str,
+        files: Vec<crate::attach::Pending>,
+        now: DateTime<Utc>,
+    ) -> u64 {
+        let id = next_unsent();
+        self.unsent.push(crate::waiting::row(id, text, files, now));
+        id
+    }
+
+    /// The message just kept as not sent was cut off by the internet going: it goes again by itself, under its id.
+    pub fn cut_off(&mut self) {
+        if let Some(u) = self.unsent.last_mut().filter(|u| u.client_id.is_some()) {
+            u.waits = crate::coach_send::Waits::Tried;
+        }
+    }
+
+    /// Where a waiting message's files are now, as they go up.
+    pub fn files_now(&mut self, id: u64, files: &[crate::attach::Pending]) {
+        if let Some(u) = self.unsent.iter_mut().find(|u| u.id == id) {
+            u.files = files.to_vec();
+        }
+    }
+
+    /// The next message that waited, to send now under its own id: none while one is on its way or a run is at work.
+    pub fn next_waiting(&mut self, here: bool) -> Option<Unsent> {
+        if self.sending || self.thinking() {
+            return None;
+        }
+        let message = crate::waiting::next(here, &mut self.unsent)?;
+        self.reuse_id = message.client_id.clone();
+        Some(message)
     }
 
     /// Delete (`discardUnsent`): out of the thread, not sent. An answer's card can be answered

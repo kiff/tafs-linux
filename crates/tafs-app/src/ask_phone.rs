@@ -377,11 +377,15 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         let approve = shown.asks.then(|| {
             let a = crate::widgets::primary(&act.asks_words(w));
             a.set_widget_name(&act.name("approval.on-phone", "coach-tools.give"));
-            a.set_sensitive(!shown.busy);
+            crate::internet::only_with(&a, !shown.busy);
             pressed(&a, b, w, act, languages, send);
             a
         });
+        let asks = approve.is_some();
         b.append(&answers(approve, act.decline()));
+        if asks {
+            b.append(&crate::internet::approve_line(w));
+        }
         return;
     }
     let panel = gtk::Box::new(gtk::Orientation::Horizontal, 14);
@@ -677,10 +681,7 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<S
     let (Some(kept), Some(over)) = (kept().filter(asks::may_ask), b.upgrade()) else {
         return;
     };
-    let langs: Vec<&'static str> = tafs_core::words::SHIPPED
-        .into_iter()
-        .filter(|l| languages.iter().any(|x| x == l))
-        .collect();
+    let langs = shipped(&languages);
     crate::first_yes::before(
         &w.clone(),
         &over,
@@ -690,6 +691,93 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<S
         || {},
         move || ask(b, w, act, languages),
     );
+}
+
+fn shipped(languages: &[String]) -> Vec<&'static str> {
+    tafs_core::words::SHIPPED
+        .into_iter()
+        .filter(|l| languages.iter().any(|x| x == l))
+        .collect()
+}
+
+/// No phone to ask: the guide that adds one, over the window. Approve stands again on the card meanwhile, so Later leaves it as
+/// it was, and the next press opens the guide again. False where nothing of the card is on screen any more.
+fn add_a_phone(
+    b: &glib::WeakRef<gtk::Box>,
+    w: &Rc<WordBook>,
+    act: &What,
+    languages: &[String],
+) -> bool {
+    let call = call_of(act);
+    let Some(over) = b
+        .upgrade()
+        .or_else(|| place_of(&call).and_then(|(at, ..)| at.upgrade()))
+        .filter(|over| over.root().is_some())
+    else {
+        return false;
+    };
+    let now = {
+        let (w, call) = (w.clone(), call.clone());
+        Rc::new(move |told: crate::guide::Told| {
+            glib::spawn_future_local(goes_on(w.clone(), call.clone(), told));
+        })
+    };
+    let last = Rc::new(move || {
+        // A taf's Card goes by its own button, which tells tafs cloud first.
+        if let Some((_, What::Card { card, .. }, _)) = place_of(&call) {
+            (card.tap)();
+        }
+    });
+    crate::guide::open(
+        w,
+        &over,
+        shipped(languages),
+        crate::first_yes::just_read(),
+        now,
+        last,
+    );
+    true
+}
+
+/// Where `call` is drawn now, while it's on screen.
+fn place_of(call: &str) -> Option<Place> {
+    DRAWN
+        .with(|d| d.borrow().get(call).cloned())
+        .filter(|(at, ..)| at.upgrade().is_some())
+}
+
+/// The phone is there: what wanted a yes is asked of it, from its card as the account drew it anew. The one from before isn't
+/// used, since what it reads afterwards it reads with a session that has ended. `told` hears where it went, once KIFF took it.
+async fn goes_on(w: Rc<WordBook>, call: String, told: crate::guide::Told) {
+    const LOOK: Duration = Duration::from_millis(250);
+    let mut place = None;
+    for _ in 0..80 {
+        place = place_of(&call);
+        if place.is_some() {
+            break;
+        }
+        glib::timeout_future(LOOK).await;
+    }
+    let Some((at, act, languages)) = place else {
+        return;
+    };
+    if matches!(act, What::Card { .. } | What::Act { .. }) {
+        return;
+    }
+    ask(at, w.clone(), act, languages);
+    for _ in 0..80 {
+        match now_of(&call) {
+            Some(HeldAsk::Sending) => glib::timeout_future(LOOK).await,
+            Some(HeldAsk::Asked(asked)) => {
+                let said = asks::shown(&w, Some(&HeldAsk::Asked(asked)), chrono::Utc::now());
+                if let Some(line) = said.line {
+                    told(line);
+                }
+                return;
+            }
+            _ => return,
+        }
+    }
 }
 
 /// The act sent to KIFF as an ask, then waited on.
@@ -772,6 +860,11 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
                 if let What::Act { done, .. } = &act {
                     done();
                 }
+            }
+            // No phone yet: the guide adds one, and this goes on after it.
+            Sent::Refused(asks::Refused::NoPhone, _) if add_a_phone(&b, &w, &act, &languages) => {
+                set(&call, None);
+                redraw(&b, &w, &act, &languages);
             }
             Sent::Refused(refused, phone) => {
                 set(&call, Some(HeldAsk::Refused(refused, phone)));

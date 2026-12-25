@@ -218,6 +218,9 @@ entry.tafs-own-answer { background-color: @tafs_panel; border: 1px solid @tafs_c
   padding: 6px 14px; min-height: 32px; font-size: 15px; color: @tafs_ink; box-shadow: none; outline: none; }
 /* A message not sent, or held to go later: its bubble at 60%. */
 .tafs-unsent .tafs-owner-bubble { opacity: 0.6; }
+.tafs-kept-files { border: 1px dashed @tafs_soft; border-radius: 18px; padding: 10px; background-color: @tafs_panel; }
+.tafs-waits .tafs-owner-bubble { background-image: none; background-color: @tafs_panel; color: @tafs_ink; border: 1px dashed @tafs_soft; }
+.tafs-kept-files .tafs-owner-bubble { background: none; border: none; color: @tafs_ink; opacity: 1; padding: 6px 4px 0 4px; }
 button.tafs-unsent-act { background: none; border: none; box-shadow: none; padding: 0; min-height: 0; font-size: 14px; color: @tafs_soft; }
 /* A sheet's bar buttons (Close, Done, Cancel): the app's accent, as the iPad's toolbar tint. */
 button.tafs-unsent-act.tafs-bar-text { color: @tafs_amber_text; }
@@ -225,6 +228,7 @@ button.tafs-unsent-act.strong { color: @tafs_ink; font-weight: 600; }
 /* The composer: the bar on the background with a soft shadow above it (`barBackground`), the field on the panel with a 1-point edge, corners of 20;
    Send the coach colour, Stop the ink, each a 40-point circle. */
 .tafs-composer-bar { background-color: @tafs_background; box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.06); }
+.tafs-offline { background-color: @tafs_raised; border-radius: 10px; padding: 8px 12px; color: @tafs_ink; }
 .tafs-composer { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 20px; }
 textview.tafs-composer-text, textview.tafs-composer-text text { background: none; color: @tafs_ink; font-size: 16px; }
 .tafs-composer scrolledwindow { background: none; }
@@ -266,6 +270,13 @@ AVATARS
 .tafs-first-picture.taf { background-color: alpha(@tafs_amber, 0.18); }
 .tafs-first-picture.fingerprint { background-color: alpha(#FF4F7B, 0.16); }
 .tafs-first-picture.own_card { background-color: alpha(@tafs_amber, 0.18); }
+.tafs-first-picture.computer_and_phone { background-color: alpha(@tafs_blue, 0.12); }
+.tafs-first-picture.pairing_code { background-color: alpha(@tafs_amber, 0.10); }
+.tafs-first-picture.guide.fingerprint { background-color: alpha(@tafs_amber, 0.18); }
+.tafs-first-picture.guide.taf { background-color: alpha(#FF4F7B, 0.16); }
+.tafs-guide-dot { font-size: 9px; color: alpha(@tafs_ink, 0.22); }
+.tafs-guide-dot-here { font-size: 9px; color: @tafs_amber; }
+.tafs-guide-number { background-color: @tafs_amber; color: white; border-radius: 12px; min-width: 24px; min-height: 24px; font-size: 13px; font-weight: 700; }
 .tafs-first-picture.chat { background-color: alpha(@tafs_blue, 0.12); }
 .tafs-first-said { border-radius: 16px; padding: 10px 14px; }
 .tafs-first-said.coach { background-color: @tafs_panel; }
