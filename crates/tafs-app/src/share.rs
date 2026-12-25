@@ -117,15 +117,29 @@ pub fn line(w: Rc<WordBook>, source: ShareSource, taf: ShareTaf, mode: Mode) -> 
     row.set_widget_name("share-line");
     let words = one_line(&line_words(&w, &taf, None), 14, 400, &["tafs-soft"]);
     words.set_hexpand(true);
+    let read = Rc::new(std::cell::Cell::new(false));
     let refresh: Rc<dyn Fn()> = {
         let (w, source, taf, words) = (w.clone(), source.clone(), taf.clone(), words.clone());
+        let read = read.clone();
         Rc::new(move || {
-            let (w, taf2, words) = (w.clone(), taf.clone(), words.clone());
+            let (w, taf2, words, read) = (w.clone(), taf.clone(), words.clone(), read.clone());
             read_then(&source, &taf.agent, move |r| {
+                read.set(r.shares.is_some());
                 words.set_label(&line_words(&w, &taf2, Some(&r)));
             });
         })
     };
+    // Opened with no internet, it says "Sharing…": read again by itself once it's back.
+    {
+        let (refresh, row) = (refresh.clone(), row.downgrade());
+        crate::internet::on_change(move || {
+            let stands = row.upgrade().is_some();
+            if stands && crate::internet::here() && !read.get() {
+                refresh();
+            }
+            stands
+        });
+    }
     if taf.manages {
         let b = gtk::Button::new();
         b.add_css_class("tafs-share-button");
