@@ -3,6 +3,13 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.35
+
+- **Signing out while a message waits for the internet says first that it won't be sent,** in the question that was there already, with Stay signed in. What waits goes with the account.
+- **Coach opened with no internet says that a message waits,** where its chat can't be read and so can't show it.
+- **Who a taf is shared with is read by itself once the internet is back.** "Sharing…" stood until the page was opened again.
+- **The button for a higher limit is held with no internet,** as before; a test says so now.
+
 ## v1.2.34
 
 - **With no internet, one quiet line above the message box** says so, in Coach's chats and the tafs'. What's written waits in its chat, with its photos, under "Waiting to send", and goes by itself once, in order, when the internet is back, with its chat closed too. "Don't send" gives the words back. Whether there's internet is the system's word, and tafs cloud tried where the system says no.
