@@ -5,7 +5,7 @@
 //! same chat's become one, and an id of either finds it.
 
 use crate::coach::Attachment;
-use crate::coach_send::Unsent;
+use crate::coach_send::{ChatTarget, Unsent};
 
 /// A message whose words came back, as it was sent. It may have arrived all the same (a connection
 /// lost before the answer), so the same words and files go again under its own id, which tafs cloud
@@ -106,6 +106,30 @@ impl Boxes {
             Some(Slot::Kept { unsent, .. }) => unsent,
             _ => &[],
         }
+    }
+
+    /// The conversations in which a message waits for the internet, `but` for the one on screen, whose page sends its own; each
+    /// with where it goes. An improvement's first message never waits: it has no id of its own.
+    pub fn waiting_away(&self, but: Option<BoxId>) -> Vec<(BoxId, ChatTarget)> {
+        let shown = but.and_then(|b| self.at(b));
+        self.kept
+            .iter()
+            .enumerate()
+            .filter_map(|(at, s)| match s {
+                Slot::Kept { place, unsent, .. }
+                    if Some(at) != shown && crate::waiting::count(unsent) > 0 =>
+                {
+                    let target = match place {
+                        Place::Chat(session) => ChatTarget::coach(false, Some(session)),
+                        Place::New => ChatTarget::coach(true, None),
+                        Place::Latest => ChatTarget::coach(false, None),
+                        Place::Improve(_) => return None,
+                    };
+                    Some((self.id(at), target))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The conversation in box `id` shows `rows` as not sent now.
@@ -274,6 +298,34 @@ mod tests {
             waits: crate::coach_send::Waits::No,
             files: Vec::new(),
         }
+    }
+
+    /// Attack: what waits in a chat that isn't on screen goes nowhere, or into another chat, or a refused one goes by itself.
+    #[test]
+    fn what_waits_away_goes_to_its_own_chat() {
+        let mut b = Boxes::default();
+        let (one, new, shown) = (
+            b.open(Place::Chat("s1".into())),
+            b.open(Place::New),
+            b.open(Place::Chat("s2".into())),
+        );
+        let refused = b.open(Place::Chat("s3".into()));
+        let mut waits = row(1, "Hi");
+        waits.waits = crate::coach_send::Waits::Written;
+        for id in [one, new, shown] {
+            b.keep_unsent(id, std::slice::from_ref(&waits));
+        }
+        b.keep_unsent(refused, &[row(2, "no")]);
+        let away = b.waiting_away(Some(shown));
+        assert_eq!(away.len(), 2);
+        assert_eq!((away[0].0, away[0].1.session.as_deref()), (one, Some("s1")));
+        assert_eq!(
+            (away[1].0, away[1].1.session.as_deref(), away[1].1.new_chat),
+            (new, None, true)
+        );
+        assert_eq!(b.waiting_away(None).len(), 3);
+        b.forget();
+        assert!(b.waiting_away(None).is_empty());
     }
 
     /// A message that didn't go waits in the conversation it was sent from: another opened in between shows none of it,
