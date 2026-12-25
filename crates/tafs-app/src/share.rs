@@ -11,6 +11,7 @@ use gtk::{gio, glib};
 use tafs_core::access::Share;
 use tafs_core::people::{Group, Person};
 use tafs_core::sidebar::Mode;
+use tafs_core::signin::KiffError;
 use tafs_core::words::WordBook;
 
 use crate::widgets::{one_line, symbol, text};
@@ -46,26 +47,36 @@ struct Read {
     shares: Option<Vec<Share>>,
     groups: Vec<Group>,
     people: Vec<Person>,
+    /// Why the shares, the groups or the people couldn't be read: what's short then doesn't say that nobody is there.
+    failed: Option<KiffError>,
 }
 
 fn read(source: &ShareSource, agent: &str) -> Read {
     use tafs_core::access::{read_shares, shares_path};
+    let mut failed = None;
     let (shares, groups, people) = match source {
         ShareSource::Cloud { token, languages } => {
             let get = |path: &str| {
-                crate::kiff::kiff_get(token, languages, path)
-                    .ok()
-                    .filter(|a| a.status == 200)
-                    .map(|a| a.body)
+                let a = crate::kiff::kiff_get(token, languages, path)?;
+                if a.status != 200 {
+                    return Err(tafs_core::signin::refusal(&a, None));
+                }
+                Ok(a.body)
             };
+            let groups = get(tafs_core::people::GROUPS_PATH)
+                .and_then(|b| Group::read_all(&b).ok_or(KiffError::Unreadable));
+            let people = get(tafs_core::people::PEOPLE_PATH)
+                .and_then(|b| Person::read_all(&b).ok_or(KiffError::Unreadable));
+            let shares =
+                get(&shares_path(agent)).and_then(|b| read_shares(&b).ok_or(KiffError::Unreadable));
+            failed = (shares.as_ref().err())
+                .or(groups.as_ref().err())
+                .or(people.as_ref().err())
+                .cloned();
             (
-                get(&shares_path(agent)).and_then(|b| read_shares(&b)),
-                get(tafs_core::people::GROUPS_PATH)
-                    .and_then(|b| Group::read_all(&b))
-                    .unwrap_or_default(),
-                get(tafs_core::people::PEOPLE_PATH)
-                    .and_then(|b| Person::read_all(&b))
-                    .unwrap_or_default(),
+                shares.ok(),
+                groups.unwrap_or_default(),
+                people.unwrap_or_default(),
             )
         }
         ShareSource::File(path) => {
@@ -86,7 +97,14 @@ fn read(source: &ShareSource, agent: &str) -> Read {
         shares,
         groups,
         people,
+        failed,
     }
+}
+
+/// "People and groups couldn't be read. …", where they couldn't.
+fn not_read(w: &WordBook, r: &Read) -> Option<String> {
+    let why = r.failed.as_ref()?.words(w).unwrap_or_default();
+    w.get("people.not_read", &[("why", &why)]).ok()
 }
 
 /// Read off the main thread, then `then` with what came.
@@ -105,6 +123,15 @@ fn line_words(w: &WordBook, taf: &ShareTaf, r: Option<&Read>) -> String {
     let r = r.unwrap_or(&empty);
     let you = |s: &str| tafs_core::share::is_you(s, &r.people, taf.email.as_deref());
     let label = |s: &str| tafs_core::share::label(s, &r.people);
+    // Nobody knows who it's shared with, or the lists that would name them weren't read: never "Not shared", an id, nor
+    // "Sharing…" for good.
+    if let Some(failed) = not_read(w, r) {
+        let named =
+            |shares: &Vec<Share>| !tafs_core::share::unnamed(shares, &r.groups, &r.people, &you);
+        if !r.shares.as_ref().is_some_and(named) {
+            return failed;
+        }
+    }
     tafs_core::share::shared_with(w, r.shares.as_deref(), &r.groups, &you, &label)
         .unwrap_or_default()
 }
@@ -124,7 +151,7 @@ pub fn line(w: Rc<WordBook>, source: ShareSource, taf: ShareTaf, mode: Mode) -> 
         Rc::new(move || {
             let (w, taf2, words, read) = (w.clone(), taf.clone(), words.clone(), read.clone());
             read_then(&source, &taf.agent, move |r| {
-                read.set(r.shares.is_some());
+                read.set(r.failed.is_none());
                 words.set_label(&line_words(&w, &taf2, Some(&r)));
             });
         })
@@ -353,6 +380,11 @@ pub fn sheet(
                     });
                     b
                 };
+                if let Some(failed) = not_read(&w, &s.read) {
+                    let p = text(&failed, 14, 400, &["tafs-soft"]);
+                    p.set_widget_name("share.not-read");
+                    column.append(&p);
+                }
                 if !s.read.groups.is_empty() {
                     column.append(&crate::sheet::header(&words.groups));
                     let g = group_box();
@@ -514,8 +546,9 @@ pub fn sheet(
                 s.had = now.clone();
                 s.chosen = now.clone();
             }
+            // With the shares unread nobody stands ticked, and Save would rest on that.
+            s.loaded = r.shares.is_some();
             s.read = r;
-            s.loaded = true;
         }
         redraw2();
         // `--page share-step2:…`: the second step, as a screenshot shows it.
@@ -560,4 +593,49 @@ thread_local! {
     /// `--page share-step2:<key>`: and goes on to its second step, a change picked, and Share
     /// tapped.
     pub static OPEN_STEP2: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: a taf that's shared with a group reads "Not shared", since the groups weren't read. Each state has its own
+    /// words: not read yet, couldn't be read, shared with nobody, and shared with somebody by name.
+    #[test]
+    fn what_wasnt_read_is_never_not_shared() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let taf = ShareTaf {
+            agent: "a".into(),
+            name: "Refunds".into(),
+            manages: true,
+            email: None,
+        };
+        let group = |id: &str| Share {
+            group: Some(id.into()),
+            subject: None,
+        };
+        let person = Share {
+            group: None,
+            subject: Some("usr_1".into()),
+        };
+        let says = |shares: Option<Vec<Share>>, failed: Option<KiffError>| {
+            let r = Read {
+                shares,
+                failed,
+                ..Read::default()
+            };
+            line_words(&w, &taf, Some(&r))
+        };
+        let not_shared = w.line("people.not_shared").unwrap();
+        let sharing = w.line("people.sharing").unwrap();
+        assert_eq!(line_words(&w, &taf, None), sharing);
+        assert_eq!(says(Some(vec![]), None), not_shared);
+        // Nobody is on it, whatever the lists would have said.
+        assert_eq!(says(Some(vec![]), Some(KiffError::Offline)), not_shared);
+        for shares in [None, Some(vec![group("g1")]), Some(vec![person])] {
+            let said = says(shares, Some(KiffError::Offline));
+            assert!(said.contains(&w.line("error.offline").unwrap()), "{said}");
+            assert!(!said.contains("usr_1") && said != not_shared && said != sharing);
+        }
+    }
 }

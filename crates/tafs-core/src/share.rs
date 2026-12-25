@@ -51,6 +51,10 @@ pub fn shared_with(
         }
     }
     if names.is_empty() {
+        // Shared with a group that KIFF's list lacks: with whom isn't known, and "Not shared" would be false. No line.
+        if shares.iter().any(|s| s.group.is_some()) {
+            return Ok(String::new());
+        }
         return w.line("people.not_shared");
     }
     Ok(format!(
@@ -73,6 +77,21 @@ pub fn is_you(subject: &str, people: &[Person], email: Option<&str>) -> bool {
                 == Some(e.clone())
                 || subject.to_lowercase() == *e
         })
+}
+
+/// Whether a share has nobody's name in the lists as read: its group isn't among them, or its person isn't and it isn't `you`.
+/// Where the lists couldn't be read, that isn't "Not shared", nor an id in place of a name.
+pub fn unnamed(
+    shares: &[Share],
+    groups: &[Group],
+    people: &[Person],
+    you: &dyn Fn(&str) -> bool,
+) -> bool {
+    shares.iter().any(|s| match (&s.group, &s.subject) {
+        (Some(g), _) => !groups.iter().any(|x| &x.id == g),
+        (None, Some(p)) => !you(p) && !people.iter().any(|x| &x.subject == p),
+        (None, None) => false,
+    })
 }
 
 /// `model.person(subject)?.label ?? subject`.
@@ -281,6 +300,41 @@ mod tests {
             email: Some(email.into()),
             you,
         }
+    }
+
+    /// Attack: the groups were read, and the taf's own isn't among them: "Not shared", which is false.
+    #[test]
+    fn a_group_the_list_lacks_is_never_not_shared() {
+        let w = words();
+        let groups = [group("g1", "Support", false, &[])];
+        let says = |shares: &[Share]| {
+            shared_with(&w, Some(shares), &groups, &|_| false, &|s| s.to_string()).unwrap()
+        };
+        assert_eq!(says(&[g("gone")]), "");
+        assert_eq!(says(&[]), w.line("people.not_shared").unwrap());
+        assert_eq!(says(&[g("gone"), g("g1")]), says(&[g("g1")]));
+    }
+
+    /// Attack: shared with a group, and the groups couldn't be read: "Not shared", which is false. The lists as read say
+    /// whether each share has a name; one that has none is told apart from no share at all.
+    #[test]
+    fn a_share_the_lists_dont_name_isnt_no_share() {
+        let nobody = |_: &str| false;
+        let (groups, people) = (
+            [group("g1", "Support", false, &[])],
+            [person("u1", "ana@example.com", false)],
+        );
+        let one = Share {
+            group: None,
+            subject: Some("u1".into()),
+        };
+        assert!(!unnamed(&[], &[], &[], &nobody));
+        assert!(unnamed(&[g("g1")], &[], &people, &nobody));
+        assert!(!unnamed(&[g("g1")], &groups, &[], &nobody));
+        assert!(unnamed(std::slice::from_ref(&one), &groups, &[], &nobody));
+        assert!(!unnamed(std::slice::from_ref(&one), &[], &people, &nobody));
+        // Their own share needs no name.
+        assert!(!unnamed(&[one], &[], &[], &|s| s == "u1"));
     }
 
     fn g(id: &str) -> Share {

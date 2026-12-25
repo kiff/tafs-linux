@@ -578,9 +578,42 @@ pub fn with_unread(
     Ok(lines)
 }
 
+/// KIFF's held calls couldn't be read at all: `why`, in place of "Nothing is waiting.", which nobody knows then.
+pub fn with_none_read(
+    mut lines: NeedsYouLines,
+    w: &WordBook,
+    why: Option<&str>,
+) -> Result<NeedsYouLines, WordsError> {
+    let Some(why) = why else {
+        return Ok(lines);
+    };
+    let what = w.line("needs_you.title")?;
+    lines.held_unread = Some(w.get(
+        "common.could_not_read_why",
+        &[("what", &what), ("why", why)],
+    )?);
+    lines.empty = None;
+    Ok(lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: KIFF doesn't answer with the held calls, and Needs you says that nothing is waiting.
+    #[test]
+    fn held_calls_that_werent_read_are_never_nothing_waiting() {
+        for lang in crate::words::SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            let empty = lines(&w, &[], &[], true, true, false, chrono::Local::now()).unwrap();
+            assert!(empty.empty.is_some());
+            assert_eq!(with_none_read(empty.clone(), &w, None).unwrap(), empty);
+            let why = w.line("error.offline").unwrap();
+            let said = with_none_read(empty, &w, Some(&why)).unwrap();
+            assert_eq!(said.empty, None, "{lang}");
+            assert!(said.held_unread.unwrap().contains(&why), "{lang}");
+        }
+    }
 
     /// One held call this app can't read keeps Needs you from its empty line, and says how many; none
     /// leaves the lines as they were.
