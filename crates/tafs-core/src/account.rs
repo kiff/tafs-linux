@@ -576,17 +576,36 @@ pub fn kiff_account_lines(
     })
 }
 
-/// The sign-out's question (`SignOutWay.signOut`): its title, why, and its button.
-pub fn sign_out_question(w: &WordBook) -> Result<(String, String, String), WordsError> {
+/// The question before signing out of KIFF.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignOutQuestion {
+    pub title: String,
+    pub body: String,
+    /// The button that signs nobody out, the one Return and Escape press.
+    pub stay: String,
+    pub confirm: String,
+}
+
+/// Signing out asked once. While a message waits for the internet (`waiting`: in any chat) it says first that it won't be sent,
+/// since what waits goes with the account.
+pub fn sign_out_question(w: &WordBook, waiting: usize) -> Result<SignOutQuestion, WordsError> {
     let device = w.line("device.linux")?;
-    Ok((
-        w.line("settings.sign_out_of_kiff.title")?,
-        w.get(
-            "settings.sign_out_of_kiff.body_device",
-            &[("device", &device)],
-        )?,
-        w.line("settings.sign_out")?,
-    ))
+    let body = w.get(
+        "settings.sign_out_of_kiff.body_device",
+        &[("device", &device)],
+    )?;
+    let (body, stay) = if waiting > 0 {
+        let lost = w.line("chat.offline.signout_waiting")?;
+        (format!("{lost}\n\n{body}"), "chat.offline.stay_signed_in")
+    } else {
+        (body, "common.cancel")
+    };
+    Ok(SignOutQuestion {
+        title: w.line("settings.sign_out_of_kiff.title")?,
+        body,
+        stay: w.line(stay)?,
+        confirm: w.line("settings.sign_out")?,
+    })
 }
 
 /// Why signing out didn't work (`notSignedOutDevice`).
@@ -635,6 +654,24 @@ pub fn delete_lines(w: &WordBook) -> Result<DeleteLines, WordsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: a message waits for the internet, somebody signs out, and it's gone without a word.
+    #[test]
+    fn signing_out_says_first_that_what_waits_wont_be_sent() {
+        for lang in crate::words::SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            let (plain, waits) = (
+                sign_out_question(&w, 0).unwrap(),
+                sign_out_question(&w, 2).unwrap(),
+            );
+            let lost = w.line("chat.offline.signout_waiting").unwrap();
+            assert!(!plain.body.contains(&lost), "{lang}");
+            assert!(waits.body.starts_with(&lost) && waits.body.ends_with(&plain.body));
+            assert_eq!(plain.stay, w.line("common.cancel").unwrap());
+            assert_eq!(waits.stay, w.line("chat.offline.stay_signed_in").unwrap());
+            assert_eq!((waits.title, waits.confirm), (plain.title, plain.confirm));
+        }
+    }
 
     fn account(name: Option<&str>, email: Option<&str>) -> Account {
         Account {
