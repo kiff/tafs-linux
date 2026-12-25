@@ -112,6 +112,8 @@ struct Cloud {
     held_unread: usize,
     /// Why none of them could be read, when KIFF gave no list: nobody knows then that nothing is waiting.
     held_failed: Option<String>,
+    /// Why KIFF's activity couldn't be read: an empty Record doesn't say then that nothing happened.
+    activity_failed: Option<String>,
     /// The account's connections from planque, as this computer read them.
     grants: Vec<tafs_core::connections::Grant>,
     /// The KIFF account (`GET /v1/me`), once read.
@@ -1122,6 +1124,7 @@ fn activate(app: &adw::Application, o: &Options) {
             // A screenshot's held file is read whole, or not at all: none left out to count.
             held_unread: 0,
             held_failed: None,
+            activity_failed: None,
             // A screenshot reads no connection from planque.
             grants: vec![],
             account: o.me.as_deref().map(|path| {
@@ -2213,6 +2216,7 @@ impl App {
                         issued_by: w.line("common.you").unwrap_or_default(),
                         opens_on_card: self.on_card,
                         opens_on_activity: self.screenshot && !self.on_sample_chat,
+                        record_unread: None,
                         opens_on_setup: self.on_setup,
                         opens_doors: None,
                         opens_setup_screen: None,
@@ -2387,6 +2391,7 @@ impl App {
                         },
                         opens_on_card: self.on_card,
                         opens_on_activity: false,
+                        record_unread: c.activity_failed.clone(),
                         opens_on_setup: self.on_setup,
                         opens_doors: self.on_doors.clone(),
                         opens_setup_screen: self.on_setup_screen,
@@ -2556,6 +2561,7 @@ impl App {
         };
         record::RecordData {
             entries,
+            unread: cloud.and_then(|c| c.activity_failed.clone()),
             tafs,
             waiting: Rc::new(move |e| !kiff || still_held.contains(&e.id)),
             search,
@@ -3769,18 +3775,17 @@ fn read_contract(path: &str) -> Option<Home> {
 /// (`listedTafs`, `byRecent`); Your tafs those relevant now, and tafs cloud's count of what waits.
 /// Everything the window reads at tafs cloud and KIFF as the session (`refresh`): Home, KIFF's held
 /// calls and activity, the account, and the rest the screens draw. Blocking: off the main loop.
-/// Why KIFF gave no list of held calls, if it gave none. A 403 is an answer: this person has no holds to see. A 401 signs this
-/// computer out, as anywhere.
-fn held_failed(
-    held: &Result<tafs_core::signin::Answer, tafs_core::signin::KiffError>,
+/// Why KIFF gave no list, of held calls or of what happened, if it gave none that `reads`. A 403 is an answer: this person has
+/// none to see. A 401 signs this computer out, as anywhere.
+fn list_failed(
+    answer: &Result<tafs_core::signin::Answer, tafs_core::signin::KiffError>,
+    reads: impl Fn(&[u8]) -> bool,
 ) -> Option<tafs_core::signin::KiffError> {
-    match held {
+    match answer {
         Err(e) => Some(e.clone()),
         Ok(a) if matches!(a.status, 401 | 403) => None,
         Ok(a) if a.status != 200 => Some(tafs_core::signin::refusal(a, None)),
-        Ok(a) if tafs_core::held::read_held_each(&a.body).is_none() => {
-            Some(tafs_core::signin::KiffError::Unreadable)
-        }
+        Ok(a) if !reads(&a.body) => Some(tafs_core::signin::KiffError::Unreadable),
         Ok(_) => None,
     }
 }
@@ -3793,7 +3798,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     let (home, me, held, activity, rest) = std::thread::scope(|on| {
         let me = on.spawn(|| kiff::me(token, languages).ok());
         let held = on.spawn(|| kiff::held(token, languages));
-        let activity = on.spawn(|| kiff::activity(token, languages).ok());
+        let activity = on.spawn(|| kiff::activity(token, languages));
         // `loadRecipes`, then `loadGallery`: one that can't be read lists none.
         let jobs = on.spawn(|| {
             let recipes = good(kiff::recipes(token, languages))
@@ -3841,7 +3846,9 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
             me.join().unwrap_or_default(),
             held.join()
                 .unwrap_or(Err(tafs_core::signin::KiffError::Unreadable)),
-            activity.join().unwrap_or_default(),
+            activity
+                .join()
+                .unwrap_or(Err(tafs_core::signin::KiffError::Unreadable)),
             (
                 jobs.join().unwrap_or_default(),
                 account.join().unwrap_or_default(),
@@ -3861,8 +3868,12 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         Ok(_) => None,
     };
     let home = home.ok();
-    let held_failed = held_failed(&held).map(|e| e.words(words).unwrap_or_default());
+    let held_failed = list_failed(&held, |b| tafs_core::held::read_held_each(b).is_some())
+        .map(|e| e.words(words).unwrap_or_default());
     let held = held.ok();
+    let activity_failed = list_failed(&activity, |b| tafs_core::record::read_activity(b).is_some())
+        .map(|e| e.words(words).unwrap_or_default());
+    let activity = activity.ok();
     // KIFF ended the session (a 401 on any of them: the computer removed in Devices,
     // the account gone): this computer is signed out (`forgetSession`).
     if [&me, &home, &held, &activity]
@@ -3949,6 +3960,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         held,
         held_unread,
         held_failed,
+        activity_failed,
         account,
         activity,
         call_refs,
@@ -4601,26 +4613,26 @@ mod tests {
     #[test]
     fn no_list_of_held_calls_isnt_an_empty_one() {
         use tafs_core::signin::{Answer, KiffError};
+        let held_failed = |answer: &Result<Answer, KiffError>| {
+            super::list_failed(answer, |b| tafs_core::held::read_held_each(b).is_some())
+        };
         let a = |status: u16, body: &str| {
             Ok(Answer {
                 status,
                 body: body.as_bytes().to_vec(),
             })
         };
-        assert_eq!(super::held_failed(&a(200, r#"{"exceptions":[]}"#)), None);
-        assert_eq!(super::held_failed(&a(403, "{}")), None);
-        assert_eq!(super::held_failed(&a(401, "{}")), None);
+        assert_eq!(held_failed(&a(200, r#"{"exceptions":[]}"#)), None);
+        assert_eq!(held_failed(&a(403, "{}")), None);
+        assert_eq!(held_failed(&a(401, "{}")), None);
         assert_eq!(
-            super::held_failed(&Err(KiffError::Offline)),
+            held_failed(&Err(KiffError::Offline)),
             Some(KiffError::Offline)
         );
         assert!(matches!(
-            super::held_failed(&a(503, "{}")),
+            held_failed(&a(503, "{}")),
             Some(KiffError::Server { status: 503, .. })
         ));
-        assert_eq!(
-            super::held_failed(&a(200, "<html>")),
-            Some(KiffError::Unreadable)
-        );
+        assert_eq!(held_failed(&a(200, "<html>")), Some(KiffError::Unreadable));
     }
 }

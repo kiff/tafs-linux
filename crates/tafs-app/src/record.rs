@@ -22,6 +22,8 @@ pub struct Taf {
 /// What the page reads: the Record, the tafs, and which held calls KIFF still holds.
 pub struct RecordData {
     pub entries: Vec<Entry>,
+    /// Why what happened couldn't be read, if it couldn't.
+    pub unread: Option<String>,
     pub tafs: Vec<Taf>,
     /// `isWaiting`: whether a held line's call is still held.
     pub waiting: Rc<dyn Fn(&Entry) -> bool>,
@@ -31,6 +33,22 @@ pub struct RecordData {
     pub receipts: Option<Rc<crate::receipts::ReceiptsSource>>,
     /// Signed in with KIFF: where a line's receipt is read, for its sheet.
     pub receipt: Option<Rc<crate::receipt_sheet::ReceiptSource>>,
+}
+
+/// What stands where no line does: why the Record couldn't be read, else that there's nothing: yet, or `chosen` as it is.
+pub fn nothing(w: &WordBook, unread: Option<&str>, chosen: bool) -> String {
+    match (unread, chosen) {
+        (Some(why), _) => {
+            let what = w.line("record.title").unwrap_or_default();
+            w.get(
+                "common.could_not_read_why",
+                &[("what", &what), ("why", why)],
+            )
+        }
+        (None, false) => w.line("common.nothing_yet"),
+        (None, true) => w.line("record.nothing_here"),
+    }
+    .unwrap_or_default()
 }
 
 /// Draws the chips and the days again, after a choice.
@@ -200,13 +218,8 @@ pub fn page(w: Rc<WordBook>, data: Rc<RecordData>, open_taf: Rc<dyn Fn(String)>)
                 }
             }
             if shown.is_empty() {
-                let words = w
-                    .line(if s.filter == Filter::All && s.taf.is_none() {
-                        "common.nothing_yet"
-                    } else {
-                        "record.nothing_here"
-                    })
-                    .unwrap_or_default();
+                let chosen = s.filter != Filter::All || s.taf.is_some();
+                let words = nothing(&w, data.unread.as_deref(), chosen);
                 let e = text(&words, 14, 400, &["tafs-dim"]);
                 e.set_margin_top(8);
                 list.append(&e);
@@ -379,4 +392,29 @@ fn row(w: &WordBook, data: &RecordData, e: &Entry) -> (gtk::Box, String) {
     let label = format!("{named}, {detail}");
     r.update_property(&[gtk::accessible::Property::Label(&label)]);
     (r, label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: KIFF doesn't answer with what happened, and the Record says "Nothing yet.", whatever is chosen above it.
+    #[test]
+    fn an_unread_record_never_says_that_nothing_happened() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let why = w.line("error.offline").unwrap();
+        for chosen in [false, true] {
+            let said = nothing(&w, Some(&why), chosen);
+            assert!(said.contains(&why), "{said}");
+            assert_ne!(said, nothing(&w, None, chosen));
+        }
+        assert_eq!(
+            nothing(&w, None, false),
+            w.line("common.nothing_yet").unwrap()
+        );
+        assert_eq!(
+            nothing(&w, None, true),
+            w.line("record.nothing_here").unwrap()
+        );
+    }
 }

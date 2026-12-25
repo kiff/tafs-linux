@@ -67,6 +67,8 @@ pub struct TafPage {
     pub opens_on_card: bool,
     /// The sample's page in a screenshot opens on Activity, as the iPad's `-screen taf` does.
     pub opens_on_activity: bool,
+    /// Why what it did couldn't be read, if it couldn't.
+    pub record_unread: Option<String>,
     /// Opens on the Setup tab (`--page taf-setup:<id>`).
     pub opens_on_setup: bool,
     /// Its doors open over the page (`DoorsView`, `--page doors:<id>`), or one door's screen
@@ -495,6 +497,7 @@ pub fn page(
         };
         let key = t.key.clone();
         *draw.borrow_mut() = Some(Rc::new({
+            let unread = t.record_unread.clone();
             let (w, filters, days_box, chosen, redraw) = (
                 w.clone(),
                 filters.clone(),
@@ -526,13 +529,8 @@ pub fn page(
                 let days = activity(&w, &entries, &key, now_filter, chrono::Local::now())
                     .unwrap_or_default();
                 if days.is_empty() {
-                    let words = w
-                        .line(if now_filter == ActivityFilter::All {
-                            "common.nothing_yet"
-                        } else {
-                            "record.nothing_here"
-                        })
-                        .unwrap_or_default();
+                    let chosen = now_filter != ActivityFilter::All;
+                    let words = crate::record::nothing(&w, unread.as_deref(), chosen);
                     days_box.append(&text(&words, 15, 400, &["tafs-dim"]));
                 }
                 for day in days {
