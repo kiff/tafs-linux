@@ -923,7 +923,7 @@ fn an_open_ask_names_the_phone_counts_down_and_offers_cancel_only() {
     let s = shown_at(Some(&held(Status::Open, "Pixel 9")));
     assert_eq!(
         s.line.as_deref(),
-        Some("Sent to Pixel 9. Approve it there.")
+        Some("Sent to Pixel 9. Open tafs there to answer it.")
     );
     assert_eq!(
         s.wait.as_deref(),
@@ -1011,7 +1011,7 @@ fn a_status_this_app_doesnt_know_still_waits() {
     let s = shown_at(Some(&held(Status::NotKnown, "Pixel 9")));
     assert_eq!(
         s.line.as_deref(),
-        Some("Sent to Pixel 9. Approve it there.")
+        Some("Sent to Pixel 9. Open tafs there to answer it.")
     );
     assert!(s.cancel);
 }
@@ -1021,14 +1021,14 @@ fn a_phone_with_no_name_reads_as_your_phone_in_whole_lines() {
     let s = shown_at(Some(&held(Status::Open, "")));
     assert_eq!(
         s.line.as_deref(),
-        Some("Sent to your phone. Approve it there.")
+        Some("Sent to your phone. Open tafs there to answer it.")
     );
     // A name with nothing left once cleaned is no name either, never "?"; a phone named "?" keeps it.
     assert_eq!(phone_name("\u{200b}\u{202e} "), "");
     let cleaned = shown_at(Some(&held(Status::Open, &phone_name("\u{200b}"))));
     assert_eq!(
         cleaned.line.as_deref(),
-        Some("Sent to your phone. Approve it there.")
+        Some("Sent to your phone. Open tafs there to answer it.")
     );
     assert_eq!(phone_name("?"), "?");
     // Each end that names the phone has its own nameless line; "can't approve" names none.

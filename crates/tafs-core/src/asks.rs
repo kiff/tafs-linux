@@ -998,7 +998,7 @@ pub struct Shown {
 }
 
 /// The card's ask lines in `w`'s words at `now`. No ask, or this computer's own Cancel: the button
-/// that asks, as before. Open: "Sent to {device}. Approve it there." and the time left, with
+/// that asks, as before. Open: "Sent to {device}. Open tafs there to answer it." and the time left, with
 /// Cancel. Ended: its line ([`end_key`]), with "Ask again" only where [`offers_again`]. Refused:
 /// KIFF's pause or no phone in its own words, with no way to ask again from here; anything else
 /// KIFF refused (an act it doesn't take as an ask today included: the computer isn't why), or an ask that didn't get there, says it didn't go through, and the button asks
