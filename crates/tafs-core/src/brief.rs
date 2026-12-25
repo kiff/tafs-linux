@@ -223,7 +223,8 @@ impl Decision {
                 .collect(),
             why: text(c, "why"),
             meanwhile: text(c, "meanwhile").unwrap_or_default(),
-            deadline: text(c, "deadline"),
+            // Never `deadline`: that one is a time, for a machine.
+            deadline: text(c, "deadline_words"),
             urgent: flag(c, "urgent").unwrap_or(false),
             later: words_of(c, "later"),
             // tafs cloud's route says why it can't wait as `now_why`.
@@ -970,7 +971,7 @@ mod tests {
             r#"{"at":"2026-11-14T08:00:00+01:00","next_at":"2026-11-14T18:00:00+01:00",
          "decisions":[{"id":"d1","question":"Pay 3 supplier bills due Friday, €1,240?",
                        "answers":[{"words":"Pay the 3","answer":"approve","recommended":true},{"words":"Not now","answer":"reject","decline":true}],
-                       "why":"All three match their orders.","meanwhile":"these three wait.","deadline":"by Fri 12:00","urgent":false,
+                       "why":"All three match their orders.","meanwhile":"these three wait.","deadline":"2026-11-20T11:00:00.769478108Z","deadline_words":"by Fri 12:00","urgent":false,
                        "later":{"words":"Later"},"ref":{"kind":"hold","id":"h1","taf":"t1"}},
                       {"id":"d2","question":"Pay Mercier €2,100 before 12:00?","answers":[{"words":"Pay €2,100","answer":"approve","recommended":true}],
                        "why":"It matches order 0388.","meanwhile":"held.","urgent":true,"cant_wait":"This can't wait: it expires at 12:00.","ref":{"kind":"hold","id":"h2","taf":"t1"}},
