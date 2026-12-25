@@ -1235,6 +1235,8 @@ pub struct Answer {
 }
 
 const NOTED: &str = "noted";
+/// tafs cloud's answer to a card whose request ran out.
+const RAN_OUT: &str = "ran out";
 
 impl Answer {
     /// "[<type> <id>] <answer>", of a type the app knows.
@@ -1515,6 +1517,8 @@ impl SetupThread {
         });
         let settled = recorded.settled.as_deref().map(str::trim);
         let text = match c.kind {
+            // Its time was over before anybody answered: on every kind of card, nobody's yes or no, and nothing was done.
+            _ if settled == Some(RAN_OUT) => NOTED.into(),
             Kind::Confirm => c
                 .options
                 .as_ref()
@@ -1543,7 +1547,9 @@ impl SetupThread {
             Kind::SignIn => match settled {
                 Some("signed in") => "signed in".into(),
                 Some(a) if a.starts_with("failed") => "failed".into(),
-                Some(_) => "not now".into(),
+                Some("not now" | "declined") => "not now".into(),
+                // One this app doesn't know: neither done nor their no.
+                Some(_) => NOTED.into(),
                 None => failed.unwrap_or_else(|| {
                     if words == "Signed in" {
                         "signed in".into()
@@ -1552,16 +1558,13 @@ impl SetupThread {
                     }
                 }),
             },
-            Kind::Drive => {
-                if settled
-                    .unwrap_or(&words.to_lowercase())
-                    .starts_with("approved")
-                {
-                    "approved".into()
-                } else {
-                    "declined".into()
-                }
-            }
+            Kind::Drive => match settled {
+                Some(a) if a.starts_with("approved") => "approved".into(),
+                Some("not now" | "declined") => "declined".into(),
+                Some(_) => NOTED.into(),
+                None if words.to_lowercase().starts_with("approved") => "approved".into(),
+                None => "declined".into(),
+            },
             // As tafs cloud keeps the event's words: approved, declined (Not now), or else as
             // they are, never read as either.
             Kind::AppEvent => match settled.unwrap_or(words.trim()).to_lowercase().as_str() {
@@ -2233,6 +2236,29 @@ mod tests {
         assert_eq!(read("drive", "Genehmigt", Some("approved")), "approved");
         assert_eq!(read("drive", "Abgelehnt", Some("declined")), "declined");
         assert_eq!(read("drive", "Abgelehnt", None), "declined");
+        // Its request ran out: nobody's yes, nobody's no, and nothing was done, whatever the card. Nor is an answer that this
+        // app doesn't know read as either.
+        for kind in [
+            "approval",
+            "sign_in",
+            "drive",
+            "confirm",
+            "questions",
+            "app_event",
+        ] {
+            assert_eq!(
+                read(kind, "Abgelaufen um 14:05", Some("ran out")),
+                "noted",
+                "{kind}"
+            );
+        }
+        for kind in ["sign_in", "drive"] {
+            assert_eq!(
+                read(kind, "Etwas Neues", Some("something new")),
+                "noted",
+                "{kind}"
+            );
+        }
     }
 
     #[test]

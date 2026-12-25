@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use gtk::{gio, glib};
 use tafs_core::halt::{self, Action, Halt, State};
 use tafs_core::sidebar::Selection;
+use tafs_core::signin::KiffError;
 use tafs_core::words::WordBook;
 
 use crate::widgets::{eyebrow, outline, panel, symbol, text};
@@ -35,16 +36,40 @@ pub struct Whose {
     pub agent: Option<String>,
 }
 
-/// One read (`refreshHalt`): none when it didn't come back readable, and the screen keeps what
-/// it had.
-fn read(source: &HaltSource, id: Option<&str>) -> Option<Halt> {
+/// One read (`refreshHalt`), or why it didn't come back readable: the screen keeps what it had read before.
+fn read(source: &HaltSource, id: Option<&str>) -> Result<Halt, KiffError> {
     if let Some(h) = &source.canned {
-        return Some(h.clone());
+        return Ok(h.clone());
     }
-    crate::kiff::halt(&source.token, &source.languages, id, false)
-        .ok()
-        .filter(|a| a.status == 200)
-        .and_then(|a| halt::read(&a.body))
+    let a = crate::kiff::halt(&source.token, &source.languages, id, false)?;
+    if a.status != 200 {
+        return Err(tafs_core::signin::refusal(&a, None));
+    }
+    halt::read(&a.body).ok_or(KiffError::Unreadable)
+}
+
+/// What's known of where it stands. "Running" is said only of a halt that was read: somebody looks here to be sure that a taf
+/// stopped. Halt itself can be pressed whatever is known.
+#[derive(Debug, Clone, PartialEq)]
+enum Known {
+    Yet,
+    Failed(String),
+    Read,
+}
+
+impl Known {
+    /// After a read that failed: what was read before stands.
+    fn failed(&self, w: &WordBook, e: &KiffError) -> Known {
+        match self {
+            Known::Read => Known::Read,
+            _ => Known::Failed(e.words(w).unwrap_or_default()),
+        }
+    }
+}
+
+/// "Couldn't load from KIFF", in place of where it stands.
+fn not_loaded(w: &WordBook) -> String {
+    w.line("home.couldnt_load_from_kiff").unwrap_or_default()
 }
 
 /// The halt (`halt`): what tafs cloud answers, or why it didn't.
@@ -92,6 +117,7 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
     column.append(&problem);
 
     let state: Rc<RefCell<Halt>> = Rc::new(RefCell::new(Halt::running()));
+    let known = Rc::new(RefCell::new(Known::Yet));
     let busy = Rc::new(Cell::new(false));
     // A new screen stops the last one's reads (`.task(id:)`).
     let alive = Rc::new(Cell::new(true));
@@ -102,19 +128,23 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
 
     let draw: Redraw = Rc::new(RefCell::new(None));
     let poll: Rc<dyn Fn()> = {
-        let (source, whose, state, draw, alive) = (
+        let (w, source, whose, state, known, draw, alive) = (
+            w.clone(),
             source.clone(),
             whose.clone(),
             state.clone(),
+            known.clone(),
             draw.clone(),
             alive.clone(),
         );
         Rc::new(move || {
             // Read now, then again every 2 seconds while it's halting, at most 60 times.
-            let (source, whose, state, draw, alive) = (
+            let (w, source, whose, state, known, draw, alive) = (
+                w.clone(),
                 source.clone(),
                 whose.clone(),
                 state.clone(),
+                known.clone(),
                 draw.clone(),
                 alive.clone(),
             );
@@ -132,13 +162,21 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
                     let (s, id) = ((*source).clone(), whose.id.clone());
                     let got = gio::spawn_blocking(move || read(&s, id.as_deref()))
                         .await
-                        .ok()
-                        .flatten();
+                        .unwrap_or(Err(KiffError::Unreadable));
                     if !alive.get() {
                         return;
                     }
-                    if let Some(h) = got {
+                    let before = known.borrow().clone();
+                    let now = match &got {
+                        Ok(_) => Known::Read,
+                        Err(e) => before.failed(&w, e),
+                    };
+                    let changed = got.is_ok() || now != before;
+                    *known.borrow_mut() = now;
+                    if let Ok(h) = got {
                         *state.borrow_mut() = h;
+                    }
+                    if changed {
                         if let Some(d) = draw.borrow().clone() {
                             d();
                         }
@@ -149,10 +187,11 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
     };
 
     let redraw: Rc<dyn Fn()> = {
-        let (w, body, state, busy, whose, source, problem, poll, draw2) = (
+        let (w, body, state, known, busy, whose, source, problem, poll, draw2) = (
             w.clone(),
             body.clone(),
             state.clone(),
+            known.clone(),
             busy.clone(),
             whose.clone(),
             source.clone(),
@@ -187,8 +226,17 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
                 }
                 None => head.append(&name),
             }
-            head.append(&text(&l.headline, 26, 700, &["tafs-ink"]));
-            head.append(&text(&l.explanation, 15, 400, &["tafs-soft"]));
+            match &*known.borrow() {
+                Known::Read => {
+                    head.append(&text(&l.headline, 26, 700, &["tafs-ink"]));
+                    head.append(&text(&l.explanation, 15, 400, &["tafs-soft"]));
+                }
+                Known::Yet => head.append(&crate::widgets::reading()),
+                Known::Failed(why) => {
+                    head.append(&text(&not_loaded(&w), 26, 700, &["tafs-ink"]));
+                    head.append(&text(why, 15, 400, &["tafs-soft"]));
+                }
+            }
             body.append(&head);
             if let Some((who, parts)) = &l.parts {
                 let p = panel(false);
@@ -220,11 +268,12 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
                 let b = outline(label);
                 b.add_css_class("tafs-no");
                 b.set_sensitive(!busy.get());
-                let (w, source, whose, state, busy, problem, poll, draw2) = (
+                let (w, source, whose, state, known, busy, problem, poll, draw2) = (
                     w.clone(),
                     source.clone(),
                     whose.clone(),
                     state.clone(),
+                    known.clone(),
                     busy.clone(),
                     problem.clone(),
                     poll.clone(),
@@ -234,11 +283,12 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
                     busy.set(true);
                     b.set_sensitive(false);
                     problem.set_visible(false);
-                    let (w, source, whose, state, busy, problem, poll, draw2) = (
+                    let (w, source, whose, state, known, busy, problem, poll, draw2) = (
                         w.clone(),
                         source.clone(),
                         whose.clone(),
                         state.clone(),
+                        known.clone(),
                         busy.clone(),
                         problem.clone(),
                         poll.clone(),
@@ -256,6 +306,7 @@ pub fn page(w: Rc<WordBook>, source: Rc<HaltSource>, whose: Whose) -> gtk::Widge
                         match sent {
                             Ok(h) => {
                                 *state.borrow_mut() = h;
+                                *known.borrow_mut() = Known::Read;
                                 // The list reads it halted at once, not at its next read
                                 // (`refresh()`, kiff/tafs#236 item 13).
                                 crate::shell::reread_home();
@@ -377,9 +428,11 @@ pub fn row(
     let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
     v.set_hexpand(true);
     let all = whose.id.is_none();
-    let (title, line, stopped) = halt::row(&w, &Halt::running(), all).unwrap_or_default();
+    // No line before it's read.
+    let (title, _, stopped) = halt::row(&w, &Halt::running(), all).unwrap_or_default();
     v.append(&text(&title, 15, 600, &["tafs-ink"]));
-    let state = text(&line, 13, 400, &["tafs-dim"]);
+    let state = text("", 13, 400, &["tafs-dim"]);
+    let (words, unread) = (w.clone(), state.clone());
     v.append(&state);
     h.append(&v);
     let chevron = symbol("go-next-symbolic", 13);
@@ -432,12 +485,37 @@ pub fn row(
             let source: HaltSource = (*source).clone();
             let got = gio::spawn_blocking(move || read(&source, id.as_deref()))
                 .await
-                .ok()
-                .flatten();
-            if let Some(h) = got {
-                shows(&h);
+                .unwrap_or(Err(KiffError::Unreadable));
+            match got {
+                Ok(h) => shows(&h),
+                // Nothing else wrote there meanwhile, such as a payment reported.
+                Err(_) if unread.text().is_empty() => unread.set_label(&not_loaded(&words)),
+                Err(_) => {}
             }
         });
     }
     (b, shows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: every taf is halted, KIFF doesn't answer, and the screen says "Running", or nothing can be halted from it.
+    #[test]
+    fn a_halt_that_wasnt_read_is_never_running() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let failed = Known::Yet.failed(&w, &KiffError::Offline);
+        assert_eq!(failed, Known::Failed(w.line("error.offline").unwrap()));
+        // Read once, it stands over a later read that fails.
+        assert_eq!(Known::Read.failed(&w, &KiffError::Offline), Known::Read);
+        let this = include_str!("halt.rs");
+        let code = &this[..this.find("#[cfg(test)]").unwrap()];
+        let head = code.find("match &*known.borrow() {").unwrap();
+        assert_eq!(code.matches("&l.headline").count(), 1);
+        assert!(head < code.find("&l.headline").unwrap());
+        // The button isn't asked what's known.
+        let action = &code[code.find("match &l.action {").unwrap()..];
+        assert!(!action[..action.find("Action::Resume").unwrap()].contains("known"));
+    }
 }
