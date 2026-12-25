@@ -3669,16 +3669,13 @@ impl App {
             AccountAction::ChangeLanguage => {}
             AccountAction::UseLanguage(code) => self.use_language(code),
             AccountAction::SignOut => {
-                let Ok((title, body, confirm)) = tafs_core::account::sign_out_question(&self.words)
-                else {
+                let waiting = coach::waiting() + taf_chat::waiting();
+                let Ok(asks) = tafs_core::account::sign_out_question(&self.words, waiting) else {
                     return;
                 };
-                let dialog = adw::AlertDialog::new(Some(&title), Some(&body));
-                dialog.add_response(
-                    "cancel",
-                    &self.words.line("common.cancel").unwrap_or_default(),
-                );
-                dialog.add_response("sign-out", &confirm);
+                let dialog = adw::AlertDialog::new(Some(&asks.title), Some(&asks.body));
+                dialog.add_response("cancel", &asks.stay);
+                dialog.add_response("sign-out", &asks.confirm);
                 dialog.set_response_appearance("sign-out", adw::ResponseAppearance::Destructive);
                 dialog.set_default_response(Some("cancel"));
                 dialog.set_close_response("cancel");

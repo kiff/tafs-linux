@@ -3345,7 +3345,14 @@ impl Page {
         }
         match &c.error {
             Some(why) => {
-                self.error.set_label(why);
+                // With Coach itself unread there's no box and no chat to show what waits: said here, so nobody thinks it's gone.
+                let waits = tafs_core::waiting::line(crate::internet::here(), waiting())
+                    .filter(|_| c.setup.is_none() && waiting() > 0)
+                    .and_then(|key| self.w.line(key).ok());
+                self.error.set_label(&match waits {
+                    Some(line) => format!("{why}\n{line}"),
+                    None => why.clone(),
+                });
                 self.error.set_visible(true);
             }
             None => self.error.set_visible(false),
