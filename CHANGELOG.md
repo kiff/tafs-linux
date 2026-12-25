@@ -3,6 +3,13 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.32
+
+- **"Approved" is said of what was done.** A yes on the phone is of the signature, and the act runs after it. Where KIFF says what it came to (`came_to`), the computer says it's being finished, that it wasn't done, or that nobody knows; it reads on until then, and no new ask is offered by itself. Where KIFF doesn't say it, all is as before.
+- **A phone that's signed out is named, with what to do.** KIFF's `no_phone_to_ask` with the phone's name is said as "You're signed out of tafs on Pixel 9. Sign in there again, then ask again.", with Ask again beside it. It read as "This device can't approve".
+- **The message box shows its first line** as a longer message is written. The text moved before its box had grown, and nothing laid it out again until the next letter.
+- **A request that went to the phone says what to do there:** "Open tafs there to answer it.", where "Approve it there." helped nobody whose phone hadn't told them.
+
 ## v1.2.31
 
 - **A sheet has its ground.** The AppImage's start script forced a GTK theme, and libadwaita then left its own styles out: a sheet's words stood on the page behind it. The line is taken out as the file is packed, and a file that starts with a theme forced is refused before it's a draft.

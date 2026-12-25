@@ -462,8 +462,8 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         panel.append(&a);
     }
     b.append(&panel);
-    // Ended with no yes: a person who doesn't want it can still say so, under the panel.
-    if let Some(decline) = act.decline().filter(|_| shown.ask_again) {
+    // Ended and not done: a person who doesn't want it can still say so, under the panel.
+    if let Some(decline) = act.decline().filter(|_| shown.decline) {
         b.append(&answers(None, Some(decline)));
     }
 }
@@ -791,6 +791,17 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
     });
 }
 
+/// What reads the page behind `act` again, where it has one.
+fn done_of(act: &What) -> Option<&Rc<dyn Fn()>> {
+    match act {
+        What::Tools { done, .. }
+        | What::Grant { done, .. }
+        | What::Card { done, .. }
+        | What::Act { done, .. } => Some(done),
+        _ => None,
+    }
+}
+
 /// Reads the open ask again every few seconds until it ends (or a little past its end), drawing
 /// each change. Another ask for this call since stops it.
 async fn wait(
@@ -801,17 +812,16 @@ async fn wait(
     mut asked: asks::Asked,
 ) {
     let call = call_of(&act);
-    let end = chrono::DateTime::parse_from_rfc3339(&asked.expires_at)
+    let mut end = chrono::DateTime::parse_from_rfc3339(&asked.expires_at)
         .map(|e| e.timestamp())
         .unwrap_or_else(|_| chrono::Utc::now().timestamp())
-        .min(chrono::Utc::now().timestamp() + 5 * 60);
+        .min(chrono::Utc::now().timestamp() + 5 * 60)
+        + asks::GRACE_SECONDS;
     // Why the last read didn't get through, when it didn't.
     let mut unread = None;
     // Once at least: Check again reads an ask that's past its end.
     let mut first = true;
-    while !asked.status.is_over()
-        && (first || chrono::Utc::now().timestamp() < end + asks::GRACE_SECONDS)
-    {
+    while !asked.status.is_over() && (first || chrono::Utc::now().timestamp() < end) {
         if !first || !asks::past_grace(&asked, chrono::Utc::now()) {
             glib::timeout_future(READ_EVERY).await;
         }
@@ -846,19 +856,19 @@ async fn wait(
         match checked {
             Checked::Now(fresh) if fresh.status != asked.status => {
                 asked = with_phone(fresh, &asked);
+                if asked.status == Status::Finishing {
+                    // The yes came, however late: read on for as long as KIFF may take to say what came of it.
+                    end = chrono::Utc::now().timestamp() + asks::FINISHING_SECONDS;
+                }
                 ended(&call, &asked);
                 redraw(&b, &w, &act, &languages);
                 // The phone approved Coach's tools step, or a connection's approve: it's done here,
                 // and what's read again says so (never the ask's word alone).
-                if let (
-                    Status::Done,
-                    What::Tools { done, .. }
-                    | What::Grant { done, .. }
-                    | What::Card { done, .. }
-                    | What::Act { done, .. },
-                ) = (asked.status, &act)
-                {
-                    set(&call, None);
+                if let (true, Some(done)) = (asked.status.may_be_done(), done_of(&act)) {
+                    // One nobody knows of keeps its line: only a yes that was carried out is spoken for by the thing itself.
+                    if asked.status == Status::Done {
+                        set(&call, None);
+                    }
                     done();
                     return;
                 }
@@ -874,7 +884,17 @@ async fn wait(
     // Still open past its end and the grace: no answer came, by KIFF's own last word. When the last read didn't get
     // through, nobody knows, and the card says that.
     if !asked.status.is_over() && same_ask(&call, &asked) {
-        if let Some(why) = unread {
+        if asked.status == Status::Finishing {
+            // The yes came, and what it came to was never said.
+            asked.status = Status::Unsure;
+            set(&call, Some(HeldAsk::Asked(asked)));
+            redraw(&b, &w, &act, &languages);
+            // It may have been done: the page behind is read again, as when KIFF says so itself.
+            if let Some(done) = done_of(&act) {
+                done();
+            }
+            return;
+        } else if let Some(why) = unread {
             set(&call, Some(HeldAsk::Unread(asked, why)));
         }
         redraw(&b, &w, &act, &languages);
@@ -1090,8 +1110,19 @@ mod tools_key_tests {
         let fill = &this[this.find("\nfn fill(").unwrap()..];
         let fill = &fill[..fill.find("\n}\n").unwrap()];
         let panel = fill.find("b.append(&panel);").unwrap();
-        assert!(fill[panel..].contains("act.decline().filter(|_| shown.ask_again)"));
+        assert!(fill[panel..].contains("act.decline().filter(|_| shown.decline)"));
         assert_eq!(fill.matches("act.decline()").count(), 2);
+    }
+
+    /// Attack: a yes is being carried out, this app's own clock runs out first, and the page behind stays as it was though the act
+    /// may be done.
+    #[test]
+    fn a_wait_that_runs_out_reads_the_page_again() {
+        let this = include_str!("ask_phone.rs");
+        let wait = &this[this.find("\nasync fn wait(").unwrap()..];
+        let wait = &wait[..wait.find("\n}\n").unwrap()];
+        let unsure = &wait[wait.find("asked.status = Status::Unsure;").unwrap()..];
+        assert!(unsure[..unsure.find("return;").unwrap()].contains("done();"));
     }
 
     /// Attack: the request changed while it waited, the card says to ask again to see the new one, and Ask again sends the old

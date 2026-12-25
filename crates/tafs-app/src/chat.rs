@@ -365,6 +365,54 @@ pub enum Whose {
     Taf,
 }
 
+/// Where the words are taller than their box, it follows the caret: as they're written, and once they have their new height.
+fn follow_the_caret(view: &gtk::TextView, at: &gtk::Adjustment) {
+    let show = {
+        let (view, at) = (view.downgrade(), at.downgrade());
+        move || {
+            let (Some(view), Some(at)) = (view.upgrade(), at.upgrade()) else {
+                return;
+            };
+            let caret =
+                view.iter_location(&view.buffer().iter_at_mark(&view.buffer().get_insert()));
+            let top = f64::from(caret.y());
+            let below = f64::from(view.top_margin() + view.bottom_margin() + caret.height());
+            at.clamp_page(top, top + below);
+        }
+    };
+    view.buffer().connect_cursor_position_notify({
+        let show = show.clone();
+        move |_| show()
+    });
+    at.connect_changed({
+        let show = show.clone();
+        move |_| show()
+    });
+    // The new height comes while the window is being laid out for the letter, and nothing then lays it out once more: until the next
+    // letter, the words stood too high in a box that had grown. So it's looked at again, a moment after each change.
+    let (view, waits) = (view.clone(), std::rc::Rc::new(std::cell::Cell::new(false)));
+    view.buffer().connect_changed({
+        let view = view.downgrade();
+        move |_| {
+            if waits.replace(true) {
+                return;
+            }
+            let (view, waits, show) = (view.clone(), waits.clone(), show.clone());
+            gtk::glib::timeout_add_local_once(AGAIN_AFTER, move || {
+                waits.set(false);
+                if let Some(view) = view.upgrade() {
+                    view.queue_resize();
+                }
+                // And to the caret once the new height stands: before it, there's nothing below to go to.
+                gtk::glib::timeout_add_local_once(AGAIN_AFTER, show);
+            });
+        }
+    });
+}
+
+/// How long after a letter the message box is laid out once more.
+const AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(40);
+
 /// The message box: the words, what it says while empty, and Send, or Stop while the chat's agent
 /// works.
 pub fn composer(whose: Whose) -> Composer {
@@ -403,7 +451,12 @@ pub fn composer(whose: Whose) -> Composer {
     scroll.set_min_content_height(30);
     scroll.set_max_content_height(160);
     scroll.set_vscrollbar_policy(gtk::PolicyType::External);
-    scroll.set_child(Some(&view));
+    // The words in a frame of their own, which gives them the height they need. Straight in the scroller, the text scrolled itself
+    // as its second line was written, before the box had grown for it, and its first line stayed out of sight.
+    let frame = gtk::Viewport::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+    frame.set_child(Some(&view));
+    scroll.set_child(Some(&frame));
+    follow_the_caret(&view, &scroll.vadjustment());
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&scroll));
     overlay.add_overlay(&placeholder);
@@ -1715,5 +1768,22 @@ mod tests {
             );
         }
         assert_eq!(this.matches("= content(&self.scroller)").count(), 3);
+    }
+
+    /// The text in the scroller by itself moved before its box had grown, and the first line of a longer message stood out of
+    /// sight until the next letter. Seen by hand at two lines, at eight and past the box's height.
+    #[test]
+    fn the_message_box_is_laid_out_once_more_after_each_change() {
+        let page = include_str!("chat.rs").split("mod tests").next().unwrap();
+        let made = page.split("pub fn composer(").nth(1).unwrap();
+        assert!(made.contains("frame.set_child(Some(&view));"));
+        assert!(made.contains("scroll.set_child(Some(&frame));"));
+        let after = page.split("fn follow_the_caret(").nth(1).unwrap();
+        // First the new height, and to the caret only once it stands.
+        let height = after.find("view.queue_resize();").unwrap();
+        let caret = after
+            .find("timeout_add_local_once(AGAIN_AFTER, show)")
+            .unwrap();
+        assert!(height < caret);
     }
 }
