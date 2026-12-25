@@ -29,7 +29,7 @@ const LINES: &[(&str, &[&str])] = &[
     ("device.linux", &[]),
     ("pair.device_name_of", &["name"]),
     ("pair.view_only.title", &[]),
-    ("pair.added_passkey", &["device"]),
+    ("pair.asks_phone_only", &["device"]),
     ("pair.view_only.add", &["device"]),
     ("home.overview.title", &[]),
     ("home.overview.subtitle", &[]),

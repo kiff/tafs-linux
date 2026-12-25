@@ -1596,10 +1596,11 @@ pub enum ViewOnly {
 }
 
 /// What a view-only computer can't do, and where it's done instead. One line however it signed in: one that nobody paired asks
-/// its person's own phone too (`asks::may_ask`), so it's never told that it has to be added first.
-const VIEW_ONLY_LEAD: &str = "pair.added_passkey";
+/// its person's own phone too (`asks::may_ask`), so it's never told that it has to be added first. The notice is there only while
+/// this computer approves nothing, so it offers no passkey.
+const VIEW_ONLY_LEAD: &str = "pair.asks_phone_only";
 
-/// This computer is view-only: "This computer can't sign approvals itself. Approve on your phone, or with a passkey.", with Add
+/// This computer is view-only: "This computer can't sign approvals itself. Approve on your phone.", with Add
 /// this computer before it's paired, and nothing to press once it is.
 fn view_only_notice(w: &WordBook, why: ViewOnly) -> gtk::Box {
     let device = w.line("device.linux").unwrap_or_default();
