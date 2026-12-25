@@ -902,10 +902,13 @@ pub fn end_key(status: Status) -> Option<&'static str> {
     }
 }
 
-/// Whether "Ask again" follows the end: after a decline, no answer, or a change while it waited
-/// (stale) only.
+/// Whether "Ask again" follows the end: after a decline, no answer, a change while it waited (stale), or a yes whose act wasn't
+/// done or that nobody knows of. A new ask needs a new yes, and reads what's true then.
 pub fn offers_again(status: Status) -> bool {
-    matches!(status, Status::Declined | Status::Expired | Status::Stale)
+    matches!(
+        status,
+        Status::Declined | Status::Expired | Status::Stale | Status::NotDone | Status::Unsure
+    )
 }
 
 /// The line for an ask KIFF didn't take, where it has its own: a pause, which only the phone
@@ -982,6 +985,8 @@ pub struct Shown {
     pub busy: bool,
     pub cancel: bool,
     pub ask_again: bool,
+    /// Whether the person can still say no here, beside "Ask again".
+    pub decline: bool,
     /// Under a pause's line: how the person ends it on their phone.
     pub how: Option<String>,
     /// Reads the same ask once more; it sends none.
@@ -1077,6 +1082,8 @@ pub fn shown_for(
             Shown {
                 line: end_key(status).and_then(|k| phone_line(w, k, phone)),
                 ask_again: offers_again(status),
+                // Not over one nobody knows of: it may have been done.
+                decline: offers_again(status) && status != Status::Unsure,
                 approved: matches!(status, Status::Done | Status::Finishing),
                 // Ended with no answer to come and none to ask for: the card's own buttons are what's left.
                 in_place: status != Status::Ended,
@@ -1088,6 +1095,7 @@ pub fn shown_for(
             line: phone_line(w, "approval.ask_paused", phone),
             how: w.line("approval.ask_paused_how").ok(),
             ask_again: true,
+            decline: true,
             in_place: true,
             ..Shown::default()
         },
@@ -1095,6 +1103,7 @@ pub fn shown_for(
         Some(HeldAsk::Refused(Refused::PhoneSignedOut, phone)) => Shown {
             line: phone_line(w, "approval.phone_signed_out", phone),
             ask_again: true,
+            decline: true,
             in_place: true,
             ..Shown::default()
         },

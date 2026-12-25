@@ -847,8 +847,8 @@ fn each_end_and_refusal_says_what_happened_in_one_line() {
     }
     for (status, again) in [
         (Status::Finishing, false),
-        (Status::NotDone, false),
-        (Status::Unsure, false),
+        (Status::NotDone, true),
+        (Status::Unsure, true),
         (Status::Declined, true),
         (Status::Expired, true),
         (Status::Stale, true),
@@ -933,7 +933,7 @@ fn an_open_ask_names_the_phone_counts_down_and_offers_cancel_only() {
 }
 
 /// Only a yes that was carried out, or is being, reads as one: a refused act and one that nobody knows of say so, with no mark of
-/// approval and no new ask by themselves, and none of them turns into "no answer" when its time is up.
+/// approval; the two that are over can be asked for again, and only one that surely wasn't done can be declined. None of them turns into "no answer" when its time is up.
 #[test]
 fn what_a_yes_came_to_is_said() {
     for (status, approved, named, unnamed) in [
@@ -959,7 +959,9 @@ fn what_a_yes_came_to_is_said() {
                 let s = shown(&ask_words(), Some(&ask), now);
                 assert_eq!(s.line.as_deref(), Some(line), "{status:?}");
                 assert_eq!(s.approved, approved, "{status:?}");
-                assert!(s.in_place && !s.asks && !s.ask_again && !s.cancel && s.wait.is_none(), "{status:?}");
+                assert!(s.in_place && !s.asks && !s.cancel && s.wait.is_none(), "{status:?}");
+                assert_eq!(s.ask_again, status != Status::Finishing, "{status:?}: a line alone leaves nothing to press");
+                assert_eq!(s.decline, status == Status::NotDone, "{status:?}: one that may have been done isn't declined");
                 assert_eq!(ask.under_way(now), status == Status::Finishing, "{status:?}: never sent twice while it's carried out");
             }
         }
@@ -976,6 +978,8 @@ fn the_panel_takes_the_buttons_place_only_once_the_phone_is_asked() {
         (Status::Declined, false),
         (Status::Expired, false),
         (Status::Stale, false),
+        (Status::NotDone, false),
+        (Status::Unsure, false),
     ] {
         let s = shown_at(Some(&held(status, "Pixel 9")));
         assert!(s.in_place && !s.asks, "{status:?}");

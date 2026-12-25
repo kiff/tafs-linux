@@ -462,8 +462,8 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         panel.append(&a);
     }
     b.append(&panel);
-    // Ended with no yes: a person who doesn't want it can still say so, under the panel.
-    if let Some(decline) = act.decline().filter(|_| shown.ask_again) {
+    // Ended and not done: a person who doesn't want it can still say so, under the panel.
+    if let Some(decline) = act.decline().filter(|_| shown.decline) {
         b.append(&answers(None, Some(decline)));
     }
 }
@@ -791,6 +791,17 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
     });
 }
 
+/// What reads the page behind `act` again, where it has one.
+fn done_of(act: &What) -> Option<&Rc<dyn Fn()>> {
+    match act {
+        What::Tools { done, .. }
+        | What::Grant { done, .. }
+        | What::Card { done, .. }
+        | What::Act { done, .. } => Some(done),
+        _ => None,
+    }
+}
+
 /// Reads the open ask again every few seconds until it ends (or a little past its end), drawing
 /// each change. Another ask for this call since stops it.
 async fn wait(
@@ -853,14 +864,7 @@ async fn wait(
                 redraw(&b, &w, &act, &languages);
                 // The phone approved Coach's tools step, or a connection's approve: it's done here,
                 // and what's read again says so (never the ask's word alone).
-                if let (
-                    true,
-                    What::Tools { done, .. }
-                    | What::Grant { done, .. }
-                    | What::Card { done, .. }
-                    | What::Act { done, .. },
-                ) = (asked.status.may_be_done(), &act)
-                {
+                if let (true, Some(done)) = (asked.status.may_be_done(), done_of(&act)) {
                     // One nobody knows of keeps its line: only a yes that was carried out is spoken for by the thing itself.
                     if asked.status == Status::Done {
                         set(&call, None);
@@ -884,6 +888,12 @@ async fn wait(
             // The yes came, and what it came to was never said.
             asked.status = Status::Unsure;
             set(&call, Some(HeldAsk::Asked(asked)));
+            redraw(&b, &w, &act, &languages);
+            // It may have been done: the page behind is read again, as when KIFF says so itself.
+            if let Some(done) = done_of(&act) {
+                done();
+            }
+            return;
         } else if let Some(why) = unread {
             set(&call, Some(HeldAsk::Unread(asked, why)));
         }
@@ -1100,8 +1110,19 @@ mod tools_key_tests {
         let fill = &this[this.find("\nfn fill(").unwrap()..];
         let fill = &fill[..fill.find("\n}\n").unwrap()];
         let panel = fill.find("b.append(&panel);").unwrap();
-        assert!(fill[panel..].contains("act.decline().filter(|_| shown.ask_again)"));
+        assert!(fill[panel..].contains("act.decline().filter(|_| shown.decline)"));
         assert_eq!(fill.matches("act.decline()").count(), 2);
+    }
+
+    /// Attack: a yes is being carried out, this app's own clock runs out first, and the page behind stays as it was though the act
+    /// may be done.
+    #[test]
+    fn a_wait_that_runs_out_reads_the_page_again() {
+        let this = include_str!("ask_phone.rs");
+        let wait = &this[this.find("\nasync fn wait(").unwrap()..];
+        let wait = &wait[..wait.find("\n}\n").unwrap()];
+        let unsure = &wait[wait.find("asked.status = Status::Unsure;").unwrap()..];
+        assert!(unsure[..unsure.find("return;").unwrap()].contains("done();"));
     }
 
     /// Attack: the request changed while it waited, the card says to ask again to see the new one, and Ask again sends the old
