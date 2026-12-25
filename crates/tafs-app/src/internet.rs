@@ -14,6 +14,16 @@ const AGAIN: Duration = Duration::from_secs(10);
 /// The longest one try takes.
 const TRY: Duration = Duration::from_secs(6);
 
+/// When a page that couldn't be read is read again once it's back: at once, then further apart. One read alone could fail, or
+/// find another still on its way, and the page would say it couldn't be read until somebody opened it anew.
+const READ_AGAIN: [Duration; 5] = [
+    Duration::ZERO,
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(40),
+];
+
 type Told = Rc<dyn Fn() -> bool>;
 
 thread_local! {
@@ -45,6 +55,33 @@ pub fn start(off: Option<Duration>) {
         gio::NetworkMonitor::default().connect_network_changed(|_, _| look());
         look();
     });
+}
+
+/// `read` again while what couldn't be read stands: `unread` is the line that says so, none once it was read or its page is gone.
+/// It ends too when another line took its place, which is somebody's to read, and when there's no internet again.
+pub async fn read_again<F: std::future::Future<Output = ()>>(
+    unread: impl Fn() -> Option<String>,
+    read: impl Fn() -> F,
+) {
+    read_after(&READ_AGAIN, unread, read).await
+}
+
+async fn read_after<F: std::future::Future<Output = ()>>(
+    waits: &[Duration],
+    unread: impl Fn() -> Option<String>,
+    read: impl Fn() -> F,
+) {
+    let mut stood = unread();
+    for wait in waits {
+        if !wait.is_zero() {
+            glib::timeout_future(*wait).await;
+        }
+        if !here() || stood.is_none() || unread() != stood {
+            return;
+        }
+        read().await;
+        stood = unread();
+    }
 }
 
 /// `button` can be pressed only while there's internet, and only where it could be anyway (`wanted`).
@@ -172,5 +209,33 @@ mod tests {
         say(true);
         assert!(here());
         assert_eq!((all.get(), once.get()), (2, 1));
+    }
+
+    /// Attack: the internet is back, the one read of the page fails or finds another on its way, and "couldn't be loaded"
+    /// stands for good. Read again until it's read; never over another line, and not for ever.
+    #[test]
+    fn a_page_that_wasnt_read_is_read_until_it_is() {
+        say(true);
+        // What stands each time it's asked: before the first read, then before and after each.
+        let reads_of = |stands: &[&str]| {
+            let (asked, reads) = (Cell::new(0), Cell::new(0));
+            let unread = || {
+                let at = asked.replace(asked.get() + 1).min(stands.len() - 1);
+                Some(stands[at].to_string()).filter(|line| !line.is_empty())
+            };
+            let read = || {
+                reads.set(reads.get() + 1);
+                async {}
+            };
+            glib::MainContext::new().block_on(read_after(&[Duration::ZERO; 5], unread, read));
+            reads.get()
+        };
+        assert_eq!(reads_of(&[""]), 0, "nothing was unread");
+        assert_eq!(reads_of(&["not loaded", "not loaded", ""]), 1);
+        let twice = ["not loaded", "not loaded", "not loaded", "not loaded", ""];
+        assert_eq!(reads_of(&twice), 2, "the first one failed");
+        assert_eq!(reads_of(&["not loaded"]), 5, "not for ever");
+        let other = ["not loaded", "not loaded", "not loaded", "refused"];
+        assert_eq!(reads_of(&other), 1, "another line is somebody's to read");
     }
 }
