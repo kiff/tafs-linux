@@ -1895,6 +1895,30 @@ fn kiff_billing(source: &UsageSource) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    /// Attack: with no internet somebody asks for a higher limit, and it goes later by itself. Where this computer signs, its button
+    /// is held till the internet is back, and each such button on the page is made in the one place that holds it.
+    #[test]
+    fn the_button_for_a_higher_limit_is_held_with_no_internet() {
+        let this = include_str!("usage.rs");
+        let code = &this[..this.rfind("#[cfg(test)]").unwrap()];
+        let gate = &code[code.find("\nfn raise_or_gate(").unwrap()..];
+        let gate = &gate[..gate.find("\n}\n").unwrap()];
+        let signs = gate.find("crate::key_approval::can_sign(").unwrap();
+        let held = gate
+            .find("return crate::internet::held(&ctx.w, button)")
+            .unwrap();
+        assert!(signs < held);
+        assert_eq!(
+            gate.matches("return ").count(),
+            1,
+            "one way out where it signs, and it's held"
+        );
+        // Every press that raises has its button from there.
+        let raises = code.matches(".raise(").count();
+        assert!(raises > 0, "nothing raises a limit here any more");
+        assert_eq!(code.matches("&raise_or_gate(ctx, ").count(), raises);
+    }
+
     use super::*;
 
     fn cloud(manages_billing: bool) -> UsageSource {
