@@ -170,8 +170,8 @@ struct Options {
     sample: bool,
     signed_in: bool,
     view_only: bool,
-    /// Drawn as with no internet, and never looked for.
-    no_internet: bool,
+    /// As with no internet, for this many seconds.
+    no_internet: Option<u64>,
     /// With `--view-only`: a computer already added with the phone.
     paired: bool,
     home: Option<String>,
@@ -304,7 +304,7 @@ struct Options {
     link: Option<String>,
 }
 
-const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]] [--no-internet]
+const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]] [--no-internet seconds]
      [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|welcome-ticked|welcome-waiting|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-first-card|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|first:<page>|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
@@ -403,7 +403,13 @@ fn options() -> Result<Options, String> {
             "--sample" => o.sample = true,
             "--signed-in" => o.signed_in = true,
             "--view-only" => o.view_only = true,
-            "--no-internet" => o.no_internet = true,
+            "--no-internet" => {
+                o.no_internet = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "--no-internet takes a number of seconds")?,
+                )
+            }
             "--paired" => o.paired = true,
             "--help" | "-h" => return Err(USAGE.into()),
             link if is_link(link) => o.link = Some(link.to_string()),
@@ -660,8 +666,8 @@ fn activate(app: &adw::Application, o: &Options) {
         return align_check::run(app, &file);
     }
     // A picture asks nobody whether there's internet.
-    if o.no_internet || o.screenshot.is_none() {
-        internet::start(o.no_internet);
+    if o.no_internet.is_some() || o.screenshot.is_none() {
+        internet::start(o.no_internet.map(std::time::Duration::from_secs));
     }
     let preferred = language::preferred_from_env();
     let redrawn = REDRAWN_FOR_LANGUAGE.with(|r| r.replace(false));

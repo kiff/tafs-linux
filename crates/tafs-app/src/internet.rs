@@ -32,10 +32,12 @@ pub fn on_change(tell: impl Fn() -> bool + 'static) {
     TOLD.with_borrow_mut(|t| t.push(Rc::new(tell)));
 }
 
-/// Looks from now on. `off`, for a picture: there's none, and nobody looks.
-pub fn start(off: bool) {
-    if off {
-        return say(false);
+/// Looks from now on. `off`, for a picture or a try: there's none, and nobody looks before that long.
+pub fn start(off: Option<Duration>) {
+    if let Some(off) = off {
+        say(false);
+        glib::timeout_add_local_once(off, || start(None));
+        return;
     }
     // The window is drawn anew for another language: one listener is enough.
     static ONCE: std::sync::Once = std::sync::Once::new();
