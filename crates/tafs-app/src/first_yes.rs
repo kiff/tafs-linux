@@ -88,6 +88,19 @@ pub fn card(
     );
 }
 
+/// What goes on once the pages closed; none for a yes while the internet is gone, since it may go as they're read.
+fn through(end: End, here: bool) -> Option<End> {
+    (here || !matches!(end, End::Approve)).then_some(end)
+}
+
+/// Why nothing was asked: "Approve works again when the internet is back."
+fn no_internet(w: &WordBook, parent: &gtk::Widget) {
+    let why = tafs_core::waiting::approve_off(false).and_then(|key| w.line(key).ok());
+    let said = adw::AlertDialog::new(None, why.as_deref());
+    said.add_response("ok", &w.line("common.ok").unwrap_or_default());
+    said.present(Some(parent));
+}
+
 /// Asks tafs cloud whether the page on the yes was read, and shows what comes before it when not.
 fn first(
     w: &Rc<WordBook>,
@@ -98,12 +111,24 @@ fn first(
     own: Option<gtk::Widget>,
     end: impl FnOnce(End) + 'static,
 ) {
+    // An approval never waits and never goes by itself: with no internet nothing is asked, and it's said.
+    if !crate::internet::here() {
+        no_internet(w, parent.upcast_ref());
+        return end(End::Back);
+    }
     if BUSY.with(|b| b.replace(true)) {
         return end(End::Back);
     }
-    let end = move |e| {
-        BUSY.with(|b| b.set(false));
-        end(e)
+    let end = {
+        let (w, parent) = (w.clone(), parent.clone().upcast::<gtk::Widget>());
+        move |e| {
+            BUSY.with(|b| b.set(false));
+            let now = through(e, crate::internet::here());
+            if now.is_none() {
+                no_internet(&w, &parent);
+            }
+            end(now.unwrap_or(End::Back))
+        }
     };
     if READ.with(|r| r.borrow().as_deref() == Some(token)) {
         return match own {
@@ -340,6 +365,23 @@ impl Sheet {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Attack: a yes given while the internet is gone, to go later or nowhere. Every yes passes `first`, which stops one before
+    /// the pages and after them.
+    #[test]
+    fn no_yes_goes_on_with_no_internet() {
+        assert!(through(End::Approve, false).is_none());
+        assert!(matches!(through(End::Approve, true), Some(End::Approve)));
+        assert!(matches!(through(End::Coach, false), Some(End::Coach)));
+        assert!(matches!(through(End::Back, false), Some(End::Back)));
+        let this = include_str!("first_yes.rs");
+        let first = &this[this.find("\nfn first(").unwrap()..];
+        let stop = first.find("if !crate::internet::here()").unwrap();
+        assert!(stop < first.find("BUSY.with(").unwrap());
+        assert!(first.contains("through(e, crate::internet::here())"));
+    }
+
     /// Attack: a yes asked of the key with no word of what it does. Each of the three ways a yes is
     /// signed here opens the key's sheet only from inside `before`.
     #[test]

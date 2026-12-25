@@ -1799,7 +1799,7 @@ fn raise_or_gate(ctx: &Ctx, button: &gtk::Button, offer: &tafs_core::usage::Offe
     };
     let kept = crate::store::load(chrono::Utc::now().timestamp());
     if ctx.mode() == Mode::Kiff && crate::key_approval::can_sign(kept.as_ref(), &act) {
-        return button.clone().upcast();
+        return crate::internet::held(&ctx.w, button).upcast();
     }
     crate::approval::gate(&ctx.w, ctx.mode(), button)
 }

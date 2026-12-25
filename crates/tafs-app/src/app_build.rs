@@ -324,6 +324,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(found, 7, "every agent of the app");
+        assert_eq!(found, 8, "every agent of the app");
     }
 }

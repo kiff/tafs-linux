@@ -377,11 +377,15 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         let approve = shown.asks.then(|| {
             let a = crate::widgets::primary(&act.asks_words(w));
             a.set_widget_name(&act.name("approval.on-phone", "coach-tools.give"));
-            a.set_sensitive(!shown.busy);
+            crate::internet::only_with(&a, !shown.busy);
             pressed(&a, b, w, act, languages, send);
             a
         });
+        let asks = approve.is_some();
         b.append(&answers(approve, act.decline()));
+        if asks {
+            b.append(&crate::internet::approve_line(w));
+        }
         return;
     }
     let panel = gtk::Box::new(gtk::Orientation::Horizontal, 14);

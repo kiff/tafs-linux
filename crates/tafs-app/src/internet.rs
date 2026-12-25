@@ -45,6 +45,58 @@ pub fn start(off: bool) {
     });
 }
 
+/// `button` can be pressed only while there's internet, and only where it could be anyway (`wanted`).
+pub fn only_with(button: &gtk::Button, wanted: bool) {
+    button.set_sensitive(wanted && here());
+    let button = button.downgrade();
+    on_change(move || match button.upgrade() {
+        Some(b) => {
+            b.set_sensitive(wanted && here());
+            true
+        }
+        None => false,
+    });
+}
+
+/// Under an Approve: that it works again when the internet is back, while there's none. An approval never waits and never goes
+/// by itself.
+pub fn approve_line(w: &tafs_core::words::WordBook) -> gtk::Label {
+    let words = tafs_core::waiting::approve_off(false).and_then(|key| w.line(key).ok());
+    let line = crate::widgets::text(&words.unwrap_or_default(), 13, 400, &["tafs-soft"]);
+    line.set_xalign(0.0);
+    line.set_widget_name("approval.offline");
+    line.set_visible(!here());
+    let weak = line.downgrade();
+    on_change(move || match weak.upgrade() {
+        Some(l) => {
+            l.set_visible(!here());
+            true
+        }
+        None => false,
+    });
+    line
+}
+
+/// `button`, an Approve of any sheet, held while there's no internet, with the line under it. The box around it is what's held, so
+/// the sheet's own say over its button stands.
+pub fn held(w: &tafs_core::words::WordBook, button: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let both = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let around = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    around.append(button);
+    around.set_sensitive(here());
+    both.append(&around);
+    both.append(&approve_line(w));
+    let around = around.downgrade();
+    on_change(move || match around.upgrade() {
+        Some(a) => {
+            a.set_sensitive(here());
+            true
+        }
+        None => false,
+    });
+    both
+}
+
 fn look() {
     if LOOKING.replace(true) {
         return;
