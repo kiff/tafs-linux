@@ -466,6 +466,16 @@ pub fn page(
     wire_composer(&page);
     {
         let p = Rc::downgrade(&page);
+        crate::internet::on_change(move || match p.upgrade() {
+            Some(p) => {
+                p.composer_state();
+                true
+            }
+            None => false,
+        });
+    }
+    {
+        let p = Rc::downgrade(&page);
         page.attach.on_change(Rc::new(move || {
             if let Some(p) = p.upgrade() {
                 p.composer_state();
@@ -2712,6 +2722,7 @@ impl Page {
 
     /// The box's placeholder and button: Stop while Coach works and nothing is written.
     fn composer_state(&self) {
+        self.composer.internet(&self.w, 0);
         let c = self.conv.borrow();
         let thinking = c.thinking();
         let Ok(ComposerLines {

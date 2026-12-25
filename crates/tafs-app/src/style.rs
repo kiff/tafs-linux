@@ -225,6 +225,7 @@ button.tafs-unsent-act.strong { color: @tafs_ink; font-weight: 600; }
 /* The composer: the bar on the background with a soft shadow above it (`barBackground`), the field on the panel with a 1-point edge, corners of 20;
    Send the coach colour, Stop the ink, each a 40-point circle. */
 .tafs-composer-bar { background-color: @tafs_background; box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.06); }
+.tafs-offline { background-color: @tafs_raised; border-radius: 10px; padding: 8px 12px; color: @tafs_ink; }
 .tafs-composer { background-color: @tafs_panel; border: 1px solid @tafs_line; border-radius: 20px; }
 textview.tafs-composer-text, textview.tafs-composer-text text { background: none; color: @tafs_ink; font-size: 16px; }
 .tafs-composer scrolledwindow { background: none; }

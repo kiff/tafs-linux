@@ -1074,6 +1074,16 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
     }
     {
         let p = Rc::downgrade(&page);
+        crate::internet::on_change(move || match p.upgrade() {
+            Some(p) => {
+                p.composer_state();
+                true
+            }
+            None => false,
+        });
+    }
+    {
+        let p = Rc::downgrade(&page);
         page.attach.on_change(Rc::new(move || {
             if let Some(p) = p.upgrade() {
                 p.composer_state();
@@ -2605,6 +2615,7 @@ impl Page {
     }
 
     fn composer_state(&self) {
+        self.composer.internet(&self.w, 0);
         // The sample's taf is never at work on its chat: no Stop, no steering.
         let thinking =
             self.chat.borrow().thinking() && !matches!(self.source, ChatSource::Sample { .. });
