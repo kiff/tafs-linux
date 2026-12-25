@@ -6,7 +6,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 ## v1.2.36
 
 - **A chat that couldn't be loaded is read again until it is,** 0, 5, 10, 20 and 40 seconds after the internet is back, Coach's and a taf's. It was tried once, and one miss left its error standing.
-- **What couldn't be read is said so,** where a page said that there was nothing: a taf shared with somebody read "Not shared", held calls or "Did this happen?" "Nothing is waiting.", a Record or a taf's Activity "Nothing yet.". Record and Activity have Try again.
+- **What couldn't be read is said so,** where a page said that there was nothing: a taf shared with somebody read "Not shared", held calls or "Did this happen?" "Nothing is waiting.", the Record "Nothing yet.". The Record has Try again, and is drawn anew once it was read.
 - **Before the account's first read ends, Needs you and Record show that they're reading.** "Nothing is waiting." stood there for some seconds at every start.
 - **"Running" is said only of a halt that was read.** The Halt screens began with it, and kept it when the read failed. The button can be pressed whatever is known.
 - **A request that ran out is drawn as over, on every kind of card:** tafs cloud's words, with no check, no Approve and no Try again. An answer that this version doesn't know, on a sign-in or a drive card, reads neither as done nor as the person's no.
