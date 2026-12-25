@@ -106,6 +106,9 @@ pub fn page(
         by_id.push((ask.id.clone(), panel.clone().upcast()));
         column.append(&panel);
     }
+    if n.reading {
+        column.append(&crate::widgets::reading());
+    }
     if let Some((nothing, hint)) = &n.empty {
         // Board 6, nothing waiting (`Illustration.nothingWaiting`), above its words.
         column.append(&crate::illustrations::nothing_waiting());

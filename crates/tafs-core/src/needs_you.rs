@@ -286,6 +286,8 @@ pub struct NeedsYouLines {
     pub held_unread: Option<String>,
     /// With nothing waiting: "Nothing is waiting." and its hint.
     pub empty: Option<(String, String)>,
+    /// The account isn't read yet: nobody knows whether anything waits.
+    pub reading: bool,
 }
 
 /// A taf as the cards name it: its key, name, initial and colour.
@@ -452,6 +454,7 @@ pub fn lines(
         card_units: vec![],
         knocks: vec![],
         held_unread: None,
+        reading: false,
         empty: held
             .is_empty()
             .then(|| -> Result<_, WordsError> {
@@ -578,6 +581,12 @@ pub fn with_unread(
     Ok(lines)
 }
 
+/// Before the account's first read ends: neither what waits nor that nothing does.
+pub fn not_read_yet(mut lines: NeedsYouLines) -> NeedsYouLines {
+    lines.reading = lines.empty.take().is_some();
+    lines
+}
+
 /// KIFF's held calls couldn't be read at all: `why`, in place of "Nothing is waiting.", which nobody knows then.
 pub fn with_none_read(
     mut lines: NeedsYouLines,
@@ -599,6 +608,16 @@ pub fn with_none_read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: the app has just been opened, and Needs you says that nothing is waiting before it asked anybody.
+    #[test]
+    fn before_the_first_read_nothing_waiting_isnt_said() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let empty = lines(&w, &[], &[], true, true, false, chrono::Local::now()).unwrap();
+        assert!(empty.empty.is_some() && !empty.reading);
+        let said = not_read_yet(empty);
+        assert!(said.empty.is_none() && said.reading);
+    }
 
     /// Attack: KIFF doesn't answer with the held calls, and Needs you says that nothing is waiting.
     #[test]

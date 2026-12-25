@@ -530,8 +530,8 @@ pub fn page(
                     .unwrap_or_default();
                 if days.is_empty() {
                     let chosen = now_filter != ActivityFilter::All;
-                    let words = crate::record::nothing(&w, unread.as_deref(), chosen);
-                    days_box.append(&text(&words, 15, 400, &["tafs-dim"]));
+                    let e = crate::record::nothing_box(&w, unread.as_deref(), chosen, 15);
+                    days_box.append(&e);
                 }
                 for day in days {
                     let h = gtk::Label::new(Some(&upper(&day.title)));

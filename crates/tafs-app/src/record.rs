@@ -24,6 +24,8 @@ pub struct RecordData {
     pub entries: Vec<Entry>,
     /// Why what happened couldn't be read, if it couldn't.
     pub unread: Option<String>,
+    /// Nothing is read yet: neither lines nor that there are none.
+    pub reading: bool,
     pub tafs: Vec<Taf>,
     /// `isWaiting`: whether a held line's call is still held.
     pub waiting: Rc<dyn Fn(&Entry) -> bool>,
@@ -49,6 +51,32 @@ pub fn nothing(w: &WordBook, unread: Option<&str>, chosen: bool) -> String {
         (None, true) => w.line("record.nothing_here"),
     }
     .unwrap_or_default()
+}
+
+/// [`nothing`] on its page: with Try again beside a Record that couldn't be read, which reads the account's lists anew. The
+/// page is drawn again with what comes.
+pub fn nothing_box(w: &WordBook, unread: Option<&str>, chosen: bool, size: u32) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.append(&text(&nothing(w, unread, chosen), size, 400, &["tafs-dim"]));
+    if unread.is_some() {
+        let again = crate::widgets::outline(&w.line("common.try_again").unwrap_or_default());
+        again.set_widget_name("record.try-again");
+        again.set_halign(gtk::Align::Start);
+        again.set_hexpand(false);
+        // A read that fails draws no page anew, so the button comes back by itself.
+        again.connect_clicked(|b| {
+            b.set_sensitive(false);
+            crate::shell::home_moved();
+            let b = b.downgrade();
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(10), move || {
+                if let Some(b) = b.upgrade() {
+                    b.set_sensitive(true);
+                }
+            });
+        });
+        b.append(&again);
+    }
+    b
 }
 
 /// Draws the chips and the days again, after a choice.
@@ -217,10 +245,11 @@ pub fn page(w: Rc<WordBook>, data: Rc<RecordData>, open_taf: Rc<dyn Fn(String)>)
                     list.append(&b);
                 }
             }
-            if shown.is_empty() {
+            if data.reading {
+                list.append(&crate::widgets::reading());
+            } else if shown.is_empty() {
                 let chosen = s.filter != Filter::All || s.taf.is_some();
-                let words = nothing(&w, data.unread.as_deref(), chosen);
-                let e = text(&words, 14, 400, &["tafs-dim"]);
+                let e = nothing_box(&w, data.unread.as_deref(), chosen, 14);
                 e.set_margin_top(8);
                 list.append(&e);
             }

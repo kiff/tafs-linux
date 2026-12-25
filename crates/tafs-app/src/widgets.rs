@@ -163,6 +163,15 @@ pub fn primary(label: &str) -> gtk::Button {
     b
 }
 
+/// While something is read for the first time: that it's being read, and nothing of what it will say.
+pub fn reading() -> gtk::Spinner {
+    let s = gtk::Spinner::new();
+    s.set_widget_name("reading");
+    s.set_halign(gtk::Align::Start);
+    s.start();
+    s
+}
+
 /// `OutlineButtonStyle`.
 pub fn outline(label: &str) -> gtk::Button {
     let b = gtk::Button::with_label(label);

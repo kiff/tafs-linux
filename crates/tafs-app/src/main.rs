@@ -1953,6 +1953,15 @@ impl App {
         });
     }
 
+    /// What's known of an account that hasn't been read: none where it was read, or where there's none to read (the sample, or
+    /// signed out). A page that would say that there's nothing asks here first.
+    fn unread(&self, mode: Mode, cloud: Option<&Cloud>) -> Option<Unread> {
+        if mode != Mode::Kiff || cloud.is_some() || self.kept.borrow().is_none() {
+            return None;
+        }
+        Some(unread_as(&self.words, self.unreachable.get().map(|u| u.0)))
+    }
+
     /// Home couldn't be read (`refreshFailed`): said quietly at the sidebar's foot, and read again
     /// a moment later, then less often, and no more after a few tries.
     fn unreachable_now(
@@ -2564,7 +2573,11 @@ impl App {
         };
         record::RecordData {
             entries,
-            unread: cloud.and_then(|c| c.activity_failed.clone()),
+            unread: match self.unread(mode, cloud) {
+                Some(Unread::Failed(why)) => Some(why),
+                _ => cloud.and_then(|c| c.activity_failed.clone()),
+            },
+            reading: self.unread(mode, cloud) == Some(Unread::Yet),
             tafs,
             waiting: Rc::new(move |e| !kiff || still_held.contains(&e.id)),
             search,
@@ -3142,7 +3155,14 @@ impl App {
                     tafs_core::needs_you::with_none_read(n, words, why)
                 })
                 .unwrap_or_else(|e| fail(e)),
-            None => needs_you,
+            None => match self.unread(mode, None) {
+                Some(Unread::Yet) => tafs_core::needs_you::not_read_yet(needs_you),
+                Some(Unread::Failed(why)) => {
+                    tafs_core::needs_you::with_none_read(needs_you, words, Some(&why))
+                        .unwrap_or_else(|e| fail(e))
+                }
+                None => needs_you,
+            },
         };
         // Knocks at the tafs' doors, in the tafs' own order, after the held calls.
         let needs_you = match &cloud {
@@ -3781,6 +3801,23 @@ fn read_contract(path: &str) -> Option<Home> {
 /// (`listedTafs`, `byRecent`); Your tafs those relevant now, and tafs cloud's count of what waits.
 /// Everything the window reads at tafs cloud and KIFF as the session (`refresh`): Home, KIFF's held
 /// calls and activity, the account, and the rest the screens draw. Blocking: off the main loop.
+/// An account that isn't read: still on its way, or not to be had, and why.
+#[derive(Debug, PartialEq)]
+enum Unread {
+    Yet,
+    Failed(String),
+}
+
+fn unread_as(w: &WordBook, failed: Option<tafs_core::sidebar::Unreachable>) -> Unread {
+    use tafs_core::{sidebar::Unreachable, signin::KiffError};
+    let why = match failed {
+        None => return Unread::Yet,
+        Some(Unreachable::Network) => KiffError::Offline,
+        Some(Unreachable::Error) => KiffError::Unreadable,
+    };
+    Unread::Failed(why.words(w).unwrap_or_default())
+}
+
 /// Why KIFF gave no list, of held calls or of what happened, if it gave none that `reads`. A 403 is an answer: this person has
 /// none to see. A 401 signs this computer out, as anywhere.
 fn list_failed(
@@ -4621,6 +4658,35 @@ mod tests {
         assert!(main.contains("unproven_failed = list_failed(&answer,"));
         let page = include_str!("needs_you.rs");
         assert!(page.contains("if let Some(unread) = &n.held_unread {"));
+    }
+
+    /// Attack: "Nothing is waiting." and "Nothing yet." as the app opens, or with KIFF out of reach, where nobody asked or
+    /// nobody answered.
+    #[test]
+    fn an_account_not_read_yet_isnt_one_that_couldnt_be() {
+        use super::{unread_as, Unread};
+        use tafs_core::sidebar::Unreachable;
+        let w = tafs_core::words::WordBook::load(&tafs_core::words::WordBook::default_root(), "en")
+            .unwrap();
+        assert_eq!(unread_as(&w, None), Unread::Yet);
+        let offline = w.line("error.offline").unwrap();
+        assert_eq!(
+            unread_as(&w, Some(Unreachable::Network)),
+            Unread::Failed(offline.clone())
+        );
+        let Unread::Failed(ours) = unread_as(&w, Some(Unreachable::Error)) else {
+            panic!("it failed")
+        };
+        assert!(!ours.is_empty() && ours != offline);
+        // Both pages ask before they say that there's nothing.
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        assert!(
+            main.contains("Some(Unread::Yet) => tafs_core::needs_you::not_read_yet(needs_you),")
+        );
+        assert!(main.contains("reading: self.unread(mode, cloud) == Some(Unread::Yet),"));
+        assert!(include_str!("needs_you.rs").contains("if n.reading {"));
+        assert!(include_str!("record.rs").contains("if data.reading {"));
     }
 
     /// Attack: KIFF gives no list of held calls, and Needs you says that nothing is waiting. Each way that read can end is told
