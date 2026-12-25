@@ -1828,6 +1828,8 @@ pub struct UnsentLines {
     pub id: u64,
     /// It waits for the internet: a dashed edge, `note` and Don't send (`edit`), and no Retry.
     pub waits: bool,
+    /// The files it goes with.
+    pub files: Vec<crate::attach::Pending>,
     pub words: String,
     /// "Not sent · why", or "{taf} is halted" for an older tafs cloud's halt.
     pub note: String,
@@ -2336,6 +2338,7 @@ fn unsent(w: &WordBook, u: &Unsent, name: Option<&str>) -> Result<UnsentLines, W
         return Ok(UnsentLines {
             id: u.id,
             waits: false,
+            files: u.files.clone(),
             words: u.text.clone(),
             note: not_sent,
             halted: true,
@@ -2352,6 +2355,7 @@ fn unsent(w: &WordBook, u: &Unsent, name: Option<&str>) -> Result<UnsentLines, W
         return Ok(UnsentLines {
             id: u.id,
             waits: false,
+            files: u.files.clone(),
             words: u.text.clone(),
             note: w.get("coach.taf_halted", &[("taf", n)])?,
             halted: true,
@@ -2367,6 +2371,7 @@ fn unsent(w: &WordBook, u: &Unsent, name: Option<&str>) -> Result<UnsentLines, W
     Ok(UnsentLines {
         id: u.id,
         waits,
+        files: u.files.clone(),
         words: u.text.clone(),
         note: if waits {
             w.line("chat.queued.waiting")?

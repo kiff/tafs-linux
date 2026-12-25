@@ -43,6 +43,8 @@ pub struct Tray {
     /// The tray its files went to, once both turned out to be the same chat's: what's still going up
     /// ends there.
     joined: RefCell<Option<Rc<Tray>>>,
+    /// Its message waits for the internet: told when a file of it is up, or can't be.
+    told: RefCell<Option<Rc<dyn Fn()>>>,
     /// How its files go up, from the first that does: the words and the chat it's for.
     up: RefCell<Option<(Rc<WordBook>, Target)>>,
 }
@@ -83,6 +85,13 @@ fn watch_network() {
             if there {
                 network_back();
             }
+        });
+        // Where the system says nothing of it, tafs cloud's own answer does.
+        crate::internet::on_change(|| {
+            if crate::internet::here() {
+                network_back();
+            }
+            true
         });
     });
 }
@@ -163,7 +172,78 @@ impl Tray {
         if let Some(a) = shown_by {
             a.changed();
         }
+        let told = self.told.borrow().clone();
+        if let Some(told) = told {
+            told();
+        }
     }
+}
+
+thread_local! {
+    /// The files of each message that waits for the internet, by its `client_message_id`.
+    static WAITING: RefCell<std::collections::HashMap<String, Rc<Tray>>> = RefCell::default();
+}
+
+/// The waiting messages among `rows`, with their files as they are now. One whose file can't go up, with the internet there, no
+/// longer waits: it's kept as not sent, with why.
+pub fn waiting_now(rows: &mut [tafs_core::coach_send::Unsent]) {
+    for u in rows.iter_mut().filter(|u| !u.files.is_empty()) {
+        let tray = u
+            .client_id
+            .as_ref()
+            .and_then(|id| WAITING.with_borrow(|w| w.get(id).cloned()));
+        if let Some(tray) = tray {
+            let files = tray.now().files.borrow().clone();
+            u.files = files.files.clone();
+            if crate::internet::here() && !files.uploading() {
+                if let Some(why) = files.failed() {
+                    u.why = why.to_string();
+                    u.waits = tafs_core::coach_send::Waits::No;
+                }
+            }
+        }
+    }
+}
+
+/// `tell` hears each change of the files of the message `id`.
+pub fn tell_waiting(id: &str, tell: Rc<dyn Fn()>) {
+    if let Some(tray) = WAITING.with_borrow(|w| w.get(id).cloned()) {
+        *tray.told.borrow_mut() = Some(tell);
+    }
+}
+
+/// The message `id` went, or no longer waits: its files, for the box they go back to.
+pub fn waited(id: &str) -> Vec<Pending> {
+    let Some(tray) = WAITING.with_borrow_mut(|w| w.remove(id)) else {
+        return Vec::new();
+    };
+    tray.told.take();
+    let files = tray.files.take();
+    files.files
+}
+
+/// The files of a message whose words go back in the box: as they are now, or as it carried them.
+pub fn back_from(u: tafs_core::coach_send::Unsent) -> Vec<Pending> {
+    let now = u.client_id.as_deref().map(waited).unwrap_or_default();
+    if now.is_empty() {
+        u.files
+    } else {
+        now
+    }
+}
+
+/// `words` back in a box that holds `since`: before it, and nothing written goes.
+pub fn before(words: &str, since: &str) -> String {
+    match (words.trim().is_empty(), since.trim().is_empty()) {
+        (true, _) => since.to_string(),
+        (_, true) => words.to_string(),
+        _ => format!("{words}\n{since}"),
+    }
+}
+
+/// Signed out: no message waits any more.
+pub fn forget_waiting() {
+    WAITING.with_borrow_mut(|w| w.clear());
 }
 
 /// One chat's paperclip, tray and files.
@@ -507,6 +587,44 @@ impl Attach {
         composer.bar.prepend(&self.tray);
     }
 
+    /// Whether every file here can wait with its message: it's up, or it can go up later.
+    pub fn can_wait(&self) -> bool {
+        let held = self.held();
+        let files = held.files.borrow();
+        files
+            .files
+            .iter()
+            .all(|f| f.attachment().is_some() || f.kept.is_some())
+    }
+
+    /// The files here, to wait with the message `id`: out of the box, and going up by themselves once the internet is back.
+    pub fn wait_with(self: &Rc<Self>, id: &str, files: Vec<Pending>) {
+        if files.is_empty() {
+            return;
+        }
+        let tray = Rc::new(Tray::default());
+        tray.files.borrow_mut().files = files;
+        if let Some(t) = self.target.borrow().clone() {
+            tray.goes_up_by(&self.w, &t);
+        }
+        WAITING.with_borrow_mut(|w| w.insert(id.to_string(), tray.clone()));
+        if crate::internet::here() {
+            network_back();
+        }
+    }
+
+    /// Every file here, taken for a message that waits. One on its way up begins again: its try is lost with the internet.
+    pub fn take_all(self: &Rc<Self>) -> Vec<Pending> {
+        let mut files = std::mem::take(&mut self.held().files.borrow_mut().files);
+        for f in &mut files {
+            if f.state == State::Uploading {
+                f.state = State::Failed(self.w.line("error.offline").unwrap_or_default());
+            }
+        }
+        self.changed();
+        files
+    }
+
     /// The ready files, taken for the message being sent.
     pub fn take(self: &Rc<Self>) -> Vec<Pending> {
         let taken = self.held().files.borrow_mut().take();
@@ -516,7 +634,11 @@ impl Attach {
 
     /// The files a message didn't take, back in the tray.
     pub fn put_back(self: &Rc<Self>, taken: Vec<Pending>) {
-        self.held().files.borrow_mut().put_back(taken);
+        let held = self.held();
+        if let Some(t) = self.target.borrow().clone() {
+            held.goes_up_by(&self.w, &t);
+        }
+        held.files.borrow_mut().put_back(taken);
         self.changed();
     }
 
@@ -720,6 +842,23 @@ impl Attach {
         }
         self.changed();
     }
+}
+
+/// The files of a message that waits, in the chat above its words.
+pub fn waiting_files(files: &[Pending]) -> Option<gtk::Widget> {
+    if files.is_empty() {
+        return None;
+    }
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_halign(gtk::Align::End);
+    row.add_css_class("tafs-waits-files");
+    for f in files {
+        let icon = file_icon(&f.media_type, f.thumbnail.as_deref());
+        icon.set_tooltip_text(Some(&f.name));
+        icon.update_property(&[gtk::accessible::Property::Label(&f.name)]);
+        row.append(&icon);
+    }
+    Some(row.upcast())
 }
 
 /// `FileIcon`: a photo's thumbnail, else an icon for its kind, 36 points on a soft square.

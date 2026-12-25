@@ -218,6 +218,7 @@ entry.tafs-own-answer { background-color: @tafs_panel; border: 1px solid @tafs_c
   padding: 6px 14px; min-height: 32px; font-size: 15px; color: @tafs_ink; box-shadow: none; outline: none; }
 /* A message not sent, or held to go later: its bubble at 60%. */
 .tafs-unsent .tafs-owner-bubble { opacity: 0.6; }
+.tafs-waits-files { border: 1px dashed @tafs_soft; border-radius: 18px; padding: 8px; background-color: @tafs_panel; }
 .tafs-waits .tafs-owner-bubble { background-image: none; background-color: @tafs_panel; color: @tafs_ink; border: 1px dashed @tafs_soft; }
 button.tafs-unsent-act { background: none; border: none; box-shadow: none; padding: 0; min-height: 0; font-size: 14px; color: @tafs_soft; }
 /* A sheet's bar buttons (Close, Done, Cancel): the app's accent, as the iPad's toolbar tint. */

@@ -755,6 +755,8 @@ pub struct UnsentLines {
     pub id: u64,
     /// It waits for the internet: a dashed edge, `note` and Don't send (`edit`), and no Retry.
     pub waits: bool,
+    /// The files it goes with.
+    pub files: Vec<crate::attach::Pending>,
     pub words: String,
     pub note: String,
     pub edit: Option<String>,
@@ -782,6 +784,7 @@ pub fn unsent(
             Ok(UnsentLines {
                 id: u.id,
                 waits,
+                files: u.files.clone(),
                 words: owner_words(w, thread, &u.text)?,
                 note: if waits {
                     w.line("chat.queued.waiting")?

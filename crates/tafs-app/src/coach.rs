@@ -172,6 +172,7 @@ pub fn set_draft(words: &str) {
 pub fn forget() {
     BOXES.with(|b| b.borrow_mut().forget());
     TRAYS.with(|t| t.borrow_mut().clear());
+    crate::attach::forget_waiting();
     BROUGHT.with(|b| b.borrow_mut().take());
 }
 
@@ -1572,9 +1573,22 @@ impl Page {
             return;
         }
         if self.waits() {
-            // A message with files stays whole in the box: its files can't go up yet.
-            if self.attach.held().is_empty() && !words.trim().is_empty() {
-                self.conv.borrow_mut().wait(&words, chrono::Utc::now());
+            if (!self.attach.held().is_empty() || !words.trim().is_empty())
+                && self.attach.can_wait()
+            {
+                let files = self.attach.take_all();
+                let now = chrono::Utc::now();
+                let id = {
+                    let mut c = self.conv.borrow_mut();
+                    let row = c.wait(&words, files.clone(), now);
+                    c.unsent
+                        .iter()
+                        .find(|u| u.id == row)
+                        .and_then(|u| u.client_id.clone())
+                };
+                if let Some(id) = id {
+                    self.attach.wait_with(&id, files);
+                }
                 self.set_draft("");
                 self.follow.set(true);
                 self.draw();
@@ -1668,18 +1682,49 @@ impl Page {
             && tafs_core::waiting::waits(crate::internet::here(), &c.unsent)
     }
 
+    /// The files of what waits, as they are now; each change of them draws the chat again.
+    fn look_at_waiting(self: &Rc<Self>) {
+        let mut c = self.conv.borrow_mut();
+        crate::attach::waiting_now(&mut c.unsent);
+        for id in c
+            .unsent
+            .iter()
+            .filter(|u| !u.files.is_empty())
+            .filter_map(|u| u.client_id.as_deref())
+        {
+            let p = Rc::downgrade(self);
+            crate::attach::tell_waiting(
+                id,
+                Rc::new(move || {
+                    if let Some(p) = p.upgrade() {
+                        p.draw();
+                    }
+                }),
+            );
+        }
+    }
+
     /// What waited goes, once the internet is back and Coach is free. Looked at each time the chat is drawn.
     fn send_waiting(self: &Rc<Self>) {
         if !matches!(self.source, CoachSource::Cloud { .. }) {
             return;
         }
+        self.look_at_waiting();
         let next = self.conv.borrow_mut().next_waiting(crate::internet::here());
         let Some(message) = next else { return };
+        let gone = message.client_id.as_deref().map(crate::attach::waited);
+        let files = message.attachments().unwrap_or_default();
         let from = self.at.get();
-        let submit = self
-            .conv
-            .borrow_mut()
-            .submit(&message.text, chrono::Utc::now());
+        let submit = if files.is_empty() {
+            self.conv
+                .borrow_mut()
+                .submit(&message.text, chrono::Utc::now())
+        } else {
+            self.conv
+                .borrow_mut()
+                .deliver_with(&message.text, files, chrono::Utc::now())
+                .map_or(Submit::Stay, Submit::Send)
+        };
         self.conv.borrow_mut().same_message(None);
         self.follow.set(true);
         self.draw();
@@ -1695,6 +1740,7 @@ impl Page {
             // Not taken: its words are its person's again, in the box, and nothing tries them by itself.
             if !taken {
                 give_back(from, &message.text, tried);
+                tray_of(from).put_back(gone.unwrap_or_default());
                 if same_box(from, p.at.get()) {
                     p.show_box();
                 }
@@ -2769,9 +2815,14 @@ impl Page {
 
     /// Edit (`editUnsent`): out of the thread, its words back in the box.
     fn edit(self: &Rc<Self>, id: u64) {
-        let words = self.conv.borrow_mut().edit(id, &self.w);
+        let (words, files) = {
+            let mut c = self.conv.borrow_mut();
+            let row = c.unsent.iter().find(|u| u.id == id).cloned();
+            (c.edit(id, &self.w), row.map(crate::attach::back_from))
+        };
+        self.attach.put_back(files.unwrap_or_default());
         if let Some(words) = words {
-            self.set_draft(&words);
+            self.set_draft(&crate::attach::before(&words, &self.draft()));
             self.composer.view.grab_focus();
         }
         self.draw();
@@ -2811,6 +2862,11 @@ impl Page {
             .set_visible(!improving && c.setup.is_some());
         let (ready, held) = if files_wait {
             (false, None)
+        } else if self.waits() {
+            (
+                !self.attach.held().is_empty() && self.attach.can_wait(),
+                None,
+            )
         } else {
             self.attach.send_state(&send, thinking)
         };
@@ -4045,6 +4101,10 @@ fn unsent(page: &Rc<Page>, u: &UnsentLines, busy: bool) -> gtk::Widget {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let b = owner(&u.words, None, false);
     b.add_css_class(if u.waits { "tafs-waits" } else { "tafs-unsent" });
+    if let Some(files) = crate::attach::waiting_files(&u.files) {
+        v.append(&files);
+    }
+    b.set_visible(!u.words.is_empty());
     v.append(&b);
     unsent_menu(&v, &u.copy, &u.text, &u.delete, {
         let (p, id) = (Rc::downgrade(page), u.id);
