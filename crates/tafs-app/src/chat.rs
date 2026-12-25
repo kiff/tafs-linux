@@ -438,7 +438,9 @@ pub fn composer(whose: Whose) -> Composer {
     let offline_words = text("", 13, 400, &[]);
     offline_words.set_hexpand(true);
     offline.append(&offline_words);
-    bar.append(&offline);
+    // The line and the box are one piece of the bar: a taf's chat holds that piece to the chat's width.
+    let both = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    both.append(&offline);
     let field = gtk::Box::new(gtk::Orientation::Vertical, 4);
     field.add_css_class("tafs-composer");
     field.set_margin_start(12);
@@ -500,7 +502,8 @@ pub fn composer(whose: Whose) -> Composer {
     row.append(&send);
     row.append(&stop);
     field.append(&row);
-    bar.append(&field);
+    both.append(&field);
+    bar.append(&both);
     Composer {
         bar,
         offline,

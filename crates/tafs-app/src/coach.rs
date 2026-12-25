@@ -469,6 +469,7 @@ pub fn page(
         crate::internet::on_change(move || match p.upgrade() {
             Some(p) => {
                 p.composer_state();
+                p.send_waiting();
                 true
             }
             None => false,
@@ -1570,6 +1571,16 @@ impl Page {
             self.start_talking();
             return;
         }
+        if self.waits() {
+            // A message with files stays whole in the box: its files can't go up yet.
+            if self.attach.held().is_empty() && !words.trim().is_empty() {
+                self.conv.borrow_mut().wait(&words, chrono::Utc::now());
+                self.set_draft("");
+                self.follow.set(true);
+                self.draw();
+            }
+            return;
+        }
         // Where the words and files are from: back there if the message doesn't go.
         let (from, held) = (self.at.get(), self.attach.held());
         // A message with files goes as a message of its own (`deliverSetup(text, files:)`);
@@ -1646,6 +1657,49 @@ impl Page {
                 });
             }
         }
+    }
+
+    /// Whether what's written now waits for the internet. An improvement's first message doesn't: it has no id of its own.
+    fn waits(&self) -> bool {
+        let c = self.conv.borrow();
+        matches!(self.source, CoachSource::Cloud { .. })
+            && c.setup.is_some()
+            && c.improving.is_none()
+            && tafs_core::waiting::waits(crate::internet::here(), &c.unsent)
+    }
+
+    /// What waited goes, once the internet is back and Coach is free. Looked at each time the chat is drawn.
+    fn send_waiting(self: &Rc<Self>) {
+        if !matches!(self.source, CoachSource::Cloud { .. }) {
+            return;
+        }
+        let next = self.conv.borrow_mut().next_waiting(crate::internet::here());
+        let Some(message) = next else { return };
+        let from = self.at.get();
+        let submit = self
+            .conv
+            .borrow_mut()
+            .submit(&message.text, chrono::Utc::now());
+        self.conv.borrow_mut().same_message(None);
+        self.follow.set(true);
+        self.draw();
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            let (taken, tried) = match submit {
+                Submit::Send(d) => {
+                    let tried = came_back(&d);
+                    (p.deliver(d, from).await, Some(tried))
+                }
+                _ => (false, None),
+            };
+            // Not taken: its words are its person's again, in the box, and nothing tries them by itself.
+            if !taken {
+                give_back(from, &message.text, tried);
+                if same_box(from, p.at.get()) {
+                    p.show_box();
+                }
+            }
+        });
     }
 
     /// `deliverSetupOnce`'s send, from box `from`: true once the message is taken (sent, or kept on
@@ -1782,6 +1836,9 @@ impl Page {
             }
             Err(why) => {
                 self.conv.borrow_mut().not_sent(&d, &why, None, None, now);
+                if !crate::internet::here() && improving.is_none() {
+                    self.conv.borrow_mut().cut_off();
+                }
                 true
             }
         };
@@ -2722,7 +2779,10 @@ impl Page {
 
     /// The box's placeholder and button: Stop while Coach works and nothing is written.
     fn composer_state(&self) {
-        self.composer.internet(&self.w, 0);
+        self.composer.internet(
+            &self.w,
+            tafs_core::waiting::count(&self.conv.borrow().unsent),
+        );
         let c = self.conv.borrow();
         let thinking = c.thinking();
         let Ok(ComposerLines {
@@ -3057,6 +3117,14 @@ impl Page {
 
     /// Draws what the conversation holds now, unless it's what's drawn already.
     fn draw(self: &Rc<Self>) {
+        {
+            let p = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(p) = p.upgrade() {
+                    p.send_waiting();
+                }
+            });
+        }
         self.name_box();
         self.composer_state();
         let c = self.conv.borrow();
@@ -3976,7 +4044,7 @@ pub(crate) fn unsent_menu(
 fn unsent(page: &Rc<Page>, u: &UnsentLines, busy: bool) -> gtk::Widget {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let b = owner(&u.words, None, false);
-    b.add_css_class("tafs-unsent");
+    b.add_css_class(if u.waits { "tafs-waits" } else { "tafs-unsent" });
     v.append(&b);
     unsent_menu(&v, &u.copy, &u.text, &u.delete, {
         let (p, id) = (Rc::downgrade(page), u.id);
@@ -3999,8 +4067,15 @@ fn unsent(page: &Rc<Page>, u: &UnsentLines, busy: bool) -> gtk::Widget {
     m.add_css_class("tafs-no");
     m.set_valign(gtk::Align::Start);
     m.set_accessible_role(gtk::AccessibleRole::Presentation);
-    h.append(&m);
-    let note = text(&u.note, 13, 400, &["tafs-no"]);
+    if !u.waits {
+        h.append(&m);
+    }
+    let note = text(
+        &u.note,
+        13,
+        400,
+        &[if u.waits { "tafs-dim" } else { "tafs-no" }],
+    );
     note.set_xalign(1.0);
     note.set_justify(gtk::Justification::Right);
     h.append(&note);
@@ -4033,6 +4108,7 @@ fn unsent(page: &Rc<Page>, u: &UnsentLines, busy: bool) -> gtk::Widget {
         row.append(&b);
     }
     let retry = link(&u.retry, u.resume.is_none());
+    retry.set_visible(!u.waits);
     retry.set_sensitive(!busy);
     let p = Rc::downgrade(page);
     retry.connect_clicked(move |_| {

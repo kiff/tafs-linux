@@ -1077,6 +1077,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         crate::internet::on_change(move || match p.upgrade() {
             Some(p) => {
                 p.composer_state();
+                p.send_waiting();
                 true
             }
             None => false,
@@ -1528,6 +1529,16 @@ impl Page {
     /// Send: what's in the box.
     fn send(self: &Rc<Self>) {
         let words = self.composer.draft();
+        if self.waits() && !tafs_core::coach_send::too_long(&words) {
+            // A message with files stays whole in the box: its files can't go up yet.
+            if self.attach.held().is_empty() && !words.trim().is_empty() {
+                self.chat.borrow_mut().wait(&words, chrono::Utc::now());
+                self.composer.set_draft("");
+                self.follow.set(true);
+                self.draw();
+            }
+            return;
+        }
         // A message with files goes as a message of its own.
         let taken = self.attach.take();
         if !taken.is_empty() {
@@ -1620,6 +1631,50 @@ impl Page {
                 });
             }
         }
+    }
+
+    /// Whether this chat's messages can wait: tafs cloud's own, and no trial's, whose messages have no id of their own.
+    fn may_wait(&self) -> bool {
+        matches!(self.source, ChatSource::Cloud { .. }) && !self.taf.trial
+    }
+
+    /// Whether what's written now waits for the internet.
+    fn waits(&self) -> bool {
+        self.may_wait()
+            && tafs_core::waiting::waits(crate::internet::here(), &self.chat.borrow().unsent)
+    }
+
+    /// What waited goes, once the internet is back and the taf is free. Looked at each time the chat is drawn.
+    fn send_waiting(self: &Rc<Self>) {
+        if !self.may_wait() || !self.sends() {
+            return;
+        }
+        let next = self.chat.borrow_mut().next_waiting(crate::internet::here());
+        let Some(message) = next else { return };
+        let submit = self
+            .chat
+            .borrow_mut()
+            .submit(&self.w, &message.text, chrono::Utc::now())
+            .unwrap_or(Submit::Stay);
+        self.follow.set(true);
+        self.draw();
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            let taken = match submit {
+                Submit::Send(d) => p.deliver(d).await,
+                _ => false,
+            };
+            // Not taken: its words are its person's again, in the box, and nothing tries them by itself.
+            if !taken {
+                let since = p.composer.draft();
+                let words = if since.trim().is_empty() {
+                    message.text
+                } else {
+                    format!("{}\n{since}", message.text)
+                };
+                p.composer.set_draft(&words);
+            }
+        });
     }
 
     /// `deliverChatOnce`'s send: true once the message is taken (sent, or kept as not sent).
@@ -2615,7 +2670,10 @@ impl Page {
     }
 
     fn composer_state(&self) {
-        self.composer.internet(&self.w, 0);
+        self.composer.internet(
+            &self.w,
+            tafs_core::waiting::count(&self.chat.borrow().unsent),
+        );
         // The sample's taf is never at work on its chat: no Stop, no steering.
         let thinking =
             self.chat.borrow().thinking() && !matches!(self.source, ChatSource::Sample { .. });
@@ -2633,6 +2691,14 @@ impl Page {
 
     /// Draws what the chat holds now, unless it's what's drawn already.
     fn draw(self: &Rc<Self>) {
+        {
+            let p = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(p) = p.upgrade() {
+                    p.send_waiting();
+                }
+            });
+        }
         self.composer_state();
         self.talk_state();
         let told = self.on_drawn.borrow().clone();
@@ -3129,7 +3195,7 @@ impl Page {
     fn unsent(self: &Rc<Self>, u: &UnsentLines, busy: bool) -> gtk::Widget {
         let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
         let b = owner(&u.words, None, false);
-        b.add_css_class("tafs-unsent");
+        b.add_css_class(if u.waits { "tafs-waits" } else { "tafs-unsent" });
         v.append(&b);
         crate::coach::unsent_menu(&v, &u.copy, &u.words, &u.delete, {
             let (p, id) = (Rc::downgrade(self), u.id);
@@ -3152,8 +3218,15 @@ impl Page {
         m.add_css_class("tafs-no");
         m.set_valign(gtk::Align::Start);
         m.set_accessible_role(gtk::AccessibleRole::Presentation);
-        h.append(&m);
-        let note = text(&u.note, 13, 400, &["tafs-no"]);
+        if !u.waits {
+            h.append(&m);
+        }
+        let note = text(
+            &u.note,
+            13,
+            400,
+            &[if u.waits { "tafs-dim" } else { "tafs-no" }],
+        );
         note.set_xalign(1.0);
         note.set_justify(gtk::Justification::Right);
         h.append(&note);
