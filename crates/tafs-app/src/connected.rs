@@ -68,6 +68,74 @@ pub fn phone_art(size: i32) -> gtk::DrawingArea {
     })
 }
 
+/// The lines of a finger, `size` across, round (`x`, `y`), in one colour.
+fn finger(cr: &cairo::Context, x: f64, y: f64, size: f64, colour: u32) {
+    rgb(cr, colour, 1.0);
+    cr.set_line_width(size * 0.085);
+    cr.set_line_cap(cairo::LineCap::Round);
+    // Three ridges, open below, the outer ones longer on the left as a finger's are.
+    for (r, left, right) in [(0.44, 0.06, 0.02), (0.27, 0.34, 0.20), (0.10, 0.44, 0.36)] {
+        let r = size * r;
+        cr.new_path();
+        cr.move_to(x - r - size * 0.04 * left, y + size * left);
+        cr.line_to(x - r, y);
+        cr.arc(x, y, r, PI, 2.0 * PI);
+        cr.line_to(x + r - size * 0.05 * right, y + size * right);
+        let _ = cr.stroke();
+    }
+    cr.new_path();
+    cr.move_to(x - size * 0.42, y + size * 0.30);
+    cr.line_to(x - size * 0.46, y + size * 0.36);
+    let _ = cr.stroke();
+}
+
+/// The guide's first picture's badge: a finger's lines on a white disc.
+pub fn finger_art(size: i32) -> gtk::DrawingArea {
+    let s = f64::from(size);
+    area(size, size, move |cr| {
+        cr.arc(s / 2.0, s / 2.0, s * 0.48, 0.0, 2.0 * PI);
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        let _ = cr.fill();
+        finger(cr, s / 2.0, s * 0.46, s * 0.46, tone("amber_text"));
+    })
+}
+
+/// The guide's second picture: this computer, and the phone that reads a finger for it.
+pub fn computer_and_phone_art(height: i32) -> gtk::DrawingArea {
+    let h = f64::from(height);
+    area(height * 2, height, move |cr| {
+        let ink = tone("ink");
+        // The computer: its screen, then its base.
+        rounded(cr, h * 0.14, h * 0.26, h * 0.74, h * 0.50, h * 0.05);
+        rgb(cr, tone("panel"), 1.0);
+        let _ = cr.fill_preserve();
+        rgb(cr, ink, 1.0);
+        cr.set_line_width(h * 0.04);
+        let _ = cr.stroke();
+        rounded(cr, h * 0.04, h * 0.77, h * 0.94, h * 0.07, h * 0.03);
+        let _ = cr.fill();
+        // What goes from one to the other.
+        rgb(cr, tone("amber"), 1.0);
+        cr.set_line_width(h * 0.03);
+        cr.set_line_cap(cairo::LineCap::Round);
+        for i in 0..3 {
+            let x = h * (1.07 + 0.07 * f64::from(i));
+            cr.move_to(x, h * 0.46);
+            cr.line_to(x + h * 0.035, h * 0.51);
+            cr.line_to(x, h * 0.56);
+            let _ = cr.stroke();
+        }
+        // The phone.
+        rounded(cr, h * 1.38, h * 0.06, h * 0.50, h * 0.88, h * 0.08);
+        rgb(cr, tone("panel"), 1.0);
+        let _ = cr.fill_preserve();
+        rgb(cr, ink, 1.0);
+        cr.set_line_width(h * 0.04);
+        let _ = cr.stroke();
+        finger(cr, h * 1.63, h * 0.47, h * 0.22, tone("blue"));
+    })
+}
+
 /// A security key, touched: its body, the plug, and the ring round what's touched, on a white disc.
 pub fn key_art(size: i32) -> gtk::DrawingArea {
     let s = f64::from(size);

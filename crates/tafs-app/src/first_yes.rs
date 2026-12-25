@@ -23,6 +23,15 @@ thread_local! {
     static READ: RefCell<Option<String>> = const { RefCell::new(None) };
     /// A yes is on its way through here: a second click meanwhile opens nothing.
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// When somebody last went on from the page on the yes: the guide after it doesn't say the same again.
+    static WENT_ON: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+}
+
+/// Whether they read the page on the yes a moment ago, on their way to what they're approving now. Said once.
+pub fn just_read() -> bool {
+    WENT_ON
+        .take()
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
 }
 
 /// How the pages closed.
@@ -160,6 +169,7 @@ fn first(
         }
         show(&w, &parent, signer, own, yes_read, move |e| {
             if matches!(e, End::Approve) && !yes_read {
+                WENT_ON.set(Some(std::time::Instant::now()));
                 READ.with(|r| *r.borrow_mut() = Some(token.clone()));
                 drop(gio::spawn_blocking(move || {
                     crate::kiff::yes_read(&token, &languages)

@@ -265,6 +265,8 @@ type Hook = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 /// A pairing on screen: what it draws, and how to stop it (closing what holds it).
 pub struct Pairing {
     pub root: gtk::Box,
+    /// In the guide, where its step's title and lines go, between the two codes.
+    pub middle: gtk::Box,
     attempt: Rc<RefCell<Arc<AtomicBool>>>,
     ui: Rc<Ui>,
     w: Rc<WordBook>,
@@ -291,6 +293,14 @@ impl Pairing {
     }
 }
 
+/// Where a pairing stands: alone in its dialog, as the sign-in's right half, or under the guide's own title and lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Alone,
+    Half,
+    Guide,
+}
+
 /// The pairing, started. Alone (`present`): the title, the QR, where to scan it, the check code,
 /// the wait. `embedded`: the sign-in's right half, as the Mac's `phoneHalf`: "Sign in with your phone",
 /// the QR, "Scan with tafs", then where to scan it, and the check code and the wait in its panel. `done` gets the kept session; whoever holds the pairing closes.
@@ -300,8 +310,9 @@ pub fn body(
     replaced: Option<KeptSession>,
     done: Rc<dyn Fn(KeptSession)>,
     preview: bool,
-    embedded: bool,
+    look: Look,
 ) -> Pairing {
+    let embedded = look == Look::Half;
     let l = {
         let w = w.clone();
         move |k: &str| w.line(k).unwrap_or_else(|e| panic!("{e}"))
@@ -313,6 +324,14 @@ pub fn body(
     content.set_margin_end(32);
     content.set_margin_top(if embedded { 32 } else { 12 });
     content.set_margin_bottom(32);
+    if look == Look::Guide {
+        // Its sheet has the edges.
+        for set in [gtk::Box::set_margin_start, gtk::Box::set_margin_end] {
+            set(&content, 0);
+        }
+        content.set_margin_top(0);
+        content.set_margin_bottom(0);
+    }
     let centred = |label: gtk::Label| {
         label.set_xalign(0.5);
         label.set_justify(gtk::Justification::Center);
@@ -346,6 +365,7 @@ pub fn body(
     let starting = gtk::Spinner::new();
     starting.set_halign(gtk::Align::Center);
     let check_line_label = text("", 13, 400, &["tafs-dim"]);
+    let middle = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
     if embedded {
         // The half's title beside its drawing, the QR on its white card, then how to scan it.
@@ -418,9 +438,25 @@ pub fn body(
         );
         title.set_xalign(0.5);
         title.set_justify(gtk::Justification::Center);
-        content.append(&title);
-        code_box.append(&qr);
-        code_box.append(&centred(text(&steps(), 14, 400, &["tafs-dim"])));
+        if look == Look::Alone {
+            content.append(&title);
+            code_box.append(&qr);
+            code_box.append(&centred(text(&steps(), 14, 400, &["tafs-dim"])));
+        } else {
+            // The guide's: the code to scan on its picture's ground, then the step's own title and lines (`middle`), which stay
+            // whatever becomes of the code, then the code to compare.
+            let ground = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            ground.add_css_class("tafs-first-picture");
+            ground.add_css_class("pairing_code");
+            ground.append(&qr);
+            code_box
+                .bind_property("visible", &ground, "visible")
+                .sync_create()
+                .build();
+            content.append(&ground);
+            content.append(&starting);
+            content.append(&middle);
+        }
         code_box.append(&centred(text(
             &w.get("pair.check_code_lead", &[("device", &device)])
                 .unwrap(),
@@ -435,7 +471,9 @@ pub fn body(
         wait_row.append(&text(&l("pair.waiting"), 14, 400, &["tafs-soft"]));
         code_box.append(&wait_row);
         content.append(&code_box);
-        content.append(&starting);
+        if look == Look::Alone {
+            content.append(&starting);
+        }
     }
     let note = centred(text("", 14, 400, &[]));
     content.append(&note);
@@ -652,6 +690,7 @@ pub fn body(
     }
     Pairing {
         root: content,
+        middle,
         attempt,
         ui,
         w,
@@ -816,7 +855,7 @@ pub fn present(
         replaced,
         close_and_done,
         preview,
-        false,
+        Look::Alone,
     ));
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_hscrollbar_policy(gtk::PolicyType::Never);

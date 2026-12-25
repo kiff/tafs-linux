@@ -35,6 +35,7 @@ mod fido_key;
 mod files;
 mod first_yes;
 mod fold;
+mod guide;
 mod halt;
 mod illustrations;
 mod internet;
@@ -1281,7 +1282,23 @@ fn activate(app: &adw::Application, o: &Options) {
         (_, Some(kept)) => app_state.open_account(kept),
     }
 
+    // A phone added from the guide gives this computer a new session: this window takes it.
+    {
+        let me = Rc::downgrade(&app_state);
+        guide::on_added(Rc::new(move |kept| {
+            if let Some(me) = me.upgrade() {
+                me.added_by_guide(kept);
+            }
+        }));
+    }
     window.present();
+    // `--page guide:<step>`: the guide that adds a phone, at one step, for its picture.
+    if let Some(step) = o.page.as_deref().and_then(|p| p.strip_prefix("guide:")) {
+        let sheet = guide::drawn(&app_state.words, step, app_state.languages.clone());
+        if let Some(sheet) = sheet {
+            sheet.present(Some(&window));
+        }
+    }
     // `--page pin-sheet`: the security key's PIN sheet, for its screenshot. Its answers are
     // canned (five tries left; no key plugged in): no key is asked, nothing is signed.
     if matches!(o.page.as_deref(), Some("pin-sheet") | Some("pin-sheet-add")) {
@@ -1658,7 +1675,7 @@ impl App {
                     signed_in.clone(),
                     // A screenshot shows a code made here, never claimed.
                     me.screenshot,
-                    true,
+                    pairing::Look::Half,
                 );
                 let u = ui.clone();
                 p.connect_restarted(move || {
@@ -1782,6 +1799,20 @@ impl App {
             done,
             preview,
         );
+    }
+
+    /// A phone added from the guide: the account opens with its session, on what was open. No first pages: they've been here.
+    fn added_by_guide(self: &Rc<Self>, kept: KeptSession) {
+        app_sign_in::forget();
+        let open = self
+            .shell
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.selection.borrow().clone());
+        if let Some(open) = open {
+            *self.first.borrow_mut() = open;
+        }
+        self.open_account(kept);
     }
 
     /// Signed in just now, by KIFF or by pairing: the account opens, and the first two pages show

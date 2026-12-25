@@ -270,6 +270,13 @@ AVATARS
 .tafs-first-picture.taf { background-color: alpha(@tafs_amber, 0.18); }
 .tafs-first-picture.fingerprint { background-color: alpha(#FF4F7B, 0.16); }
 .tafs-first-picture.own_card { background-color: alpha(@tafs_amber, 0.18); }
+.tafs-first-picture.computer_and_phone { background-color: alpha(@tafs_blue, 0.12); }
+.tafs-first-picture.pairing_code { background-color: alpha(@tafs_amber, 0.10); }
+.tafs-first-picture.guide.fingerprint { background-color: alpha(@tafs_amber, 0.18); }
+.tafs-first-picture.guide.taf { background-color: alpha(#FF4F7B, 0.16); }
+.tafs-guide-dot { font-size: 9px; color: alpha(@tafs_ink, 0.22); }
+.tafs-guide-dot-here { font-size: 9px; color: @tafs_amber; }
+.tafs-guide-number { background-color: @tafs_amber; color: white; border-radius: 12px; min-width: 24px; min-height: 24px; font-size: 13px; font-weight: 700; }
 .tafs-first-picture.chat { background-color: alpha(@tafs_blue, 0.12); }
 .tafs-first-said { border-radius: 16px; padding: 10px 14px; }
 .tafs-first-said.coach { background-color: @tafs_panel; }
