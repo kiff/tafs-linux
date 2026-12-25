@@ -114,6 +114,8 @@ struct Cloud {
     held_failed: Option<String>,
     /// Why KIFF's activity couldn't be read: an empty Record doesn't say then that nothing happened.
     activity_failed: Option<String>,
+    /// Why "Did this happen?" couldn't be read.
+    unproven_failed: Option<String>,
     /// The account's connections from planque, as this computer read them.
     grants: Vec<tafs_core::connections::Grant>,
     /// The KIFF account (`GET /v1/me`), once read.
@@ -1125,6 +1127,7 @@ fn activate(app: &adw::Application, o: &Options) {
             held_unread: 0,
             held_failed: None,
             activity_failed: None,
+            unproven_failed: None,
             // A screenshot reads no connection from planque.
             grants: vec![],
             account: o.me.as_deref().map(|path| {
@@ -3133,7 +3136,10 @@ impl App {
         let needs_you = match &cloud {
             Some(c) => tafs_core::needs_you::with_unread(needs_you, words, c.held_unread)
                 .and_then(|n| {
-                    tafs_core::needs_you::with_none_read(n, words, c.held_failed.as_deref())
+                    // What did come is shown as it is: only an empty page would say that nothing waits.
+                    let unproven = c.unproven_failed.as_deref().filter(|_| n.empty.is_some());
+                    let why = c.held_failed.as_deref().or(unproven);
+                    tafs_core::needs_you::with_none_read(n, words, why)
                 })
                 .unwrap_or_else(|e| fail(e)),
             None => needs_you,
@@ -3885,9 +3891,13 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     }
     let account = me.and_then(|a| Account::read(&a).ok());
     // "Did this happen?", only for someone who may answer holds (`loadUnproven`).
-    // None read, none shown; a 401 there signs this computer out as anywhere.
+    // One that couldn't be read is kept with why; a 401 there signs this computer out as anywhere.
+    let mut unproven_failed = None;
     let unproven = if account.as_ref().is_none_or(|a| a.allows("holds.answer")) {
-        match kiff::did_this_happen(token, languages) {
+        let answer = kiff::did_this_happen(token, languages);
+        unproven_failed = list_failed(&answer, |b| tafs_core::unproven::read_unproven(b).is_some())
+            .map(|e| e.words(words).unwrap_or_default());
+        match answer {
             Ok(a) if signed_out(&a) => return Read::SignedOut,
             Ok(a) if a.status == 200 => {
                 tafs_core::unproven::read_unproven(&a.body).unwrap_or_default()
@@ -3961,6 +3971,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         held_unread,
         held_failed,
         activity_failed,
+        unproven_failed,
         account,
         activity,
         call_refs,
@@ -4604,6 +4615,10 @@ mod tests {
         assert!(main.contains("(read.calls, read.unread)"));
         assert!(main.contains("        held_unread,\n"));
         assert!(main.contains("tafs_core::needs_you::with_unread(needs_you, words, c.held_unread)"));
+        // Nor with either list that couldn't be read at all: the held calls', or "Did this happen?"'s.
+        assert!(main.contains("let why = c.held_failed.as_deref().or(unproven);"));
+        assert!(main.contains("tafs_core::needs_you::with_none_read(n, words, why)"));
+        assert!(main.contains("unproven_failed = list_failed(&answer,"));
         let page = include_str!("needs_you.rs");
         assert!(page.contains("if let Some(unread) = &n.held_unread {"));
     }
