@@ -4,6 +4,7 @@
 
 use chrono::{DateTime, Utc};
 
+use crate::attach::Pending;
 use crate::coach_send::{new_message_id, too_long, Unsent, Waits};
 
 /// The one quiet line above a chat's box while there's no internet, by its words' key.
@@ -31,7 +32,7 @@ pub fn waits(here: bool, rows: &[Unsent]) -> bool {
 }
 
 /// A row for `text`, written with no internet. Its id is its own from the start, so however often it's tried it's one message.
-pub fn row(id: u64, text: &str, now: DateTime<Utc>) -> Unsent {
+pub fn row(id: u64, text: &str, files: Vec<Pending>, now: DateTime<Utc>) -> Unsent {
     Unsent {
         id,
         text: text.trim().into(),
@@ -42,23 +43,26 @@ pub fn row(id: u64, text: &str, now: DateTime<Utc>) -> Unsent {
         busy: false,
         client_id: Some(new_message_id()),
         waits: Waits::Written,
+        files,
     }
 }
 
 /// The next to go, out of `rows`: the first that waits, with those after it that fit beside it, under the first's id, since
-/// one sent behind another would find a run at work. One tried before goes as it was: tafs cloud may have it under its id.
+/// one sent behind another would find a run at work. One tried before goes as it was: tafs cloud may have it under its id. One with
+/// files goes alone, and only once they're all up: what's written after it waits with it.
 pub fn next(here: bool, rows: &mut Vec<Unsent>) -> Option<Unsent> {
     if !here {
         return None;
     }
     let first = rows.iter().position(|u| u.waits != Waits::No)?;
+    rows[first].attachments()?;
     let mut whole = rows.remove(first);
-    while whole.waits == Waits::Written {
+    while whole.waits == Waits::Written && whole.files.is_empty() {
         let Some(at) = rows.iter().position(|u| u.waits != Waits::No) else {
             break;
         };
         let text = format!("{}\n{}", whole.text, rows[at].text);
-        if rows[at].waits == Waits::Tried || too_long(&text) {
+        if rows[at].waits == Waits::Tried || !rows[at].files.is_empty() || too_long(&text) {
             break;
         }
         rows.remove(at);
@@ -79,7 +83,7 @@ mod tests {
         texts
             .iter()
             .zip(1..)
-            .map(|(t, n)| row(n, t, at(n as i64)))
+            .map(|(t, n)| row(n, t, vec![], at(n as i64)))
             .collect()
     }
 
@@ -128,6 +132,33 @@ mod tests {
         assert_eq!(next(true, &mut r).unwrap().text, "then this\nand this");
         let mut r = rows(&["first", "cut off"]);
         r[1].waits = Waits::Tried;
+        assert_eq!(next(true, &mut r).unwrap().text, "first");
+    }
+
+    #[test]
+    fn a_photo_goes_with_its_message_once_its_up_and_nothing_overtakes_it() {
+        let up = Pending::up(&crate::coach::Attachment {
+            id: "att1".into(),
+            kind: "image".into(),
+            media_type: "image/jpeg".into(),
+            name: "lunch.jpg".into(),
+            size: 3,
+        });
+        let mut going = up.clone();
+        going.state = crate::attach::State::Uploading;
+        let mut r = rows(&["Lunch on Friday", "and this"]);
+        r[0].files = vec![up.clone(), going];
+        assert_eq!(next(true, &mut r), None);
+        assert_eq!(count(&r), 2);
+        r[0].files = vec![up.clone()];
+        let m = next(true, &mut r).unwrap();
+        assert_eq!(
+            (m.text.as_str(), m.attachments().unwrap()[0].id.as_str()),
+            ("Lunch on Friday", "att1")
+        );
+        assert_eq!(next(true, &mut r).unwrap().text, "and this");
+        let mut r = rows(&["first", "with a photo"]);
+        r[1].files = vec![up];
         assert_eq!(next(true, &mut r).unwrap().text, "first");
     }
 

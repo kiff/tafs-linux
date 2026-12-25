@@ -617,6 +617,7 @@ impl TafChat {
             busy,
             client_id: None,
             waits: crate::coach_send::Waits::No,
+            files: Vec::new(),
         });
     }
 
@@ -1137,6 +1138,9 @@ impl TafChat {
         self.sending = false;
         self.drop_local(&d.local);
         self.keep_unsent(&d.text, why, halted, None, busy, now);
+        if let Some(u) = self.unsent.last_mut() {
+            u.files = d.files.iter().map(crate::attach::Pending::up).collect();
+        }
         // Retry keeps the id only where tafs cloud may have taken it (`retry_keeps_id`).
         if crate::coach_send::retry_keeps_id(answered) {
             self.unsent_id(&d.client_id);
@@ -1248,16 +1252,29 @@ impl TafChat {
     }
 
     /// Written with no internet, or behind what waits for it: kept in the chat, and it goes by itself ([`crate::waiting`]).
-    pub fn wait(&mut self, text: &str, now: DateTime<Utc>) {
+    pub fn wait(
+        &mut self,
+        text: &str,
+        files: Vec<crate::attach::Pending>,
+        now: DateTime<Utc>,
+    ) -> u64 {
         self.next_unsent += 1;
         let id = self.next_unsent;
-        self.unsent.push(crate::waiting::row(id, text, now));
+        self.unsent.push(crate::waiting::row(id, text, files, now));
+        id
     }
 
     /// The message just kept as not sent was cut off by the internet going: it goes again by itself, under its id.
     pub fn cut_off(&mut self) {
         if let Some(u) = self.unsent.last_mut().filter(|u| u.client_id.is_some()) {
             u.waits = crate::coach_send::Waits::Tried;
+        }
+    }
+
+    /// Where a waiting message's files are now, as they go up.
+    pub fn files_now(&mut self, id: u64, files: &[crate::attach::Pending]) {
+        if let Some(u) = self.unsent.iter_mut().find(|u| u.id == id) {
+            u.files = files.to_vec();
         }
     }
 

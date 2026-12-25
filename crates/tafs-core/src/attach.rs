@@ -349,6 +349,19 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// A file that's up already, as a message that didn't go carried it.
+    pub fn up(a: &Attachment) -> Pending {
+        Pending {
+            id: next_id(),
+            name: a.name.clone(),
+            media_type: a.media_type.clone(),
+            thumbnail: None,
+            state: State::Ready(a.clone()),
+            kept: None,
+            once_more: false,
+        }
+    }
+
     pub fn attachment(&self) -> Option<&Attachment> {
         match &self.state {
             State::Ready(a) => Some(a),
