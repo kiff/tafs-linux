@@ -14,6 +14,12 @@ use tafs_core::words::WordBook;
 use crate::widgets::{primary, text};
 
 type Added = Rc<dyn Fn(KeptSession)>;
+/// Hears the line that says where a request went.
+pub type Told = Rc<dyn Fn(String)>;
+/// Sends what wanted a yes, once the phone is there.
+pub type GoOn = Rc<dyn Fn(Told)>;
+/// The step on screen, drawn.
+type Draw = Rc<dyn Fn()>;
 
 thread_local! {
     /// The window's own: the account opened with the new session, where the person was.
@@ -173,7 +179,7 @@ pub fn open(
     parent: &impl IsA<gtk::Widget>,
     languages: Vec<&'static str>,
     read_just_now: bool,
-    go_on: Rc<dyn Fn(Rc<dyn Fn(String)>)>,
+    go_on: GoOn,
     last: Rc<dyn Fn()>,
 ) {
     // Over the window and not over the card that asked: the account is drawn anew under it.
@@ -186,7 +192,7 @@ pub fn open(
     let at = Rc::new(Cell::new(0));
     let pairing: Rc<RefCell<Option<crate::pairing::Pairing>>> = Rc::default();
     let went = Rc::new(RefCell::new(None::<String>));
-    let draw: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    let draw: Rc<RefCell<Option<Draw>>> = Rc::default();
     let again = {
         let draw = Rc::downgrade(&draw);
         move || {

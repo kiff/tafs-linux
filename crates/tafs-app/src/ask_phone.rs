@@ -718,7 +718,7 @@ fn add_a_phone(
     };
     let now = {
         let (w, call) = (w.clone(), call.clone());
-        Rc::new(move |told: Rc<dyn Fn(String)>| {
+        Rc::new(move |told: crate::guide::Told| {
             glib::spawn_future_local(goes_on(w.clone(), call.clone(), told));
         })
     };
@@ -748,7 +748,7 @@ fn place_of(call: &str) -> Option<Place> {
 
 /// The phone is there: what wanted a yes is asked of it, from its card as the account drew it anew. The one from before isn't
 /// used, since what it reads afterwards it reads with a session that has ended. `told` hears where it went, once KIFF took it.
-async fn goes_on(w: Rc<WordBook>, call: String, told: Rc<dyn Fn(String)>) {
+async fn goes_on(w: Rc<WordBook>, call: String, told: crate::guide::Told) {
     const LOOK: Duration = Duration::from_millis(250);
     let mut place = None;
     for _ in 0..80 {
