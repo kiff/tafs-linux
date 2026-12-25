@@ -546,12 +546,18 @@ pub enum Refused {
     /// about kept changing). It can ask again an hour after the first of them.
     StaleCapped,
     /// `429 asks_wait`: this computer was paired by no phone, and its person declined or didn't answer the ask before. When it can
-    /// ask again (`retry_at`), in seconds.
+    /// ask again (`retry_at`), as a time says it: the whole minute at which KIFF takes it, in seconds.
     TooSoon(i64),
     /// `503 ask_unavailable`: try again.
     Unavailable,
     /// Anything else.
     Other,
+}
+
+/// The first whole minute that isn't before `at`, in seconds: "at 17:01" said of 17:01:30 would be refused again at 17:01.
+fn whole_minute<T: chrono::TimeZone>(at: &chrono::DateTime<T>) -> i64 {
+    let nanos = i64::from(at.timestamp_subsec_nanos() > 0);
+    (at.timestamp() + nanos + 59).div_euclid(60) * 60
 }
 
 impl Refused {
@@ -579,7 +585,7 @@ impl Refused {
             (429, Some("asks_stale")) => Refused::StaleCapped,
             (429, Some("asks_wait")) => text("retry_at")
                 .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-                .map_or(Refused::Other, |t| Refused::TooSoon(t.timestamp())),
+                .map_or(Refused::Other, |t| Refused::TooSoon(whole_minute(&t))),
             (503, _) => Refused::Unavailable,
             _ => Refused::Other,
         }

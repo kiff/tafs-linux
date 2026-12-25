@@ -231,8 +231,8 @@ fn signed_by_the_device_key_over_the_asks_own_post() {
 
 #[test]
 fn any_session_with_a_device_key_asks_and_kiff_says_which_phone() {
-    // Who may ask is the pairing's approved_by, whatever the mode: KIFF answers 403
-    // no_phone_to_ask when no phone paired this computer.
+    // Whatever the mode, and paired or not: which phone is asked is KIFF's to say, the one that paired this computer or its person's
+    // own, and 403 no_phone_to_ask when there's none.
     let key = DeviceKey::generate().to_kept();
     for mode in [
         ApprovalMode::Phone,
@@ -1700,6 +1700,20 @@ fn asked_again_too_soon_says_when_it_can() {
         .to_utc();
     let refused = read(json!({"error": "asks_wait", "retry_at": until, "detail": "x"}));
     assert_eq!(refused, Refused::TooSoon(at.timestamp()));
+    // Between two minutes it's the later one: at the minute that's said, KIFF takes it.
+    for (said, minutes) in [
+        ("17:09:00Z", 9),
+        ("17:09:00.5Z", 10),
+        ("17:09:01Z", 10),
+        ("17:09:59.9Z", 10),
+        ("17:10:00+00:00", 10),
+    ] {
+        let read = read(json!({"error": "asks_wait", "retry_at": format!("2026-12-15T{said}")}));
+        let hour = chrono::DateTime::parse_from_rfc3339("2026-12-15T17:00:00Z")
+            .unwrap()
+            .timestamp();
+        assert_eq!(read, Refused::TooSoon(hour + minutes * 60), "{said}");
+    }
     // No time, or none that can be read: nothing is promised.
     for body in [
         json!({"error": "asks_wait"}),

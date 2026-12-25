@@ -10,9 +10,6 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **Asked again too soon, it says when it can:** "Your phone was asked a moment ago. You can ask again at 18:10." (KIFF's `asks_wait`). It read as anything else that went wrong.
 - **No answer in time isn't the end of a card in Coach's chat.** The phone has that chat too, and a yes to the card there still counts, so the computer says that it's there and can be answered.
 - **A halt and a last run name their day** when it wasn't today: "Since Mon, Dec 21 at 18:05". An hour alone read as today's.
-
-## v1.2.32
-
 - **"Approved" is said of what was done.** A yes on the phone is of the signature, and the act runs after it. Where KIFF says what it came to (`came_to`), the computer says it's being finished, that it wasn't done, or that nobody knows; it reads on until then, and no new ask is offered by itself. Where KIFF doesn't say it, all is as before.
 - **A phone that's signed out is named, with what to do.** KIFF's `no_phone_to_ask` with the phone's name is said as "You're signed out of tafs on Pixel 9. Sign in there again, then ask again.", with Ask again beside it. It read as "This device can't approve".
 - **The message box shows its first line** as a longer message is written. The text moved before its box had grown, and nothing laid it out again until the next letter.
