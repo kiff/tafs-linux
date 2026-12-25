@@ -379,7 +379,7 @@ critical key. Those cards keep the can't-approve line where those buttons go, an
 connection's card that isn't asked.
 
 **The phone asked for a connection's approve** (3.1, as the Mac's and Windows'): where this computer
-can't approve a connection's card, a session that may ask its phone (`asks::may_ask`: paired, with
+can't approve a connection's card, a session that may ask its phone (`asks::may_ask`: with
 a tenant and a device key) gets Approve (`approval.approve`) in the can't-approve line's place
 (`ask_phone::grant_box`). It sends KIFF planque's approve of the card's grant as an ask
 (`POST /v1/me/asks`), signed by the device key with nothing asked of the person, since the ask
