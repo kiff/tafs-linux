@@ -1587,7 +1587,7 @@ fn screen_page(title: &str) -> gtk::Box {
 
 /// Why this computer is view-only, for the notice beside the sidebar.
 pub enum ViewOnly {
-    /// Signed in in the browser: it can be added with the phone. The function opens the pairing.
+    /// Signed in in the browser: it asks its person's phone, and can be added with it too. The function opens the pairing.
     CanPair(Rc<dyn Fn()>),
     /// Added with the phone already: its key is in software, so it still approves nothing, and
     /// approvals go to the phone. No button: pairing again can't lift it (as tafs-macos
@@ -1595,9 +1595,13 @@ pub enum ViewOnly {
     Paired,
 }
 
-/// This computer is view-only (the pairing words): before it's paired, "It can't approve until you
-/// add it with your phone." and Add this computer; once paired, "This computer can't sign
-/// approvals itself. Approve on your phone, or with a passkey." and nothing to press.
+/// What a view-only computer can't do, and where it's done instead. One line however it signed in: one that nobody paired asks
+/// its person's own phone too (`asks::may_ask`), so it's never told that it has to be added first. The notice is there only while
+/// this computer approves nothing, so it offers no passkey.
+const VIEW_ONLY_LEAD: &str = "pair.asks_phone_only";
+
+/// This computer is view-only: "This computer can't sign approvals itself. Approve on your phone.", with Add
+/// this computer before it's paired, and nothing to press once it is.
 fn view_only_notice(w: &WordBook, why: ViewOnly) -> gtk::Box {
     let device = w.line("device.linux").unwrap_or_default();
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 16);
@@ -1610,12 +1614,9 @@ fn view_only_notice(w: &WordBook, why: ViewOnly) -> gtk::Box {
         600,
         &["tafs-ink"],
     ));
-    let lead_key = match why {
-        ViewOnly::CanPair(_) => "pair.view_only.lead",
-        ViewOnly::Paired => "pair.added_passkey",
-    };
     let lead = text(
-        &w.get(lead_key, &[("device", &device)]).unwrap_or_default(),
+        &w.get(VIEW_ONLY_LEAD, &[("device", &device)])
+            .unwrap_or_default(),
         13,
         400,
         &["tafs-soft"],

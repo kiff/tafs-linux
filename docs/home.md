@@ -85,7 +85,7 @@ page is `crates/tafs-app/src/overview.rs`.
     today of 10", "€23,760 left this week of €25,000"; a use KIFF couldn't read shows the limit
     and "use unavailable", never zero. "–" with no Card.
   - **LAST RESULT** (13, soft, two lines at most, `lastResult`): the first line of its latest
-    run's report with its `**` and `#` dropped, else that run's error, else "Last ran at 09:00",
+    run's report with its `**` and `#` dropped, else that run's error, else "Last ran at 09:00" (on another day "Last ran on Mon, Dec 21 at 09:00"),
     else "Nothing yet"; "–" for a taf tafs cloud doesn't run, as the sample's.
   - Every cell of a line opens its taf; a screen reader reads the line as one ("Deploys, Waiting
     for you · …, 9 calls left today of 10, –"), and Enter on it opens it.
@@ -200,13 +200,14 @@ held. `--signed-in` draws it with the account's items, as the reference set's `o
 ## The view-only notice
 
 When KIFF says the session is view-only, the screen beside the sidebar opens with "View only":
-"This computer shows your tafs, Needs you and the Record. It can't approve until you add it with
-your phone." and **Add this computer**, which opens the [pairing](pairing.md).
+"This computer can't sign approvals itself. Approve on your phone."
+(`pair.asks_phone_only`). It says so however the computer signed in: one signed in through the browser, which nobody paired, asks
+its person's own phone, and KIFF says which (`asks::may_ask`). That phone says that the computer isn't paired with it, and has
+"This wasn't me".
 
-Once the computer is paired, it's still view-only (its key is in software, and KIFF lets a
-software key approve nothing), so pairing again can't lift it. The notice then says "This computer
-can't sign approvals itself. Approve on your phone, or with a passkey." (`pair.added_passkey`) and
-has no button, as tafs-macos #90 does on macOS 12. The kept session says it was
+Before it's paired there's **Add this computer** too, which opens the [pairing](pairing.md). Once it is, it's still view-only
+(its key is in software, and KIFF lets a software key approve nothing), so pairing again can't lift it, and there's no button,
+as tafs-macos #90 does on macOS 12. The kept session says it was
 paired (`KeptSession.paired`); a session kept before that reads as not paired.
 
 ## The order

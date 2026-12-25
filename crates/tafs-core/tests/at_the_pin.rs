@@ -29,7 +29,7 @@ const LINES: &[(&str, &[&str])] = &[
     ("device.linux", &[]),
     ("pair.device_name_of", &["name"]),
     ("pair.view_only.title", &[]),
-    ("pair.view_only.lead", &["device"]),
+    ("pair.asks_phone_only", &["device"]),
     ("pair.view_only.add", &["device"]),
     ("home.overview.title", &[]),
     ("home.overview.subtitle", &[]),
@@ -329,6 +329,7 @@ const LINES: &[(&str, &[&str])] = &[
     ),
     ("card.until_ends", &["ends"]),
     ("people.last_ran", &["time"]),
+    ("people.last_ran_day", &["date", "time"]),
     ("overview.nothing_yet", &[]),
     ("card.hero.left_of_note", &["window", "limit", "note"]),
     ("card.hero.use_unavailable_note", &["label", "note"]),
@@ -840,29 +841,102 @@ fn the_overview_reads_in_every_language_and_with_no_tafs() {
 fn last_result_reads_the_report_first() {
     use tafs_core::overview::{last_result, CloudRun};
     let w = book("en");
-    assert_eq!(last_result(&w, None).unwrap(), "–");
+    let at = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    let (ran_at, now) = (at("2026-12-21T09:00:00Z"), at("2026-12-21T11:00:00Z"));
+    assert_eq!(last_result(&w, None, &now).unwrap(), "–");
     let report = CloudRun {
         report: Some("\n  ## **Refunded** 3 orders\nmore".into()),
         error: None,
-        last_run: Some("09:00".into()),
+        last_run: Some(ran_at),
     };
-    assert_eq!(last_result(&w, Some(&report)).unwrap(), "Refunded 3 orders");
+    assert_eq!(
+        last_result(&w, Some(&report), &now).unwrap(),
+        "Refunded 3 orders"
+    );
     let failed = CloudRun {
         report: Some("  \n".into()),
         error: Some("Stripe timed out".into()),
         last_run: None,
     };
-    assert_eq!(last_result(&w, Some(&failed)).unwrap(), "Stripe timed out");
+    assert_eq!(
+        last_result(&w, Some(&failed), &now).unwrap(),
+        "Stripe timed out"
+    );
+    let time = tafs_core::account_time::short_time("en", &ran_at);
     let ran = CloudRun {
         report: None,
         error: None,
-        last_run: Some("09:00".into()),
+        last_run: Some(ran_at),
     };
-    assert_eq!(last_result(&w, Some(&ran)).unwrap(), "Last ran at 09:00");
     assert_eq!(
-        last_result(&w, Some(&CloudRun::default())).unwrap(),
+        last_result(&w, Some(&ran), &now).unwrap(),
+        format!("Last ran at {time}")
+    );
+    // Days ago, it names its day.
+    let later = at("2026-12-24T08:00:00Z");
+    assert_eq!(
+        last_result(&w, Some(&ran), &later).unwrap(),
+        format!("Last ran on Mon, Dec 21 at {time}")
+    );
+    assert_eq!(
+        last_result(&w, Some(&CloudRun::default()), &now).unwrap(),
         "Nothing yet"
     );
+}
+
+/// Attack: a taf halted on Monday, or that ran last week, is opened on Thursday, and its page says an hour alone: it reads as
+/// today's. Each hour around midnight takes the line of the day it falls on, in every language.
+#[test]
+fn a_moment_that_isnt_todays_names_its_day() {
+    use tafs_core::account_time::{day, said, short_time};
+    use tafs_core::halt::{explanation, read};
+    let at = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    let halted_at = "2026-12-21T09:05:00Z";
+    let halt = read(
+        serde_json::json!({"halt": {"state": "halted", "halted_at": halted_at,
+        "runtime": true, "kiff": true, "planque": true, "account": false}})
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    let w = book("en");
+    let time = short_time("en", &at(halted_at));
+    for (now, line) in [
+        (
+            "2026-12-21T11:00:00Z",
+            format!("Since {time}. Resuming starts only new work."),
+        ),
+        (
+            "2026-12-24T08:00:00Z",
+            format!("Since Mon, Dec 21 at {time}. Resuming starts only new work."),
+        ),
+        (
+            "2027-01-04T08:00:00Z",
+            format!("Since Mon, Dec 21, 2026 at {time}. Resuming starts only new work."),
+        ),
+    ] {
+        assert_eq!(explanation(&w, &halt, false, at(now)).unwrap(), line);
+    }
+    let now = at("2026-12-24T12:00:00Z");
+    for lang in ["en", "fr", "de", "ja", "ar", "bn", "pt-BR"] {
+        let w = book(lang);
+        for hours in 0..40 {
+            let then = now - chrono::Duration::hours(hours);
+            for (today, other) in [
+                ("people.last_ran", "people.last_ran_day"),
+                ("halt.explain.halted_since", "halt.explain.halted_since_day"),
+            ] {
+                let line = said(&w, (today, other), &then, &now).unwrap();
+                let alone = w.get(today, &[("time", &short_time(lang, &then))]).unwrap();
+                assert_eq!(
+                    line == alone,
+                    day(&then) == day(&now),
+                    "{lang}, {hours} h ago: {line}"
+                );
+                assert!(line.contains(&short_time(lang, &then)), "{lang}: {line}");
+            }
+        }
+    }
 }
 
 #[test]

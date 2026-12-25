@@ -2910,8 +2910,8 @@ impl App {
             _ => None,
         });
         let (model, screens) = self.screens(mode, view_only, cloud);
-        // View-only: before it's paired, the notice's "Add this computer" pairs it, replacing the
-        // session it has; once paired, the notice says approvals go to the phone.
+        // View-only: the notice says approvals go to the phone, and before it's paired its "Add this computer" pairs it, replacing
+        // the session it has.
         let paired = self.paired || self.kept.borrow().as_ref().is_some_and(|kept| kept.paired);
         let add = view_only.then(|| {
             if paired {

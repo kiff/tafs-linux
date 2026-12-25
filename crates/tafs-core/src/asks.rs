@@ -374,11 +374,11 @@ impl Ask {
     }
 }
 
-/// Whether this session may ask its phone: a paired computer, with a tenant and a device key to
-/// sign the ask, whatever its mode. Who may ask is KIFF's: the phone that paired this computer (the
-/// pairing's `approved_by`), or `403 no_phone_to_ask`.
+/// Whether this session may ask a phone: any with a tenant and a device key to sign the ask, whatever its mode and however it
+/// signed in. Who may ask, and which phone, is KIFF's alone: the one that paired this computer, or, for one signed in through
+/// the browser, its person's own; or `403 no_phone_to_ask`.
 pub fn may_ask(kept: &KeptSession) -> bool {
-    kept.paired && kept.tenant.as_deref().is_some_and(|t| !t.is_empty()) && kept.key().is_some()
+    kept.tenant.as_deref().is_some_and(|t| !t.is_empty()) && kept.key().is_some()
 }
 
 /// Where an ask is.
@@ -545,10 +545,19 @@ pub enum Refused {
     /// `429 asks_stale`: five of this computer's asks went stale within the hour (what it asked
     /// about kept changing). It can ask again an hour after the first of them.
     StaleCapped,
+    /// `429 asks_wait`: this computer was paired by no phone, and its person declined or didn't answer the ask before. When it can
+    /// ask again (`retry_at`), as a time says it: the whole minute at which KIFF takes it, in seconds.
+    TooSoon(i64),
     /// `503 ask_unavailable`: try again.
     Unavailable,
     /// Anything else.
     Other,
+}
+
+/// The first whole minute that isn't before `at`, in seconds: "at 17:01" said of 17:01:30 would be refused again at 17:01.
+fn whole_minute<T: chrono::TimeZone>(at: &chrono::DateTime<T>) -> i64 {
+    let nanos = i64::from(at.timestamp_subsec_nanos() > 0);
+    (at.timestamp() + nanos + 59).div_euclid(60) * 60
 }
 
 impl Refused {
@@ -574,6 +583,9 @@ impl Refused {
                 Some(on) => Refused::GoesOn(on),
             },
             (429, Some("asks_stale")) => Refused::StaleCapped,
+            (429, Some("asks_wait")) => text("retry_at")
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map_or(Refused::Other, |t| Refused::TooSoon(whole_minute(&t))),
             (503, _) => Refused::Unavailable,
             _ => Refused::Other,
         }
@@ -924,7 +936,7 @@ pub fn refused_key(refused: Refused) -> Option<&'static str> {
 /// The lines that name the phone (`{device}`), each with its own whole line for a phone KIFF sends
 /// no name for (`<key>_unnamed`, "your phone"), since the ask only goes to the phone this computer
 /// pairs with.
-const NAMES_PHONE: [&str; 10] = [
+const NAMES_PHONE: [&str; 11] = [
     "approval.phone_signed_out",
     "approval.sent_to_device",
     "approval.ask_approved_on",
@@ -933,6 +945,7 @@ const NAMES_PHONE: [&str; 10] = [
     "approval.ask_approved_unknown",
     "approval.ask_declined_on",
     "approval.ask_no_answer",
+    "approval.ask_no_answer_in_chat",
     "approval.ask_paused",
     "approval.ask_stale",
 ];
@@ -1040,6 +1053,34 @@ pub fn shown_act(
     }
 }
 
+/// Where an ask stands at `now`. Open past its end and the grace, no answer came, as KIFF's own expiry says it. A yes that's being
+/// carried out came.
+fn stands(asked: &Asked, now: chrono::DateTime<chrono::Utc>) -> Status {
+    if !asked.status.is_over() && asked.status != Status::Finishing && past_grace(asked, now) {
+        Status::Expired
+    } else {
+        asked.status
+    }
+}
+
+/// [`shown_for`] for a card in Coach's chat. The phone has that chat too, and its card there can still be answered once this
+/// computer's ask ran out: a yes to it counts, so the line doesn't say that nothing was approved.
+pub fn shown_card(
+    w: &WordBook,
+    ask: Option<&HeldAsk>,
+    now: chrono::DateTime<chrono::Utc>,
+    what: Option<&str>,
+) -> Shown {
+    let shown = shown_for(w, ask, now, what);
+    match ask {
+        Some(HeldAsk::Asked(asked)) if stands(asked, now) == Status::Expired => Shown {
+            line: phone_line(w, "approval.ask_no_answer_in_chat", &asked.phone_name),
+            ..shown
+        },
+        _ => shown,
+    }
+}
+
 /// [`shown`] for a button that asks with other words than "Approve once" (`what`, Coach's tools
 /// step's Give): the line when it didn't go through names it.
 pub fn shown_for(
@@ -1060,15 +1101,7 @@ pub fn shown_for(
             if asked.status == Status::Cancelled {
                 return asks;
             }
-            // Open past its end and the grace: no answer came, as KIFF's own expiry says it. A yes that's being carried out came.
-            let status = if !asked.status.is_over()
-                && asked.status != Status::Finishing
-                && past_grace(asked, now)
-            {
-                Status::Expired
-            } else {
-                asked.status
-            };
+            let status = stands(asked, now);
             if !status.is_over() && status != Status::Finishing {
                 return Shown {
                     line: phone_line(w, "approval.sent_to_device", phone),
@@ -1102,6 +1135,17 @@ pub fn shown_for(
         // Signed in there again, the same ask can go.
         Some(HeldAsk::Refused(Refused::PhoneSignedOut, phone)) => Shown {
             line: phone_line(w, "approval.phone_signed_out", phone),
+            ask_again: true,
+            decline: true,
+            in_place: true,
+            ..Shown::default()
+        },
+        // The same ask can go a little later. A press before that is refused as this one was, and says so again.
+        Some(HeldAsk::Refused(Refused::TooSoon(at), _)) => Shown {
+            line: chrono::DateTime::from_timestamp(*at, 0).and_then(|at| {
+                let time = crate::account_time::short_answer_by(w.language(), &at, &now);
+                w.get("approval.ask_too_soon", &[("time", &time)]).ok()
+            }),
             ask_again: true,
             decline: true,
             in_place: true,

@@ -362,7 +362,7 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         What::Act { act, .. } => asks::shown_act(w, ask.as_ref(), chrono::Utc::now(), act),
         What::Grant { .. } | What::Card { .. } => {
             let approve = w.line("approval.approve").ok();
-            asks::shown_for(w, ask.as_ref(), chrono::Utc::now(), approve.as_deref())
+            asks::shown_card(w, ask.as_ref(), chrono::Utc::now(), approve.as_deref())
         }
     };
     let line = shown.line.as_ref().map(|line| {

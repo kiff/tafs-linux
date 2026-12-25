@@ -52,7 +52,7 @@ fn home_reads_as_the_ipad_reads_it() {
     // place of its next run; its last result is when it last ran, else nothing yet.
     let o = overview::lines(
         &w,
-        &[home::overview_taf(w.language(), &rae)],
+        &[home::overview_taf(&rae)],
         &[],
         0,
         "",
@@ -504,7 +504,7 @@ fn a_tafs_runs_and_its_report_read_as_the_ipad_reads_them() {
         last_run: None,
     };
     assert_eq!(
-        overview::last_result(&en(), Some(&cloud)).unwrap(),
+        overview::last_result(&en(), Some(&cloud), &chrono::Utc::now()).unwrap(),
         "Evidence went on the disputes; one waits for you."
     );
 }
@@ -537,9 +537,12 @@ fn a_run_that_stopped_on_an_error_says_why_on_its_card() {
     let cloud = overview::CloudRun {
         report: Some(report.text),
         error: report.error,
-        last_run: Some("09:30".into()),
+        last_run: Some(chrono::Utc::now()),
     };
-    assert_eq!(overview::last_result(&en(), Some(&cloud)).unwrap(), why);
+    assert_eq!(
+        overview::last_result(&en(), Some(&cloud), &chrono::Utc::now()).unwrap(),
+        why
+    );
     // The newest that started ended with no error: none, and its answer stands.
     let answer = read_report(&contract("taf-run-report.json"))
         .expect("the report reads")
@@ -558,10 +561,10 @@ fn its_answer_comes_before_its_error() {
     let cloud = overview::CloudRun {
         report: Some("Done: 3 refunds".into()),
         error: Some("Stopped".into()),
-        last_run: Some("09:30".into()),
+        last_run: Some(chrono::Utc::now()),
     };
     assert_eq!(
-        overview::last_result(&en(), Some(&cloud)).unwrap(),
+        overview::last_result(&en(), Some(&cloud), &chrono::Utc::now()).unwrap(),
         "Done: 3 refunds"
     );
 }
@@ -1399,7 +1402,7 @@ fn homes_labels_on_the_overview() {
     assert!(rae.labels.is_empty(), "missing is none");
     let o = overview::lines(
         &w,
-        &[home::overview_taf(w.language(), &rae)],
+        &[home::overview_taf(&rae)],
         &[],
         0,
         "",
@@ -1425,7 +1428,7 @@ fn homes_labels_on_the_overview() {
     let tafs: Vec<_> = h
         .tafs
         .iter()
-        .map(|t| home::overview_taf(w.language(), &home::taf(&w, t).unwrap()))
+        .map(|t| home::overview_taf(&home::taf(&w, t).unwrap()))
         .collect();
     let o = overview::lines(&w, &tafs, &[], 0, "", chrono::Local::now()).unwrap();
     let o = overview::with_labels(&w, o, h.labels(), h.labels_all().as_deref(), None).unwrap();
@@ -1748,7 +1751,7 @@ fn a_taf_with_a_door_open_has_its_rim() {
     });
     assert_eq!(t.rim, rim);
     assert_eq!(home::row(&t).rim, rim);
-    assert_eq!(home::overview_taf(w.language(), &t).rim, rim);
+    assert_eq!(home::overview_taf(&t).rim, rim);
     // Another shape is no rim, and Home still reads.
     answer["tafs"][0]["avatar_rim"] = serde_json::json!("open");
     let h = Home::read(&serde_json::to_vec(&answer).unwrap()).unwrap();
@@ -2141,7 +2144,7 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
         assert_eq!(home::row(&t).face, face, "{state}");
         let o = overview::lines(
             &w,
-            &[home::overview_taf(w.language(), &t)],
+            &[home::overview_taf(&t)],
             &[],
             0,
             "",
@@ -2180,7 +2183,7 @@ fn a_tafs_row_shows_the_mascot_for_its_state() {
         );
         let o = overview::lines(
             &w,
-            &[home::overview_taf(w.language(), &t)],
+            &[home::overview_taf(&t)],
             &[],
             0,
             "",
@@ -2335,7 +2338,7 @@ fn a_held_call_s_answer_by_time_is_in_the_language_s_own_digits() {
     rae.key = "taf-rae".into();
     let o = overview::lines(
         &bn,
-        &[home::overview_taf(bn.language(), &rae)],
+        &[home::overview_taf(&rae)],
         std::slice::from_ref(&call),
         1,
         "",

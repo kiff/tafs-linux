@@ -1023,7 +1023,7 @@ pub fn relevant(t: &Taf, held: bool, now: DateTime<Local>) -> bool {
 }
 
 /// The Overview's line for a taf from Home.
-pub fn overview_taf(language: &str, t: &Taf) -> OverviewTaf {
+pub fn overview_taf(t: &Taf) -> OverviewTaf {
     OverviewTaf {
         rim: t.rim,
         key: t.key.clone(),
@@ -1042,12 +1042,10 @@ pub fn overview_taf(language: &str, t: &Taf) -> OverviewTaf {
             .card
             .clone()
             .filter(|c| c.total.is_some() || c.calls.is_some()),
-        cloud: t.cloud.then(|| CloudRun {
+        cloud: t.cloud.then_some(CloudRun {
             report: None,
             error: None,
-            last_run: t
-                .last_run
-                .map(|x| crate::account_time::short_time(language, &x)),
+            last_run: t.last_run,
         }),
         used_by: String::new(),
         labels: t.labels.clone(),
@@ -1236,10 +1234,7 @@ pub fn lists(
             (r, relevant(t, holds(t), at))
         })
         .collect();
-    let overview = ordered
-        .iter()
-        .map(|t| overview_taf(w.language(), t))
-        .collect();
+    let overview = ordered.iter().map(|t| overview_taf(t)).collect();
     // `sharedWithMe`: KIFF's answer says use without manage; no answer yet is not "shared".
     let shared = tafs
         .iter()

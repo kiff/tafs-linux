@@ -5,7 +5,7 @@
 
 use std::sync::RwLock;
 
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
 use chrono_tz::Tz;
 
 /// None: this computer's zone.
@@ -75,6 +75,23 @@ pub fn label<T: TimeZone>(at: &DateTime<T>) -> String {
 /// `zonedShortTime`: `short_time`, with the zone's short name when it isn't this computer's.
 pub fn zoned_short_time<T: TimeZone>(language: &str, at: &DateTime<T>) -> String {
     short_time(language, at) + &label(at)
+}
+
+/// A line about a moment that can be days old, in the account's zone: `today`'s, with the `{time}` alone, or `day`'s, with the
+/// `{date}` beside it (and its year, when that isn't this one). An hour alone reads as today's.
+pub fn said<T: TimeZone, U: TimeZone>(
+    w: &crate::words::WordBook,
+    (today, other_day): (&str, &str),
+    at: &DateTime<T>,
+    now: &DateTime<U>,
+) -> Result<String, crate::words::WordsError> {
+    let time = short_time(w.language(), at);
+    let (on, this) = (day(at), day(now));
+    if on == this {
+        return w.get(today, &[("time", &time)]);
+    }
+    let date = crate::chat_time::dated(w.language(), on, on.year() != this.year());
+    w.get(other_day, &[("date", &date), ("time", &time)])
 }
 
 /// The time a held call or a card waits until, for "answer by" (kiff/tafs docs/approvals.md): the time

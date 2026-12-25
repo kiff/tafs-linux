@@ -39,7 +39,8 @@ Beside the sidebar:
 - a panel with the taf's name (or "All your tafs") as an eyebrow, dim while running and red
   otherwise; the headline (Running, Halting…, Halted; 26 bold); and what it means (15, soft):
   "Halting stops it/your tafs until you resume…", "Nothing new starts…", or "Since 14:05.
-  Resuming starts only new work." in the account's zone;
+  Resuming starts only new work." in the account's zone, with its day when that isn't today
+  ("Since Mon, Dec 21 at 14:05.", `account_time::said`);
 - once it's halting or halted, **Who holds the halt**: each part with a check (green) or dots, and
   Done or Waiting; "Halted with all your tafs…" for a taf halted with the account;
 - **Halt now** (or **Halt all now**) in red, while it runs; while it's halting, a spinner,
