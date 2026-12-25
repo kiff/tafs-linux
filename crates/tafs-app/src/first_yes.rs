@@ -176,8 +176,18 @@ pub fn picture(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>) {
 }
 
 /// `--page coach-first-card`: the same with a taf's own Card before it.
-pub fn picture_card(w: &Rc<WordBook>, parent: &impl IsA<gtk::Widget>, own: gtk::Widget) {
-    show(w, parent, Signer::Key, Some(own), false, |_| {});
+/// `change`, as in [`card`]: Coach's box, so that where the keyboard goes can be tried by hand.
+pub fn picture_card(
+    w: &Rc<WordBook>,
+    parent: &impl IsA<gtk::Widget>,
+    own: gtk::Widget,
+    change: impl FnOnce() + 'static,
+) {
+    show(w, parent, Signer::Key, Some(own), false, |end| {
+        if matches!(end, End::Coach) {
+            change();
+        }
+    });
 }
 
 /// The pages in one sheet: the taf's `own` Card when there is one, then the yes when it isn't read.

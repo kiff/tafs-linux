@@ -4980,7 +4980,10 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
             let pg = page.clone();
             glib::idle_add_local_once(move || {
                 if let Some(root) = pg.composer.view.root() {
-                    crate::first_yes::picture_card(&pg.w, &root, own);
+                    let to = pg.clone();
+                    crate::first_yes::picture_card(&pg.w, &root, own, move || {
+                        to.composer.view.grab_focus();
+                    });
                 }
             });
         }
