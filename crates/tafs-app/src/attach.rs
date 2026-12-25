@@ -844,21 +844,26 @@ impl Attach {
     }
 }
 
-/// The files of a message that waits, in the chat above its words.
-pub fn waiting_files(files: &[Pending]) -> Option<gtk::Widget> {
+/// A kept message in the chat: its files above its words (`words`, drawn when `any`), in one frame.
+pub fn with_files(words: gtk::Widget, files: &[Pending], any: bool) -> gtk::Widget {
     if files.is_empty() {
-        return None;
+        return words;
     }
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.set_halign(gtk::Align::End);
-    row.add_css_class("tafs-waits-files");
     for f in files {
         let icon = file_icon(&f.media_type, f.thumbnail.as_deref());
         icon.set_tooltip_text(Some(&f.name));
         icon.update_property(&[gtk::accessible::Property::Label(&f.name)]);
         row.append(&icon);
     }
-    Some(row.upcast())
+    let both = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    both.set_halign(gtk::Align::End);
+    both.add_css_class("tafs-kept-files");
+    both.append(&row);
+    words.set_visible(any);
+    words.set_halign(gtk::Align::Start);
+    both.append(&words);
+    both.upcast()
 }
 
 /// `FileIcon`: a photo's thumbnail, else an icon for its kind, 36 points on a soft square.

@@ -4231,11 +4231,11 @@ fn unsent(page: &Rc<Page>, u: &UnsentLines, busy: bool) -> gtk::Widget {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let b = owner(&u.words, None, false);
     b.add_css_class(if u.waits { "tafs-waits" } else { "tafs-unsent" });
-    if let Some(files) = crate::attach::waiting_files(&u.files) {
-        v.append(&files);
-    }
-    b.set_visible(!u.words.is_empty());
-    v.append(&b);
+    v.append(&crate::attach::with_files(
+        b.upcast(),
+        &u.files,
+        !u.words.is_empty(),
+    ));
     unsent_menu(&v, &u.copy, &u.text, &u.delete, {
         let (p, id) = (Rc::downgrade(page), u.id);
         move || {
