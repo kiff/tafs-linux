@@ -134,7 +134,7 @@ pub fn sooner(left: std::time::Duration) -> bool {
 }
 
 /// `setupWaiting`: the card waiting for the owner, if any: the latest approval not answered, or a
-/// question or sign-in not answered or written past. One answered here isn't.
+/// question or sign-in not answered or written past. One answered here isn't, nor one that Coach drew again since.
 pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {
     let t = &c.thread;
     asks(t).into_iter().rev().find(|shown| {
@@ -143,7 +143,9 @@ pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {
             return false;
         }
         match card.kind {
-            Kind::Approval => card_state(t, card, None) == CardState::NeedsYou,
+            Kind::Approval => {
+                card_state(t, card, None) == CardState::NeedsYou && !t.replaced(&card.id)
+            }
             Kind::SignIn => {
                 card_state(t, card, None) == CardState::NeedsYou && !wrote_since(t, shown.first_at)
             }
@@ -272,9 +274,14 @@ impl SetupShape {
                 })
                 .collect()
         } else {
-            // No plan shown: what Coach asked of the owner, and where each stands.
+            // No plan shown: what Coach asked of the owner, and where each stands. A card Coach drew again is the step, and the
+            // one before it is history, unless it had its yes: then it was a step of its own.
             asks(thread)
                 .into_iter()
+                .filter(|ask| {
+                    let card = &ask.component;
+                    !thread.replaced(&card.id) || card_state(thread, card, None) == CardState::Done
+                })
                 .map(|ask| {
                     let card = &ask.component;
                     // planque's vendor isn't read here: the card's service stands for it.
@@ -564,6 +571,53 @@ mod tests {
             json!({"type": "approval", "id": "card", "title": "Refunds' Card",
                    "draft": "drf_1", "waits": "owner"}),
         )
+    }
+
+    /// Attack: Coach draws a card again for the same connection, the taf is then set up, and "Taking shape" counts both: "1 of 2"
+    /// for good on a taf that's ready. The four ways it goes, as the other apps have them.
+    #[test]
+    fn a_card_drawn_again_is_one_step() {
+        let one = |id: &str, seq: i64, answer: Option<&str>| {
+            let mut c = card(
+                id,
+                seq,
+                json!({"type": "approval", "id": id, "grant": "g1", "waits": "owner"}),
+            );
+            if let Some(a) = answer {
+                c["answer"] = json!({"state": "answered", "words": "x", "answer": a, "at": "2026-10-16T12:01:00.000Z"});
+            }
+            c
+        };
+        let w = book();
+        for (first, second, steps, waits) in [
+            (None, None, vec![StepState::NeedsYou], Some("again")),
+            (None, Some("approved"), vec![StepState::Done], None),
+            (
+                Some("declined"),
+                Some("approved"),
+                vec![StepState::Done],
+                None,
+            ),
+            (
+                Some("approved"),
+                None,
+                vec![StepState::Done, StepState::NeedsYou],
+                Some("again"),
+            ),
+        ] {
+            let c = conv(
+                json!([]),
+                json!([one("first", 5, first), one("again", 9, second)]),
+            );
+            let shape = SetupShape::new(&w, &c).unwrap();
+            let states: Vec<_> = shape.steps.iter().map(|s| s.state).collect();
+            assert_eq!(states, steps, "{first:?} {second:?}");
+            assert_eq!(
+                waiting(&c).map(|s| s.component.id.as_str()),
+                waits,
+                "{first:?} {second:?}"
+            );
+        }
     }
 
     /// Attack: a card stood for an hour, its person is back and presses here and there every five seconds, and each press

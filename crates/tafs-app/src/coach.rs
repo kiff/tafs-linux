@@ -2143,7 +2143,6 @@ impl Page {
         self.draw();
     }
 
-    /// The thread read now, after a read already going ends: what the stream recorded is in it.
     /// What this computer's phone said yes to on a card, while that's all that's known of it (`ask_phone::yes_on`).
     fn phones_yes(&self, id: &str) -> Option<tafs_core::coach_lines::GrantAsk> {
         let c = self.conv.borrow();
@@ -2156,10 +2155,24 @@ impl Page {
         crate::ask_phone::yes_on(card.component.grant.as_deref()?)
     }
 
-    fn yes_stands(&self, id: &str) -> bool {
-        self.phones_yes(id).is_some()
+    /// The same for a Card, a whole job's one card among them (`ask_phone::yes_on_card`): its draft, and the version asked.
+    fn cards_yes(&self, id: &str) -> Option<(String, String)> {
+        let c = self.conv.borrow();
+        let mut shown = c.thread.components.iter().rev();
+        let card = shown.find(|s| s.component.id == id)?;
+        if card.answer.is_some() {
+            return None;
+        }
+        let draft = card.component.draft.clone()?;
+        let version = crate::ask_phone::yes_on_card(&draft)?;
+        Some((draft, version))
     }
 
+    fn yes_stands(&self, id: &str) -> bool {
+        self.phones_yes(id).is_some() || self.cards_yes(id).is_some()
+    }
+
+    /// The thread read now, after a read already going ends: what the stream recorded is in it.
     async fn read_thread_now(self: &Rc<Self>) {
         while self.reading.get() {
             glib::timeout_future(std::time::Duration::from_millis(50)).await;
@@ -4776,6 +4789,7 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
             }
         }
     }
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     if let Some(change) = &k.change {
         let b = outline(change);
         b.set_halign(gtk::Align::Start);
@@ -4783,7 +4797,48 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
         b.connect_clicked(move |_| {
             page.composer.view.grab_focus();
         });
-        p.append(&b);
+        row.append(&b);
+        p.append(&row);
+    }
+    if let Some(yes) = &k.yes {
+        let slot = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let after: Rc<dyn Fn()> = {
+            let (page, taf) = (Rc::downgrade(page), yes.taf.clone());
+            Rc::new(move || {
+                let Some(p) = page.upgrade() else { return };
+                let taf = taf.clone();
+                glib::spawn_future_local(async move {
+                    p.read_knobs(vec![taf]).await;
+                    p.draw();
+                });
+            })
+        };
+        match crate::versions::yes_under_way(&page.w, &yes.taf, yes.version, after.clone()) {
+            Some(asked) => slot.append(&asked),
+            None => {
+                let b = primary(&yes.words);
+                b.set_hexpand(false);
+                b.set_widget_name("coach.change-yes");
+                let (w, slot, n) = (page.w.clone(), slot.clone(), yes.version);
+                let taf = crate::versions::VersionsTaf {
+                    id: yes.taf.clone(),
+                    name: yes.name.clone(),
+                    chat: versions_chat(&page.source),
+                };
+                b.connect_clicked(move |b| {
+                    crate::versions::yes_on_card(
+                        w.clone(),
+                        taf.clone(),
+                        n,
+                        b,
+                        &slot,
+                        after.clone(),
+                    );
+                });
+                row.append(&b);
+            }
+        }
+        p.append(&slot);
     }
     if let Some(g) = &k.gate {
         p.append(&crate::approval::not_ready(g));
@@ -5469,7 +5524,15 @@ enum Tap {
 /// The taf's own Card this computer can't sign: a session that may ask its phone asks it for exactly
 /// the version drawn, in the gate's place.
 fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
-    let step = a.card_on_phone.as_ref()?;
+    // Where nothing is left to ask, the yes that the phone gave stands in its place until Coach goes on.
+    let (id, (draft, version)) = match &a.card_on_phone {
+        Some(s) => (s.id.clone(), (s.draft.clone(), s.version.clone())),
+        None => {
+            let id = a.decline.as_ref()?.id.clone();
+            let yes = page.cards_yes(&id)?;
+            (id, yes)
+        }
+    };
     let CoachSource::Cloud {
         kept, languages, ..
     } = &page.source
@@ -5479,7 +5542,7 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
     if !crate::ask_phone::offers(Some(kept)) {
         return None;
     }
-    let (p, id, own) = (Rc::downgrade(page), step.id.clone(), a.draft.clone());
+    let (p, own) = (Rc::downgrade(page), a.draft.clone());
     let tap = move || {
         if let Some(p) = p.upgrade() {
             let over = p.composer.view.clone().upcast::<gtk::Widget>();
@@ -5489,8 +5552,8 @@ fn card_ask(page: &Rc<Page>, a: &ApprovalLines) -> Option<gtk::Box> {
     Some(crate::ask_phone::card_box(
         &page.w,
         crate::ask_phone::CardAsk {
-            draft: step.draft.clone(),
-            version: step.version.clone(),
+            draft,
+            version,
             decline: beside(page, a.decline.as_ref()),
             tap: Rc::new(tap),
         },

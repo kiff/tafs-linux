@@ -218,17 +218,22 @@ pub fn newest(chats: &[Chat]) -> Option<&Chat> {
 pub const DRAWS: &[&str] = &["no_app_cards"];
 
 /// `setupThread(_:session:proof:can:)`'s path: the conversation, or one chat of it, and `?can=`
-/// only with a proof: steps signed here beyond connect and cards, of which this computer has none, and what its cards draw
-/// ([`DRAWS`]).
+/// in Coach's: a change's card, and with a proof the steps signed here beyond connect and cards, of which this computer has none,
+/// and what its cards draw ([`DRAWS`]). A taf's own chat says none (`can` empty).
 pub fn conversation_path(taf: &str, session: Option<&str>, proof: bool, can: &[&str]) -> String {
     let mut path = format!("/v1/tafs/{}/conversation", segment(taf));
     if let Some(s) = session {
         path.push('/');
         path.push_str(&segment(s));
     }
-    if proof && !can.is_empty() {
-        path.push_str("?can=");
-        path.push_str(&can.join(","));
+    // Coach's chat (`can` isn't empty): a change's card is drawn with its yes on it, for words as for hours, whoever reads. Without
+    // the word tafs cloud sends a change of words with "See version" alone.
+    if !can.is_empty() {
+        path.push_str("?can=change_card");
+        if proof {
+            path.push(',');
+            path.push_str(&can.join(","));
+        }
     }
     path
 }
@@ -1961,11 +1966,11 @@ mod tests {
         );
         assert_eq!(
             conversation_path("taf-1", Some("s"), false, &["share"]),
-            "/v1/tafs/taf-1/conversation/s"
+            "/v1/tafs/taf-1/conversation/s?can=change_card"
         );
         assert_eq!(
             conversation_path("taf-1", Some("s"), true, &["share", "trial"]),
-            "/v1/tafs/taf-1/conversation/s?can=share,trial"
+            "/v1/tafs/taf-1/conversation/s?can=change_card,share,trial"
         );
     }
 

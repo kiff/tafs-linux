@@ -3292,6 +3292,11 @@ impl App {
                         0
                     }
                     + c.home.coach_waiting.as_ref().map_or(0, Vec::len);
+                let others = tafs_core::brief::others_waiting(
+                    model.cloud_needs_you,
+                    items.len(),
+                    others as i64,
+                );
                 Some(Rc::new(brief::BriefPane {
                     brief: b,
                     source,
@@ -3309,7 +3314,7 @@ impl App {
                         })
                         .collect(),
                     needs_you_items: items,
-                    needs_you_others: others as i64,
+                    needs_you_others: others,
                     log_file: self.mission_log_file.clone(),
                 }))
             }),

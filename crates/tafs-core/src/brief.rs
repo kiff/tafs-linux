@@ -513,6 +513,13 @@ pub fn needs_you_beyond_brief(items: &[String], others: i64, brief: &[&Decision]
     items.iter().filter(|i| !shown.contains(*i)).count() as i64 + others
 }
 
+/// What waits and the brief can't match: tafs cloud's count less the `items` that it can, since that count holds every kind there
+/// is, the ones this app doesn't know yet too. `own`, the app's sum of the kinds it knows, only where no count came, or where
+/// that count is behind it.
+pub fn others_waiting(count: Option<i64>, items: usize, own: i64) -> i64 {
+    count.map_or(own, |n| own.max(n - items as i64))
+}
+
 /// `briefNeedsYouLine`: Needs you's count of what the brief doesn't show, under the brief;
 /// none when the brief shows it all.
 pub fn needs_you_line(
@@ -1109,6 +1116,28 @@ mod tests {
         assert_eq!(odd.more, None, "no count: no more");
         assert_eq!(odd.rest, None, "no words: no rest");
         assert_eq!(odd.credits, None);
+    }
+
+    /// Attack: Home says "25 need you", and the brief behind it, which shows one of them, says that 4 do: the app summed five
+    /// kinds, and tafs cloud counts thirteen.
+    #[test]
+    fn what_the_brief_leaves_out_is_counted_as_tafs_cloud_counts_it() {
+        // One step and four calls the app knows, one of them shown: 25 in all are 24 more.
+        let step = Decision {
+            r#ref: Ref {
+                kind: "step".into(),
+                id: "h1".into(),
+                taf: String::new(),
+            },
+            ..Default::default()
+        };
+        let items = ["step:h1", "hold:a", "hold:b"].map(String::from);
+        let beyond =
+            |count| needs_you_beyond_brief(&items, others_waiting(count, items.len(), 2), &[&step]);
+        assert_eq!(beyond(Some(25)), 24);
+        // No count, or one that's behind what the app holds: its own sum, and nothing waiting is out of reach.
+        assert_eq!(beyond(None), 4);
+        assert_eq!(beyond(Some(1)), 4);
     }
 
     /// Needs you stays reachable whatever the brief shows, matched by item: equal counts of

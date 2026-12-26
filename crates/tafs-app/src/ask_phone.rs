@@ -91,6 +91,24 @@ pub fn act_box(
     Some(b)
 }
 
+/// An act the phone was asked for already and hasn't answered, as it stands: nothing is sent. None where nothing is under way.
+pub fn act_under_way(w: &Rc<WordBook>, act: &Act, done: Rc<dyn Fn()>) -> Option<gtk::Box> {
+    let what = What::Act {
+        act: act.clone(),
+        done: done.clone(),
+    };
+    now_of(&call_of(&what))
+        .filter(|a| a.under_way(chrono::Utc::now()))
+        .and_then(|_| {
+            let languages =
+                tafs_core::language::screen_languages(&tafs_core::language::preferred_from_env())
+                    .iter()
+                    .map(|l| l.to_string())
+                    .collect();
+            act_box(w, act, false, done, languages)
+        })
+}
+
 /// Coach's tools step asked of the phone while they're another device's to give: its Give sends
 /// KIFF the batch exactly as tafs cloud served it, signed by the device key with nothing asked of
 /// the person, then shows who it went to and the time left, with Cancel, then how it ended.
@@ -289,6 +307,10 @@ fn grant_key(kept: Option<&KeptSession>, ask: &tafs_core::coach_lines::GrantAsk)
 /// Where a Card's ask is kept while it's open: for the signed-in account, the draft and the version
 /// it asked, so a Card changed since starts with nothing asked.
 fn card_key(kept: Option<&KeptSession>, card: &CardAsk) -> String {
+    card_key_of(kept, &card.draft, &card.version)
+}
+
+fn card_key_of(kept: Option<&KeptSession>, draft: &str, version: &str) -> String {
     let who = kept
         .map(|k| {
             format!(
@@ -298,7 +320,7 @@ fn card_key(kept: Option<&KeptSession>, card: &CardAsk) -> String {
             )
         })
         .unwrap_or_default();
-    format!("card:{who}:{}:{}", card.draft, card.version)
+    format!("card:{who}:{draft}:{version}")
 }
 
 /// Where the tools step's ask is kept while it's open: for the signed-in account and the batch it
@@ -956,13 +978,13 @@ async fn wait(
                     end = chrono::Utc::now().timestamp() + asks::FINISHING_SECONDS;
                 }
                 ended(&call, &asked);
+                if said_yes(asked.status) {
+                    remember_yes(&act);
+                }
                 redraw(&b, &w, &act, &languages);
                 // The phone approved Coach's tools step, or a connection's approve: it's done here,
                 // and what's read again says so (never the ask's word alone).
                 if let (true, Some(done)) = (asked.status.may_be_done(), done_of(&act)) {
-                    if let What::Grant { ask, .. } = &act {
-                        YESES.with(|y| y.borrow_mut().insert(ask.grant.clone(), ask.clone()));
-                    }
                     // One nobody knows of keeps its line: only a yes that was carried out is spoken for by the thing itself.
                     if asked.status == Status::Done && !stands_after_a_yes(&act) {
                         set(&call, None);
@@ -1018,6 +1040,38 @@ fn stands_after_a_yes(act: &What) -> bool {
 thread_local! {
     /// The connections whose yes came from the phone, by their grant: what was asked.
     static YESES: RefCell<HashMap<String, tafs_core::coach_lines::GrantAsk>> = RefCell::default();
+    /// The Cards whose yes came from the phone, by their draft: the version that was asked. A whole job's one card is one.
+    static CARD_YESES: RefCell<HashMap<String, String>> = RefCell::default();
+}
+
+/// The phone said yes: carried out, or KIFF is still taking it in.
+fn said_yes(status: Status) -> bool {
+    matches!(status, Status::Done | Status::Finishing)
+}
+
+fn remember_yes(act: &What) {
+    match act {
+        What::Grant { ask, .. } => {
+            YESES.with(|y| y.borrow_mut().insert(ask.grant.clone(), ask.clone()));
+        }
+        What::Card { card, .. } => {
+            CARD_YESES.with(|y| {
+                y.borrow_mut()
+                    .insert(card.draft.clone(), card.version.clone())
+            });
+        }
+        _ => {}
+    }
+}
+
+/// The version of a Card's draft that its phone said yes to, while that yes stands. KIFF has the draft as approved before Coach
+/// goes on, so its card has nothing left to ask for by then, and would say "Decline" alone.
+pub fn yes_on_card(draft: &str) -> Option<String> {
+    let version = CARD_YESES.with(|y| y.borrow().get(draft).cloned())?;
+    match now_of(&card_key_of(kept().as_ref(), draft, &version)) {
+        Some(HeldAsk::Asked(a)) if said_yes(a.status) => Some(version),
+        _ => None,
+    }
 }
 
 /// What a connection's phone said yes to, while that yes stands ([`stands_after_a_yes`]). planque lists the grant as approved
@@ -1025,7 +1079,7 @@ thread_local! {
 pub fn yes_on(grant: &str) -> Option<tafs_core::coach_lines::GrantAsk> {
     let ask = YESES.with(|y| y.borrow().get(grant).cloned())?;
     match now_of(&grant_key(kept().as_ref(), &ask)) {
-        Some(HeldAsk::Asked(a)) if a.status == Status::Done => Some(ask),
+        Some(HeldAsk::Asked(a)) if said_yes(a.status) => Some(ask),
         _ => None,
     }
 }
@@ -1335,6 +1389,55 @@ mod tools_key_tests {
         let at = &coach[coach.find("\nfn connection_ask(").unwrap()..];
         assert!(at[..at.find("\n}\n").unwrap()]
             .contains("match (ask.or(stands.as_ref()), &page.source)"));
+    }
+
+    /// Attack: the same on a job's one card, which is asked as a Card: seen by hand on the signed file of v1.2.38, ten seconds of
+    /// "Decline" alone after the yes, since only a connection's was remembered. And while KIFF takes the yes in.
+    #[test]
+    fn a_jobs_card_says_its_yes_though_nothing_is_left_to_ask() {
+        let card = CardAsk {
+            draft: "drf_yes".into(),
+            version: "v1".into(),
+            decline: None,
+            tap: Rc::new(|| {}),
+        };
+        let call = card_key(kept().as_ref(), &card);
+        let asked = |status| {
+            Some(HeldAsk::Asked(asks::Asked {
+                id: "ask_2".into(),
+                status,
+                expires_at: "2026-12-26T10:00:00Z".into(),
+                phone_name: "Pixel".into(),
+            }))
+        };
+        set(&call, asked(Status::Done));
+        assert_eq!(yes_on_card("drf_yes"), None, "asked, and no yes heard yet");
+        remember_yes(&What::Card {
+            card,
+            act: None,
+            done: Rc::new(|| {}),
+        });
+        for (status, stands) in [
+            (Status::Finishing, true),
+            (Status::Done, true),
+            (Status::Declined, false),
+        ] {
+            set(&call, asked(status));
+            assert_eq!(yes_on_card("drf_yes").is_some(), stands, "{status:?}");
+        }
+        assert_eq!(yes_on_card("drf_other"), None);
+        set(&call, None);
+        assert_eq!(yes_on_card("drf_yes"), None);
+        // Heard in one place, for each kind; and the card asks for it where it has nothing else to ask.
+        let this = include_str!("ask_phone.rs");
+        let wait = &this[this.find("\nasync fn wait(").unwrap()..];
+        let wait = &wait[..wait.find("\n}\n").unwrap()];
+        assert!(
+            wait.contains("if said_yes(asked.status) {") && wait.contains("remember_yes(&act);")
+        );
+        let coach = include_str!("coach.rs");
+        let at = &coach[coach.find("\nfn card_ask(").unwrap()..];
+        assert!(at[..at.find("\n}\n").unwrap()].contains("let yes = page.cards_yes(&id)?;"));
     }
 
     /// Attack: the request changed while it waited, the card says to ask again to see the new one, and Ask again sends the old

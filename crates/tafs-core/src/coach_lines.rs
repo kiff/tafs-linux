@@ -2302,6 +2302,17 @@ pub struct KnobLines {
     pub change: Option<String>,
     pub gate: Option<NotReady>,
     pub one_confirmation: Option<String>,
+    /// The yes to the version this card names, on the card itself: this computer's key gives it, or its phone is asked.
+    pub yes: Option<VersionYes>,
+}
+
+/// A change's yes: the taf, by its id at tafs cloud and its name, the version the card shows, and the button's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionYes {
+    pub taf: String,
+    pub name: String,
+    pub version: i64,
+    pub words: String,
 }
 
 /// A ring's name and its lines.
@@ -2362,6 +2373,7 @@ fn knob_card(
         change: None,
         gate: None,
         one_confirmation: None,
+        yes: None,
     };
     lines.body = match (c.version, live, draft) {
         (Some(v), Some(l), _) if l >= v => KnobBody::Live(w.line("knob.live")?),
@@ -2385,8 +2397,23 @@ fn knob_card(
                 }
             };
             lines.change = Some(w.line("knob.change")?);
-            lines.gate = gate(w, mode)?;
-            lines.one_confirmation = Some(w.line("knob.one_confirmation")?);
+            // Of a taf listed here, and as drawn: two versions that couldn't be compared take no yes anywhere.
+            let taf = listed.iter().find(|l| l.key == id);
+            match taf.filter(|_| mode == Mode::Kiff && !d.unchecked) {
+                Some(l) => {
+                    lines.yes = Some(VersionYes {
+                        taf: id.to_string(),
+                        name: l.name.clone(),
+                        version: d.version,
+                        words: w.line("approval.approve")?,
+                    })
+                }
+                None if d.unchecked => {}
+                None => lines.gate = gate(w, mode)?,
+            }
+            lines.one_confirmation = (!d.unchecked)
+                .then(|| w.line("knob.one_confirmation"))
+                .transpose()?;
             KnobBody::Draft {
                 words: if groups.is_empty() {
                     d.words.clone()
@@ -4887,6 +4914,41 @@ mod tests {
         c
     }
 
+    /// Attack: a card that takes payments stands with its Approve before KIFF's lines came, and somebody says yes without the
+    /// two figures it holds: past what it asks, past what it's refused. Seen on another app. Its lines late, never, short of
+    /// one, and there; with this computer's key, and asked of the phone.
+    #[test]
+    fn no_yes_stands_before_every_line_is_read() {
+        let card = |lines: Value| {
+            let d = json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1", "label": "Deposits",
+                "cards": [{"grants": [{"action": "take_payment", "per_action_max": [{"quantity": "sum(amount)", "max": 41000}]}],
+                           "lines": lines}]});
+            AgentDraft::read(d.to_string().as_bytes()).unwrap()
+        };
+        for key in [true, false] {
+            let mut c = card_step_thread();
+            c.key_approves = key;
+            let yes = |c: &crate::coach_send::Conversation| {
+                let a = approval_of(c);
+                a.approve.is_some() || a.card_on_phone.is_some() || a.phone_ask.is_some()
+            };
+            assert!(!yes(&c), "late, key {key}");
+            c.took_draft("drf_s1", Err("Not found.".into()));
+            assert!(!yes(&c), "never, key {key}");
+            for (lines, there) in [
+                (json!([]), false),
+                (json!([" "]), false),
+                (
+                    json!(["Take a payment: past €135 a day it asks, past €410 it's refused"]),
+                    true,
+                ),
+            ] {
+                c.took_draft("drf_s1", Ok(card(lines.clone())));
+                assert_eq!(yes(&c), there, "{lines}, key {key}");
+            }
+        }
+    }
+
     #[test]
     fn the_cards_step_is_approved_here_only_with_the_key_and_the_draft_read() {
         let mut c = card_step_thread();
@@ -6446,7 +6508,26 @@ mod tests {
             }
         );
         assert_eq!(k.change.as_deref(), Some("Change"));
-        assert!(k.gate.is_some(), "Confirm is the device's");
+        // Its yes, for the version it shows: here with the key, or asked of the phone.
+        let yes = k.yes.unwrap();
+        assert_eq!(
+            (
+                yes.taf.as_str(),
+                yes.name.as_str(),
+                yes.version,
+                yes.words.as_str()
+            ),
+            ("taf-1", "Refunds", 8, "Approve")
+        );
+        assert!(k.gate.is_none());
+        // Attack: two versions that couldn't be compared, and a yes to what nobody can read.
+        dial["draft"]["unchecked"] = json!(true);
+        c.took_knob(
+            "taf-1",
+            crate::knob::read(&serde_json::to_vec(&dial).unwrap()).unwrap(),
+        );
+        let k = knob_of(&c);
+        assert_eq!((k.yes, k.gate, k.one_confirmation), (None, None, None));
         // Live since: said so, and nothing to confirm.
         dial["version"] = json!(8);
         c.took_knob(
@@ -6455,7 +6536,7 @@ mod tests {
         );
         let k = knob_of(&c);
         assert_eq!(k.body, KnobBody::Live("This dial is live.".into()));
-        assert_eq!((k.change, k.gate), (None, None));
+        assert_eq!((k.change, k.gate, k.yes), (None, None, None));
         // Another draft since: replaced.
         dial["version"] = json!(7);
         dial["draft"]["version"] = json!(9);
