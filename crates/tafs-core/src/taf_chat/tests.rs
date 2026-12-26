@@ -675,6 +675,14 @@ fn what_a_paused_run_holds_is_followed_until_it_was_read_or_the_run_is_over() {
         &format!(r#"{one},{{"text":"well?","at":"2026-11-16T09:05:00Z"}}"#),
     );
     assert!(c.to_follow().is_some() && two.to_follow() != c.to_follow());
+    // Held to go next: the run is over, and it's the next read that sends it on.
+    let next = chat_of(&format!(
+        r#"{{"messages":[{},{}],"steering":{{"run":"r","status":"COMPLETED","untaken":[],"held":{one}}}}}"#,
+        owner("Hi", "2026-11-16T09:00:00Z", "s"),
+        taf("Done.", "2026-11-16T09:00:03Z", "s")
+    ));
+    assert!(next.follows() && next.to_follow().is_some());
+    assert_eq!(next.followed_for(), crate::follow::COACH_CARD_WINDOW);
     // Read by now, or the run is over: nothing to follow.
     for over in [
         held("PAUSED", ""),
