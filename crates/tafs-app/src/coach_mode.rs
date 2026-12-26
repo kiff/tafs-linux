@@ -25,8 +25,14 @@ pub type MakePage = Rc<dyn Fn(Chrome) -> gtk::Widget>;
 pub struct Chrome {
     pub close: Rc<dyn Fn()>,
     pub toggle_full: Rc<dyn Fn()>,
-    pub full: bool,
+    /// The state as it is now: the page stays while ⤢ changes it, with its chat and what's on its way.
+    pub full: Rc<dyn Fn() -> bool>,
+    /// ⤢ drawn again in its new state, by whoever made the button.
+    pub on_full: OnFull,
 }
+
+/// What draws ⤢ again.
+pub type OnFull = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
 /// The shade, the panel over the window, and what makes a new conversation page in it.
 pub struct CoachMode {
@@ -41,6 +47,7 @@ pub struct CoachMode {
     make: RefCell<Option<MakePage>>,
     /// Coach's name, for its page in the panel's navigation.
     title: String,
+    on_full: OnFull,
     /// How far the panel is slid out to the right, 0 in place to 1 out of sight: it slides in
     /// and out (`.move(edge: .trailing)`) while the shade fades with it.
     slide: Cell<f64>,
@@ -110,6 +117,7 @@ impl CoachMode {
             drag: Cell::new(0.0),
             make: RefCell::new(None),
             title: w.line("coach.title").unwrap_or_default(),
+            on_full: OnFull::default(),
             slide: Cell::new(0.0),
             morph: Cell::new(None),
             moving: RefCell::new(None),
@@ -162,13 +170,7 @@ impl CoachMode {
                 let screen = f64::from(m.overlay.width());
                 match m.width.get().dragged(screen, dx) {
                     None => m.close(),
-                    Some(chosen) => {
-                        let was_full = m.width.get().full;
-                        m.keep(chosen);
-                        if chosen.full != was_full {
-                            m.reopen();
-                        }
-                    }
+                    Some(chosen) => m.keep(chosen),
                 }
             });
             handle.add_controller(drag);
@@ -230,6 +232,10 @@ impl CoachMode {
         crate::store::set_coach_width(&width);
         self.scrim.set_opacity(if width.full { 0.0 } else { 1.0 });
         self.overlay.queue_allocate();
+        let drawn = self.on_full.borrow().clone();
+        if let Some(drawn) = drawn {
+            drawn();
+        }
     }
 
     /// Opens Coach over what's on screen, its conversation read anew, sliding in from the right
@@ -327,31 +333,6 @@ impl CoachMode {
         self.open();
     }
 
-    /// The page again, with ⤢ in its new state. What Coach pushed on it (a new version's
-    /// Versions) stays where it is: only the conversation under it is drawn anew.
-    fn reopen(self: &Rc<Self>) {
-        if !self.is_open() {
-            return;
-        }
-        let Some(nav) = self
-            .slot
-            .first_child()
-            .and_downcast::<adw::NavigationView>()
-        else {
-            return self.fill();
-        };
-        let Some(page) = self.page() else {
-            return;
-        };
-        let stack = nav.navigation_stack();
-        let mut pages = vec![adw::NavigationPage::new(&page, &self.title)];
-        pages.extend(
-            (1..stack.n_items())
-                .filter_map(|i| stack.item(i).and_downcast::<adw::NavigationPage>()),
-        );
-        nav.replace(&pages);
-    }
-
     /// Coach's page, in the panel's own navigation: a screen Coach opens (a new version's
     /// Versions) is pushed there, with Back, as the iPad's.
     fn fill(self: &Rc<Self>) {
@@ -371,7 +352,11 @@ impl CoachMode {
     /// Coach's page, with the panel's title row: Back, and ⤢ in the state the panel is in.
     fn page(self: &Rc<Self>) -> Option<gtk::Widget> {
         let make = self.make.borrow().clone()?;
-        let (close, toggle) = (Rc::downgrade(self), Rc::downgrade(self));
+        let (close, toggle, now) = (
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+        );
         let page = make(Chrome {
             close: Rc::new(move || {
                 if let Some(m) = close.upgrade() {
@@ -381,10 +366,10 @@ impl CoachMode {
             toggle_full: Rc::new(move || {
                 if let Some(m) = toggle.upgrade() {
                     m.grow_to(m.width.get().toggled());
-                    m.reopen();
                 }
             }),
-            full: self.width.get().full,
+            full: Rc::new(move || now.upgrade().is_some_and(|m| m.width.get().full)),
+            on_full: self.on_full.clone(),
         });
         Some(page)
     }
@@ -439,27 +424,76 @@ pub fn chrome_buttons(w: &WordBook, chrome: &Chrome) -> gtk::Box {
     let full = gtk::Button::new();
     full.add_css_class("tafs-bar-icon");
     full.add_css_class("tafs-coach-tint");
-    full.set_child(Some(&crate::widgets::symbol(
-        if chrome.full {
-            "view-restore-symbolic"
-        } else {
-            "view-fullscreen-symbolic"
-        },
-        16,
-    )));
-    let label = w
-        .line(if chrome.full {
-            "coach.back_width"
-        } else {
-            "coach.full_screen"
-        })
-        .unwrap_or_default();
-    full.set_tooltip_text(Some(&label));
-    full.update_property(&[gtk::accessible::Property::Label(&label)]);
     full.set_widget_name("coach.full");
+    let state: Rc<dyn Fn()> = {
+        let (button, now) = (full.downgrade(), chrome.full.clone());
+        let [back, whole] =
+            ["coach.back_width", "coach.full_screen"].map(|key| w.line(key).unwrap_or_default());
+        Rc::new(move || {
+            let Some(b) = button.upgrade() else { return };
+            let (icon, label) = if now() {
+                ("view-restore-symbolic", &back)
+            } else {
+                ("view-fullscreen-symbolic", &whole)
+            };
+            b.set_child(Some(&crate::widgets::symbol(icon, 16)));
+            b.set_tooltip_text(Some(label));
+            b.update_property(&[gtk::accessible::Property::Label(label)]);
+        })
+    };
+    state();
+    *chrome.on_full.borrow_mut() = Some(state);
     let toggle = chrome.toggle_full.clone();
     full.connect_clicked(move |_| toggle());
     b.append(&full);
     b.append(&back);
     b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: a first message is sent, and Coach put in the whole window three seconds later: the page was built anew for the
+    /// button's sake, asked for the newest chat it knew, and an older one stood in the new one's place. Seen by hand on v1.2.38.
+    #[test]
+    fn the_page_stays_when_its_width_changes() {
+        let this = include_str!("coach_mode.rs");
+        let this = &this[..this.find("\nmod tests {").unwrap()];
+        let toggle = &this[this.find("toggle_full: Rc::new(move || {").unwrap()..];
+        let toggle = &toggle[..toggle.find("}),").unwrap()];
+        assert!(toggle.contains("m.grow_to(") && !toggle.contains("fill"));
+        assert!(this.contains("Some(chosen) => m.keep(chosen),"));
+        // Built where Coach is opened, and nowhere else.
+        assert_eq!(this.matches("self.fill();").count(), 2);
+    }
+
+    /// Alone, with a display: GTK takes the main loop that other tests wait on.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn the_button_says_which_way_it_goes() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let full = Rc::new(Cell::new(false));
+        let now = full.clone();
+        let chrome = Chrome {
+            close: Rc::new(|| {}),
+            toggle_full: Rc::new(|| {}),
+            full: Rc::new(move || now.get()),
+            on_full: OnFull::default(),
+        };
+        let buttons = chrome_buttons(&w, &chrome);
+        let says = || {
+            buttons
+                .first_child()
+                .unwrap()
+                .tooltip_text()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(says(), w.line("coach.full_screen").unwrap());
+        full.set(true);
+        let drawn = chrome.on_full.borrow().clone().unwrap();
+        drawn();
+        assert_eq!(says(), w.line("coach.back_width").unwrap());
+    }
 }
