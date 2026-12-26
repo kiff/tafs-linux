@@ -618,7 +618,7 @@ pub fn with_ran_out(
         lines.empty = None;
     }
     if home.ran_out_unread.as_bool() == Some(true) && lines.held_unread.is_none() {
-        let what = w.line("needs_you.ran_out.label")?;
+        let what = w.line("needs_you.title")?;
         let why = crate::signin::plain_words(w, 502)?;
         lines.held_unread = Some(w.get(
             "common.could_not_read_why",

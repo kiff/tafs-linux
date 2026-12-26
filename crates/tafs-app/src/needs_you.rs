@@ -136,7 +136,14 @@ pub fn page(
     }
     // What nobody answered in time comes last: nothing waits on it.
     for ran_out in &n.ran_out {
-        column.append(&ran_out_card(&w, ran_out, back.clone(), aside.clone()));
+        // "Do it now" goes on in its taf's chat.
+        let (back, key) = (back.clone(), ran_out.key.clone());
+        let ended = Rc::new(move |press| {
+            if let (tafs_core::ran_out::Press::Now, Some(key)) = (press, key.clone()) {
+                back(tafs_core::sidebar::Selection::Taf(key));
+            }
+        });
+        column.append(&ran_out_card(&w, ran_out, ended, aside.clone()));
     }
     // The reading column (`PageColumn::Reading`): at most 720, centred, 16 from each edge.
     column.set_valign(gtk::Align::Start);
@@ -156,6 +163,42 @@ pub fn page(
         scroll_to(&scroller, &column, card);
     }
     scroller.upcast()
+}
+
+thread_local! {
+    /// What ran out, as the last Home read had it, for a taf's chat, which shows its own where it was asked.
+    static RAN_OUT: RefCell<(Vec<tafs_core::ran_out::RanOutLines>, Option<Rc<SetAsideSource>>)> = RefCell::default();
+}
+
+/// Home was read: what ran out now.
+pub fn set_ran_out(rows: Vec<tafs_core::ran_out::RanOutLines>, source: Option<Rc<SetAsideSource>>) {
+    RAN_OUT.with(|r| *r.borrow_mut() = (rows, source));
+}
+
+/// One's card in its taf's chat, or none once it's over.
+pub(crate) fn ran_out_in_chat(
+    w: &Rc<WordBook>,
+    id: &str,
+    ended: Rc<dyn Fn(tafs_core::ran_out::Press)>,
+) -> Option<gtk::Box> {
+    let (row, source) = RAN_OUT.with(|r| {
+        let r = r.borrow();
+        let row = r.0.iter().find(|l| l.from.id == id).cloned()?;
+        Some((row, r.1.clone()))
+    })?;
+    Some(ran_out_card(w, &row, ended, source))
+}
+
+/// One taf's, by its id at tafs cloud.
+pub fn ran_out_of(taf: &str) -> Vec<tafs_core::ran_out::RanOutLines> {
+    RAN_OUT.with(|r| {
+        r.borrow()
+            .0
+            .iter()
+            .filter(|l| l.from.taf == taf)
+            .cloned()
+            .collect()
+    })
 }
 
 thread_local! {
@@ -517,16 +560,20 @@ fn question_card(
 /// A question that ran out: "Not answered in time", what it was with how much, the taf and its words for it, that nothing was done,
 /// when it was asked and when it ran out, on a panel with no amber edge, since nothing waits. "Do it now" starts its taf again
 /// and opens its chat; "Leave it" takes it away. Neither is an approval, and nothing is signed.
+///
+/// `ended`: it's over, by the press named.
 fn ran_out_card(
     w: &Rc<WordBook>,
     r: &tafs_core::ran_out::RanOutLines,
-    open: Back,
+    ended: Rc<dyn Fn(tafs_core::ran_out::Press)>,
     aside: Option<Rc<SetAsideSource>>,
 ) -> gtk::Box {
     use tafs_core::ran_out::Press;
     let p = panel(false);
     p.set_widget_name(&format!("needs-you.ran-out.{}", r.from.id));
-    p.append(&crate::widgets::eyebrow(&r.label, false));
+    let label = crate::widgets::eyebrow(&r.label, false);
+    label.add_css_class("tafs-amber-text");
+    p.append(&label);
     p.append(&text(&r.title, 16, 600, &["tafs-ink"]));
     if !r.from.taf_name.is_empty() {
         p.append(&text(&r.from.taf_name, 14, 600, &["tafs-ink"]));
@@ -534,24 +581,33 @@ fn ran_out_card(
     if let Some(about) = &r.about {
         p.append(&text(about, 14, 400, &["tafs-soft"]));
     }
-    p.append(&text(&r.nothing, 14, 600, &["tafs-ink"]));
-    p.append(&text(&r.asked, 13, 400, &["tafs-dim"]));
-    p.append(&text(&r.ran_out, 13, 400, &["tafs-dim"]));
+    let nothing = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    nothing.add_css_class("tafs-outcome");
+    nothing.append(&text(&r.nothing, 14, 400, &["tafs-ink"]));
+    p.append(&nothing);
+    p.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    p.append(&text(
+        &format!("{} · {}", r.asked, r.ran_out),
+        13,
+        400,
+        &["tafs-dim"],
+    ));
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.set_homogeneous(true);
     let now = primary(&r.do_it_now);
     now.set_widget_name("needs-you.ran-out.now");
     let leave = outline(&r.leave_it);
     leave.set_widget_name("needs-you.ran-out.leave");
-    row.append(&now);
-    row.append(&leave);
+    for b in [&now, &leave] {
+        b.set_hexpand(false);
+        row.append(b);
+    }
     p.append(&row);
     let why = text("", 13, 400, &["tafs-no"]);
     why.set_visible(false);
     p.append(&why);
     for (b, press) in [(&now, Press::Now), (&leave, Press::Leave)] {
         let (w, row, why, aside) = (w.clone(), row.clone(), why.clone(), aside.clone());
-        let (path, key, open) = (r.from.path(press), r.key.clone(), open.clone());
+        let (path, id, ended) = (r.from.path(press), r.from.id.clone(), ended.clone());
         b.connect_clicked(move |_| {
             // A screenshot's card: nothing is sent.
             let Some(source) = aside.clone() else {
@@ -560,12 +616,11 @@ fn ran_out_card(
             // Both rest while one is on its way: a question ends once, by one of them.
             row.set_sensitive(false);
             why.set_visible(false);
-            let (row, why, key, open) = (row.clone(), why.clone(), key.clone(), open.clone());
+            let (row, why, id, ended) = (row.clone(), why.clone(), id.clone(), ended.clone());
             put_off(&w, &source, path.clone(), move |r| match r {
                 Ok(()) => {
-                    if let (Press::Now, Some(key)) = (press, key) {
-                        open(tafs_core::sidebar::Selection::Taf(key));
-                    }
+                    RAN_OUT.with(|r| r.borrow_mut().0.retain(|l| l.from.id != id));
+                    ended(press);
                 }
                 Err(words) => {
                     row.set_sensitive(true);

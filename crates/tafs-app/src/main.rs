@@ -3244,6 +3244,7 @@ impl App {
             })),
             _ => None,
         };
+        needs_you::set_ran_out(needs_you.ran_out.clone(), set_aside.clone());
         let tafs = Rc::new(self.taf_pages(
             mode,
             &model,
