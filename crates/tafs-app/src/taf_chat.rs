@@ -2902,6 +2902,12 @@ impl Page {
             .borrow()
             .iter()
             .map(|h| (h.record.clone(), h.held_at.with_timezone(&chrono::Utc)))
+            // One nobody answered in time stands where it was asked.
+            .chain(
+                crate::needs_you::ran_out_of(&self.taf.id)
+                    .into_iter()
+                    .map(|r| (r.from.id, r.from.asked)),
+            )
             .collect();
         let whose = Whose {
             name: Some(&self.taf.name),
@@ -3097,7 +3103,19 @@ impl Page {
                         c.set_widget_name(&format!("held.{key}"));
                         c.upcast()
                     }
-                    None => continue,
+                    None => {
+                        let p = Rc::downgrade(self);
+                        // Over: it goes from here, and "Do it now" goes on below.
+                        let ended = Rc::new(move |_| {
+                            let Some(p) = p.upgrade() else { return };
+                            p.draw();
+                            glib::spawn_future_local(async move { p.load().await });
+                        });
+                        match crate::needs_you::ran_out_in_chat(&self.w, key, ended) {
+                            Some(c) => c.upcast(),
+                            None => continue,
+                        }
+                    }
                 },
                 // What became of a call, from the Record, where its card was or when answered.
                 Line::Outcome(o) => crate::coach::outcome(o).upcast(),

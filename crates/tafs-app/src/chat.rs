@@ -680,6 +680,8 @@ fn answer_table(w: &WordBook, rows: &[Vec<String>], from: LinkFrom) -> gtk::Widg
     let grid = gtk::Grid::new();
     grid.set_column_spacing(16);
     grid.set_row_spacing(6);
+    // The columns share a chat's usual width, so the last one is in sight: three of them wrap sooner than two.
+    let widest = (54 / rows[0].len().max(1) as i32).clamp(12, 28);
     for (y, row) in rows.iter().enumerate() {
         // The header, the line under it, then the rows.
         let y = if y == 0 { 0 } else { y as i32 + 1 };
@@ -692,7 +694,8 @@ fn answer_table(w: &WordBook, rows: &[Vec<String>], from: LinkFrom) -> gtk::Widg
             let l = answer_words(w, if cell.is_empty() { "" } else { &words }, from);
             l.set_valign(gtk::Align::Start);
             l.set_hexpand(false);
-            l.set_max_width_chars(28);
+            l.set_max_width_chars(widest);
+            l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
             l.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
             // Its natural width is its least: a scrolled area takes its height from the least width, where each word
             // stood on a line of its own, and a screen of nothing followed the table.
@@ -1888,9 +1891,10 @@ mod tests {
         ];
         let words = [
             row(["Sender", "Subject", "File"]),
-            row(["Sample Paper Ltd", "Invoice 2026 117", "the invoice.pdf"]),
-            row(["Tipografia Esempio", "Fattura 58 2026", "la fattura.pdf"]),
+            row(["Paper Ltd", "Invoice 117", "a file.pdf"]),
+            row(["Carta Srl", "Fattura 58", "un file.pdf"]),
         ];
+        // Two words in each cell, and fewer letters than a column may have in any font.
         assert_eq!(height(&words), height(&short));
         // Longer than a column may be wide, it wraps, and has the room for it.
         let long = [
@@ -1899,5 +1903,22 @@ mod tests {
             short[2].clone(),
         ];
         assert!(height(&long) > height(&short));
+        // A taf's own table, as seen in its chat: its last column ran out of sight at the window's usual size.
+        let seen = [
+            row(["Who wrote", "Day", "What they want"]),
+            row([
+                "Oliver Demo, Demo Cycles (somebody@writer.example.com)",
+                "Wed 23 Dec",
+                "Move the website launch from 18 January to 1 February, in the plan and on the landing page",
+            ]),
+        ];
+        let t = super::answer_table(&w, &seen, tafs_core::chat_links::LinkFrom::TafAnswer);
+        let grid = t.first_child().and_then(|v| v.first_child()).unwrap();
+        let wide = grid.measure(gtk::Orientation::Horizontal, -1).1;
+        // In letters, since a font is wider on one computer than on the next: the three columns' 54, and the room between them.
+        let letters = super::answer_words(&w, "", tafs_core::chat_links::LinkFrom::TafAnswer);
+        letters.set_width_chars(54);
+        let room = letters.measure(gtk::Orientation::Horizontal, -1).0 + 2 * 16;
+        assert!(wide <= room, "{wide} in {room}");
     }
 }

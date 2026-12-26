@@ -960,6 +960,9 @@ async fn wait(
                 // The phone approved Coach's tools step, or a connection's approve: it's done here,
                 // and what's read again says so (never the ask's word alone).
                 if let (true, Some(done)) = (asked.status.may_be_done(), done_of(&act)) {
+                    if let What::Grant { ask, .. } = &act {
+                        YESES.with(|y| y.borrow_mut().insert(ask.grant.clone(), ask.clone()));
+                    }
                     // One nobody knows of keeps its line: only a yes that was carried out is spoken for by the thing itself.
                     if asked.status == Status::Done && !stands_after_a_yes(&act) {
                         set(&call, None);
@@ -1010,6 +1013,21 @@ fn stands_after_a_yes(act: &What) -> bool {
         act,
         What::Card { .. } | What::Grant { .. } | What::Tools { .. }
     )
+}
+
+thread_local! {
+    /// The connections whose yes came from the phone, by their grant: what was asked.
+    static YESES: RefCell<HashMap<String, tafs_core::coach_lines::GrantAsk>> = RefCell::default();
+}
+
+/// What a connection's phone said yes to, while that yes stands ([`stands_after_a_yes`]). planque lists the grant as approved
+/// before Coach goes on, so its card has nothing left to ask for by then, and would say "Decline" alone.
+pub fn yes_on(grant: &str) -> Option<tafs_core::coach_lines::GrantAsk> {
+    let ask = YESES.with(|y| y.borrow().get(grant).cloned())?;
+    match now_of(&grant_key(kept().as_ref(), &ask)) {
+        Some(HeldAsk::Asked(a)) if a.status == Status::Done => Some(ask),
+        _ => None,
+    }
 }
 
 /// The yes that stood, let go of: a card that still waits by then can be answered again. False where another ask has
@@ -1283,6 +1301,40 @@ mod tools_key_tests {
         let wait = &wait[..wait.find("\n}\n").unwrap()];
         assert!(wait.contains("asked.status == Status::Done && !stands_after_a_yes(&act)"));
         assert!(wait.find("done();").unwrap() < wait.find("yes_let_go(").unwrap());
+    }
+
+    /// Attack: the phone said yes to a connection, planque lists it as approved, and for the seconds until Coach goes on its card
+    /// offers "Decline" alone and says nothing of the yes.
+    #[test]
+    fn a_connections_yes_is_said_though_nothing_is_left_to_ask() {
+        let ask = tafs_core::coach_lines::GrantAsk {
+            grant: "grt_yes".into(),
+            body: b"{}".to_vec(),
+        };
+        YESES.with(|y| y.borrow_mut().insert(ask.grant.clone(), ask.clone()));
+        assert_eq!(yes_on("grt_yes"), None, "no ask stands");
+        let call = grant_key(kept().as_ref(), &ask);
+        let asked = |status| {
+            Some(HeldAsk::Asked(asks::Asked {
+                id: "ask_1".into(),
+                status,
+                expires_at: "2026-12-26T02:00:00Z".into(),
+                phone_name: "Pixel".into(),
+            }))
+        };
+        set(&call, asked(Status::Done));
+        assert_eq!(yes_on("grt_yes"), Some(ask));
+        assert_eq!(yes_on("grt_other"), None);
+        // Declined, or let go of once the chat was read: nothing is said of a yes.
+        set(&call, asked(Status::Declined));
+        assert_eq!(yes_on("grt_yes"), None);
+        set(&call, None);
+        assert_eq!(yes_on("grt_yes"), None);
+        // The card asks for it where it has nothing else to ask.
+        let coach = include_str!("coach.rs");
+        let at = &coach[coach.find("\nfn connection_ask(").unwrap()..];
+        assert!(at[..at.find("\n}\n").unwrap()]
+            .contains("match (ask.or(stands.as_ref()), &page.source)"));
     }
 
     /// Attack: the request changed while it waited, the card says to ask again to see the new one, and Ask again sends the old

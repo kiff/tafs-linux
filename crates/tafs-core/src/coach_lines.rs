@@ -4965,6 +4965,79 @@ mod tests {
         assert!(approval_of(&answered).approve.is_none());
     }
 
+    /// Attack: the phone said yes, the chat doesn't show it yet, and Decline still goes: a no to what was approved.
+    #[test]
+    fn a_card_has_its_answer_once_tafs_cloud_or_kiff_says_so() {
+        let card = |answer: Value| {
+            let mut card = json!({
+                "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+                "component": {"type": "approval", "id": "card", "grant": "g1", "draft": "drf_s1", "waits": "owner"},
+                "key": "sess1#card"
+            });
+            if !answer.is_null() {
+                card["answer"] = answer;
+            }
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(read(&json!({"messages": [], "components": [card]})), now());
+            c
+        };
+        let mut waits = card(Value::Null);
+        assert!(!waits.has_its_answer("card") && !waits.has_its_answer("another"));
+        // KIFF's draft: waiting it's no answer; signed it is, and once the taf has taken its key too.
+        for (status, over) in [
+            ("draft", false),
+            ("confirming", true),
+            ("confirmed", true),
+            ("claimed", true),
+            ("rolling_back", false),
+            ("failed", false),
+            ("discarded", false),
+        ] {
+            waits.drafts.insert("drf_s1".into(), draft(status));
+            assert_eq!(waits.has_its_answer("card"), over, "{status}");
+        }
+        let told = card(
+            json!({"state": "answered", "words": "Approved", "answer": "approved", "at": "2026-10-16T12:00:40.000Z"}),
+        );
+        assert!(told.has_its_answer("card"));
+        // Attack: another card came meanwhile, under the same id or for the same connection, and the no lands on it.
+        let one = |id: &str, key: &str, at: &str| {
+            json!({"at": at, "session": "sess1", "run": key, "seq": 6, "key": key,
+                   "component": {"type": "approval", "id": id, "grant": "g1", "waits": "owner"}})
+        };
+        let mut c = card(Value::Null);
+        c.setup = Some("setup".into());
+        let first = one("card", "k1", "2026-10-16T12:00:25.000Z");
+        c.took(read(&json!({"messages": [], "components": [first]})), now());
+        let no = c
+            .answer_drawn("card", Kind::Approval, "declined", None)
+            .unwrap();
+        assert!(!c.refusal_is_late(&no));
+        for id in ["card", "newer"] {
+            let next = one(id, "k2", "2026-10-16T12:00:30.000Z");
+            c.took(
+                read(&json!({"messages": [], "components": [first, next]})),
+                now(),
+            );
+            assert!(c.refusal_is_late(&no), "{id}");
+        }
+        // Answered meanwhile, on the same card: a yes that stands holds the no back, and one that failed doesn't.
+        for (answer, late) in [("approved", true), ("failed: not reached", false)] {
+            let mut said = first.clone();
+            said["answer"] = json!({"state": "answered", "words": "Approve", "answer": answer, "at": "2026-10-16T12:00:40.000Z"});
+            c.took(read(&json!({"messages": [], "components": [said]})), now());
+            assert_eq!(c.refusal_is_late(&no), late, "{answer}");
+        }
+        // Nothing of it read holds no no back.
+        c.took(read(&json!({"messages": [], "components": []})), now());
+        assert!(!c.refusal_is_late(&no));
+        // A yes that didn't go through leaves a card that can still be declined.
+        let failed = card(
+            json!({"state": "answered", "words": "Approve", "answer": "failed: not reached", "at": "2026-10-16T12:00:40.000Z"}),
+        );
+        assert!(!failed.has_its_answer("card"));
+    }
+
     /// The Card's step as tafs cloud sends it once the app is connected (kiff/tafs `vectors/computer-asks.json`, K1): marked
     /// as the Card's, `signs.card: true`, with nothing said of the connection. Read from "the Card is next" alone, no person
     /// was ever offered it.

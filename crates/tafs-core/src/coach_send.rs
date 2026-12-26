@@ -674,10 +674,7 @@ pub(crate) fn not_with_the_run(
     mut sent: Vec<ChatMessage>,
     steering: Option<&Steering>,
 ) -> Vec<ChatMessage> {
-    let Some(s) = steering.filter(|s| !s.over()) else {
-        return sent;
-    };
-    for m in s.untaken.iter().chain(&s.held) {
+    for m in waiting_with_the_run(steering) {
         if let Some(i) = sent.iter().position(|c| {
             c.attachments.is_empty() && c.text.trim() == m.text.trim() && m.at >= c.at - kept()
         }) {
@@ -687,12 +684,19 @@ pub(crate) fn not_with_the_run(
     sent
 }
 
-/// What a run that isn't over holds of the person's and hasn't read, the last of it by run and time: the thread is read again for
-/// it, or nobody sees that it was read, and answered.
+/// What still waits to be read: unread by a run that isn't over, or held to go next, whose run may be over: tafs cloud sends that
+/// one on when the thread is next read, and keeps it when the send fails (docs/chat.md, "It goes once the taf is done").
+fn waiting_with_the_run(steering: Option<&Steering>) -> impl Iterator<Item = &SteeringMessage> {
+    steering.into_iter().flat_map(|s| {
+        let unread = if s.over() { &[][..] } else { &s.untaken[..] };
+        unread.iter().chain(&s.held)
+    })
+}
+
+/// The last of what waits, by run and time: the thread is read again for it, or nobody sees that it was read, and answered.
 pub(crate) fn unread_with_the_run(steering: Option<&Steering>) -> Option<String> {
-    let s = steering.filter(|s| !s.over())?;
-    let last = s.untaken.iter().chain(&s.held).map(|m| m.at).max()?;
-    Some(format!("{}|{}", s.run, last.timestamp_millis()))
+    let last = waiting_with_the_run(steering).map(|m| m.at).max()?;
+    Some(format!("{}|{}", steering?.run, last.timestamp_millis()))
 }
 
 /// Whether what was written last waits with a run that waits itself, on a card: nobody is at work on an answer.
@@ -1082,6 +1086,31 @@ impl Conversation {
     /// Answered here (`isAnswered`).
     pub fn is_answered(&self, id: &str) -> bool {
         self.answered.contains(&self.card_ref(id))
+    }
+
+    /// The card has its answer already, by what was read last: tafs cloud says so, or KIFF has its draft as approved, or is taking
+    /// that yes in (`confirming`: nothing can discard it then). A no pressed on it isn't sent. One whose yes didn't go through
+    /// can still be declined.
+    pub fn has_its_answer(&self, id: &str) -> bool {
+        if let Some(a) = self.thread.answer_to(id) {
+            return !a.failed();
+        }
+        let mut shown = self.thread.components.iter().rev();
+        shown
+            .find(|s| s.component.id == id)
+            .and_then(|s| self.drafts.get(s.component.draft.as_ref()?))
+            .is_some_and(|d| d.signed() || d.status == "confirming")
+    }
+
+    /// A no built for `card` comes too late, by the chat as read since: it has its answer, or a newer card took its place. A card
+    /// the chat no longer names holds no no back.
+    pub fn refusal_is_late(&self, card: &CardSend) -> bool {
+        let mut shown = self.thread.components.iter().rev();
+        shown.find(|s| s.component.id == card.id).is_some_and(|s| {
+            s.card_ref() != card.card_ref
+                || self.thread.replaced(&card.id)
+                || self.has_its_answer(&card.id)
+        })
     }
 
     /// The drafts to read after a thread read (`loadSetupThread`'s last step): each one an

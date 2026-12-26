@@ -92,7 +92,11 @@ pub fn this_computer() -> String {
 /// `GET /v1/home` on tafs cloud as the session, in the app's language (`TafsCloud.home`). The
 /// token goes only to tafs cloud's exact host.
 pub fn home(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
-    let url = format!("{}/v1/home", tafs_core::home::TAFS_CLOUD);
+    let url = format!(
+        "{}/v1/home{}",
+        tafs_core::home::TAFS_CLOUD,
+        tafs_core::ran_out::HOME_CAN
+    );
     if !may_send_to(&url) {
         return Err(KiffError::Unreadable);
     }

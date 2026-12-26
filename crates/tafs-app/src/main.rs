@@ -3160,6 +3160,8 @@ impl App {
                     let why = c.held_failed.as_deref().or(unproven);
                     tafs_core::needs_you::with_none_read(n, words, why)
                 })
+                // Last, since nothing waits on them: what nobody answered in time.
+                .and_then(|n| tafs_core::needs_you::with_ran_out(n, words, &c.home, at))
                 .unwrap_or_else(|e| fail(e)),
             None => match self.unread(mode, None) {
                 Some(Unread::Yet) => tafs_core::needs_you::not_read_yet(needs_you),
@@ -3242,6 +3244,7 @@ impl App {
             })),
             _ => None,
         };
+        needs_you::set_ran_out(needs_you.ran_out.clone(), set_aside.clone());
         let tafs = Rc::new(self.taf_pages(
             mode,
             &model,

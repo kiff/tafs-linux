@@ -2144,6 +2144,22 @@ impl Page {
     }
 
     /// The thread read now, after a read already going ends: what the stream recorded is in it.
+    /// What this computer's phone said yes to on a card, while that's all that's known of it (`ask_phone::yes_on`).
+    fn phones_yes(&self, id: &str) -> Option<tafs_core::coach_lines::GrantAsk> {
+        let c = self.conv.borrow();
+        let mut shown = c.thread.components.iter().rev();
+        let card = shown.find(|s| s.component.id == id)?;
+        // Once the chat has the answer, that one counts: the yes may not have gone through.
+        if card.answer.is_some() {
+            return None;
+        }
+        crate::ask_phone::yes_on(card.component.grant.as_deref()?)
+    }
+
+    fn yes_stands(&self, id: &str) -> bool {
+        self.phones_yes(id).is_some()
+    }
+
     async fn read_thread_now(self: &Rc<Self>) {
         while self.reading.get() {
             glib::timeout_future(std::time::Duration::from_millis(50)).await;
@@ -2305,7 +2321,12 @@ impl Page {
     /// followed; one refused says why under the card, in tafs cloud's words (`Refusal::under_card`),
     /// and the thread is read again.
     fn answer(self: &Rc<Self>, id: &str, kind: Kind, words: &str) {
-        self.answer_drawn(id, kind, words, None);
+        self.answer_drawn(id, kind, words, None, false);
+    }
+
+    /// A no: the chat is read between the press and the send (`answer_drawn`'s `refuses`).
+    fn refuse(self: &Rc<Self>, id: &str, kind: Kind, words: &str) {
+        self.answer_drawn(id, kind, words, None, true);
     }
 
     /// A card answered with what was drawn for it (`answer`): a confirm's Agree over a notice's
@@ -2314,7 +2335,17 @@ impl Page {
     /// the rows again. The card is marked as answering before the proof is signed, so a second
     /// click sends nothing. Without a proof, tafs cloud answers 409 `rows_none` and the thread is
     /// read again.
-    fn answer_drawn(self: &Rc<Self>, id: &str, kind: Kind, words: &str, rows_digest: Option<&str>) {
+    ///
+    /// `refuses`: a no. It's built for its card and its chat as pressed, then the chat is read, and it goes only where it isn't
+    /// late. With another chat opened meanwhile it still goes to its own card, never to one there under the same id.
+    fn answer_drawn(
+        self: &Rc<Self>,
+        id: &str,
+        kind: Kind,
+        words: &str,
+        rows_digest: Option<&str>,
+        refuses: bool,
+    ) {
         if matches!(self.source, CoachSource::File { .. }) {
             return;
         }
@@ -2327,6 +2358,21 @@ impl Page {
         self.draw();
         let p = self.clone();
         glib::spawn_future_local(async move {
+            if refuses {
+                let read = {
+                    let p = p.clone();
+                    glib::spawn_future_local(async move { p.read_thread_now().await })
+                };
+                let _ = glib::future_with_timeout(REFUSAL_READS_FOR, read).await;
+                let late = {
+                    let c = p.conv.borrow();
+                    c.generation == generation && c.refusal_is_late(&send)
+                } || p.conv.borrow().generation == generation && p.yes_stands(&send.id);
+                if late {
+                    p.conv.borrow_mut().answer_not_taken(&send, None);
+                    return p.draw();
+                }
+            }
             let CardSend {
                 setup,
                 id,
@@ -4603,7 +4649,7 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                     .filter(|_| value == tafs_core::coach::Component::AGREE);
                 b.connect_clicked(move |_| {
                     if let Some(p) = p.upgrade() {
-                        p.answer_drawn(&id, Kind::Confirm, &value, digest.as_deref());
+                        p.answer_drawn(&id, Kind::Confirm, &value, digest.as_deref(), false);
                     }
                 });
                 row.insert(&b, -1);
@@ -5380,7 +5426,8 @@ fn request_shown(page: &Rc<Page>, r: &tafs_core::coach_lines::RequestShown) -> g
 }
 
 /// A card's refusal (Decline, Not now): an outline button that answers the card as data, as the
-/// iPad's sits outside `ApprovalGate`. It grants nothing.
+/// iPad's sits outside `ApprovalGate`. It grants nothing. The chat is read first: where a yes was given meanwhile, on a phone
+/// perhaps, the card shows it and nothing is sent. A read that's late or fails holds no refusal back.
 fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Button {
     let b = outline(&r.words);
     b.set_halign(gtk::Align::Start);
@@ -5389,11 +5436,14 @@ fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Bu
     let (p, r) = (Rc::downgrade(page), r.clone());
     b.connect_clicked(move |_| {
         if let Some(p) = p.upgrade() {
-            p.answer(&r.id, r.kind, r.answer);
+            p.refuse(&r.id, r.kind, r.answer);
         }
     });
     b
 }
+
+/// How long a refusal waits for the chat to be read before it goes.
+const REFUSAL_READS_FOR: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// A card's refusal as the ask's place makes it, each time it's drawn.
 fn beside(
@@ -5460,7 +5510,10 @@ fn connection_ask(
     failed: bool,
     refuse: Option<&tafs_core::coach_lines::Refuse>,
 ) {
-    let asks = match (ask, &page.source) {
+    let stands = refuse
+        .filter(|_| ask.is_none())
+        .and_then(|r| page.phones_yes(&r.id));
+    let asks = match (ask.or(stands.as_ref()), &page.source) {
         (
             Some(ask),
             CoachSource::Cloud {
@@ -6709,6 +6762,33 @@ mod tests {
 
     /// Coach asks for a grant while its page is open: planque's grants are read again for it, once,
     /// so its card says what it asks without being closed and opened.
+    /// Attack: the phone said yes, the computer hasn't read it yet, and Decline sends a no to what was approved.
+    #[test]
+    fn a_no_reads_the_chat_first_and_none_is_held_back_by_a_read() {
+        let this = include_str!("coach.rs");
+        let refuse = &this[this.find("\nfn refuse_button(").unwrap()..];
+        assert!(
+            refuse[..refuse.find("\n}\n").unwrap()].contains("p.refuse(&r.id, r.kind, r.answer);")
+        );
+        let send = &this[this.find("\n    fn answer_drawn(").unwrap()..];
+        let send = &send[..send.find("\n    }\n").unwrap()];
+        // Built for its card first, then the chat is read, then it goes or is taken back.
+        let at = |what: &str| send.find(what).unwrap_or_else(|| panic!("{what}"));
+        let steps = [
+            "c.answer_drawn(id, kind, words, rows_digest)",
+            "if refuses {",
+            "p.read_thread_now().await",
+            "future_with_timeout(REFUSAL_READS_FOR, read)",
+            "c.generation == generation && c.refusal_is_late(&send)",
+            "p.yes_stands(&send.id)",
+            "p.conv.borrow_mut().answer_not_taken(&send, None);\n                    return p.draw();",
+            "p.post(path, body).await",
+        ];
+        for two in steps.windows(2) {
+            assert!(at(two[0]) < at(two[1]), "{two:?}");
+        }
+    }
+
     /// Attack: two cards wait and one is declined. Coach goes on only once both are answered, so until then tafs cloud says
     /// nothing of the no, and the card stood there as if nobody had pressed: Decline again, or the phone asked for it.
     #[test]

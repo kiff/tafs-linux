@@ -310,6 +310,8 @@ pub struct NeedsYouLines {
     /// Runs waiting on their taf's question, after the refusals (`replies_waiting`): only those
     /// whose taf this computer lists, each with its row's key, since Open goes to its page.
     pub questions: Vec<crate::replies_waiting::ReplyWaiting>,
+    /// Questions nobody answered in time, after everything that waits (`ran_out`).
+    pub ran_out: Vec<crate::ran_out::RanOutLines>,
     /// "Did this happen?": money calls KIFF can't prove, after Coach's waits (`unproven`).
     pub happened: Vec<crate::unproven::HappenedLines>,
     /// Card unit requests, after "Did this happen?" (`cardUnitExceptions`).
@@ -492,6 +494,7 @@ pub fn lines(
         your_turns: vec![],
         refusals: vec![],
         questions: vec![],
+        ran_out: vec![],
         happened: vec![],
         card_units: vec![],
         knocks: vec![],
@@ -591,6 +594,41 @@ pub fn with_waits(
     lines
 }
 
+/// The questions that ran out beside the rest: nothing waits on them, so they're in no count. When they couldn't be read, that's
+/// said in place of "Nothing is waiting.", which is true of what waits and hides what ran out.
+pub fn with_ran_out(
+    mut lines: NeedsYouLines,
+    w: &WordBook,
+    home: &crate::home::Home,
+    now: DateTime<Local>,
+) -> Result<NeedsYouLines, WordsError> {
+    for r in &home.ran_out {
+        let Some(taf) = home
+            .tafs
+            .iter()
+            .find(|t| t.id.as_deref() == Some(r.taf.as_str()))
+        else {
+            continue;
+        };
+        let mut l = crate::ran_out::lines(w, r, &now)?;
+        l.key = Some(taf.key());
+        lines.ran_out.push(l);
+    }
+    if !lines.ran_out.is_empty() {
+        lines.empty = None;
+    }
+    if home.ran_out_unread.as_bool() == Some(true) && lines.held_unread.is_none() {
+        let what = w.line("needs_you.title")?;
+        let why = crate::signin::plain_words(w, 502)?;
+        lines.held_unread = Some(w.get(
+            "common.could_not_read_why",
+            &[("what", &what), ("why", &why)],
+        )?);
+        lines.empty = None;
+    }
+    Ok(lines)
+}
+
 /// KIFF's "Did this happen?" calls beside the rest (`NeedsYouView`): after Coach's waits, before
 /// the held calls. Read only for someone who may answer holds (`loadUnproven`); "Nothing is
 /// waiting." only when none of them waits either.
@@ -650,6 +688,51 @@ pub fn with_none_read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: "Nothing is waiting." over a question that ran out in the night, or over a list nobody could read; or a row of a taf
+    /// that isn't here, whose "Do it now" leads nowhere.
+    #[test]
+    fn what_ran_out_is_said_and_so_is_that_it_couldnt_be_read() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        // Home as tafs cloud's own test wrote it (contracts/home.json), with what ran out beside it.
+        let served: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../shared/contracts/home.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let served = served["answer"].clone();
+        let here = served["tafs"][0]["id"].as_str().unwrap().to_string();
+        let row = |taf: &str| {
+            serde_json::json!({"id": format!("exc_{taf}"), "taf": {"id": taf, "name": "Rae"}, "title": "Create an event",
+                "asked": "2026-12-26T06:01:00Z", "ran_out": "2026-12-26T06:11:00Z", "nothing": "done"})
+        };
+        let home = |more: serde_json::Value| {
+            let mut v = served.clone();
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            crate::home::Home::read(v.to_string().as_bytes()).expect("Home reads")
+        };
+        let now = Local::now();
+        let drawn = |more: serde_json::Value| {
+            let none = lines(&w, &[], &[], &MayAnswer::Yes, true, false, now).unwrap();
+            assert!(none.empty.is_some());
+            with_ran_out(none, &w, &home(more), now).unwrap()
+        };
+        let some = drawn(serde_json::json!({"ran_out": [row(&here), row("taf-gone")]}));
+        assert_eq!(some.ran_out.len(), 1);
+        assert!(some.ran_out[0].key.is_some() && some.empty.is_none());
+        let unread = drawn(serde_json::json!({"ran_out_unread": true}));
+        assert!(unread.held_unread.is_some() && unread.empty.is_none());
+        // tafs cloud of today says neither: nothing changes.
+        let before = drawn(serde_json::json!({}));
+        assert!(
+            before.empty.is_some() && before.held_unread.is_none() && before.ran_out.is_empty()
+        );
+    }
 
     /// Attack: KIFF doesn't answer who this person is; the app offers Approve, or says that somebody else answers.
     #[test]
