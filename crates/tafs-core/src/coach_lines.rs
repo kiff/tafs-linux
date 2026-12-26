@@ -371,6 +371,9 @@ pub enum DraftShown {
         /// What the taf may do for this job, by category, when KIFF serves the draft's lines
         /// (design/card-lines.md): drawn in place of `lines`. None from a draft with none.
         may_do: Option<MayDoShown>,
+        /// Coach's own tools, which the same yes gives (design/coachs-tools-with-the-job.md): only where this computer's key
+        /// gives it, since the phone reads and signs its own list.
+        coach: Option<crate::drafts::CoachOffer>,
     },
     /// KIFF wouldn't give it: its reason, and Try again, which reads draft `id` again.
     NotRead {
@@ -1640,6 +1643,7 @@ fn approval_lines(
                 // The draft as shown: with the person's picks, KIFF's preview once it's read (a
                 // preview with none is drawn from its Cards), else the draft as drafted.
                 may_do: may_do_shown(w, &shown.may_do)?,
+                coach: approve.as_ref().and_then(|_| d.coach.clone()),
             })
         }
         (None, Some(id)) if !replaced => Some(match drafts.errors.get(id) {
@@ -2290,8 +2294,8 @@ fn card(
 }
 
 /// Coach's dial card (`KnobDraftCard`): "{taf} will work like this", then the dial version
-/// Coach drafted, ring by ring in tafs cloud's words, each connection's apart; "This dial is
-/// live." once it is; "A newer dial replaced this one." once another is newer; reading until
+/// Coach drafted, ring by ring in tafs cloud's words, each connection's apart; "It's
+/// on." once it is; "A newer card replaced this one." once another is newer; reading until
 /// its taf's dial is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnobLines {
@@ -3700,6 +3704,7 @@ mod tests {
                 draft: "drf_s1".into(),
                 version: "v1".into(),
                 may_do: None,
+                coach: None,
             })
         );
         assert!(a.gate.is_some(), "Approve stays the phone's");
@@ -4296,6 +4301,7 @@ mod tests {
                 draft: "drf_s1".into(),
                 version: "v1".into(),
                 may_do: None,
+                coach: None,
             })
         );
         // Marked next with no words, it isn't drawn.
@@ -4947,6 +4953,34 @@ mod tests {
                 assert_eq!(yes(&c), there, "{lines}, key {key}");
             }
         }
+    }
+
+    /// Attack: Coach's tools stand on a card whose yes doesn't give them (the phone signs its own list), or are given by a yes
+    /// to a card that showed another list.
+    #[test]
+    fn coachs_line_stands_only_where_this_computers_key_gives_the_yes() {
+        let with = |digest: &str| {
+            let d = json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1", "label": "Deposits",
+                "cards": [{"grants": [{"action": "list_mail"}], "lines": ["Read the mail: goes ahead"]}],
+                "coach": {"digest": digest, "line": "Coach can see your tafs.", "asks_first": [],
+                    "goes_ahead": [{"name": "See your tafs", "does": "Reads them.", "limit": "500 calls a day, then calls are refused"}]}});
+            AgentDraft::read(d.to_string().as_bytes()).unwrap()
+        };
+        let mut c = card_step_thread();
+        c.took_draft("drf_s1", Ok(with("sha256:1")));
+        let on = |c: &crate::coach_send::Conversation| match approval_of(c).draft {
+            Some(DraftShown::Card { coach, .. }) => coach.map(|o| o.digest),
+            d => panic!("{d:?}"),
+        };
+        assert_eq!(on(&c), None, "the phone's yes");
+        c.key_approves = true;
+        assert_eq!(on(&c).as_deref(), Some("sha256:1"));
+        // What was drawn is held to what's there at the press, the list with it.
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let drawn = card_step(&w, &c, "card", now());
+        assert!(drawn.is_some());
+        c.took_draft("drf_s1", Ok(with("sha256:2")));
+        assert_ne!(card_step(&w, &c, "card", now()), drawn);
     }
 
     #[test]
@@ -6542,7 +6576,7 @@ mod tests {
             crate::knob::read(&serde_json::to_vec(&dial).unwrap()).unwrap(),
         );
         let k = knob_of(&c);
-        assert_eq!(k.body, KnobBody::Live("This dial is live.".into()));
+        assert_eq!(k.body, KnobBody::Live("It's on.".into()));
         assert_eq!((k.change, k.gate, k.yes), (None, None, None));
         // Another draft since: replaced.
         dial["version"] = json!(7);
@@ -6553,7 +6587,7 @@ mod tests {
         );
         assert_eq!(
             knob_of(&c).body,
-            KnobBody::Replaced("A newer dial replaced this one.".into())
+            KnobBody::Replaced("A newer card replaced this one.".into())
         );
     }
 
@@ -6658,7 +6692,7 @@ mod tests {
         }];
         assert_eq!(
             lines_of(&c, &other).unwrap().body,
-            AppEventBody::Replaced("A newer dial replaced this one.".into())
+            AppEventBody::Replaced("A newer card replaced this one.".into())
         );
         // Not read yet: reading, not replaced.
         assert_eq!(lines_of(&c, &[]).unwrap().body, AppEventBody::Reading);
@@ -6699,7 +6733,7 @@ mod tests {
         took(&mut c, &dial);
         assert_eq!(
             lines_of(&c, &listed).unwrap().body,
-            AppEventBody::Replaced("A newer dial replaced this one.".into())
+            AppEventBody::Replaced("A newer card replaced this one.".into())
         );
         let mut gone = crate::coach_send::Conversation::default();
         gone.took(
@@ -6709,7 +6743,7 @@ mod tests {
         took(&mut gone, &dial);
         assert_eq!(
             lines_of(&gone, &listed).unwrap().body,
-            AppEventBody::Replaced("A newer dial replaced this one.".into())
+            AppEventBody::Replaced("A newer card replaced this one.".into())
         );
         // Answered: one line, Approved or Declined; other words as they are.
         for (words, line) in [

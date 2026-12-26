@@ -275,6 +275,8 @@ pub enum Act {
         /// each pick by tool, and each Card's `kinds_said`, from a preview read for exactly these
         /// picks at this version (`tool_kinds::to_confirm`). None: the confirm as before.
         kinds: Option<crate::tool_kinds::Picked>,
+        /// The digest of Coach's own tools, as the card drew them (`with_coach`). None: the yes is to the job alone.
+        coach: Option<String>,
     },
     /// `confirmAllow` ("Allow this from now on"): KIFF's draft of the narrowest Card change,
     /// confirmed at the version this computer read, with the held call (its KIFF id and the
@@ -449,23 +451,35 @@ impl Act {
                 ..
             } => return None,
             Act::ConfirmDraft {
+                trial: true,
+                coach: Some(_),
+                ..
+            } => return None,
+            // Coach's list by its digest, beside the version and in the same signed body.
+            Act::ConfirmDraft {
                 version,
                 trial,
                 kinds,
+                coach,
                 ..
-            } => serde_json::to_vec(&match (trial, kinds) {
-                (true, _) => serde_json::json!({ "as": "trial", "version": version }),
-                (false, Some(k)) if !k.kinds.is_empty() && !k.said.is_empty() => {
-                    serde_json::json!({
-                        "version": version,
-                        "kinds": k.kinds,
-                        "kinds_said": k.said,
-                    })
+            } => {
+                let mut body = match (trial, kinds) {
+                    (true, _) => serde_json::json!({ "as": "trial", "version": version }),
+                    (false, Some(k)) if !k.kinds.is_empty() && !k.said.is_empty() => {
+                        serde_json::json!({
+                            "version": version,
+                            "kinds": k.kinds,
+                            "kinds_said": k.said,
+                        })
+                    }
+                    (false, Some(_)) => return None,
+                    (false, None) => serde_json::json!({ "version": version }),
+                };
+                if let Some(digest) = coach {
+                    body["coach"] = serde_json::json!(digest);
                 }
-                (false, Some(_)) => return None,
-                (false, None) => serde_json::json!({ "version": version }),
-            })
-            .ok()?,
+                serde_json::to_vec(&body).ok()?
+            }
             // `confirmDraft(id:version:hold:accountingVersion:)`'s body, or the plain confirm's.
             // Checked again here, as the key is asked: a call read since the tap as one this
             // computer never lets through (`never_approved_once`) isn't sent, and nothing is signed.
@@ -834,7 +848,22 @@ impl Act {
             version: d.version.clone(),
             trial,
             kinds: None,
+            coach: None,
         })
+    }
+
+    /// The same confirm giving Coach its own tools too: `drawn` is the list that stood on the card at the press, and never one
+    /// read since. A trial gives none.
+    pub fn with_coach(mut self, drawn: Option<&crate::drafts::CoachOffer>) -> Act {
+        if let Act::ConfirmDraft {
+            trial: false,
+            coach,
+            ..
+        } = &mut self
+        {
+            *coach = drawn.map(|c| c.digest.clone());
+        }
+        self
     }
 
     /// The same confirm carrying the person's kinds (`to_confirm`'s `Picked`), signed with it under
@@ -845,12 +874,14 @@ impl Act {
                 draft,
                 version,
                 trial: false,
+                coach,
                 ..
             } => Act::ConfirmDraft {
                 draft,
                 version,
                 trial: false,
                 kinds: picked,
+                coach,
             },
             other => other,
         }
@@ -909,6 +940,56 @@ mod tests {
         assert!(Act::confirm_draft(&worded, false).is_some());
         assert!(Act::confirm_draft(&worded, true).is_some());
         assert!(Act::allow_from_now_on(&worded, None).is_some());
+    }
+
+    /// Attack: the yes to a job gives Coach tools that its person never read: a list half read, one with no word on how often, or
+    /// one that a pick of kinds dropped on the way.
+    #[test]
+    fn coachs_tools_go_with_the_yes_only_as_they_were_drawn() {
+        let read = |coach: &str| {
+            crate::drafts::AgentDraft::read(
+                format!(
+                    r#"{{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":[{{"lines":["x"],"grants":[{{"action":"list"}}]}}]{coach}}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let whole = r#","coach":{"digest":"sha256:9","line":"Coach can look after it","goes_ahead":[{"tool":"tafs_state","name":"See your tafs","does":"Reads them","a_day":500,"past":"refused","limit":"500 calls a day, then calls are refused"}],"asks_first":[{"tool":"taf_task","name":"Give a task","does":"Hands it over"}]}"#;
+        let d = read(whole);
+        let offer = d.coach.as_ref().unwrap();
+        assert_eq!(
+            offer.goes_ahead[0].limit.as_deref(),
+            Some("500 calls a day, then calls are refused")
+        );
+        let body = |act: Act| -> serde_json::Value {
+            serde_json::from_slice(&act.request().unwrap().2).unwrap()
+        };
+        let plain = Act::confirm_draft(&d, false).unwrap();
+        assert_eq!(body(plain.clone()), serde_json::json!({"version": "v1"}));
+        let with = plain.with_coach(Some(offer));
+        let said = serde_json::json!({"version": "v1", "coach": "sha256:9"});
+        assert_eq!(body(with.clone()), said);
+        assert_eq!(body(with.with_kinds(None)), said);
+        let trial = Act::confirm_draft(&d, true)
+            .unwrap()
+            .with_coach(Some(offer));
+        assert!(body(trial).get("coach").is_none());
+
+        // Whole or not at all, and the job itself stands.
+        for (from, to) in [
+            (r#","limit":"500 calls a day, then calls are refused""#, ""),
+            (r#""name":"Give a task""#, r#""name":" ""#),
+            (r#""does":"Reads them","#, ""),
+            (r#""digest":"sha256:9","#, ""),
+            (r#""asks_first""#, r#""asks""#),
+        ] {
+            assert!(whole.contains(from), "{from}");
+            let d = read(&whole.replace(from, to));
+            assert!(d.coach.is_none(), "{from}");
+            assert!(Act::confirm_draft(&d, false).is_some());
+        }
+        assert!(read("").coach.is_none());
     }
 
     /// KIFF refusing a group add that wasn't approved as sharing is (`approval_key_required`,
@@ -1002,12 +1083,14 @@ mod tests {
                 version: "v3".into(),
                 trial: true,
                 kinds: None,
+                coach: None,
             },
             Act::ConfirmDraft {
                 draft: "drf_t".into(),
                 version: "v3".into(),
                 trial: false,
                 kinds: None,
+                coach: None,
             },
             Act::AllowFromNowOn {
                 draft: "drf_a".into(),
@@ -1077,6 +1160,7 @@ mod tests {
             version: "v3".into(),
             trial: true,
             kinds: None,
+            coach: None,
         };
         assert_eq!(
             start.request(),
@@ -1093,6 +1177,7 @@ mod tests {
             version: "v3".into(),
             trial: false,
             kinds: None,
+            coach: None,
         };
         assert_eq!(
             install.request().map(|r| r.2),
@@ -1121,6 +1206,7 @@ mod tests {
             version: "v3".into(),
             trial: true,
             kinds: Some(picked.clone()),
+            coach: None,
         };
         assert_eq!(trial_with.request(), None);
         let half = crate::tool_kinds::Picked {

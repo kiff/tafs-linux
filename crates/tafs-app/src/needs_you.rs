@@ -129,10 +129,9 @@ pub fn page(
         by_id.push((card.id.clone(), c.clone().upcast()));
         column.append(&c);
     }
-    // A knock at a taf's door waits for the owner too: its row opens the taf, on its Activity,
-    // where the knocks are answered.
-    for knock in &n.knocks {
-        column.append(&knock_row(knock, open.clone()));
+    // A reply its taf wrote that waits for its person to send it.
+    for reply in &n.replies {
+        column.append(&reply_row(&w, reply, open.clone(), aside.clone()));
     }
     // What nobody answered in time comes last: nothing waits on it.
     for ran_out in &n.ran_out {
@@ -1002,20 +1001,24 @@ fn happened_card(h: &tafs_core::unproven::HappenedLines) -> gtk::Box {
     p
 }
 
-/// The knocked row (`NeedsYouView`): an amber-edged panel with the taf's avatar (32), its name
-/// (14 semibold), how many knocks (14, soft) and a chevron; it opens the taf's page, whose
-/// Activity opens first.
-fn knock_row(
-    k: &tafs_core::needs_you::KnockLines,
+/// A taf whose reply waits (`HeldReplyRow`): an amber-edged panel with the taf's avatar (32), its name (14 semibold), tafs
+/// cloud's line (14, soft) and a chevron, which opens the taf on its Activity, at that reply's case; and under it tafs cloud's
+/// "Set aside", which sends nothing, signs nothing and keeps the reply in the taf's doors.
+fn reply_row(
+    w: &Rc<WordBook>,
+    r: &tafs_core::needs_you::ReplyLines,
     open: Rc<dyn Fn(tafs_core::sidebar::Selection)>,
-) -> gtk::Button {
+    source: Option<Rc<SetAsideSource>>,
+) -> gtk::Box {
+    let whole = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    whole.set_widget_name(&format!("needs-you.reply.{}", r.key));
     let p = panel(true);
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    line.append(&avatar(&k.initial, k.color, 32));
+    line.append(&avatar(&r.initial, r.color, 32));
     let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
     words.set_hexpand(true);
-    words.append(&text(&k.name, 14, 600, &["tafs-ink"]));
-    words.append(&text(&k.line, 14, 400, &["tafs-soft"]));
+    words.append(&text(&r.name, 14, 600, &["tafs-ink"]));
+    words.append(&text(&r.reply.line, 14, 400, &["tafs-soft"]));
     line.append(&words);
     let chevron = crate::widgets::symbol("go-next-symbolic", 13);
     chevron.add_css_class("tafs-dim");
@@ -1024,12 +1027,67 @@ fn knock_row(
     let button = gtk::Button::new();
     button.set_child(Some(&p));
     button.add_css_class("tafs-plain");
-    button.set_widget_name(&format!("knocks.{}", k.key));
-    button.set_tooltip_text(Some(&k.hint));
-    button.update_property(&[gtk::accessible::Property::Description(&k.hint)]);
-    let key = k.key.clone();
-    button.connect_clicked(move |_| open(tafs_core::sidebar::Selection::Taf(key.clone())));
-    button
+    button.set_tooltip_text(Some(&r.hint));
+    button.update_property(&[gtk::accessible::Property::Description(&r.hint)]);
+    let (key, case) = (r.key.clone(), r.reply.case.clone());
+    button.connect_clicked(move |_| {
+        crate::taf::open_next_at(&key, case.as_deref());
+        open(tafs_core::sidebar::Selection::Taf(key.clone()));
+    });
+    whole.append(&button);
+    let Some((run, label)) = r.reply.aside.clone() else {
+        return whole;
+    };
+    let why = text("", 13, 400, &["tafs-no"]);
+    why.set_visible(false);
+    let b = outline(&label);
+    b.add_css_class("tafs-soft");
+    b.set_widget_name(&format!("needs-you.reply-set-aside.{run}"));
+    let path = tafs_core::needs_you::reply_path(&r.key, &run);
+    let (w, row, why2) = (w.clone(), whole.downgrade(), why.clone());
+    b.connect_clicked(move |_| {
+        // A screenshot's reply: nothing is sent.
+        let Some(source) = source.clone() else { return };
+        // Gone at the press: the taf's next reply can read word for word the same.
+        if let Some(row) = row.upgrade() {
+            row.set_visible(false);
+        }
+        let (words, path) = ((*w).clone(), path.clone());
+        let (row, why) = (row.clone(), why2.clone());
+        glib::spawn_future_local(async move {
+            let (token, languages) = (source.kept.token.clone(), source.languages.clone());
+            let sent = gio::spawn_blocking(move || -> Result<(), Option<String>> {
+                let body = tafs_core::needs_you::SET_ASIDE_REPLY;
+                let a = crate::kiff::answer_knock(&token, &languages, &path, body)
+                    .map_err(|e| Some(e.words(&words).unwrap_or_default()))?;
+                match a.status {
+                    401 => Err(None),
+                    200..=299 => Ok(()),
+                    _ => Err(Some(
+                        tafs_core::signin::refusal(&a, Some(&words))
+                            .words(&words)
+                            .unwrap_or_default(),
+                    )),
+                }
+            })
+            .await
+            .unwrap_or(Err(Some(String::new())));
+            match sent {
+                Err(None) => (source.signed_out)(),
+                Err(Some(said)) => {
+                    why.set_label(&said);
+                    why.set_visible(!said.is_empty());
+                    if let Some(row) = row.upgrade() {
+                        row.set_visible(true);
+                    }
+                }
+                Ok(()) => (source.refresh)(),
+            }
+        });
+    });
+    whole.append(&b);
+    whole.append(&why);
+    whole
 }
 
 /// `CardUnitExceptionPanel`: tafs cloud's title (16 semibold), words (14, soft) and history (12,
@@ -1203,7 +1261,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
         p.append(&b);
     }
     if let Some((heading, lines)) = &c.details {
-        let e = gtk::Expander::new(Some(heading));
+        let e = crate::widgets::kept_fold(&format!("held.{}", c.id), heading);
         e.add_css_class("tafs-details");
         let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
         b.set_margin_top(4);
@@ -1697,6 +1755,34 @@ fn tap_for_screenshot(which: &'static str, b: &gtk::Button) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: the row says that a reply waits, and opens the taf on its chat, where nothing of it stands; or "Set aside" sends it.
+    #[test]
+    fn a_reply_that_waits_opens_where_its_read() {
+        let row = include_str!("needs_you.rs");
+        let row = &row[row.find("fn reply_row(").unwrap()..];
+        let row = &row[..row.find("\n}\n").unwrap()];
+        let at = |what: &str| row.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(
+            at("crate::taf::open_next_at(&key, case.as_deref());")
+                < at("open(tafs_core::sidebar::Selection::Taf(key.clone()));")
+        );
+        assert!(row.contains("SET_ASIDE_REPLY") && !row.contains("\"send\""));
+        // Attack: a press that seems to do nothing, so somebody presses again and sets aside the next reply, which reads the same.
+        assert!(at("row.set_visible(false);") < at("glib::spawn_future_local("));
+        assert_eq!(row.matches("row.set_visible(true);").count(), 1);
+        assert!(at("Err(Some(said)) =>") < at("row.set_visible(true);"));
+        assert_eq!(
+            tafs_core::needs_you::SET_ASIDE_REPLY,
+            br#"{"action":"set_aside"}"#
+        );
+        let page = include_str!("taf.rs");
+        assert!(page.contains("else if has_chat && !t.opens_on_activity && next_at.is_none() {"));
+        let taken = page
+            .find("o.borrow_mut().take_if(|(key, _)| *key == t.key)")
+            .unwrap();
+        assert!(taken < page.find("Some(case) => doors.open_case(case),").unwrap());
+    }
     use tafs_core::signin::KiffError;
 
     /// Not now and OK decline the one hand their card is on, through `hands::decline`, which signs

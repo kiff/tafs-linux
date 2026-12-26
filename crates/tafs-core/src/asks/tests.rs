@@ -13,6 +13,7 @@ fn confirm() -> Act {
         version: "v3".into(),
         trial: false,
         kinds: None,
+        coach: None,
     }
 }
 
@@ -96,6 +97,7 @@ fn an_id_with_a_tilde_is_asked_with_the_tilde_as_itself() {
         version: "v3".into(),
         trial: false,
         kinds: None,
+        coach: None,
     };
     assert!(act.request().unwrap().1.contains("%7E"));
     let ask = Ask::of_act(&act).expect("asked");
@@ -120,6 +122,7 @@ fn an_id_with_a_tilde_is_asked_with_the_tilde_as_itself() {
         version: "v3".into(),
         trial: false,
         kinds: None,
+        coach: None,
     };
     assert!(Ask::of_act(&spaced).is_none());
 }
@@ -563,6 +566,7 @@ fn nothing_is_sent_for_a_session_that_may_not_ask_or_an_act_no_phone_is_asked_fo
         version: "v3".into(),
         trial: false,
         kinds: None,
+        coach: None,
     };
     let mut kiff = Fake::answering(vec![]);
     assert_eq!(ask(&w, &kept, &off_list, &mut kiff), Sent::NotAsked);

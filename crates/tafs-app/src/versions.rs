@@ -458,6 +458,7 @@ impl Opener {
                     version: "v".into(),
                     trial: true,
                     kinds: None,
+                    coach: None,
                 },
             )
     }

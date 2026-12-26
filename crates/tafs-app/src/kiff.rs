@@ -1339,6 +1339,7 @@ mod tests {
             version: "v3".into(),
             trial: true,
             kinds: None,
+            coach: None,
         };
         let (cm, cp, cb) = confirm.request().unwrap();
         assert_eq!(

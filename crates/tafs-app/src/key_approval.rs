@@ -905,8 +905,14 @@ mod tests {
                 // with none read for them ask nothing.
                 let (held, kinds) = (
                     at("c.kinds_to_confirm("),
-                    at(".map(|a| a.with_kinds(picked.clone()))"),
+                    at(".map(|a| a.with_kinds(picked.clone()).with_coach(coach.as_ref()))"),
                 );
+                // Coach's tools are the ones that stood on the card at the press, taken from it and from no later read.
+                assert!(
+                    at("if let Some(DraftShown::Card { coach: c, .. }) = &drawn {")
+                        < at("if now != Some(drawn) {")
+                );
+                assert_eq!(count(".with_coach("), 1);
                 let refused = at("Some(Ok(p)) => p,");
                 assert!(held < refused && refused < checked && act < kinds && kinds < came);
                 let report = code.find("async fn report_card(").unwrap();

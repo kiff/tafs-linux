@@ -15,8 +15,8 @@ use tafs_core::door_cases::{self, CaseRow, CaseView};
 use tafs_core::doors::{self, Knock};
 use tafs_core::words::WordBook;
 
-use crate::doors::DoorsModel;
 pub use crate::doors::DoorsSource;
+use crate::doors::{CaseComing, DoorsModel};
 use crate::widgets::{eyebrow, outline, panel, primary, text, written};
 
 /// `KnockCard`: who wrote, what, and the owner's three answers; or the door's line about its
@@ -306,6 +306,105 @@ fn earlier_edge(model: &DoorsModel, reading: bool) -> gtk::Widget {
     edge.upcast()
 }
 
+/// Back from a case to the list.
+fn case_back(model: &DoorsModel) -> gtk::Button {
+    let back = gtk::Button::with_label(&model.w.line("common.back").unwrap_or_default());
+    back.add_css_class("tafs-knock-ignore");
+    back.set_halign(gtk::Align::Start);
+    let m = model.clone();
+    back.connect_clicked(move |_| m.close_case());
+    back
+}
+
+/// A case that isn't open yet: that it's being read, or why it couldn't be, with Try again.
+fn case_coming(model: &DoorsModel, coming: &CaseComing) -> gtk::Box {
+    let l = |key: &str| model.w.line(key).unwrap_or_default();
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    column.append(&case_back(model));
+    let Some(why) = &coming.why else {
+        column.append(&text(&l("common.loading"), 14, 400, &["tafs-dim"]));
+        return column;
+    };
+    let not_read = l("door.not_read");
+    let why = if why.trim().is_empty() {
+        &not_read
+    } else {
+        why
+    };
+    column.append(&text(why, 13, 400, &["tafs-no"]));
+    let again = outline(&l("common.try_again"));
+    again.set_halign(gtk::Align::Start);
+    let (m, case) = (model.clone(), coming.case.clone());
+    again.connect_clicked(move |_| m.open_case(&case));
+    column.append(&again);
+    column
+}
+
+/// The Activity's two places, `list` or the case that's open: "only it, with Back to the list", as on the iPad. Each has its own
+/// scroll, so a case opens at its top and Back finds the list where it was. Whatever the list still reads stays behind the case.
+pub fn case_place(
+    w: Rc<WordBook>,
+    id: String,
+    taf: Option<String>,
+    source: DoorsSource,
+    open_connect: Option<Rc<dyn Fn()>>,
+    list: &impl IsA<gtk::Widget>,
+) -> gtk::Stack {
+    let places = gtk::Stack::new();
+    places.set_vexpand(true);
+    places.add_named(list, Some("list"));
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+    let one = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    one.set_margin_top(4);
+    one.set_margin_bottom(12);
+    scroller.set_child(Some(&one));
+    places.add_named(&scroller, Some("case"));
+    let model = crate::doors::shared(w, id, source);
+    let draw: Rc<dyn Fn()> = {
+        let (m, places, one) = (model.clone(), places.downgrade(), one.downgrade());
+        Rc::new(move || {
+            let (Some(places), Some(one)) = (places.upgrade(), one.upgrade()) else {
+                return;
+            };
+            while let Some(c) = one.first_child() {
+                one.remove(&c);
+            }
+            let s = m.state.borrow();
+            if let Some(open) = &s.open_case {
+                let p = panel(open.status == "waiting_on_you");
+                p.append(&case_thread(
+                    &m,
+                    taf.as_deref(),
+                    open,
+                    s.busy,
+                    s.error.as_deref(),
+                    &one,
+                    open_connect.clone(),
+                ));
+                one.append(&p);
+            } else {
+                // The next thread opens at its top. Never moved under an open one: a scroll there reads its earlier messages.
+                scroller.vadjustment().set_value(0.0);
+                if let Some(coming) = &s.case_coming {
+                    let p = panel(false);
+                    p.append(&case_coming(&m, coming));
+                    one.append(&p);
+                }
+            }
+            places.set_visible_child_name(if one.first_child().is_some() {
+                "case"
+            } else {
+                "list"
+            });
+        })
+    };
+    draw();
+    let listening = model.listen(draw);
+    places.connect_destroy(move |_| model.unlisten(listening));
+    places
+}
+
 fn case_thread(
     model: &DoorsModel,
     taf: Option<&str>,
@@ -318,14 +417,7 @@ fn case_thread(
     let w = &model.w;
     let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
     column.add_css_class("tafs-case-thread");
-    let back = gtk::Button::with_label(&w.line("common.back").unwrap_or_default());
-    back.add_css_class("tafs-knock-ignore");
-    back.set_halign(gtk::Align::Start);
-    {
-        let m = model.clone();
-        back.connect_clicked(move |_| m.close_case());
-    }
-    column.append(&back);
+    column.append(&case_back(model));
     // Its handle ("Case 12"), tafs cloud's, above who wrote.
     if let Some(handle) = view.handle.as_deref().filter(|h| !h.trim().is_empty()) {
         column.append(&text(handle, 12, 600, &["tafs-dim"]));
@@ -466,7 +558,6 @@ pub fn panel_for(
     id: String,
     taf: Option<String>,
     source: DoorsSource,
-    open_connect: Option<Rc<dyn Fn()>>,
 ) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
     if matches!(source, DoorsSource::None) {
@@ -484,22 +575,6 @@ pub fn panel_for(
             let Some(d) = &s.doors else {
                 return;
             };
-            // An open mail thread, drawn whole, in the panel's place.
-            if let Some(open) = &s.open_case {
-                let p = panel(open.status == "waiting_on_you");
-                p.append(&case_thread(
-                    &m,
-                    taf.as_deref(),
-                    open,
-                    s.busy,
-                    s.error.as_deref(),
-                    &root,
-                    open_connect.clone(),
-                ));
-                root.append(&p);
-                root.set_visible(true);
-                return;
-            }
             // Activity's record sections list the cases and the unknown senders: nothing twice.
             if s.record_served {
                 root.set_visible(false);
@@ -561,4 +636,77 @@ pub fn panel_for(
     root.set_visible(false);
     model.load();
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: a case opened under a long list, where a press seems to do nothing; or a list that shows again beside it when a late
+    /// read ends.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn an_opened_case_takes_the_lists_place() {
+        let w = Rc::new(WordBook::load(&WordBook::default_root(), "en").unwrap());
+        let source = DoorsSource::File("no-such-file".into());
+        let list = gtk::ScrolledWindow::new();
+        let places = case_place(
+            w.clone(),
+            "taf_places".into(),
+            None,
+            source.clone(),
+            None,
+            &list,
+        );
+        let model = crate::doors::shared(w.clone(), "taf_places".into(), source);
+        let shown = |name: &str| assert_eq!(places.visible_child_name().as_deref(), Some(name));
+        let says = |words: &str| {
+            fn find(at: &gtk::Widget, words: &str) -> bool {
+                let own = at.downcast_ref::<gtk::Label>().map(|l| l.text());
+                let mut c = at.first_child();
+                while let Some(w) = c {
+                    if find(&w, words) {
+                        return true;
+                    }
+                    c = w.next_sibling();
+                }
+                own.is_some_and(|t| t == words)
+            }
+            find(&places.visible_child().unwrap(), words)
+        };
+        shown("list");
+        let coming = |why: Option<&str>| {
+            model.state.borrow_mut().case_coming = Some(CaseComing {
+                case: "c1".into(),
+                why: why.map(str::to_string),
+            });
+            model.changed();
+        };
+        // From the press on.
+        coming(None);
+        shown("case");
+        assert!(says(&w.line("common.loading").unwrap()));
+        coming(Some(""));
+        shown("case");
+        assert!(says(&w.line("door.not_read").unwrap()));
+        assert!(says(&w.line("common.try_again").unwrap()));
+        assert!(!says(&w.line("common.loading").unwrap()));
+        {
+            let mut s = model.state.borrow_mut();
+            s.case_coming = None;
+            s.open_case = door_cases::read_case(
+                br#"{"id":"c1","door":"d1","from":"ana@example.com","status":"waiting_on_you","subject":"Two chairs","messages":[]}"#,
+            );
+            assert!(s.open_case.is_some());
+        }
+        model.changed();
+        shown("case");
+        assert!(says("Two chairs") && says(&w.line("common.back").unwrap()));
+        // What the list reads late leaves the case where it is.
+        model.state.borrow_mut().record_served = true;
+        model.changed();
+        shown("case");
+        model.close_case();
+        shown("list");
+    }
 }

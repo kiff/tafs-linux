@@ -258,7 +258,7 @@ fn the_face_says_the_stop_the_call_or_the_job() {
     let all = nav::Filter::All;
     let o = face_lines(&w, &k, &Face::Overview, &all, &[]).unwrap();
     assert_eq!((o.kicker.as_str(), o.big.as_str()), ("WHY", "Refund"));
-    assert_eq!(o.hint, "Tap a ring");
+    assert_eq!(o.hint, "Tap one to see more");
     let s = face_lines(
         &w,
         &k,

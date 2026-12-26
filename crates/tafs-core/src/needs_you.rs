@@ -234,56 +234,67 @@ pub fn card_unit_lines(ask: &crate::waits::CardUnitException, discuss: bool) -> 
     }
 }
 
-/// A taf with knocks at its doors (`NeedsYouView`'s knocked row): its avatar and name, how many
-/// knocks, and that it opens where they're answered (its Activity).
+/// A taf whose reply waits for its person to send it (`HeldReplyRow`): its avatar and name, tafs cloud's line, and that it opens
+/// where it's answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KnockLines {
-    /// The taf's key: the row opens its page.
+pub struct ReplyLines {
+    /// The taf's key, tafs cloud's id: the row opens its page.
     pub key: String,
     pub name: String,
     pub initial: String,
     pub color: i64,
-    /// "Someone knocked at its door. Nothing was done.", or "{count} knocks…".
-    pub line: String,
+    pub reply: crate::home::HeldReply,
     /// What a screen reader says it opens (`opensWhereYouAnswer`).
     pub hint: String,
 }
 
-/// A taf as the knock rows name it, and its knocks.
-pub struct Knocked<'a> {
+/// A taf as those rows name it.
+pub struct Named<'a> {
     pub key: &'a str,
     pub name: &'a str,
     pub initial: &'a str,
     pub color: i64,
-    pub knocks: i64,
 }
 
-/// The tafs whose doors have knocks (`knocks($0) > 0`), in the tafs' order; "Nothing is
-/// waiting." only when none has either.
-pub fn with_knocks(
+/// The tafs with a reply that waits, in the tafs' order; "Nothing is waiting." only when there's none. Somebody knocking at a
+/// door isn't among them: it stays on the door's light and in the taf's doors.
+pub fn with_held_replies(
     mut lines: NeedsYouLines,
     w: &WordBook,
-    tafs: &[Knocked],
+    tafs: &[Named],
+    replies: &std::collections::BTreeMap<String, crate::home::HeldReply>,
 ) -> Result<NeedsYouLines, WordsError> {
-    lines.knocks = tafs
+    lines.replies = tafs
         .iter()
-        .filter(|t| t.knocks > 0)
-        .map(|t| {
-            Ok(KnockLines {
+        .filter_map(|t| Some((t, replies.get(t.key)?)))
+        .map(|(t, reply)| {
+            Ok(ReplyLines {
                 key: t.key.to_string(),
                 name: t.name.to_string(),
                 initial: t.initial.to_string(),
                 color: t.color,
-                line: w.count("needs_you.knocks", t.knocks, &[])?,
+                reply: reply.clone(),
                 hint: w.get("needs_you.opens_where_you_answer", &[("taf", t.name)])?,
             })
         })
         .collect::<Result<_, WordsError>>()?;
-    if !lines.knocks.is_empty() {
+    if !lines.replies.is_empty() {
         lines.empty = None;
     }
     Ok(lines)
 }
+
+/// Where a reply that waits is set aside (`setAsideHeldReply`), and what's sent: nothing goes out and nothing is signed; it stays
+/// in the taf's doors.
+pub fn reply_path(taf: &str, run: &str) -> String {
+    format!(
+        "/v1/tafs/{}/doors/replies/{}",
+        crate::work::segment(taf),
+        crate::work::segment(run)
+    )
+}
+
+pub const SET_ASIDE_REPLY: &[u8] = br#"{"action":"set_aside"}"#;
 
 /// The screen's lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,8 +327,8 @@ pub struct NeedsYouLines {
     pub happened: Vec<crate::unproven::HappenedLines>,
     /// Card unit requests, after "Did this happen?" (`cardUnitExceptions`).
     pub card_units: Vec<CardUnitLines>,
-    /// Tafs with knocks at their doors, after the held calls: each opens its taf's Activity.
-    pub knocks: Vec<KnockLines>,
+    /// Tafs whose reply waits for its person to send it, after the held calls: each opens where it's answered.
+    pub replies: Vec<ReplyLines>,
     /// KIFF's held calls this app couldn't read, left out of `cards`: how many, and that none goes
     /// ahead without the person's approval (`needs_you.held_unread`), never "Nothing is waiting.".
     pub held_unread: Option<String>,
@@ -497,7 +508,7 @@ pub fn lines(
         ran_out: vec![],
         happened: vec![],
         card_units: vec![],
-        knocks: vec![],
+        replies: vec![],
         held_unread: None,
         reading: false,
         empty: held
