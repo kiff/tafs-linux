@@ -318,6 +318,8 @@ pub struct MayDoLine {
     pub group: MayDoGroup,
     pub category: String,
     pub words: String,
+    /// KIFF says that it stands under Details, on the same card (`folded`).
+    pub folded: bool,
 }
 
 /// A draft's `category_lines`, read whole or not at all: if one line has a group KIFF doesn't name, no
@@ -339,6 +341,7 @@ pub fn may_do_lines(v: Option<&Value>) -> Vec<MayDoLine> {
             group,
             category,
             words,
+            folded: o.get("folded").and_then(Value::as_bool) == Some(true),
         })
     };
     // One line that doesn't read and none are kept: never a list with a permission missing.

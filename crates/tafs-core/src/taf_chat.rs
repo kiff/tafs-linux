@@ -19,8 +19,9 @@ use crate::coach::{
 };
 use crate::coach_lines::WorkLines;
 use crate::coach_send::{
-    already_recorded, merge, stamp, steered_into, too_long, ChatTarget, Delivery, Ended, Loaded,
-    Refusal, Sent, Steered, Submit, Then, Unsent, CHAT_LIMIT,
+    already_recorded, merge, not_with_the_run, stamp, steered_into, too_long, unread_with_the_run,
+    waits_with_the_card, ChatTarget, Delivery, Ended, Loaded, Refusal, Sent, Steered, Submit, Then,
+    Unsent, CHAT_LIMIT,
 };
 use crate::sidebar::Mode;
 use crate::stream::{DoneCall, Event, LiveAnswer, LiveState, ReplyPart, StepStatus};
@@ -538,7 +539,8 @@ impl TafChat {
     /// yet, the stop and the cap as it says them, the wait settled, and what a run never read
     /// shown as not sent.
     pub fn took(&mut self, w: &WordBook, thread: TafThread, now: DateTime<Utc>) {
-        let (messages, waiting) = merge(thread.messages.clone(), &self.sent, now);
+        let sent = not_with_the_run(std::mem::take(&mut self.sent), thread.steering.as_ref());
+        let (messages, waiting) = merge(thread.messages.clone(), &sent, now);
         self.sent = waiting;
         // A stopped session that tafs cloud no longer has at work is done with.
         if self.stopped.is_some() && thread.working != self.stopped {
@@ -565,7 +567,8 @@ impl TafChat {
             .thread
             .messages
             .iter()
-            .any(|m| m.from == From::Taf && m.at >= since);
+            .any(|m| m.from == From::Taf && m.at >= since)
+            || waits_with_the_card(self.thread.steering.as_ref());
         if self.thread.working.is_some() || answered || now - since > Duration::seconds(120) {
             self.awaiting = None;
         }
@@ -1320,16 +1323,30 @@ impl TafChat {
     }
 
     /// What the thread is read again for (`followChat`): while the taf owes an answer or works,
-    /// with a message of the owner's to follow.
+    /// with a message of the owner's to follow; and while its run holds one it hasn't read.
     pub fn follows(&self) -> bool {
-        self.awaiting_reply() || self.thinking()
+        self.awaiting_reply() || self.thinking() || self.unread().is_some()
+    }
+
+    fn unread(&self) -> Option<String> {
+        unread_with_the_run(self.thread.steering.as_ref())
+    }
+
+    /// How long it's read again for: a run that waits on a card goes on when somebody answers, on a phone perhaps, so
+    /// what it holds is followed as long as a card of Coach's is.
+    pub fn followed_for(&self) -> std::time::Duration {
+        if self.unread().is_some() {
+            crate::follow::COACH_CARD_WINDOW
+        } else {
+            crate::follow::CHAT_WINDOW
+        }
     }
 
     /// The owner's message the reads follow now: none while the taf owes nothing, or while
     /// there's nothing of the owner's (as the iPad's).
     pub fn to_follow(&self) -> Option<String> {
         if self.follows() {
-            self.last_owner()
+            self.unread().or_else(|| self.last_owner())
         } else {
             None
         }

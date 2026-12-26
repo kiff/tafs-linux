@@ -505,6 +505,8 @@ pub fn answers(approve: Option<gtk::Button>, decline: Option<gtk::Button>) -> gt
     let words = |b: &gtk::Button| b.child().and_downcast::<gtk::Label>();
     for l in buttons.iter().filter_map(words) {
         l.set_wrap(true);
+        // It wraps where the row is too narrow, and not by itself: a label that may wrap asks for a narrow, tall shape.
+        l.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
         l.set_justify(gtk::Justification::Center);
     }
     // Measured on a copy, in a row of its own so that it has the same edges: GTK keeps the first width it was asked for.
@@ -959,10 +961,16 @@ async fn wait(
                 // and what's read again says so (never the ask's word alone).
                 if let (true, Some(done)) = (asked.status.may_be_done(), done_of(&act)) {
                     // One nobody knows of keeps its line: only a yes that was carried out is spoken for by the thing itself.
-                    if asked.status == Status::Done {
+                    if asked.status == Status::Done && !stands_after_a_yes(&act) {
                         set(&call, None);
                     }
                     done();
+                    if asked.status == Status::Done && stands_after_a_yes(&act) {
+                        glib::timeout_future_seconds(asks::FINISHING_SECONDS as u32).await;
+                        if yes_let_go(&call, &asked) {
+                            redraw(&b, &w, &act, &languages);
+                        }
+                    }
                     return;
                 }
             }
@@ -992,6 +1000,26 @@ async fn wait(
         }
         redraw(&b, &w, &act, &languages);
     }
+}
+
+/// Whether the phone's yes to `act` stays said in the button's place until the page behind has read the thing itself: a card
+/// of a chat, whose Approve came back for the seconds in between. The key names the card at its version, so a new one asks
+/// anew. An act of a page of its own (a time zone) can be asked for again at once.
+fn stands_after_a_yes(act: &What) -> bool {
+    matches!(
+        act,
+        What::Card { .. } | What::Grant { .. } | What::Tools { .. }
+    )
+}
+
+/// The yes that stood, let go of: a card that still waits by then can be answered again. False where another ask has
+/// taken its place.
+fn yes_let_go(call: &str, asked: &asks::Asked) -> bool {
+    let same = same_ask(call, asked);
+    if same {
+        set(call, None);
+    }
+    same
 }
 
 /// Check again on an ask that couldn't be read: the same one, by its id.
@@ -1218,6 +1246,45 @@ mod tools_key_tests {
         assert!(unsure[..unsure.find("return;").unwrap()].contains("done();"));
     }
 
+    /// Attack: the phone said yes, and until the chat was read again the computer's card had its Approve back, for a second
+    /// yes to the same card.
+    #[test]
+    fn a_yes_stands_until_the_chat_was_read() {
+        let card = What::Card {
+            card: CardAsk {
+                draft: "drf_yes".into(),
+                version: "v1".into(),
+                decline: None,
+                tap: Rc::new(|| {}),
+            },
+            act: None,
+            done: Rc::new(|| {}),
+        };
+        assert!(stands_after_a_yes(&card));
+        let yes = |id: &str| asks::Asked {
+            id: id.into(),
+            status: Status::Done,
+            expires_at: "2026-12-26T02:00:00Z".into(),
+            phone_name: "Pixel".into(),
+        };
+        let call = call_of(&card);
+        set(&call, Some(HeldAsk::Asked(yes("ask_1"))));
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let shown = asks::shown_card(&w, now_of(&call).as_ref(), chrono::Utc::now(), None);
+        assert!(shown.approved && !shown.asks && !shown.ask_again);
+        // Another ask since keeps its place; the one that was answered is let go of.
+        assert!(!yes_let_go(&call, &yes("ask_0")));
+        assert!(now_of(&call).is_some());
+        assert!(yes_let_go(&call, &yes("ask_1")));
+        assert!(now_of(&call).is_none());
+        // The wait itself: nothing is let go of before the page behind is read.
+        let this = include_str!("ask_phone.rs");
+        let wait = &this[this.find("\nasync fn wait(").unwrap()..];
+        let wait = &wait[..wait.find("\n}\n").unwrap()];
+        assert!(wait.contains("asked.status == Status::Done && !stands_after_a_yes(&act)"));
+        assert!(wait.find("done();").unwrap() < wait.find("yes_let_go(").unwrap());
+    }
+
     /// Attack: the request changed while it waited, the card says to ask again to see the new one, and Ask again sends the old
     /// one, for good. It reads the card anew, and nothing is sent.
     #[test]
@@ -1300,6 +1367,21 @@ mod tools_key_tests {
         for b in [two.first_child().unwrap(), two.last_child().unwrap()] {
             assert_eq!(wrapped(&b), gtk::pango::WrapMode::Word);
         }
+        // Attack: "Open Notion's sign-in again" on three lines, with room for it beside Decline.
+        let again = answers(
+            Some(crate::widgets::outline("Open Notion's sign-in again")),
+            Some(crate::widgets::outline("Decline")),
+        );
+        let whole = crate::widgets::outline("Open Notion's sign-in again");
+        let alone = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        alone.add_css_class("tafs-answers");
+        alone.append(&whole);
+        let (_, line, ..) = alone.measure(gtk::Orientation::Horizontal, -1);
+        let (_, asked, ..) = again
+            .first_child()
+            .unwrap()
+            .measure(gtk::Orientation::Horizontal, -1);
+        assert_eq!(asked, line, "its natural width is its words on one line");
         // Short ones stay side by side.
         let short = answers(
             Some(crate::widgets::primary("Yes")),

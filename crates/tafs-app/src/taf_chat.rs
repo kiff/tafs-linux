@@ -98,7 +98,7 @@ pub struct HeldReread {
     pub initial: String,
     pub color: i64,
     /// May answer held calls (`canAnswerHolds`).
-    pub may_answer: bool,
+    pub may_answer: tafs_core::needs_you::MayAnswer,
     /// Manages Cards (`canManageCards`): Extra room on a call over a total.
     pub manages_cards: bool,
     /// KIFF names `holds.allow`: "Allow this from now on" is live.
@@ -1515,11 +1515,12 @@ impl Page {
                 }
                 continue;
             };
-            let due = self.polls.borrow_mut().tick(
-                tafs_core::follow::TICK,
-                Some(owner),
-                glib::random_double(),
-            );
+            let lasts = self.chat.borrow().followed_for();
+            let due = {
+                let mut polls = self.polls.borrow_mut();
+                polls.lasts(lasts);
+                polls.tick(tafs_core::follow::TICK, Some(owner), glib::random_double())
+            };
             if due {
                 self.load().await;
                 let thread = self.chat.borrow().thread.clone();
@@ -2083,7 +2084,7 @@ impl Page {
             &self.w,
             &calls,
             &holders,
-            r.may_answer,
+            &r.may_answer,
             r.manages_cards,
             r.allow_live,
             chrono::Local::now(),
@@ -3062,10 +3063,11 @@ impl Page {
                     } else {
                         LinkFrom::TafAnswer
                     };
-                    let answer = if *streaming && pacing == Some(i) {
+                    let answer: gtk::Widget = if *streaming && pacing == Some(i) {
                         crate::chat::steady_answer_words(&self.w, words, &self.live_shown, from)
+                            .upcast()
                     } else {
-                        crate::chat::answer_words(&self.w, words, from)
+                        crate::chat::answer_body(&self.w, words, from).upcast()
                     };
                     answer.set_widget_name("taf-message");
                     v.append(&answer);

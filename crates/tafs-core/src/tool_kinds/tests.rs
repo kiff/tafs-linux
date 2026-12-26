@@ -969,3 +969,45 @@ fn no_gate_is_worked_out_on_this_computer() {
 fn group_name(heading: &str) -> String {
     heading.split(" · ").next().unwrap_or_default().to_string()
 }
+
+/// Attack: the list by kind goes under Details with a tool in it that KIFF doesn't know, so its person signs without having met
+/// the one place where they say what it does.
+#[test]
+fn the_list_stays_on_the_card_unless_kiff_knows_every_tool() {
+    let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+    let card = |second: &str| {
+        let d = AgentDraft::read(
+            format!(
+                r#"{{"id":"d1","agent_id":"a","status":"draft","version":"1","label":"A","cards":[{{"id":"c1","lines":["Reads"],"grants":[
+                {{"action":"x_read","title":"Read","tool_class":"read","kind_choices":["read","irreversible","delete"],"kind_floor":"read","kind_known":true,"gate":"none"}},{second}]}}]}}"#
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        lines(
+            &w,
+            &rows(d.cards.as_deref().unwrap()),
+            &BTreeMap::new(),
+            "X",
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let known = r#"{"action":"x_look","title":"Look","tool_class":"read","kind_choices":["read"],"kind_floor":"read","kind_known":true,"gate":"none"}"#;
+    let no_gate = r#"{"action":"x_look","title":"Look","tool_class":"read","kind_choices":["read"],"kind_floor":"read","kind_known":true}"#;
+    let unknown = r#"{"action":"x_do","title":"Do","tool_class":"irreversible","kind_choices":["read","irreversible","delete"],"kind_floor":"read","kind_unknown":true,"gate":"asks"}"#;
+    let guessed = r#"{"action":"x_get","title":"Get","tool_class":"write","kind_choices":["read","write"],"kind_floor":"read"}"#;
+    assert!(card(known).all_known());
+    assert!(
+        !card(no_gate).all_known(),
+        "what KIFF does with it isn't said"
+    );
+    assert!(!card(unknown).all_known());
+    assert!(!card(guessed).all_known());
+    let mut refused = card(known);
+    refused.refused = Some("The Card changed.".into());
+    assert!(
+        !refused.all_known(),
+        "why their word was dropped stays in sight"
+    );
+}

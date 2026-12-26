@@ -20,12 +20,47 @@ pub fn answer_page(kiff_id: &str, language: &str) -> String {
     url.to_string()
 }
 
+/// Whether this person may answer held calls, by their account's rights (`mayAnswerHolds`). One that couldn't be read says
+/// neither: nothing is offered that KIFF may refuse, and nobody is told that it's someone else's to answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MayAnswer {
+    Yes,
+    No,
+    /// Why the account couldn't be read.
+    Unread(String),
+}
+
+/// Whether somebody may do `right`: what the account lists, and no while it couldn't be read. Not read yet, and the sample, are as
+/// before. What stops a taf (Halt, ending a connection) doesn't ask here: a failed read never takes the brake away.
+pub fn may(account: Option<&crate::account::Account>, unread: Option<&str>, right: &str) -> bool {
+    match account {
+        Some(a) => a.allows(right),
+        None => unread.is_none(),
+    }
+}
+
+impl MayAnswer {
+    /// By the account as read, else by why it wasn't. With neither (the sample, before anything is read), they may.
+    pub fn of(account: Option<&crate::account::Account>, unread: Option<&str>) -> MayAnswer {
+        match (account, unread) {
+            (Some(a), _) if a.allows("holds.answer") => MayAnswer::Yes,
+            (Some(_), _) => MayAnswer::No,
+            (None, Some(why)) => MayAnswer::Unread(why.to_string()),
+            (None, None) => MayAnswer::Yes,
+        }
+    }
+
+    pub fn yes(&self) -> bool {
+        *self == MayAnswer::Yes
+    }
+}
+
 /// What a card offers under its face.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answers {
     /// It lapsed: "Expired. Nobody answered in time…".
     Expired(String),
-    /// Someone else on the account answers it (`mayAnswerHolds` false).
+    /// Someone else on the account answers it (`mayAnswerHolds` false), or the account couldn't be read, and why.
     SomeoneAnswers { nothing_sent: String, line: String },
     /// A call from KIFF, while this computer doesn't sign answers: answer it in KIFF.
     InKiff {
@@ -302,7 +337,7 @@ pub fn lines(
     w: &WordBook,
     held: &[HeldCall],
     tafs: &[Holder],
-    may_answer: bool,
+    may_answer: &MayAnswer,
     manages_cards: bool,
     allow_live: bool,
     now: DateTime<Local>,
@@ -339,10 +374,16 @@ pub fn lines(
         let nothing_sent = w.line("needs_you.nothing_sent")?;
         let answers = if now >= call.expires_at {
             Answers::Expired(w.line("needs_you.expired_line")?)
-        } else if !may_answer {
+        } else if !may_answer.yes() {
             Answers::SomeoneAnswers {
                 nothing_sent,
-                line: w.line("needs_you.someone_answers")?,
+                line: match may_answer {
+                    MayAnswer::Unread(why) => w.get(
+                        "common.could_not_read_why",
+                        &[("what", &w.line("settings.title")?), ("why", why)],
+                    )?,
+                    _ => w.line("needs_you.someone_answers")?,
+                },
             }
         } else if let Some(id) = &call.kiff_id {
             Answers::InKiff {
@@ -380,7 +421,7 @@ pub fn lines(
             // Nor Coach's install of a version: approving it is installing it (kiff/tafs#206).
             approvable_once: call.approvable_once && !call.needs_release && !call.is_install(),
             accounting_version: call.accounting_version,
-            extra_room: may_answer
+            extra_room: may_answer.yes()
                 && manages_cards
                 && !call.approvable_once
                 && !call.needs_release
@@ -390,6 +431,7 @@ pub fn lines(
             install: call.is_install(),
             kiff_id: call.kiff_id.clone(),
             allow: allow_live
+                && !matches!(may_answer, MayAnswer::Unread(_))
                 && manages_cards
                 && crate::allow::cloud_taf(&call.taf)
                 && crate::allow::allowable(call),
@@ -609,11 +651,81 @@ pub fn with_none_read(
 mod tests {
     use super::*;
 
+    /// Attack: KIFF doesn't answer who this person is; the app offers Approve, or says that somebody else answers.
+    #[test]
+    fn an_account_that_wasnt_read_is_neither_a_yes_nor_a_no() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let account = |rights: &str| {
+            let me =
+                format!(r#"{{"tenant_id":"t1","tenant_slug":"acme","capabilities":[{rights}]}}"#);
+            crate::account::Account::read(&crate::signin::Answer {
+                status: 200,
+                body: me.into_bytes(),
+            })
+            .unwrap()
+        };
+        let (may, maynt) = (account(r#""holds.answer""#), account(""));
+        assert_eq!(MayAnswer::of(Some(&may), Some("x")), MayAnswer::Yes);
+        assert_eq!(MayAnswer::of(Some(&maynt), None), MayAnswer::No);
+        assert_eq!(MayAnswer::of(None, None), MayAnswer::Yes, "the sample");
+        let unread = MayAnswer::of(None, Some("KIFF didn't answer."));
+        let e: crate::held::CardException = serde_json::from_value(serde_json::json!({
+            "id": "exc_1", "subject": "agt_shop", "action": "order", "entity_id": "ch_1",
+            "status": "held", "created_at": "2026-12-15T10:00:00Z",
+            "expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+            "accounting_version": 7, "summary": "Place an order", "details": [], "reason_text": "Held for you",
+            "breaches": [{"mandate_id": "m1", "outcome": "limit_reached"}], "askable": true,
+        }))
+        .unwrap();
+        let call = crate::held::held(&w, &e, "taf-1").unwrap();
+        let said = |may: &MayAnswer| {
+            let card = lines(
+                &w,
+                std::slice::from_ref(&call),
+                &[],
+                may,
+                true,
+                true,
+                chrono::Local::now(),
+            )
+            .unwrap()
+            .cards
+            .remove(0);
+            assert!(!card.extra_room);
+            // "Allow this from now on" goes by who manages Cards, which isn't known either.
+            assert!(!card.allow || matches!(may, MayAnswer::No));
+            match card.answers {
+                Answers::SomeoneAnswers { line, .. } => line,
+                a => panic!("{may:?}: {a:?}"),
+            }
+        };
+        assert_eq!(
+            said(&unread),
+            "Account couldn't be read: KIFF didn't answer."
+        );
+        assert!(said(&MayAnswer::No).starts_with("Someone who approves"));
+        // Managing Cards and billing: no while it couldn't be read, what's listed once it was, and as before until then.
+        let (yes, no) = (account(r#""cards.manage""#), account(""));
+        assert!(!super::may(None, Some("offline"), "cards.manage"));
+        assert!(super::may(Some(&yes), Some("offline"), "cards.manage"));
+        assert!(!super::may(Some(&no), None, "cards.manage"));
+        assert!(super::may(None, None, "cards.manage"));
+    }
+
     /// Attack: the app has just been opened, and Needs you says that nothing is waiting before it asked anybody.
     #[test]
     fn before_the_first_read_nothing_waiting_isnt_said() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
-        let empty = lines(&w, &[], &[], true, true, false, chrono::Local::now()).unwrap();
+        let empty = lines(
+            &w,
+            &[],
+            &[],
+            &MayAnswer::Yes,
+            true,
+            false,
+            chrono::Local::now(),
+        )
+        .unwrap();
         assert!(empty.empty.is_some() && !empty.reading);
         let said = not_read_yet(empty);
         assert!(said.empty.is_none() && said.reading);
@@ -624,7 +736,16 @@ mod tests {
     fn held_calls_that_werent_read_are_never_nothing_waiting() {
         for lang in crate::words::SHIPPED {
             let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
-            let empty = lines(&w, &[], &[], true, true, false, chrono::Local::now()).unwrap();
+            let empty = lines(
+                &w,
+                &[],
+                &[],
+                &MayAnswer::Yes,
+                true,
+                false,
+                chrono::Local::now(),
+            )
+            .unwrap();
             assert!(empty.empty.is_some());
             assert_eq!(with_none_read(empty.clone(), &w, None).unwrap(), empty);
             let why = w.line("error.offline").unwrap();
@@ -639,7 +760,16 @@ mod tests {
     #[test]
     fn a_held_call_this_app_cant_read_is_never_nothing_waiting() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
-        let empty = lines(&w, &[], &[], true, true, false, chrono::Local::now()).unwrap();
+        let empty = lines(
+            &w,
+            &[],
+            &[],
+            &MayAnswer::Yes,
+            true,
+            false,
+            chrono::Local::now(),
+        )
+        .unwrap();
         assert!(empty.empty.is_some());
         assert_eq!(with_unread(empty.clone(), &w, 0).unwrap(), empty);
         let one = with_unread(empty.clone(), &w, 1).unwrap();
@@ -689,10 +819,18 @@ mod tests {
             }
             let e: crate::held::CardException = serde_json::from_value(e).unwrap();
             let call = crate::held::held(&w, &e, "taf-1").unwrap();
-            lines(&w, &[call], &[], true, true, false, chrono::Local::now())
-                .unwrap()
-                .cards
-                .remove(0)
+            lines(
+                &w,
+                &[call],
+                &[],
+                &MayAnswer::Yes,
+                true,
+                false,
+                chrono::Local::now(),
+            )
+            .unwrap()
+            .cards
+            .remove(0)
         };
         assert!(card(json!({})).asks_phone());
         assert_eq!(
@@ -753,10 +891,18 @@ mod tests {
             }
             let e: crate::held::CardException = serde_json::from_value(e).unwrap();
             let call = crate::held::held(&w, &e, "taf-1").unwrap();
-            lines(&w, &[call], &[], true, true, false, chrono::Local::now())
-                .unwrap()
-                .cards
-                .remove(0)
+            lines(
+                &w,
+                &[call],
+                &[],
+                &MayAnswer::Yes,
+                true,
+                false,
+                chrono::Local::now(),
+            )
+            .unwrap()
+            .cards
+            .remove(0)
         };
         let mut c = card(json!({}));
         assert!(

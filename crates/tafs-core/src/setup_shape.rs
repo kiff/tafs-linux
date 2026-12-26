@@ -39,6 +39,8 @@ pub struct ShapeCard {
     pub title: String,
     pub lines: Vec<String>,
     pub confirmed: bool,
+    /// Its approval waits in the conversation beside it and says these lines there.
+    pub open: bool,
 }
 
 /// A tool's state in the panel (`SetupShape.Tool.State`).
@@ -331,6 +333,10 @@ impl SetupShape {
                 title: d.card_title(w)?,
                 lines: d.lines(w)?,
                 confirmed: d.confirmed(),
+                open: self::waiting(c).is_some_and(|s| {
+                    s.component.kind == Kind::Approval
+                        && s.component.draft.as_deref() == Some(d.id.as_str())
+                }),
             }),
             None => None,
         };
@@ -479,7 +485,10 @@ pub fn lines(w: &WordBook, shape: &SetupShape) -> Result<ShapeLines, WordsError>
                 "card.card_draft_kiff"
             })?,
             title: c.title.clone(),
-            lines: if c.lines.is_empty() {
+            // Said once on one screen: on the card, where the yes is.
+            lines: if c.open && !c.confirmed {
+                vec![]
+            } else if c.lines.is_empty() {
                 vec![w.line("card.no_actions_short")?]
             } else {
                 c.lines.clone()
@@ -784,8 +793,20 @@ mod tests {
         let card = l.card.unwrap();
         assert_eq!(card.eyebrow, "Card · draft · by KIFF");
         assert_eq!(card.title, "Refunds' Card");
-        assert_eq!(card.lines, ["Refund up to €5 each"]);
+        assert!(
+            card.lines.is_empty(),
+            "its approval waits beside it and says them: once on one screen"
+        );
         assert!(card.until.is_some());
+        // The approval answered here: nothing beside it says them any more.
+        let mut answered = c.clone();
+        let asked = waiting(&answered).unwrap().card_ref();
+        answered.answered.insert(asked);
+        let card = lines(&w, &SetupShape::new(&w, &answered).unwrap())
+            .unwrap()
+            .card
+            .unwrap();
+        assert_eq!(card.lines, ["Refund up to €5 each"]);
         c.took_draft("drf_1", Ok(draft("confirmed")));
         let card = lines(&w, &SetupShape::new(&w, &c).unwrap())
             .unwrap()

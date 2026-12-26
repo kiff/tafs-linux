@@ -20,11 +20,26 @@
                   "unit": "EUR",
                   "scale": 2
                 }
-              ]
+              ],
+              "tool_class": "money",
+              "kind_choices": [
+                "money"
+              ],
+              "kind_known": true,
+              "gate": "asks"
             },
             {
               "action": "stripe__list_charges",
-              "title": "Read payments"
+              "title": "Read payments",
+              "tool_class": "read",
+              "kind_choices": [
+                "read",
+                "irreversible",
+                "delete"
+              ],
+              "kind_floor": "read",
+              "kind_known": true,
+              "gate": "none"
             }
           ],
           "aggregates": [
@@ -48,36 +63,37 @@
           ]
         }
       ],
-      "lines": [
+      "category_lines": [
         {
           "group": "goes_ahead",
           "category": "read",
-          "words": "Looks up the payments the job needs"
-        },
-        {
-          "group": "goes_ahead",
-          "category": "search",
-          "words": "Searches your payments by customer or order"
+          "words": "Read payments in Stripe: goes ahead"
         },
         {
           "group": "asks_first",
           "category": "money",
-          "words": "Refunds a payment, up to €50 each and €500 a day; any refund asks you first"
+          "words": "Refund a payment in Stripe: up to €50 each and €500 in total a day; asks you first"
         },
         {
           "group": "asks_first",
-          "category": "unclear",
-          "words": "Anything it can't read clearly asks you first"
+          "category": "limit",
+          "words": "If it ever runs far more than usual in a day, KIFF asks you first."
         },
         {
-          "group": "hands_to_you",
-          "category": "send",
-          "words": "Writing to the customer is yours: it drafts the reply for you"
+          "group": "asks_first",
+          "category": "limit",
+          "words": "If you don't answer within 1 day, nothing is done"
         },
         {
           "group": "cant",
-          "category": "data_out",
-          "words": "Can't send your payments' data anywhere else"
+          "category": "unclear",
+          "words": "If it can't tell what a step would do, it doesn't do it.",
+          "folded": true
+        },
+        {
+          "group": "cant",
+          "category": "closed",
+          "words": "It can't send, change or share anything else."
         }
       ]
     }

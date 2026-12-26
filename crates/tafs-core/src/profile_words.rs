@@ -1,4 +1,4 @@
-//! KIFF's words for a connection's profile (`kiff.words.v1`, the iPad's `ProfileWords`): what the
+//! KIFF's words for a connection's profile (`kiff.words.v2`, the iPad's `ProfileWords`): what the
 //! owner reads before approving a connection. KIFF writes them, never Coach or the app. The app
 //! shows each line's text verbatim, in order, and `kind` only groups and styles it.
 //!
@@ -16,8 +16,9 @@ use serde_json::Value;
 use crate::jcs;
 use crate::words::{WordBook, WordsError};
 
-/// The words' version this app reads.
-pub const VERSION: &str = "kiff.words.v1";
+/// The words this app reads. It asks for v2 (`?v=2`): v1's lines less KIFF's own bookkeeping, as "isn't pinned to a version,
+/// so KIFF checks it daily", which KIFF doesn't. It takes either, and shows and signs whichever KIFF sent, as the phones do.
+pub const VERSIONS: [&str; 2] = ["kiff.words.v1", "kiff.words.v2"];
 
 /// Where they're read: KIFF, as the session.
 pub const PATH: &str = "/v1/profiles/words";
@@ -41,11 +42,11 @@ pub fn lang(app_language: &str) -> Option<&'static str> {
         .filter(|l| *l != "en")
 }
 
-/// The path asked: `PATH`, with `?lang=` only for a language other than English.
+/// The path asked: `PATH?v=2`, with `&lang=` only for a language other than English.
 pub fn path(lang: Option<&str>) -> String {
     match lang {
-        Some(l) if l != "en" => format!("{PATH}?lang={l}"),
-        _ => PATH.to_string(),
+        Some(l) if l != "en" => format!("{PATH}?v=2&lang={l}"),
+        _ => format!("{PATH}?v=2"),
     }
 }
 
@@ -128,7 +129,11 @@ pub fn checked(answer: &[u8], profile: &Value) -> Result<ProfileWords, Failure> 
     let a: Value = serde_json::from_slice(answer).map_err(|_| Failure::NotWords)?;
     let words = a.get("words").ok_or(Failure::NotWords)?;
     let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-    if words.get("v").and_then(Value::as_str) != Some(VERSION) {
+    if !words
+        .get("v")
+        .and_then(Value::as_str)
+        .is_some_and(|v| VERSIONS.contains(&v))
+    {
         return Err(Failure::NotWords);
     }
     // The language is read from the words themselves, where the digest covers it.
@@ -236,6 +241,34 @@ mod tests {
         }
     }
 
+    /// KIFF's own `kiff.words.v2` answers for the same five profiles.
+    /// Attack: the words asked for are drawn by a list of the app's own, or signed under version 1's digest, so what was
+    /// read isn't what was signed.
+    #[test]
+    fn version_2_is_read_as_kiff_writes_it_and_signs_its_own_digest() {
+        for name in VECTORS {
+            let (profile, first) = vector(name);
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/profile/v2");
+            let answer = std::fs::read(format!("{dir}/{name}.expected.json")).unwrap();
+            let kiff: Value = serde_json::from_slice(&answer).unwrap();
+            assert_eq!(kiff["words"]["v"], "kiff.words.v2");
+            let words = checked(&answer, &profile).unwrap();
+            let sent: Vec<_> = kiff["words"]["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| l["text"].as_str().unwrap())
+                .collect();
+            let drawn: Vec<_> = words.lines.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(drawn, sent, "{name}");
+            assert!(words.lines.iter().all(|l| l.kind != "unpinned"), "{name}");
+            assert_eq!(words.kiff_profile()["words_sha256"], kiff["words_sha256"]);
+            // A server that answers version 1 all the same is still read, and signed as it answered.
+            let old = checked(&first, &profile).unwrap();
+            assert_ne!(old.words_sha256, words.words_sha256, "{name}");
+        }
+    }
+
     #[test]
     fn words_for_another_profile_or_changed_are_refused() {
         let (profile, expected) = vector("stripe-refunds");
@@ -248,7 +281,7 @@ mod tests {
             Err(Failure::WordsChanged)
         );
         let mut version: Value = serde_json::from_slice(&expected).unwrap();
-        version["words"]["v"] = Value::from("kiff.words.v2");
+        version["words"]["v"] = Value::from("kiff.words.v3");
         assert_eq!(
             checked(&serde_json::to_vec(&version).unwrap(), &profile),
             Err(Failure::NotWords)
@@ -322,11 +355,11 @@ mod tests {
     #[test]
     fn the_language_asked_for_is_the_apps_own() {
         assert_eq!(lang("fr"), Some("fr"));
-        assert_eq!(path(lang("fr")), "/v1/profiles/words?lang=fr");
+        assert_eq!(path(lang("fr")), "/v1/profiles/words?v=2&lang=fr");
         assert_eq!(lang("en"), None);
-        assert_eq!(path(lang("en")), "/v1/profiles/words");
-        assert_eq!(path(None), "/v1/profiles/words");
-        assert_eq!(path(Some("en")), "/v1/profiles/words");
+        assert_eq!(path(lang("en")), "/v1/profiles/words?v=2");
+        assert_eq!(path(None), "/v1/profiles/words?v=2");
+        assert_eq!(path(Some("en")), "/v1/profiles/words?v=2");
         // Not a language KIFF knows: asked for in English.
         assert_eq!(lang("xx"), None);
         assert_eq!(lang("pt_BR"), None);
@@ -343,11 +376,11 @@ mod tests {
             assert_eq!(lang(app), Some(folder), "{tag}");
             assert_eq!(
                 path(lang(app)),
-                format!("/v1/profiles/words?lang={folder}"),
+                format!("/v1/profiles/words?v=2&lang={folder}"),
                 "{tag}"
             );
         }
-        assert_eq!(path(lang("pt")), "/v1/profiles/words?lang=pt");
+        assert_eq!(path(lang("pt")), "/v1/profiles/words?v=2&lang=pt");
         // Every language the app ships, KIFF knows.
         for l in crate::words::SHIPPED {
             assert!(LANGS.contains(&l), "{l}");

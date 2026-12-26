@@ -339,7 +339,6 @@ entry.tafs-record-search { background-color: @tafs_panel; border: 1px solid @taf
 .tafs-may-do-dot.blue { background-color: @tafs_blue; }
 .tafs-may-do-dot.no { background-color: @tafs_no; }
 .tafs-may-do-line { background-color: @tafs_panel; border-radius: 12px; padding: 9px 12px; }
-.tafs-may-do-chip { background-color: @tafs_raised; border-radius: 999px; padding: 2px 7px; }
 .tafs-kind-dot.dim { background-color: @tafs_dim; }
 .tafs-time { font-size: 12px; }
 button.tafs-reads { background: none; box-shadow: none; border: none; color: @tafs_ok; font-size: 13px; font-weight: 400; padding: 0 4px; min-height: 0; }

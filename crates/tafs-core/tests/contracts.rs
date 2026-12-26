@@ -235,7 +235,7 @@ fn a_held_call_from_kiff_reads_as_the_ipad_shows_it() {
         &w,
         std::slice::from_ref(&call),
         &rae,
-        true,
+        &tafs_core::needs_you::MayAnswer::Yes,
         true,
         false,
         call.expires_at - chrono::Duration::seconds(577),
@@ -272,15 +272,15 @@ fn a_held_call_from_kiff_reads_as_the_ipad_shows_it() {
         .cards[0]
             .extra_room
     };
-    assert!(room(true, true));
-    assert!(!room(true, false));
-    assert!(!room(false, true));
+    assert!(room(&tafs_core::needs_you::MayAnswer::Yes, true));
+    assert!(!room(&tafs_core::needs_you::MayAnswer::Yes, false));
+    assert!(!room(&tafs_core::needs_you::MayAnswer::No, true));
     // Lapsed: words, not buttons that can't work.
     let late = lines(
         &w,
         std::slice::from_ref(&call),
         &rae,
-        true,
+        &tafs_core::needs_you::MayAnswer::Yes,
         true,
         false,
         call.expires_at,
@@ -1517,9 +1517,17 @@ fn a_fill_in_chrome_is_never_answered_with_this_computers_key() {
             color: 0,
         }];
         let now = chrono::Local::now();
-        let card = &lines(&w, std::slice::from_ref(&h), &tafs, true, true, false, now)
-            .unwrap()
-            .cards[0];
+        let card = &lines(
+            &w,
+            std::slice::from_ref(&h),
+            &tafs,
+            &tafs_core::needs_you::MayAnswer::Yes,
+            true,
+            false,
+            now,
+        )
+        .unwrap()
+        .cards[0];
         // Only the phone answers a fill, with its release: no Approve once, no Extra room here.
         assert_eq!(card.approvable_once, !release, "{browser}");
         assert!(!card.extra_room || !release);
@@ -1611,9 +1619,17 @@ fn coachs_held_install_is_never_approved_once_here() {
         assert_eq!(once.answer().is_none(), refused, "{id}");
         assert_eq!(room.answer().is_none(), refused, "{id}");
         // On its card: neither button, and the line that says where it's installed.
-        let card = &lines(&w, std::slice::from_ref(&h), &tafs, true, true, false, now)
-            .unwrap()
-            .cards[0];
+        let card = &lines(
+            &w,
+            std::slice::from_ref(&h),
+            &tafs,
+            &tafs_core::needs_you::MayAnswer::Yes,
+            true,
+            false,
+            now,
+        )
+        .unwrap()
+        .cards[0];
         assert_eq!(card.approvable_once, !refused, "{id}");
         assert_eq!(card.install, refused, "{id}");
         let mut over = h.clone();
@@ -1622,7 +1638,7 @@ fn coachs_held_install_is_never_approved_once_here() {
             &w,
             std::slice::from_ref(&over),
             &tafs,
-            true,
+            &tafs_core::needs_you::MayAnswer::Yes,
             true,
             false,
             now,
@@ -2328,7 +2344,7 @@ fn a_held_call_s_answer_by_time_is_in_the_language_s_own_digits() {
         &bn,
         std::slice::from_ref(&call),
         &rae,
-        true,
+        &tafs_core::needs_you::MayAnswer::Yes,
         true,
         false,
         call.expires_at - chrono::Duration::seconds(577),

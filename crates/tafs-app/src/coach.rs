@@ -4788,6 +4788,11 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             // preview's own), else its Cards' lines.
             if let Some(m) = may_do {
                 let section = may_do_section(m);
+                // What KIFF folds, and the tools by kind where it knows every one, on the same card before the yes.
+                let by_kind = kinds.as_ref().filter(|k| k.all_known());
+                if m.details.is_some() || by_kind.is_some() {
+                    section.append(&may_do_details(page, draft, m, by_kind));
+                }
                 if next_words.is_some() {
                     section.set_opacity(0.6);
                 }
@@ -4798,7 +4803,9 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
                 }
             }
             if let Some(k) = kinds {
-                v.append(&kinds_section(page, draft, k));
+                if may_do.is_none() || !k.all_known() {
+                    v.append(&kinds_section(page, draft, k));
+                }
             }
             // Right above Approve: the one approval is the agreement.
             if let Some(m) = may_do {
@@ -4870,9 +4877,9 @@ fn own_card(d: &DraftShown) -> Option<gtk::Widget> {
 
 /// What this taf may do for this job, as KIFF serves it on the draft (`lines`,
 /// design/card-lines.md), drawn by design/card-lines-apple-mockup's frames: the groups in order,
-/// each only with a line, its dot and title in its tone; each line in KIFF's words with its
-/// category's name as a chip. Every word is KIFF's or the shared words.
-fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Widget {
+/// each only with a line, its dot and title in its tone; each line in KIFF's words. Every word is
+/// KIFF's or the shared words.
+fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Box {
     use tafs_core::drafts::MayDoGroup;
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     v.set_widget_name("approval.may-do");
@@ -4903,15 +4910,55 @@ fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Widget {
             row.add_css_class("tafs-may-do-line");
             row.set_widget_name(&format!("may-do.{}.{}", g.group.id(), line.category));
             row.append(&text(&line.words, 14, 400, &["tafs-ink"]));
-            if let Some(name) = &line.category_name {
-                let chip = text(name, 11, 400, &["tafs-soft", "tafs-may-do-chip"]);
-                chip.set_halign(gtk::Align::Start);
-                row.append(&chip);
-            }
             v.append(&row);
         }
     }
-    v.upcast()
+    v
+}
+
+thread_local! {
+    /// The drafts whose Details are open: a chat drawn again while somebody reads them doesn't fold them.
+    static DETAILS_OPEN: RefCell<HashSet<String>> = RefCell::default();
+}
+
+/// Details of what a taf may do: the lines KIFF folds, word for word, then the tools by kind.
+fn may_do_details(
+    page: &Rc<Page>,
+    draft: &str,
+    m: &tafs_core::coach_lines::MayDoShown,
+    by_kind: Option<&tafs_core::tool_kinds::KindLines>,
+) -> gtk::Widget {
+    let (label, lines) = match &m.details {
+        Some((label, lines)) => (label.clone(), lines.as_slice()),
+        None => (
+            page.w.line("common.details").unwrap_or_default(),
+            [].as_slice(),
+        ),
+    };
+    let inside = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    inside.set_margin_top(6);
+    for line in lines {
+        inside.append(&text(line, 13, 400, &["tafs-soft"]));
+    }
+    if let Some(k) = by_kind {
+        inside.append(&kinds_section(page, draft, k));
+    }
+    let e = gtk::Expander::new(Some(&label));
+    e.set_widget_name("may-do.details");
+    e.set_margin_top(8);
+    e.set_expanded(DETAILS_OPEN.with(|o| o.borrow().contains(draft)));
+    let id = draft.to_string();
+    e.connect_expanded_notify(move |e| {
+        DETAILS_OPEN.with(|o| {
+            if e.is_expanded() {
+                o.borrow_mut().insert(id.clone());
+            } else {
+                o.borrow_mut().remove(&id);
+            }
+        });
+    });
+    e.set_child(Some(&inside));
+    e.upcast()
 }
 
 /// What this taf may do, by kind, under the Card being approved (`ToolKindsSection`): each kind

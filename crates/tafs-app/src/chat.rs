@@ -5,7 +5,7 @@
 use adw::prelude::*;
 use gtk::glib;
 use tafs_core::chat_links::{LinkFrom, LinkStep};
-use tafs_core::coach_lines::{StepStatus, WorkLines};
+use tafs_core::coach_lines::{AnswerPart, StepStatus, WorkLines};
 use tafs_core::signin::Answer;
 use tafs_core::words::WordBook;
 
@@ -658,8 +658,57 @@ pub fn answer(w: &WordBook, work: Option<&WorkLines>, words: &str, from: LinkFro
     if let Some(work) = work {
         v.append(&work_summary(work));
     }
-    v.append(&answer_words(w, words, from));
+    v.append(&answer_body(w, words, from));
     v
+}
+
+/// An answer that's whole, Coach's or a taf's: its words, and its tables as tables.
+pub fn answer_body(w: &WordBook, words: &str, from: LinkFrom) -> gtk::Box {
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    for part in tafs_core::coach_lines::answer_parts(words) {
+        match part {
+            AnswerPart::Words(words) => v.append(&answer_words(w, &words, from)),
+            AnswerPart::Table(rows) => v.append(&answer_table(w, &rows, from)),
+        }
+    }
+    v
+}
+
+/// A table in an answer (`MarkdownTable`): its header in bold with a line under it, each cell's words wrapping in their
+/// column; wider than the chat, it scrolls sideways by itself.
+fn answer_table(w: &WordBook, rows: &[Vec<String>], from: LinkFrom) -> gtk::Widget {
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(16);
+    grid.set_row_spacing(6);
+    for (y, row) in rows.iter().enumerate() {
+        // The header, the line under it, then the rows.
+        let y = if y == 0 { 0 } else { y as i32 + 1 };
+        for (x, cell) in row.iter().enumerate() {
+            let words = if y == 0 {
+                format!("**{}**", cell.replace("**", ""))
+            } else {
+                cell.clone()
+            };
+            let l = answer_words(w, if cell.is_empty() { "" } else { &words }, from);
+            l.set_valign(gtk::Align::Start);
+            l.set_hexpand(false);
+            l.set_max_width_chars(28);
+            l.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
+            // Its natural width is its least: a scrolled area takes its height from the least width, where each word
+            // stood on a line of its own, and a screen of nothing followed the table.
+            let (_, width, ..) = l.measure(gtk::Orientation::Horizontal, -1);
+            l.set_size_request(width, -1);
+            grid.attach(&l, x as i32, y, 1, 1);
+        }
+    }
+    let line = gtk::Separator::new(gtk::Orientation::Horizontal);
+    grid.attach(&line, 0, 1, rows[0].len() as i32, 1);
+    let s = gtk::ScrolledWindow::new();
+    s.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+    s.set_propagate_natural_height(true);
+    s.set_child(Some(&grid));
+    s.set_widget_name("chat.answer-table");
+    s.upcast()
 }
 
 /// The answer's words alone: Markdown as Pango markup, 16, selectable. Its links are links, each
@@ -1815,5 +1864,40 @@ mod tests {
             .find("timeout_add_local_once(AGAIN_AFTER, show)")
             .unwrap();
         assert!(height < caret);
+    }
+
+    /// Attack: a table of two short rows, and under it a screen of nothing: the scrolled area took the height it would have
+    /// with each word on a line of its own. Seen by hand in a taf's first answer.
+    /// Alone, with a display: GTK takes the main loop that other tests wait on.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_table_is_as_tall_as_its_rows() {
+        use gtk::prelude::*;
+        use tafs_core::words::WordBook;
+        crate::style::install(&gtk::gdk::Display::default().unwrap());
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let row = |c: [&str; 3]| c.map(String::from).to_vec();
+        let height = |rows: &[Vec<String>]| {
+            let t = super::answer_table(&w, rows, tafs_core::chat_links::LinkFrom::TafAnswer);
+            t.measure(gtk::Orientation::Vertical, -1).1
+        };
+        let short = [
+            row(["A", "B", "C"]),
+            row(["a", "b", "c"]),
+            row(["a", "b", "c"]),
+        ];
+        let words = [
+            row(["Sender", "Subject", "File"]),
+            row(["Sample Paper Ltd", "Invoice 2026 117", "the invoice.pdf"]),
+            row(["Tipografia Esempio", "Fattura 58 2026", "la fattura.pdf"]),
+        ];
+        assert_eq!(height(&words), height(&short));
+        // Longer than a column may be wide, it wraps, and has the room for it.
+        let long = [
+            short[0].clone(),
+            row([&"word ".repeat(20), "b", "c"]),
+            short[2].clone(),
+        ];
+        assert!(height(&long) > height(&short));
     }
 }

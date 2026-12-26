@@ -667,6 +667,39 @@ pub fn merge(
     (out, waiting)
 }
 
+/// What was sent from here, without what a run holds by now and hasn't read: written while a card waits, a message goes to the
+/// paused run and comes back in `steering`, never among the messages, so it stood in the chat twice, as sent and as unread.
+/// Each unread one takes one copy, and one with files keeps its own.
+pub(crate) fn not_with_the_run(
+    mut sent: Vec<ChatMessage>,
+    steering: Option<&Steering>,
+) -> Vec<ChatMessage> {
+    let Some(s) = steering.filter(|s| !s.over()) else {
+        return sent;
+    };
+    for m in s.untaken.iter().chain(&s.held) {
+        if let Some(i) = sent.iter().position(|c| {
+            c.attachments.is_empty() && c.text.trim() == m.text.trim() && m.at >= c.at - kept()
+        }) {
+            sent.remove(i);
+        }
+    }
+    sent
+}
+
+/// What a run that isn't over holds of the person's and hasn't read, the last of it by run and time: the thread is read again for
+/// it, or nobody sees that it was read, and answered.
+pub(crate) fn unread_with_the_run(steering: Option<&Steering>) -> Option<String> {
+    let s = steering.filter(|s| !s.over())?;
+    let last = s.untaken.iter().chain(&s.held).map(|m| m.at).max()?;
+    Some(format!("{}|{}", s.run, last.timestamp_millis()))
+}
+
+/// Whether what was written last waits with a run that waits itself, on a card: nobody is at work on an answer.
+pub(crate) fn waits_with_the_card(steering: Option<&Steering>) -> bool {
+    steering.is_some_and(|s| s.status == "PAUSED" && !s.untaken.is_empty())
+}
+
 /// `SentMessages.stamp`: now, never before the thread's latest.
 pub fn stamp(latest: Option<DateTime<Utc>>, now: DateTime<Utc>) -> DateTime<Utc> {
     match latest {
@@ -1306,7 +1339,8 @@ impl Conversation {
     pub fn took(&mut self, mut thread: SetupThread, now: DateTime<Utc>) {
         self.keep_marks(&mut thread);
         let before = self.waits_for();
-        let (messages, waiting) = merge(thread.messages.clone(), &self.sent, now);
+        let sent = not_with_the_run(std::mem::take(&mut self.sent), thread.steering.as_ref());
+        let (messages, waiting) = merge(thread.messages.clone(), &sent, now);
         self.sent = waiting;
         self.thread = SetupThread { messages, ..thread };
         self.error = None;
@@ -1386,7 +1420,8 @@ impl Conversation {
             .messages
             .iter()
             .any(|m| m.from == From::Taf && m.at >= since)
-            || self.thread.components.iter().any(|c| c.first_at >= since);
+            || self.thread.components.iter().any(|c| c.first_at >= since)
+            || waits_with_the_card(self.thread.steering.as_ref());
         if self.thread.working.is_some() || answered || now - since > Duration::seconds(120) {
             self.awaiting = None;
         }
@@ -2156,6 +2191,9 @@ impl Conversation {
 
     /// How long this thread is followed from there: longer while a card waits that the owner's phone may answer.
     pub fn followed_for(&self) -> std::time::Duration {
+        if unread_with_the_run(self.thread.steering.as_ref()).is_some() {
+            return crate::follow::COACH_CARD_WINDOW;
+        }
         match crate::setup_shape::waiting(self).map(|s| s.component.kind) {
             Some(Kind::Approval | Kind::SignIn) => crate::follow::COACH_CARD_WINDOW,
             _ => crate::follow::COACH_WINDOW,
@@ -2726,6 +2764,71 @@ mod tests {
             "and Stripe"
         );
         assert_eq!(c.stop().as_deref(), Some("sess1"));
+    }
+
+    /// Attack: "is it done?" while a card waits: it stood in the chat twice, as sent and as unread, with three dots under it as
+    /// if Coach were writing.
+    #[test]
+    fn a_message_a_paused_run_holds_stands_once_with_no_dots() {
+        let now = at("2026-12-26T01:44:10Z");
+        let run = |status: &str, texts: &[&str]| Steering {
+            run: "run1".into(),
+            status: status.into(),
+            untaken: texts
+                .iter()
+                .map(|t| SteeringMessage {
+                    text: t.to_string(),
+                    at: at("2026-12-26T01:44:02Z"),
+                })
+                .collect(),
+            held: None,
+            not_sent: vec![],
+        };
+        let ask = || mine("is it done?", "2026-12-26T01:44:00Z", None);
+        let took = |sent: Vec<ChatMessage>, steering: Steering| {
+            let mut c = Conversation {
+                sent,
+                awaiting: Some(at("2026-12-26T01:44:00Z")),
+                ..Default::default()
+            };
+            let thread = SetupThread {
+                steering: Some(steering),
+                ..Default::default()
+            };
+            c.took(thread, now);
+            (c.thread.messages.len(), c.awaiting.is_some())
+        };
+        assert_eq!(
+            took(vec![ask()], run("PAUSED", &["is it done?"])),
+            (0, false)
+        );
+        // What the run holds is followed for as long as a card is, whatever the card.
+        let held = |s: Steering| Conversation {
+            thread: SetupThread {
+                steering: Some(s),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            held(run("PAUSED", &["is it done?"])).followed_for(),
+            crate::follow::COACH_CARD_WINDOW
+        );
+        for over in [run("PAUSED", &[]), run("COMPLETED", &["is it done?"])] {
+            assert_eq!(held(over).followed_for(), crate::follow::COACH_WINDOW);
+        }
+        // Written twice and one of them held: the other is still on its way.
+        assert_eq!(
+            took(vec![ask(), ask()], run("PAUSED", &["is it done?"])).0,
+            1
+        );
+        // Other words, and a run that's over, take nothing away; at work, somebody is writing.
+        assert_eq!(took(vec![ask()], run("PAUSED", &["and Stripe"])).0, 1);
+        assert_eq!(took(vec![ask()], run("COMPLETED", &["is it done?"])).0, 1);
+        assert_eq!(
+            took(vec![ask()], run("RUNNING", &["is it done?"])),
+            (0, true)
+        );
     }
 
     #[test]
