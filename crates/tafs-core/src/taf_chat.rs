@@ -19,8 +19,8 @@ use crate::coach::{
 };
 use crate::coach_lines::WorkLines;
 use crate::coach_send::{
-    already_recorded, merge, stamp, steered_into, too_long, ChatTarget, Delivery, Ended, Loaded,
-    Refusal, Sent, Steered, Submit, Then, Unsent, CHAT_LIMIT,
+    already_recorded, merge, not_with_the_run, stamp, steered_into, too_long, waits_with_the_card,
+    ChatTarget, Delivery, Ended, Loaded, Refusal, Sent, Steered, Submit, Then, Unsent, CHAT_LIMIT,
 };
 use crate::sidebar::Mode;
 use crate::stream::{DoneCall, Event, LiveAnswer, LiveState, ReplyPart, StepStatus};
@@ -538,7 +538,8 @@ impl TafChat {
     /// yet, the stop and the cap as it says them, the wait settled, and what a run never read
     /// shown as not sent.
     pub fn took(&mut self, w: &WordBook, thread: TafThread, now: DateTime<Utc>) {
-        let (messages, waiting) = merge(thread.messages.clone(), &self.sent, now);
+        let sent = not_with_the_run(std::mem::take(&mut self.sent), thread.steering.as_ref());
+        let (messages, waiting) = merge(thread.messages.clone(), &sent, now);
         self.sent = waiting;
         // A stopped session that tafs cloud no longer has at work is done with.
         if self.stopped.is_some() && thread.working != self.stopped {
@@ -565,7 +566,8 @@ impl TafChat {
             .thread
             .messages
             .iter()
-            .any(|m| m.from == From::Taf && m.at >= since);
+            .any(|m| m.from == From::Taf && m.at >= since)
+            || waits_with_the_card(self.thread.steering.as_ref());
         if self.thread.working.is_some() || answered || now - since > Duration::seconds(120) {
             self.awaiting = None;
         }
