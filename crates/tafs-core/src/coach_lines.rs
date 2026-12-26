@@ -4965,6 +4965,40 @@ mod tests {
         assert!(approval_of(&answered).approve.is_none());
     }
 
+    /// Attack: the phone said yes, the chat doesn't show it yet, and Decline still goes: a no to what was approved.
+    #[test]
+    fn a_card_has_its_answer_once_tafs_cloud_or_kiff_says_so() {
+        let card = |answer: Value| {
+            let mut card = json!({
+                "at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6,
+                "component": {"type": "approval", "id": "card", "grant": "g1", "draft": "drf_s1", "waits": "owner"},
+                "key": "sess1#card"
+            });
+            if !answer.is_null() {
+                card["answer"] = answer;
+            }
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(read(&json!({"messages": [], "components": [card]})), now());
+            c
+        };
+        let mut waits = card(Value::Null);
+        assert!(!waits.has_its_answer("card") && !waits.has_its_answer("another"));
+        // KIFF's draft: waiting it's no answer; signed it is, and once the taf has taken its key too.
+        for (status, over) in [
+            ("draft", false),
+            ("confirmed", true),
+            ("claimed", true),
+            ("rejected", false),
+        ] {
+            waits.drafts.insert("drf_s1".into(), draft(status));
+            assert_eq!(waits.has_its_answer("card"), over, "{status}");
+        }
+        let told = card(
+            json!({"state": "answered", "words": "Approved", "answer": "approved", "at": "2026-10-16T12:00:40.000Z"}),
+        );
+        assert!(told.has_its_answer("card"));
+    }
+
     /// The Card's step as tafs cloud sends it once the app is connected (kiff/tafs `vectors/computer-asks.json`, K1): marked
     /// as the Card's, `signs.card: true`, with nothing said of the connection. Read from "the Card is next" alone, no person
     /// was ever offered it.

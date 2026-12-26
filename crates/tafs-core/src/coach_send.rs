@@ -1088,6 +1088,19 @@ impl Conversation {
         self.answered.contains(&self.card_ref(id))
     }
 
+    /// The card has its answer already, by what was read last: tafs cloud says so, or KIFF has its draft as approved. A no
+    /// pressed on it then is for something that's over, and isn't sent.
+    pub fn has_its_answer(&self, id: &str) -> bool {
+        let mut shown = self.thread.components.iter().rev();
+        shown.find(|s| s.component.id == id).is_some_and(|s| {
+            let draft = s.component.draft.as_ref();
+            s.answer.is_some()
+                || draft
+                    .and_then(|d| self.drafts.get(d))
+                    .is_some_and(|d| d.signed())
+        })
+    }
+
     /// The drafts to read after a thread read (`loadSetupThread`'s last step): each one an
     /// approval or a sign-in names that isn't read as confirmed, once each, in the thread's order.
     pub fn drafts_to_read(&self) -> Vec<String> {
