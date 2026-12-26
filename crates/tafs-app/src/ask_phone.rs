@@ -71,7 +71,7 @@ pub fn act_box(
         return None;
     }
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    b.set_widget_name("approval.ask-phone");
+    b.set_widget_name(ACT_BOX);
     // It has more to do beside what's signed (a removed taf's Cards go first), which the phone wouldn't: it's done there whole.
     if more {
         let line = asks::on_the_phone(w, act)?;
@@ -90,6 +90,18 @@ pub fn act_box(
     }
     Some(b)
 }
+
+/// The button that asked goes once what it asked stands in `slot`: that box has its own Cancel, Ask again and Approve, and
+/// beside "Approved on {device}." a second Approve reads as one that's still wanted.
+pub fn in_place_of(b: &gtk::Button, slot: &gtk::Box) {
+    let asked = slot
+        .first_child()
+        .is_some_and(|c| c.widget_name() == ACT_BOX);
+    b.set_visible(!asked);
+}
+
+/// The name of an act's box (`act_box`).
+const ACT_BOX: &str = "approval.ask-phone";
 
 /// An act the phone was asked for already and hasn't answered, as it stands: nothing is sent. None where nothing is under way.
 pub fn act_under_way(w: &Rc<WordBook>, act: &Act, done: Rc<dyn Fn()>) -> Option<gtk::Box> {
@@ -1554,6 +1566,29 @@ mod tools_key_tests {
         let here = here.split("Sent::Refused(").next().unwrap();
         let gone = here.find("b.set_visible(false);").unwrap();
         assert!(gone < here.find("done();").unwrap());
+    }
+
+    /// Attack: the phone has said yes, and Approve still stands, bright, beside "Approved on {device}.": seen by hand on a change's
+    /// card. A line of why it didn't go is no box, and leaves the button.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn the_button_goes_once_its_ask_stands_in_its_place() {
+        let (b, slot) = (
+            gtk::Button::with_label("Approve"),
+            gtk::Box::new(gtk::Orientation::Vertical, 8),
+        );
+        in_place_of(&b, &slot);
+        assert!(b.is_visible());
+        let why = gtk::Label::new(Some("It didn't go."));
+        slot.append(&why);
+        in_place_of(&b, &slot);
+        assert!(b.is_visible());
+        slot.remove(&why);
+        let asked = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        asked.set_widget_name(ACT_BOX);
+        slot.append(&asked);
+        in_place_of(&b, &slot);
+        assert!(!b.is_visible());
     }
 
     /// Attack: a card couldn't be read, somebody presses Try again, and the read brings the same answer: the page isn't drawn

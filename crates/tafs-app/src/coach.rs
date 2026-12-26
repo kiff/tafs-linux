@@ -5393,6 +5393,12 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
         }
     } else if let Some(asks) = card_ask(page, a) {
         p.append(&asks);
+    } else if decline.is_some_and(|d| page.conv.borrow().approving.as_ref() == Some(&d.id)) {
+        // Pressed, and on its way to the phone or the key: said in Approve's place, with no Decline beside it.
+        let b = primary(&page.w.line("approval.approving").unwrap_or_default());
+        b.set_widget_name("approval.approving");
+        b.set_sensitive(false);
+        p.append(&crate::ask_phone::answers(Some(b), None));
     } else if a.approve.is_none() {
         let (ask, gate, unread) = (a.phone_ask.as_ref(), a.gate.as_ref(), a.unread.as_ref());
         let failed = a.unread_failed;
@@ -6850,6 +6856,25 @@ mod tests {
         for two in steps.windows(2) {
             assert!(at(two[0]) < at(two[1]), "{two:?}");
         }
+    }
+
+    /// Attack: Approve is pressed on a job's card, and for some six seconds Decline stands there alone, as if nothing had been
+    /// pressed: seen by hand. The yes on its way is said, after the phone's own word and before anything else could stand.
+    #[test]
+    fn a_yes_on_its_way_is_said_and_has_no_decline_beside_it() {
+        let s = src();
+        let on_its_way = s
+            .find("page.conv.borrow().approving.as_ref() == Some(&d.id)")
+            .unwrap();
+        assert!(
+            s.find("} else if let Some(asks) = card_ask(page, a) {")
+                .unwrap()
+                < on_its_way
+        );
+        let said = &s[on_its_way..];
+        let said = &said[..said.find("} else if a.approve.is_none() {").unwrap()];
+        assert!(said.contains("\"approval.approving\"") && said.contains("set_sensitive(false)"));
+        assert!(said.contains("answers(Some(b), None)") && !said.contains("refuse_button"));
     }
 
     /// Attack: two cards wait and one is declined. Coach goes on only once both are answered, so until then tafs cloud says

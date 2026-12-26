@@ -493,6 +493,7 @@ impl Opener {
                 slot,
                 ends.yes,
             );
+            crate::ask_phone::in_place_of(b, slot);
             return;
         }
         let Some((token, languages)) = self.session() else {
@@ -550,6 +551,7 @@ impl Opener {
                         &slot,
                         ends.yes,
                     );
+                    crate::ask_phone::in_place_of(&b, &slot);
                     b.set_sensitive(true);
                 }
                 Ok(None) => {
@@ -1839,6 +1841,11 @@ mod tests {
         let at = |what: &str| card.find(what).unwrap_or_else(|| panic!("no {what}"));
         assert!(at("read(&me.w") < at("came_of_yes(n, false)"));
         assert!(at("came_of_yes(n, false)") < at("me.install_version("));
+        // Both ways to the phone take the button away.
+        let install = page.split("    fn install_version(").nth(1).unwrap();
+        let install = install.split("\n    }\n").next().unwrap();
+        assert_eq!(install.matches("crate::approval::refuse(").count(), 2);
+        assert_eq!(install.matches("ask_phone::in_place_of(").count(), 2);
         let finish = page.split("fn finish(").nth(1).unwrap();
         let finish = finish.split("\n    }\n").next().unwrap();
         let at = |what: &str| finish.find(what).unwrap_or_else(|| panic!("no {what}"));
