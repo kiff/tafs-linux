@@ -54,6 +54,11 @@ fn replies_waiting<'de, D: Deserializer<'de>>(
     Ok(crate::replies_waiting::read_list(&Value::deserialize(d)?))
 }
 
+/// Home's `ran_out`, each read on its own, as above.
+fn ran_out<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::ran_out::RanOut>, D::Error> {
+    Ok(crate::ran_out::read_list(&Value::deserialize(d)?))
+}
+
 /// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
 /// fails the read, as the iPad's date decoding does.
 fn time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
@@ -672,6 +677,12 @@ pub struct Home {
     /// each read on its own: one that doesn't read is left out, never Home.
     #[serde(default, deserialize_with = "replies_waiting")]
     pub replies_waiting: Vec<crate::replies_waiting::ReplyWaiting>,
+    /// Questions nobody answered in time (`ran_out`), of the last week, the last to run out first.
+    #[serde(default, deserialize_with = "ran_out")]
+    pub ran_out: Vec<crate::ran_out::RanOut>,
+    /// They couldn't be read (`ran_out_unread`): never the same as none.
+    #[serde(default)]
+    pub ran_out_unread: Value,
     /// The account's labels, in the order to show them (docs/labels.md); absent with no labelled
     /// taf, and no chips are drawn. Read leniently (`LabelList`): never fails Home.
     #[serde(default)]

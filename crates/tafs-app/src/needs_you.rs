@@ -134,6 +134,10 @@ pub fn page(
     for knock in &n.knocks {
         column.append(&knock_row(knock, open.clone()));
     }
+    // What nobody answered in time comes last: nothing waits on it.
+    for ran_out in &n.ran_out {
+        column.append(&ran_out_card(&w, ran_out, back.clone(), aside.clone()));
+    }
     // The reading column (`PageColumn::Reading`): at most 720, centred, 16 from each edge.
     column.set_valign(gtk::Align::Start);
     let scroller = gtk::ScrolledWindow::new();
@@ -507,6 +511,70 @@ fn question_card(
         None => b.set_sensitive(false),
     }
     p.append(&b);
+    p
+}
+
+/// A question that ran out: "Not answered in time", what it was with how much, the taf and its words for it, that nothing was done,
+/// when it was asked and when it ran out, on a panel with no amber edge, since nothing waits. "Do it now" starts its taf again
+/// and opens its chat; "Leave it" takes it away. Neither is an approval, and nothing is signed.
+fn ran_out_card(
+    w: &Rc<WordBook>,
+    r: &tafs_core::ran_out::RanOutLines,
+    open: Back,
+    aside: Option<Rc<SetAsideSource>>,
+) -> gtk::Box {
+    use tafs_core::ran_out::Press;
+    let p = panel(false);
+    p.set_widget_name(&format!("needs-you.ran-out.{}", r.from.id));
+    p.append(&crate::widgets::eyebrow(&r.label, false));
+    p.append(&text(&r.title, 16, 600, &["tafs-ink"]));
+    if !r.from.taf_name.is_empty() {
+        p.append(&text(&r.from.taf_name, 14, 600, &["tafs-ink"]));
+    }
+    if let Some(about) = &r.about {
+        p.append(&text(about, 14, 400, &["tafs-soft"]));
+    }
+    p.append(&text(&r.nothing, 14, 600, &["tafs-ink"]));
+    p.append(&text(&r.asked, 13, 400, &["tafs-dim"]));
+    p.append(&text(&r.ran_out, 13, 400, &["tafs-dim"]));
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_homogeneous(true);
+    let now = primary(&r.do_it_now);
+    now.set_widget_name("needs-you.ran-out.now");
+    let leave = outline(&r.leave_it);
+    leave.set_widget_name("needs-you.ran-out.leave");
+    row.append(&now);
+    row.append(&leave);
+    p.append(&row);
+    let why = text("", 13, 400, &["tafs-no"]);
+    why.set_visible(false);
+    p.append(&why);
+    for (b, press) in [(&now, Press::Now), (&leave, Press::Leave)] {
+        let (w, row, why, aside) = (w.clone(), row.clone(), why.clone(), aside.clone());
+        let (path, key, open) = (r.from.path(press), r.key.clone(), open.clone());
+        b.connect_clicked(move |_| {
+            // A screenshot's card: nothing is sent.
+            let Some(source) = aside.clone() else {
+                return;
+            };
+            // Both rest while one is on its way: a question ends once, by one of them.
+            row.set_sensitive(false);
+            why.set_visible(false);
+            let (row, why, key, open) = (row.clone(), why.clone(), key.clone(), open.clone());
+            put_off(&w, &source, path.clone(), move |r| match r {
+                Ok(()) => {
+                    if let (Press::Now, Some(key)) = (press, key) {
+                        open(tafs_core::sidebar::Selection::Taf(key));
+                    }
+                }
+                Err(words) => {
+                    row.set_sensitive(true);
+                    why.set_label(&words);
+                    why.set_visible(!words.is_empty());
+                }
+            });
+        });
+    }
     p
 }
 
