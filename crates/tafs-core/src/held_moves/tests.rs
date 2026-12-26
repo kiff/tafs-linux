@@ -97,7 +97,16 @@ fn kiffs_text_loses_direction_characters_before_its_drawn() {
 fn card(moves: Option<Value>) -> crate::needs_you::CardLines {
     let w = en();
     let call = held(&w, &exception(moves), "refunds").unwrap();
-    let l = lines(&w, &[call], &[], true, false, false, Local::now()).unwrap();
+    let l = lines(
+        &w,
+        &[call],
+        &[],
+        &crate::needs_you::MayAnswer::Yes,
+        false,
+        false,
+        Local::now(),
+    )
+    .unwrap();
     l.cards.into_iter().next().unwrap()
 }
 

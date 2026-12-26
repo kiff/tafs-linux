@@ -120,6 +120,8 @@ struct Cloud {
     grants: Vec<tafs_core::connections::Grant>,
     /// The KIFF account (`GET /v1/me`), once read.
     account: Option<Account>,
+    /// Why it couldn't be read, where it couldn't: what this person may do isn't known then.
+    account_failed: Option<String>,
     /// KIFF's activity, for the Record.
     activity: Vec<tafs_core::record::ActivityCall>,
     /// What the Record's lines acted on (`nameRecordLines`): the call refs of each taf with a
@@ -1128,6 +1130,7 @@ fn activate(app: &adw::Application, o: &Options) {
             held_failed: None,
             activity_failed: None,
             unproven_failed: None,
+            account_failed: None,
             // A screenshot reads no connection from planque.
             grants: vec![],
             account: o.me.as_deref().map(|path| {
@@ -2024,7 +2027,7 @@ impl App {
         mode: Mode,
         model: &SidebarModel,
         cloud: Option<&Cloud>,
-        (may_answer, manages_cards): (bool, bool),
+        (may_answer, manages_cards): (&tafs_core::needs_you::MayAnswer, bool),
         at: chrono::DateTime<chrono::Local>,
         signed_out: Rc<dyn Fn()>,
     ) -> Vec<taf::TafPage> {
@@ -2372,7 +2375,7 @@ impl App {
                             name: t.name.clone(),
                             initial: tafs_core::sidebar::initial(&t.name),
                             color: t.color_index,
-                            may_answer,
+                            may_answer: may_answer.clone(),
                             manages_cards,
                             allow_live,
                         }),
@@ -3103,7 +3106,10 @@ impl App {
                 color: t.color_index,
             })
             .collect();
-        let may_answer = account.as_ref().is_none_or(|a| a.allows("holds.answer"));
+        let may_answer = tafs_core::needs_you::MayAnswer::of(
+            account.as_ref(),
+            cloud.as_ref().and_then(|c| c.account_failed.as_deref()),
+        );
         let manages_cards = account.as_ref().is_none_or(|a| a.allows("cards.manage"));
         let allow_live = account
             .as_ref()
@@ -3112,7 +3118,7 @@ impl App {
             words,
             &model.held,
             &holders,
-            may_answer,
+            &may_answer,
             manages_cards,
             allow_live,
             at,
@@ -3138,7 +3144,7 @@ impl App {
                     },
                 ),
                 words,
-                if may_answer { &c.unproven } else { &[] },
+                if may_answer.yes() { &c.unproven } else { &[] },
             )
             .unwrap_or_else(|e| fail(e)),
             None => needs_you,
@@ -3238,7 +3244,7 @@ impl App {
             mode,
             &model,
             cloud.as_deref(),
-            (may_answer, manages_cards),
+            (&may_answer, manages_cards),
             at,
             signed_out,
         ));
@@ -3275,7 +3281,11 @@ impl App {
                 );
                 let others = model.held.iter().filter(|h| h.kiff_id.is_none()).count()
                     + c.home.card_unit_exceptions.as_ref().map_or(0, Vec::len)
-                    + if may_answer { c.unproven.len() } else { 0 }
+                    + if may_answer.yes() {
+                        c.unproven.len()
+                    } else {
+                        0
+                    }
                     + c.home.coach_waiting.as_ref().map_or(0, Vec::len);
                 Some(Rc::new(brief::BriefPane {
                     brief: b,
@@ -3837,7 +3847,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     let good = |a: Result<tafs_core::signin::Answer, _>| a.ok().filter(|a| a.status == 200);
     // Everything that rests on nothing else is read beside the list, which alone can take some seconds.
     let (home, me, held, activity, rest) = std::thread::scope(|on| {
-        let me = on.spawn(|| kiff::me(token, languages).ok());
+        let me = on.spawn(|| kiff::me(token, languages));
         let held = on.spawn(|| kiff::held(token, languages));
         let activity = on.spawn(|| kiff::activity(token, languages));
         // `loadRecipes`, then `loadGallery`: one that can't be read lists none.
@@ -3884,7 +3894,8 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         let home = kiff::home(token, languages);
         (
             home,
-            me.join().unwrap_or_default(),
+            me.join()
+                .unwrap_or(Err(tafs_core::signin::KiffError::Unreadable)),
             held.join()
                 .unwrap_or(Err(tafs_core::signin::KiffError::Unreadable)),
             activity
@@ -3909,6 +3920,13 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         Ok(_) => None,
     };
     let home = home.ok();
+    let account_failed = me
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(Account::read)
+        .err()
+        .map(|e| e.words(words).unwrap_or_default());
+    let me = me.ok();
     let held_failed = list_failed(&held, |b| tafs_core::held::read_held_each(b).is_some())
         .map(|e| e.words(words).unwrap_or_default());
     let held = held.ok();
@@ -3927,8 +3945,9 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     let account = me.and_then(|a| Account::read(&a).ok());
     // "Did this happen?", only for someone who may answer holds (`loadUnproven`).
     // One that couldn't be read is kept with why; a 401 there signs this computer out as anywhere.
-    let mut unproven_failed = None;
-    let unproven = if account.as_ref().is_none_or(|a| a.allows("holds.answer")) {
+    // Where the account couldn't be read, nobody knows whether there's one for this person.
+    let mut unproven_failed = account.is_none().then(|| account_failed.clone()).flatten();
+    let unproven = if account.as_ref().is_some_and(|a| a.allows("holds.answer")) {
         let answer = kiff::did_this_happen(token, languages);
         unproven_failed = list_failed(&answer, |b| tafs_core::unproven::read_unproven(b).is_some())
             .map(|e| e.words(words).unwrap_or_default());
@@ -4007,6 +4026,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         held_failed,
         activity_failed,
         unproven_failed,
+        account_failed,
         account,
         activity,
         call_refs,

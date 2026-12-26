@@ -98,7 +98,7 @@ pub struct HeldReread {
     pub initial: String,
     pub color: i64,
     /// May answer held calls (`canAnswerHolds`).
-    pub may_answer: bool,
+    pub may_answer: tafs_core::needs_you::MayAnswer,
     /// Manages Cards (`canManageCards`): Extra room on a call over a total.
     pub manages_cards: bool,
     /// KIFF names `holds.allow`: "Allow this from now on" is live.
@@ -2083,7 +2083,7 @@ impl Page {
             &self.w,
             &calls,
             &holders,
-            r.may_answer,
+            &r.may_answer,
             r.manages_cards,
             r.allow_live,
             chrono::Local::now(),
