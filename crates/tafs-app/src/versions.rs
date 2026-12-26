@@ -169,6 +169,72 @@ pub fn push(w: Rc<WordBook>, taf: VersionsTaf, nav: &adw::NavigationView) -> boo
     true
 }
 
+/// What follows Install, where it was pressed: `yes` once the phone gave it, `drawn` once this computer's key did, or nothing was.
+struct Ends {
+    yes: crate::approval::Then,
+    drawn: Rc<dyn Fn()>,
+}
+
+/// A change's yes on its own card, in Coach's chat: the very Install of that version, with the key here or asked of the phone.
+/// The versions are looked at first: one that's live by now, or gone, is asked of nobody, and the card is read again (`after`).
+pub fn yes_on_card(
+    w: Rc<WordBook>,
+    taf: VersionsTaf,
+    n: i64,
+    b: &gtk::Button,
+    slot: &gtk::Box,
+    after: Rc<dyn Fn()>,
+) {
+    let Some(source) = Source::of(&taf.chat) else {
+        return;
+    };
+    let me = Rc::new(Opener { w, source, taf });
+    b.set_sensitive(false);
+    let (b, slot) = (b.clone(), slot.clone());
+    glib::spawn_future_local(async move {
+        let now = read(&me.w, &me.source, &me.taf.id).await;
+        b.set_sensitive(true);
+        let card = match &now {
+            Read::Got(g) if g.0.came_of_yes(n, false) => return after(),
+            Read::Got(g) => match g.0.versions.iter().find(|v| v.n == n) {
+                Some(v) => v.draft.is_some(),
+                None => return after(),
+            },
+            Read::SignedOut => {
+                if let Source::Cloud { signed_out, .. } = &me.source {
+                    signed_out();
+                }
+                return;
+            }
+            // Not read: tafs cloud has the last word on the act itself.
+            _ => false,
+        };
+        let yes: crate::approval::Then = {
+            let (me, after) = (me.clone(), after.clone());
+            Rc::new(move || {
+                let (me, after) = (me.clone(), after.clone());
+                glib::spawn_future_local(async move {
+                    for _ in 1..LOOKS {
+                        let got = read(&me.w, &me.source, &me.taf.id).await;
+                        if matches!(&got, Read::Got(g) if g.0.came_of_yes(n, card)) {
+                            break;
+                        }
+                        glib::timeout_future(LOOK_EVERY).await;
+                    }
+                    crate::shell::reread_home();
+                    after();
+                });
+            })
+        };
+        me.install_version(&b, n, card, &slot, Ends { yes, drawn: after });
+    });
+}
+
+/// A yes to version `n` that the phone was asked for and hasn't answered yet: a card drawn again shows it as it stands.
+pub fn yes_under_way(w: &Rc<WordBook>, taf: &str, n: i64, after: Rc<dyn Fn()>) -> Option<gtk::Box> {
+    crate::ask_phone::act_under_way(w, &version_act(taf, n), after)
+}
+
 /// A pushed screen's column, at the panel's margins.
 fn column_of(body: &gtk::Box) -> gtk::Box {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -413,7 +479,7 @@ impl Opener {
         n: i64,
         brings_card: bool,
         slot: &gtk::Box,
-        body: &gtk::Box,
+        ends: Ends,
     ) {
         let act = Act::InstallVersion {
             taf: self.taf.id.clone(),
@@ -425,8 +491,9 @@ impl Opener {
                 Mode::Kiff,
                 &version_act(&self.taf.id, n),
                 slot,
-                self.after_yes(body, n, false),
+                ends.yes,
             );
+            crate::ask_phone::in_place_of(b, slot);
             return;
         }
         let Some((token, languages)) = self.session() else {
@@ -436,7 +503,7 @@ impl Opener {
             slot.remove(&c);
         }
         b.set_sensitive(false);
-        let (me, b, slot, body) = (self.clone(), b.clone(), slot.clone(), body.clone());
+        let (me, b, slot) = (self.clone(), b.clone(), slot.clone());
         glib::spawn_future_local(async move {
             let say = |why: &str| {
                 slot.append(&text(why, 13, 400, &["tafs-no"]));
@@ -482,8 +549,9 @@ impl Opener {
                         Mode::Kiff,
                         &version_act(&me.taf.id, n),
                         &slot,
-                        me.after_yes(&body, n, false),
+                        ends.yes,
                     );
+                    crate::ask_phone::in_place_of(&b, &slot);
                     b.set_sensitive(true);
                 }
                 Ok(None) => {
@@ -491,7 +559,7 @@ impl Opener {
                         let _ = me
                             .send("DELETE", versions::cancel_switch_path(&me.taf.id), None)
                             .await;
-                        return me.fill(&body);
+                        return (ends.drawn)();
                     };
                     let what =
                         me.w.get(
@@ -500,13 +568,13 @@ impl Opener {
                         )
                         .ok();
                     let done: crate::key_approval::Approved = {
-                        let (me, slot, body) = (me.clone(), slot.clone(), body.clone());
+                        let (me, slot, drawn) = (me.clone(), slot.clone(), ends.drawn.clone());
                         Rc::new(move |outcome| {
-                            let (me, slot, body) = (me.clone(), slot.clone(), body.clone());
+                            let (me, slot, drawn) = (me.clone(), slot.clone(), drawn.clone());
                             glib::spawn_future_local(async move {
                                 match outcome {
                                     // Live: Coach's held install of it, if KIFF holds one, answered.
-                                    Some(Ok(())) => me.answer_held_install(n, body.upcast_ref()),
+                                    Some(Ok(())) => me.answer_held_install(n, slot.upcast_ref()),
                                     // Sent and refused: the switch stays, with Finish and Cancel.
                                     Some(Err(why)) => {
                                         slot.append(&text(
@@ -533,7 +601,7 @@ impl Opener {
                                             .await;
                                     }
                                 }
-                                me.fill(&body);
+                                drawn();
                             });
                         })
                     };
@@ -550,6 +618,15 @@ impl Opener {
                 }
             }
         });
+    }
+
+    /// Where Install stands on the versions' own page: its panel is read and drawn again after.
+    fn ends_here(self: &Rc<Self>, body: &gtk::Box, n: i64) -> Ends {
+        let (me, body2) = (self.clone(), body.clone());
+        Ends {
+            yes: self.after_yes(body, n, false),
+            drawn: Rc::new(move || me.fill(&body2)),
+        }
     }
 
     /// `heldCoachInstall`, once version `n` is live from here (Windows' `AnswerHeldInstallAsync`,
@@ -923,7 +1000,9 @@ impl Opener {
                         .find(|v| v.n == row.n)
                         .is_none_or(|v| v.draft.is_some());
                     let (me, n, slot, body) = (self.clone(), row.n, slot.clone(), body.clone());
-                    i.connect_clicked(move |b| me.install_version(b, n, card, &slot, &body));
+                    i.connect_clicked(move |b| {
+                        me.install_version(b, n, card, &slot, me.ends_here(&body, n))
+                    });
                     buttons.append(&i);
                 }
             }
@@ -947,7 +1026,7 @@ impl Opener {
                 return me.draw(&body, now);
             }
             b.set_sensitive(true);
-            me.install_version(&b, n, false, &slot, &body);
+            me.install_version(&b, n, false, &slot, me.ends_here(&body, n));
         });
     }
 
@@ -1756,7 +1835,17 @@ mod tests {
             .unwrap();
         assert_eq!(page.matches("me.finish(b, n, &slot, &body)").count(), 1);
         // Asked for as it's pressed in one place alone: Install, on a version that isn't under way.
-        assert_eq!(page.matches("move |b| me.install_version(").count(), 1);
+        // And on a change's card in Coach's chat, once its version was looked at.
+        assert_eq!(page.matches("me.install_version(").count(), 3);
+        let card = page.split("pub fn yes_on_card(").nth(1).unwrap();
+        let at = |what: &str| card.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(at("read(&me.w") < at("came_of_yes(n, false)"));
+        assert!(at("came_of_yes(n, false)") < at("me.install_version("));
+        // Both ways to the phone take the button away.
+        let install = page.split("    fn install_version(").nth(1).unwrap();
+        let install = install.split("\n    }\n").next().unwrap();
+        assert_eq!(install.matches("crate::approval::refuse(").count(), 2);
+        assert_eq!(install.matches("ask_phone::in_place_of(").count(), 2);
         let finish = page.split("fn finish(").nth(1).unwrap();
         let finish = finish.split("\n    }\n").next().unwrap();
         let at = |what: &str| finish.find(what).unwrap_or_else(|| panic!("no {what}"));

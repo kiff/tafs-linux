@@ -3,6 +3,14 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.39
+
+- **A change to a taf has its yes on its own card.** A change of the hours stood in Coach's chat with no way to approve it, and a change of words sent its person to Versions. Now the card has "Approve", for the version it shows: with this computer's key, or asked of the phone. The button goes while the phone's box stands under it, in Versions too. The version is looked up first, so one that's live by now is asked of nobody, and two versions that couldn't be compared take no yes. Coach's chat says `?can=change_card` with it.
+- **A job's card says the phone's yes at once.** v1.2.38 said it on a connection's card alone; a whole job's one card still offered "Decline" by itself for some ten seconds. It says "Approved on {device}." there too, and while KIFF takes the yes in. From the press until the phone is asked it says "Approving…", where "Decline" stood alone for some six seconds.
+- **Under your brief stands how many more need you,** as tafs cloud counts them, less what the brief shows. The app summed five kinds of its own out of thirteen: "25 need you" led to "4 need you".
+- **Coach's chat stays while its width changes.** The page was built anew for the button's sake and asked for the newest chat it knew: a first message sent three seconds before stood nowhere, and an older chat in its place. Only the button is drawn again.
+- **A card Coach drew again is one step** in what's taking shape, unless the first had its yes. A taf that was ready stood at "1 of 2" for good.
+
 ## v1.2.38
 
 - **A card says its yes at once.** A connection approved on the phone had nothing left to ask for, and until Coach went on its card offered "Decline" alone, with no word of the yes. It says "Approved on {device}." for those seconds.

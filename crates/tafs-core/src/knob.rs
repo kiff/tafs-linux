@@ -214,6 +214,9 @@ pub struct Draft {
     pub what: Vec<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub results: Vec<String>,
+    /// The two versions couldn't be compared, so what changes isn't known: tafs cloud refuses its yes, and none is offered.
+    #[serde(default, deserialize_with = "or_default")]
+    pub unchecked: bool,
 }
 
 /// A connection on the dial (`Knob.Connection`).

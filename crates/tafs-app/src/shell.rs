@@ -328,9 +328,13 @@ pub fn build(
             let at = now.borrow().clone();
             // What Coach opens is behind it: from the whole window it goes back to its width first, or nothing seems to happen.
             let open: Rc<dyn Fn(Selection)> = {
-                let (open, full, narrow) = (open.clone(), chrome.full, chrome.toggle_full.clone());
+                let (open, full, narrow) = (
+                    open.clone(),
+                    chrome.full.clone(),
+                    chrome.toggle_full.clone(),
+                );
                 Rc::new(move |s| {
-                    if full {
+                    if full() {
                         narrow();
                     }
                     open(s);
@@ -1671,7 +1675,8 @@ mod opened_from_coach_tests {
         let page = &this[this.find("mode.set_page(Rc::new(move |chrome| {").unwrap()..];
         let page = &page[..page.find("\n        }));\n").unwrap()];
         let narrows = page.find("narrow();").unwrap();
-        assert!(page.contains("chrome.full, chrome.toggle_full.clone()"));
+        // As it is when something is opened, not as it was when the page was made.
+        assert!(page.contains("chrome.full.clone()") && page.contains("if full() {"));
         assert!(narrows < page.find("open(s);").unwrap());
         assert!(!page[page.find("crate::coach::page(").unwrap()..].contains("open.clone()"));
     }
