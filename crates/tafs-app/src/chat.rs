@@ -693,6 +693,11 @@ fn answer_table(w: &WordBook, rows: &[Vec<String>], from: LinkFrom) -> gtk::Widg
             l.set_valign(gtk::Align::Start);
             l.set_hexpand(false);
             l.set_max_width_chars(28);
+            l.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
+            // Its natural width is its least: a scrolled area takes its height from the least width, where each word
+            // stood on a line of its own, and a screen of nothing followed the table.
+            let (_, width, ..) = l.measure(gtk::Orientation::Horizontal, -1);
+            l.set_size_request(width, -1);
             grid.attach(&l, x as i32, y, 1, 1);
         }
     }
@@ -1859,5 +1864,40 @@ mod tests {
             .find("timeout_add_local_once(AGAIN_AFTER, show)")
             .unwrap();
         assert!(height < caret);
+    }
+
+    /// Attack: a table of two short rows, and under it a screen of nothing: the scrolled area took the height it would have
+    /// with each word on a line of its own. Seen by hand in a taf's first answer.
+    /// Alone, with a display: GTK takes the main loop that other tests wait on.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_table_is_as_tall_as_its_rows() {
+        use gtk::prelude::*;
+        use tafs_core::words::WordBook;
+        crate::style::install(&gtk::gdk::Display::default().unwrap());
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let row = |c: [&str; 3]| c.map(String::from).to_vec();
+        let height = |rows: &[Vec<String>]| {
+            let t = super::answer_table(&w, rows, tafs_core::chat_links::LinkFrom::TafAnswer);
+            t.measure(gtk::Orientation::Vertical, -1).1
+        };
+        let short = [
+            row(["A", "B", "C"]),
+            row(["a", "b", "c"]),
+            row(["a", "b", "c"]),
+        ];
+        let words = [
+            row(["Sender", "Subject", "File"]),
+            row(["Sample Paper Ltd", "Invoice 2026 117", "the invoice.pdf"]),
+            row(["Tipografia Esempio", "Fattura 58 2026", "la fattura.pdf"]),
+        ];
+        assert_eq!(height(&words), height(&short));
+        // Longer than a column may be wide, it wraps, and has the room for it.
+        let long = [
+            short[0].clone(),
+            row([&"word ".repeat(20), "b", "c"]),
+            short[2].clone(),
+        ];
+        assert!(height(&long) > height(&short));
     }
 }
