@@ -1010,6 +1010,10 @@ mod tests {
         let d2 = &b.decisions[1];
         assert!(d2.urgent);
         assert_eq!(d2.later, None, "it can't be put off");
+        // In words, though the time came beside it; and a time alone is no line to draw.
+        assert_eq!(b.decisions[0].deadline.as_deref(), Some("by Fri 12:00"));
+        let alone = serde_json::json!({"deadline": "2026-11-20T11:00:00Z"});
+        assert_eq!(Decision::read_one(&alone).deadline, None);
         assert_eq!(
             d2.cant_wait.as_deref(),
             Some("This can't wait: it expires at 12:00.")
