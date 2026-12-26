@@ -672,7 +672,7 @@ mod tests {
         let said = |may: &MayAnswer| {
             let card = lines(
                 &w,
-                &[call.clone()],
+                std::slice::from_ref(&call),
                 &[],
                 may,
                 true,

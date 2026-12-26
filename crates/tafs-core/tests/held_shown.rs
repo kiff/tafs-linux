@@ -6,7 +6,7 @@
 use chrono::Local;
 use serde_json::Value;
 use tafs_core::held::{held, outcome_text, read_held_each, reason_breach, shown};
-use tafs_core::needs_you::lines;
+use tafs_core::needs_you::{lines, MayAnswer};
 use tafs_core::words::WordBook;
 
 fn shared(path: &str) -> Value {
@@ -84,7 +84,7 @@ fn check(w: &WordBook, row: &Value) {
             w,
             std::slice::from_ref(&call),
             &[],
-            true,
+            &MayAnswer::Yes,
             false,
             false,
             Local::now(),
