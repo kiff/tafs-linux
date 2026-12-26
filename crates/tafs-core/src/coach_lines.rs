@@ -2294,8 +2294,8 @@ fn card(
 }
 
 /// Coach's dial card (`KnobDraftCard`): "{taf} will work like this", then the dial version
-/// Coach drafted, ring by ring in tafs cloud's words, each connection's apart; "This dial is
-/// live." once it is; "A newer dial replaced this one." once another is newer; reading until
+/// Coach drafted, ring by ring in tafs cloud's words, each connection's apart; "It's
+/// on." once it is; "A newer card replaced this one." once another is newer; reading until
 /// its taf's dial is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnobLines {
@@ -6576,7 +6576,7 @@ mod tests {
             crate::knob::read(&serde_json::to_vec(&dial).unwrap()).unwrap(),
         );
         let k = knob_of(&c);
-        assert_eq!(k.body, KnobBody::Live("This dial is live.".into()));
+        assert_eq!(k.body, KnobBody::Live("It's on.".into()));
         assert_eq!((k.change, k.gate, k.yes), (None, None, None));
         // Another draft since: replaced.
         dial["version"] = json!(7);
@@ -6587,7 +6587,7 @@ mod tests {
         );
         assert_eq!(
             knob_of(&c).body,
-            KnobBody::Replaced("A newer dial replaced this one.".into())
+            KnobBody::Replaced("A newer card replaced this one.".into())
         );
     }
 
@@ -6692,7 +6692,7 @@ mod tests {
         }];
         assert_eq!(
             lines_of(&c, &other).unwrap().body,
-            AppEventBody::Replaced("A newer dial replaced this one.".into())
+            AppEventBody::Replaced("A newer card replaced this one.".into())
         );
         // Not read yet: reading, not replaced.
         assert_eq!(lines_of(&c, &[]).unwrap().body, AppEventBody::Reading);
@@ -6733,7 +6733,7 @@ mod tests {
         took(&mut c, &dial);
         assert_eq!(
             lines_of(&c, &listed).unwrap().body,
-            AppEventBody::Replaced("A newer dial replaced this one.".into())
+            AppEventBody::Replaced("A newer card replaced this one.".into())
         );
         let mut gone = crate::coach_send::Conversation::default();
         gone.took(
@@ -6743,7 +6743,7 @@ mod tests {
         took(&mut gone, &dial);
         assert_eq!(
             lines_of(&gone, &listed).unwrap().body,
-            AppEventBody::Replaced("A newer dial replaced this one.".into())
+            AppEventBody::Replaced("A newer card replaced this one.".into())
         );
         // Answered: one line, Approved or Declined; other words as they are.
         for (words, line) in [

@@ -584,6 +584,29 @@ pub fn page_column<W: IsA<gtk::Widget>>(child: &W, column: PageColumn) -> adw::C
     clamp
 }
 
+thread_local! {
+    /// The folds somebody opened, by what's in them.
+    static OPEN_FOLDS: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+}
+
+/// A fold that stands as its person left it when its card is drawn again: a chat or a list read again while they read it doesn't
+/// shut it. `key` names what's in it.
+pub fn kept_fold(key: &str, label: &str) -> gtk::Expander {
+    let e = gtk::Expander::new(Some(label));
+    e.set_expanded(OPEN_FOLDS.with(|o| o.borrow().contains(key)));
+    let key = key.to_string();
+    e.connect_expanded_notify(move |e| {
+        OPEN_FOLDS.with(|o| {
+            if e.is_expanded() {
+                o.borrow_mut().insert(key.clone());
+            } else {
+                o.borrow_mut().remove(&key);
+            }
+        });
+    });
+    e
+}
+
 #[cfg(test)]
 mod tests {
     /// Attack: a taf's page is drawn, the taf does its first job, and its Activity still says that nothing happened, since
@@ -875,6 +898,22 @@ mod window_bar_tests {
                 "a screen with no bar: {}",
                 screen.lines().next().unwrap_or_default()
             );
+        }
+    }
+
+    /// Attack: "Details" shuts by itself while somebody reads what they're about to sign, since the chat was read again.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_fold_stands_as_it_was_left_when_its_card_is_drawn_again() {
+        let open = |key: &str| super::kept_fold(key, "Details").is_expanded();
+        assert!(!open("a"));
+        super::kept_fold("a", "Details").set_expanded(true);
+        assert!(open("a") && !open("b"), "its own alone");
+        super::kept_fold("a", "Details").set_expanded(false);
+        assert!(!open("a"));
+        // Every fold on a card is made so.
+        for page in [include_str!("coach.rs"), include_str!("needs_you.rs")] {
+            assert!(!page.contains("Expander::new(") && page.contains("widgets::kept_fold("));
         }
     }
 }

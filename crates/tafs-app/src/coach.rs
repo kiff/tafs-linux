@@ -5020,7 +5020,10 @@ fn coach_line(w: &WordBook, c: &tafs_core::drafts::CoachOffer) -> gtk::Widget {
             inside.append(&one);
         }
     }
-    let e = gtk::Expander::new(Some(&w.line("common.details").unwrap_or_default()));
+    let e = crate::widgets::kept_fold(
+        &format!("coach.{}", c.digest),
+        &w.line("common.details").unwrap_or_default(),
+    );
     e.set_widget_name("approval.coach.details");
     e.set_child(Some(&inside));
     v.append(&e);
@@ -5068,11 +5071,6 @@ fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Box {
     v
 }
 
-thread_local! {
-    /// The drafts whose Details are open: a chat drawn again while somebody reads them doesn't fold them.
-    static DETAILS_OPEN: RefCell<HashSet<String>> = RefCell::default();
-}
-
 /// Details of what a taf may do: the lines KIFF folds, word for word, then the tools by kind.
 fn may_do_details(
     page: &Rc<Page>,
@@ -5095,20 +5093,9 @@ fn may_do_details(
     if let Some(k) = by_kind {
         inside.append(&kinds_section(page, draft, k));
     }
-    let e = gtk::Expander::new(Some(&label));
+    let e = crate::widgets::kept_fold(&format!("may-do.{draft}"), &label);
     e.set_widget_name("may-do.details");
     e.set_margin_top(8);
-    e.set_expanded(DETAILS_OPEN.with(|o| o.borrow().contains(draft)));
-    let id = draft.to_string();
-    e.connect_expanded_notify(move |e| {
-        DETAILS_OPEN.with(|o| {
-            if e.is_expanded() {
-                o.borrow_mut().insert(id.clone());
-            } else {
-                o.borrow_mut().remove(&id);
-            }
-        });
-    });
     e.set_child(Some(&inside));
     e.upcast()
 }
@@ -5516,7 +5503,7 @@ fn request_shown(page: &Rc<Page>, r: &tafs_core::coach_lines::RequestShown) -> g
         terms.set_selectable(true);
         terms.add_css_class("monospace");
         terms.add_css_class("tafs-dim");
-        let e = gtk::Expander::new(Some(&r.details));
+        let e = crate::widgets::kept_fold(&format!("request.{}", r.terms.join("\n")), &r.details);
         e.set_child(Some(&terms));
         v.append(&e);
     }

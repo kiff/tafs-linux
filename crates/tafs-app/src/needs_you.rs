@@ -1045,12 +1045,15 @@ fn reply_row(
     b.set_widget_name(&format!("needs-you.reply-set-aside.{run}"));
     let path = tafs_core::needs_you::reply_path(&r.key, &run);
     let (w, row, why2) = (w.clone(), whole.downgrade(), why.clone());
-    b.connect_clicked(move |b| {
+    b.connect_clicked(move |_| {
         // A screenshot's reply: nothing is sent.
         let Some(source) = source.clone() else { return };
-        b.set_sensitive(false);
+        // Gone at the press: the taf's next reply can read word for word the same.
+        if let Some(row) = row.upgrade() {
+            row.set_visible(false);
+        }
         let (words, path) = ((*w).clone(), path.clone());
-        let (b, row, why) = (b.clone(), row.clone(), why2.clone());
+        let (row, why) = (row.clone(), why2.clone());
         glib::spawn_future_local(async move {
             let (token, languages) = (source.kept.token.clone(), source.languages.clone());
             let sent = gio::spawn_blocking(move || -> Result<(), Option<String>> {
@@ -1069,19 +1072,16 @@ fn reply_row(
             })
             .await
             .unwrap_or(Err(Some(String::new())));
-            b.set_sensitive(true);
             match sent {
                 Err(None) => (source.signed_out)(),
                 Err(Some(said)) => {
                     why.set_label(&said);
                     why.set_visible(!said.is_empty());
-                }
-                Ok(()) => {
                     if let Some(row) = row.upgrade() {
-                        row.set_visible(false);
+                        row.set_visible(true);
                     }
-                    (source.refresh)();
                 }
+                Ok(()) => (source.refresh)(),
             }
         });
     });
@@ -1261,7 +1261,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
         p.append(&b);
     }
     if let Some((heading, lines)) = &c.details {
-        let e = gtk::Expander::new(Some(heading));
+        let e = crate::widgets::kept_fold(&format!("held.{}", c.id), heading);
         e.add_css_class("tafs-details");
         let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
         b.set_margin_top(4);
@@ -1768,6 +1768,10 @@ mod tests {
                 < at("open(tafs_core::sidebar::Selection::Taf(key.clone()));")
         );
         assert!(row.contains("SET_ASIDE_REPLY") && !row.contains("\"send\""));
+        // Attack: a press that seems to do nothing, so somebody presses again and sets aside the next reply, which reads the same.
+        assert!(at("row.set_visible(false);") < at("glib::spawn_future_local("));
+        assert_eq!(row.matches("row.set_visible(true);").count(), 1);
+        assert!(at("Err(Some(said)) =>") < at("row.set_visible(true);"));
         assert_eq!(
             tafs_core::needs_you::SET_ASIDE_REPLY,
             br#"{"action":"set_aside"}"#
