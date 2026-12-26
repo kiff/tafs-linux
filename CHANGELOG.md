@@ -9,6 +9,10 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **A Card's lines are said once on one screen:** the panel beside Coach's chat names the Card and says that it's a draft, and no longer repeats its lines while the approval stands beside it.
 - **A connection's words are KIFF's version 2** (`?v=2`), as on the phones: without "isn't pinned to a version, so KIFF checks it daily", which wasn't so any more. Shown and signed as KIFF sent them; version 1 is read as before.
 - **An account that couldn't be read is no yes and no no.** A waiting call offered its buttons then, as to somebody with every right. It says that the account couldn't be read, and why.
+- **A table in an answer is a table,** Coach's and a taf's: the header, a line under it, and the rows, which scroll sideways by themselves where they're wider than the chat. It stood as "| Sender | Subject |" and a row of dashes.
+- **The phone's yes stays said** in the button's place until the chat has been read again. Approve stood there once more for some seconds in between.
+- **A message written while a card waits stands once,** with "Coach reads this when it carries on" and no three dots: nobody is at work on it then. It stood twice, for two minutes.
+- **"Open {app}'s sign-in again" stands on one line** where there's room for it beside Decline.
 
 ## v1.2.36
 
