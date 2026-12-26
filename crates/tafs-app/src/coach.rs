@@ -3725,18 +3725,6 @@ fn read_thread(
     })
 }
 
-/// `kiff.draft(id:)`: KIFF's draft as the session, unsigned. Why it wasn't read, in KIFF's words
-/// or the app's.
-fn read_draft(
-    w: &WordBook,
-    token: &str,
-    languages: &[&'static str],
-    id: &str,
-) -> Result<tafs_core::drafts::AgentDraft, Fail> {
-    let call = tafs_core::drafts::draft_read(id).ok_or(Fail::Why(String::new()))?;
-    read_draft_at(w, token, languages, &call)
-}
-
 /// `draftPicked`: KIFF's draft read with the person's kinds written in.
 fn read_picked_draft(
     w: &WordBook,

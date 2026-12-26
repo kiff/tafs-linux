@@ -388,7 +388,7 @@ pub struct HomeTaf {
     pub schedule_time_zone_words: Option<String>,
     #[serde(default)]
     pub finish: Value,
-    /// Its doors, for its avatar's rim and Needs you's knocks; absent when it has none.
+    /// Its doors, for its avatar's rim and Needs you's waiting replies; absent when it has none.
     #[serde(default)]
     pub doors: Option<Vec<DoorLight>>,
     /// The rim round its avatar while a door is open (`avatar_rim`, `rim::read`); another shape
@@ -422,13 +422,31 @@ impl HomeTaf {
 }
 
 impl Home {
-    /// Knocks waiting at each taf's doors, by its key (`knocks(_:)`), Home's tafs and then the
-    /// others'.
-    pub fn knocks(&self) -> std::collections::BTreeMap<String, i64> {
+    /// The newest reply that waits for its person to send it, by its taf's key (`heldReplyLine`, `heldReplyAside`): the last
+    /// door that has one with its line. A knock isn't among them: it waits on nothing of the owner's (docs/doors.md).
+    pub fn held_replies(&self) -> std::collections::BTreeMap<String, HeldReply> {
         self.tafs
             .iter()
             .chain(&self.others)
-            .map(|t| (t.key(), t.doors.iter().flatten().map(|d| d.knocks).sum()))
+            .filter_map(|t| {
+                // One door's own line, case and button: another door's would set aside another reply.
+                let (door, line) = t
+                    .doors
+                    .iter()
+                    .flatten()
+                    .rev()
+                    .find_map(|d| Some((d, d.reply_line.clone().filter(|_| d.replies > 0)?)))?;
+                let aside = door.reply_run.clone().zip(door.reply_set_aside.clone());
+                Some((
+                    t.key(),
+                    HeldReply {
+                        line,
+                        case: door.reply_case.clone(),
+                        // Only where its taf is tafs cloud's, whose id the route takes.
+                        aside: aside.filter(|_| t.id.is_some()),
+                    },
+                ))
+            })
             .collect()
     }
 }
@@ -605,12 +623,40 @@ pub struct DoorLight {
     pub open: bool,
     pub resting: bool,
     pub knocks: i64,
+    /// Replies its taf wrote that wait for their person to send them, and the newest one's line, in tafs cloud's words.
+    pub replies: i64,
+    pub reply_line: Option<String>,
+    /// The case that reply is on, where cases are kept.
+    pub reply_case: Option<String>,
+    /// That reply's run, and the words of the button that sets it aside.
+    pub reply_run: Option<String>,
+    pub reply_set_aside: Option<String>,
+}
+
+/// A reply that waits, as Needs you lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldReply {
+    pub line: String,
+    pub case: Option<String>,
+    /// Its run and the button's words, only with both served.
+    pub aside: Option<(String, String)>,
 }
 
 impl<'de> Deserialize<'de> for DoorLight {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = serde_json::Map::<String, Value>::deserialize(d)?;
+        let said = |key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+        };
         Ok(DoorLight {
+            replies: v.get("replies").and_then(Value::as_i64).unwrap_or(0),
+            reply_line: said("reply_line"),
+            reply_case: said("reply_case"),
+            reply_run: said("reply_run"),
+            reply_set_aside: said("reply_set_aside"),
             app: v
                 .get("app")
                 .and_then(Value::as_str)
@@ -750,8 +796,6 @@ pub struct Taf {
     pub revoked: bool,
     /// Its Cards' ids at KIFF (`kiffCardIDs`), which Revoke revokes.
     pub card_ids: Vec<String>,
-    /// Knocks waiting at its doors (`knocks(_:)`: their sum), for Needs you's row.
-    pub knocks: i64,
     /// A door with a knock waiting (`doors.contains { $0.knocks > 0 }`), for `relevantNow`.
     pub knocked: bool,
     /// Its labels by id (`CloudTaf.labels`).
@@ -828,7 +872,6 @@ pub fn taf(w: &WordBook, h: &HomeTaf) -> Result<Taf, WordsError> {
         last_run: h.last_run,
         last_change: lenient_time(&h.last_change),
         relevant_now: h.relevant_now,
-        knocks: h.doors.iter().flatten().map(|d| d.knocks).sum(),
         knocked: h.doors.iter().flatten().any(|d| d.knocks > 0),
         rim: crate::rim::read(&h.avatar_rim),
         trial: serde_json::from_value(h.trial.clone()).ok(),

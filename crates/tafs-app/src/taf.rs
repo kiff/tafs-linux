@@ -125,6 +125,16 @@ pub struct TafPage {
     pub chat: crate::taf_chat::ChatSource,
 }
 
+thread_local! {
+    /// The taf whose page opens next on its Activity, and the case it opens there: asked by Needs you, for that page alone.
+    static OPEN_NEXT: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+}
+
+/// The next page of taf `key` opens on its Activity, at `case` where one is named: where a reply that waits is answered.
+pub fn open_next_at(key: &str, case: Option<&str>) {
+    OPEN_NEXT.with(|o| *o.borrow_mut() = Some((key.to_string(), case.map(str::to_string))));
+}
+
 /// Where a tafs cloud taf's Activity pages come from.
 #[derive(Clone)]
 pub enum ActivitySource {
@@ -857,11 +867,15 @@ pub fn page(
             }
         });
     }
+    let next_at = OPEN_NEXT.with(|o| o.borrow_mut().take_if(|(key, _)| *key == t.key));
+    if let (Some((_, Some(case))), Some(id)) = (&next_at, &t.cloud_id) {
+        crate::doors::shared(w.clone(), id.clone(), t.doors.clone()).open_case(case);
+    }
     if t.opens_on_setup && has_setup {
         setup_tab.set_active(true);
     } else if t.opens_on_card {
         card_tab.set_active(true);
-    } else if has_chat && !t.opens_on_activity {
+    } else if has_chat && !t.opens_on_activity && next_at.is_none() {
         // The iPad opens a taf's page on its chat.
         chat_tab.set_active(true);
     } else {

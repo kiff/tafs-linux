@@ -4976,7 +4976,7 @@ mod tests {
         c.key_approves = true;
         assert_eq!(on(&c).as_deref(), Some("sha256:1"));
         // What was drawn is held to what's there at the press, the list with it.
-        let w = words("en");
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         let drawn = card_step(&w, &c, "connect", now());
         assert!(drawn.is_some());
         c.took_draft("drf_s1", Ok(with("sha256:2")));

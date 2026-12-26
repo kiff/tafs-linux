@@ -597,7 +597,7 @@ fn home_with_steps_and_coachs_waits() {
         ran_out: vec![],
         happened: vec![],
         card_units: vec![],
-        knocks: vec![],
+        replies: vec![],
         held_unread: None,
         reading: false,
         empty: Some(("Nothing is waiting.".into(), String::new())),
@@ -653,7 +653,7 @@ fn home_with_hand_overs_in_planques_hosted_browser() {
         ran_out: vec![],
         happened: vec![],
         card_units: vec![],
-        knocks: vec![],
+        replies: vec![],
         held_unread: None,
         reading: false,
         empty: Some(("Nothing is waiting.".into(), String::new())),
@@ -707,7 +707,7 @@ fn did_this_happen_beside_the_rest() {
         ran_out: vec![],
         happened: vec![],
         card_units: vec![],
-        knocks: vec![],
+        replies: vec![],
         held_unread: None,
         reading: false,
         empty: Some(("Nothing is waiting.".into(), String::new())),
@@ -752,7 +752,7 @@ fn card_unit_requests_from_home() {
         ran_out: vec![],
         happened: vec![],
         card_units: vec![],
-        knocks: vec![],
+        replies: vec![],
         held_unread: None,
         reading: false,
         empty: Some(("Nothing is waiting.".into(), String::new())),
@@ -788,38 +788,53 @@ fn card_unit_requests_from_home() {
     assert!(Home::read(&serde_json::to_vec(&answer).unwrap()).is_none());
 }
 
+/// Attack: a taf wrote a reply and waits for its person to send it, and Needs you says nothing of it, while it lists somebody
+/// who knocked and waits on nobody; or "Set aside" takes another door's reply than the line says. Seen by hand: 25 counted, nine
+/// rows, and twenty replies with none.
 #[test]
-fn knocks_at_a_tafs_doors() {
-    use tafs_core::needs_you::{with_knocks, Knocked, NeedsYouLines};
+fn a_reply_that_waits_has_its_row_and_a_knock_has_none() {
+    use tafs_core::needs_you::{reply_path, with_held_replies, Named, NeedsYouLines};
     let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
     let mut answer: Value = serde_json::from_slice(&contract("home.json")).unwrap();
-    // A door's missing or wrong-kind fields read as nothing to show; the knocks add up.
+    // What's missing or of another kind reads as nothing to show.
     answer["tafs"][0]["doors"] = serde_json::json!([
-        {"app": "slack", "open": true, "knocks": 2},
-        {"app": "email", "knocks": 1, "resting": "not a bool"},
-        {"knocks": "three"},
-        {}
+        {"app": "slack", "open": true, "knocks": 2, "replies": 3, "reply_line": "Rae wrote to Ana Lima.",
+         "reply_case": "c-1", "reply_run": "run_1", "reply_set_aside": "Set aside"},
+        {"app": "email", "knocks": 1, "resting": "not a bool", "replies": 2, "reply_line": "Rae wrote to Ben."},
+        {"knocks": "three", "replies": 0, "reply_line": "Sent already."},
+        {"replies": "one", "reply_line": 4}
     ]);
-    let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
+    let read = |a: &Value| Home::read(&serde_json::to_vec(a).unwrap());
+    let home = read(&answer).expect("Home reads");
     let doors = home.tafs[0].doors.clone().unwrap();
-    assert_eq!(doors.len(), 4);
-    assert!(doors[0].open);
-    assert!(!doors[1].resting);
-    assert_eq!(doors[2].knocks, 0);
-    assert_eq!(doors[3].app, "");
+    assert!(doors[0].open && !doors[1].resting);
+    assert_eq!((doors[2].knocks, doors[3].replies), (0, 0));
     let key = home.tafs[0].key();
-    assert_eq!(home.knocks().get(&key), Some(&3));
+    let newest = &home.held_replies()[&key];
+    assert_eq!(newest.line, "Rae wrote to Ben.");
+    assert_eq!(
+        (&newest.case, &newest.aside),
+        (&None, &None),
+        "that door's own, or none"
+    );
     // A knock made the taf relevant now, with nothing else, by the old rule: only for a tafs
     // cloud that doesn't say `relevant_now` itself.
     let mut taf = home::taf(&w, &home.tafs[0]).unwrap();
-    assert_eq!(taf.knocks, 3);
     assert!(taf.knocked);
     taf.relevant_now = None;
     let long_ago = Local.with_ymd_and_hms(2030, 1, 1, 12, 0, 0).unwrap();
     assert!(home::relevant(&taf, false, long_ago));
-    // A door that isn't an object fails Home, as the iPad's keyed decoder does.
-    answer["tafs"][0]["doors"] = serde_json::json!(["slack"]);
-    assert!(Home::read(&serde_json::to_vec(&answer).unwrap()).is_none());
+
+    answer["tafs"][0]["doors"].as_array_mut().unwrap().remove(1);
+    let home_one = read(&answer).unwrap();
+    let one = &home_one.held_replies()[&key];
+    assert_eq!(one.line, "Rae wrote to Ana Lima.");
+    assert_eq!(one.case.as_deref(), Some("c-1"));
+    assert_eq!(one.aside, Some(("run_1".into(), "Set aside".into())));
+    assert_eq!(
+        reply_path("t a", "r/1"),
+        "/v1/tafs/t%20a/doors/replies/r%2F1"
+    );
 
     let empty = || NeedsYouLines {
         title: String::new(),
@@ -836,46 +851,38 @@ fn knocks_at_a_tafs_doors() {
         ran_out: vec![],
         happened: vec![],
         card_units: vec![],
-        knocks: vec![],
+        replies: vec![],
         held_unread: None,
         reading: false,
         empty: Some(("Nothing is waiting.".into(), String::new())),
     };
-    let tafs = |rae: i64, sam: i64| {
-        vec![
-            Knocked {
-                key: "t-rae",
-                name: "Rae",
-                initial: "R",
-                color: 1,
-                knocks: rae,
-            },
-            Knocked {
-                key: "t-sam",
-                name: "Sam",
-                initial: "S",
-                color: 2,
-                knocks: sam,
-            },
-        ]
-    };
-    // Only tafs with knocks, in the tafs' order, with the count's form; "Nothing is waiting." goes.
-    let lines = with_knocks(empty(), &w, &tafs(1, 4)).unwrap();
-    assert_eq!(lines.knocks.len(), 2);
-    assert_eq!(lines.knocks[0].key, "t-rae");
-    assert_eq!(
-        lines.knocks[0].line,
-        "Someone knocked at its door. Nothing was done."
-    );
-    assert_eq!(
-        lines.knocks[1].line,
-        "4 knocks at its doors. Nothing was done."
-    );
-    assert_eq!(lines.knocks[1].hint, "Opens Sam, where you answer it");
+    let tafs = [
+        Named {
+            key: "t-other",
+            name: "Sam",
+            initial: "S",
+            color: 2,
+        },
+        Named {
+            key: &key,
+            name: "Rae",
+            initial: "R",
+            color: 1,
+        },
+    ];
+    let lines = with_held_replies(empty(), &w, &tafs, &home_one.held_replies()).unwrap();
+    assert_eq!(lines.replies.len(), 1);
+    assert_eq!(lines.replies[0].name, "Rae");
+    assert_eq!(lines.replies[0].hint, "Opens Rae, where you answer it");
     assert_eq!(lines.empty, None);
-    let lines = with_knocks(empty(), &w, &tafs(0, 0)).unwrap();
-    assert!(lines.knocks.is_empty());
-    assert!(lines.empty.is_some());
+    // Knocks alone: nothing waits.
+    answer["tafs"][0]["doors"] = serde_json::json!([{"app": "slack", "open": true, "knocks": 20}]);
+    let knocked = read(&answer).unwrap();
+    let lines = with_held_replies(empty(), &w, &tafs, &knocked.held_replies()).unwrap();
+    assert!(lines.replies.is_empty() && lines.empty.is_some());
+    // A door that isn't an object fails Home, as the iPad's keyed decoder does.
+    answer["tafs"][0]["doors"] = serde_json::json!(["slack"]);
+    assert!(read(&answer).is_none());
 }
 
 #[test]
@@ -2113,7 +2120,7 @@ fn needs_you_draws_refusals_for_someone_who_may_use_coach() {
         ran_out: vec![],
         happened: vec![],
         card_units: vec![],
-        knocks: vec![],
+        replies: vec![],
         held_unread: None,
         reading: false,
         empty: Some(("Nothing is waiting.".into(), String::new())),
@@ -2410,7 +2417,7 @@ fn a_taf_s_question_waits_in_needs_you_with_its_taf_s_row() {
         ran_out: vec![],
         happened: vec![],
         card_units: vec![],
-        knocks: vec![],
+        replies: vec![],
         held_unread: None,
         reading: false,
         empty: Some(("Nothing is waiting.".into(), String::new())),
