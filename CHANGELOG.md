@@ -3,6 +3,12 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.40
+
+- **A reply that waits for you to send it has its row in Needs you.** A taf that wrote an answer to somebody outside and waits for its Send was counted on Home ("25 need you") and stood nowhere: this app never read `replies`, `reply_line`, `reply_case`, `reply_run` and `reply_set_aside` on a door's light. Each such taf has a row now, with tafs cloud's own line; it opens the taf on its Activity, at that case, and "Set aside" under it sends nothing and keeps the reply in the taf's doors. The line, the case and the button are always one door's.
+- **Somebody who only knocked has no row there any more.** A knock waits on nothing of the owner's. It stays on the door's light and in the taf's doors.
+- **Coach's own tools can come with a job's one yes,** where this computer's security key gives it: KIFF's one line as the last box above Approve, with each tool, what it does and how often under Details (`?coach=1`), and the yes names the digest of the list that stood on the card. A list that doesn't read whole, one tool without its limit among it, isn't drawn, and the yes is to the job alone.
+
 ## v1.2.39
 
 - **A change to a taf has its yes on its own card.** A change of the hours stood in Coach's chat with no way to approve it, and a change of words sent its person to Versions. Now the card has "Approve", for the version it shows: with this computer's key, or asked of the phone. The version is looked up first, so one that's live by now is asked of nobody, and two versions that couldn't be compared take no yes. Coach's chat says `?can=change_card` with it.
