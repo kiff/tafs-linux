@@ -2149,6 +2149,10 @@ impl Page {
         let c = self.conv.borrow();
         let mut shown = c.thread.components.iter().rev();
         let card = shown.find(|s| s.component.id == id)?;
+        // Once the chat has the answer, that one counts: the yes may not have gone through.
+        if card.answer.is_some() {
+            return None;
+        }
         crate::ask_phone::yes_on(card.component.grant.as_deref()?)
     }
 
@@ -6753,7 +6757,11 @@ mod tests {
         let at = |what: &str| refuse.find(what).unwrap_or_else(|| panic!("{what}"));
         assert!(at("read_thread_now()") < at("future_with_timeout(REFUSAL_READS_FOR, read)"));
         assert!(at("future_with_timeout") < at("has_its_answer(&r.id) || p.yes_stands(&r.id)"));
-        assert!(at("if over {") < at("p.answer(&r.id, r.kind, r.answer);"));
+        // One or the other, never both.
+        let words: Vec<&str> = refuse.split_whitespace().collect();
+        assert!(words
+            .join(" ")
+            .contains("if over { p.draw(); } else { p.answer(&r.id, r.kind, r.answer); }"));
         assert_eq!(refuse.matches("p.answer(").count(), 1);
     }
 

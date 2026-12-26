@@ -4986,9 +4986,12 @@ mod tests {
         // KIFF's draft: waiting it's no answer; signed it is, and once the taf has taken its key too.
         for (status, over) in [
             ("draft", false),
+            ("confirming", true),
             ("confirmed", true),
             ("claimed", true),
-            ("rejected", false),
+            ("rolling_back", false),
+            ("failed", false),
+            ("discarded", false),
         ] {
             waits.drafts.insert("drf_s1".into(), draft(status));
             assert_eq!(waits.has_its_answer("card"), over, "{status}");
@@ -4997,6 +5000,11 @@ mod tests {
             json!({"state": "answered", "words": "Approved", "answer": "approved", "at": "2026-10-16T12:00:40.000Z"}),
         );
         assert!(told.has_its_answer("card"));
+        // A yes that didn't go through leaves a card that can still be declined.
+        let failed = card(
+            json!({"state": "answered", "words": "Approve", "answer": "failed: not reached", "at": "2026-10-16T12:00:40.000Z"}),
+        );
+        assert!(!failed.has_its_answer("card"));
     }
 
     /// The Card's step as tafs cloud sends it once the app is connected (kiff/tafs `vectors/computer-asks.json`, K1): marked
