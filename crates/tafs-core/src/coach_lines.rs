@@ -5021,6 +5021,13 @@ mod tests {
             );
             assert!(c.refusal_is_late(&no), "{id}");
         }
+        // Answered meanwhile, on the same card: a yes that stands holds the no back, and one that failed doesn't.
+        for (answer, late) in [("approved", true), ("failed: not reached", false)] {
+            let mut said = first.clone();
+            said["answer"] = json!({"state": "answered", "words": "Approve", "answer": answer, "at": "2026-10-16T12:00:40.000Z"});
+            c.took(read(&json!({"messages": [], "components": [said]})), now());
+            assert_eq!(c.refusal_is_late(&no), late, "{answer}");
+        }
         // Nothing of it read holds no no back.
         c.took(read(&json!({"messages": [], "components": []})), now());
         assert!(!c.refusal_is_late(&no));

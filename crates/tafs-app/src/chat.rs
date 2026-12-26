@@ -1891,9 +1891,10 @@ mod tests {
         ];
         let words = [
             row(["Sender", "Subject", "File"]),
-            row(["Sample Paper Ltd", "Invoice 2026 117", "the invoice.pdf"]),
-            row(["Tipografia Esempio", "Fattura 58 2026", "la fattura.pdf"]),
+            row(["Paper Ltd", "Invoice 117", "a file.pdf"]),
+            row(["Carta Srl", "Fattura 58", "un file.pdf"]),
         ];
+        // Two words in each cell, and fewer letters than a column may have in any font.
         assert_eq!(height(&words), height(&short));
         // Longer than a column may be wide, it wraps, and has the room for it.
         let long = [
@@ -1914,6 +1915,10 @@ mod tests {
         let t = super::answer_table(&w, &seen, tafs_core::chat_links::LinkFrom::TafAnswer);
         let grid = t.first_child().and_then(|v| v.first_child()).unwrap();
         let wide = grid.measure(gtk::Orientation::Horizontal, -1).1;
-        assert!(wide <= 480, "{wide}");
+        // In letters, since a font is wider on one computer than on the next: the three columns' 54, and the room between them.
+        let letters = super::answer_words(&w, "", tafs_core::chat_links::LinkFrom::TafAnswer);
+        letters.set_width_chars(54);
+        let room = letters.measure(gtk::Orientation::Horizontal, -1).0 + 2 * 16;
+        assert!(wide <= room, "{wide} in {room}");
     }
 }
