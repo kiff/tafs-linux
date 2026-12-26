@@ -371,6 +371,9 @@ pub enum DraftShown {
         /// What the taf may do for this job, by category, when KIFF serves the draft's lines
         /// (design/card-lines.md): drawn in place of `lines`. None from a draft with none.
         may_do: Option<MayDoShown>,
+        /// Coach's own tools, which the same yes gives (design/coachs-tools-with-the-job.md): only where this computer's key
+        /// gives it, since the phone reads and signs its own list.
+        coach: Option<crate::drafts::CoachOffer>,
     },
     /// KIFF wouldn't give it: its reason, and Try again, which reads draft `id` again.
     NotRead {
@@ -1640,6 +1643,7 @@ fn approval_lines(
                 // The draft as shown: with the person's picks, KIFF's preview once it's read (a
                 // preview with none is drawn from its Cards), else the draft as drafted.
                 may_do: may_do_shown(w, &shown.may_do)?,
+                coach: approve.as_ref().and_then(|_| d.coach.clone()),
             })
         }
         (None, Some(id)) if !replaced => Some(match drafts.errors.get(id) {
@@ -3700,6 +3704,7 @@ mod tests {
                 draft: "drf_s1".into(),
                 version: "v1".into(),
                 may_do: None,
+                coach: None,
             })
         );
         assert!(a.gate.is_some(), "Approve stays the phone's");
@@ -4296,6 +4301,7 @@ mod tests {
                 draft: "drf_s1".into(),
                 version: "v1".into(),
                 may_do: None,
+                coach: None,
             })
         );
         // Marked next with no words, it isn't drawn.
@@ -4947,6 +4953,34 @@ mod tests {
                 assert_eq!(yes(&c), there, "{lines}, key {key}");
             }
         }
+    }
+
+    /// Attack: Coach's tools stand on a card whose yes doesn't give them (the phone signs its own list), or are given by a yes
+    /// to a card that showed another list.
+    #[test]
+    fn coachs_line_stands_only_where_this_computers_key_gives_the_yes() {
+        let with = |digest: &str| {
+            let d = json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1", "label": "Deposits",
+                "cards": [{"grants": [{"action": "list_mail"}], "lines": ["Read the mail: goes ahead"]}],
+                "coach": {"digest": digest, "line": "Coach can see your tafs.", "asks_first": [],
+                    "goes_ahead": [{"name": "See your tafs", "does": "Reads them.", "limit": "500 calls a day, then calls are refused"}]}});
+            AgentDraft::read(d.to_string().as_bytes()).unwrap()
+        };
+        let mut c = card_step_thread();
+        c.took_draft("drf_s1", Ok(with("sha256:1")));
+        let on = |c: &crate::coach_send::Conversation| match approval_of(c).draft {
+            Some(DraftShown::Card { coach, .. }) => coach.map(|o| o.digest),
+            d => panic!("{d:?}"),
+        };
+        assert_eq!(on(&c), None, "the phone's yes");
+        c.key_approves = true;
+        assert_eq!(on(&c).as_deref(), Some("sha256:1"));
+        // What was drawn is held to what's there at the press, the list with it.
+        let w = words("en");
+        let drawn = card_step(&w, &c, "connect", now());
+        assert!(drawn.is_some());
+        c.took_draft("drf_s1", Ok(with("sha256:2")));
+        assert_ne!(card_step(&w, &c, "connect", now()), drawn);
     }
 
     #[test]

@@ -1009,6 +1009,7 @@ impl Page {
                 version: "-".into(),
                 trial: false,
                 kinds: None,
+                coach: None,
             },
         );
         let read = gtk::gio::spawn_blocking(move || {
@@ -1246,10 +1247,18 @@ impl Page {
             let words = (*self.w).clone();
             let (token, languages) = (kept.token.clone(), languages.clone());
             let read_id = id.clone();
-            let read =
-                gtk::gio::spawn_blocking(move || read_draft(&words, &token, &languages, &read_id))
-                    .await
-                    .unwrap_or_else(|_| Err(Fail::Why(String::new())));
+            let key = self.conv.borrow().key_approves;
+            let read = gtk::gio::spawn_blocking(move || {
+                let call = if key {
+                    tafs_core::drafts::draft_read_with_coach(&read_id)
+                } else {
+                    tafs_core::drafts::draft_read(&read_id)
+                };
+                let call = call.ok_or(Fail::Why(String::new()))?;
+                read_draft_at(&words, &token, &languages, &call)
+            })
+            .await
+            .unwrap_or_else(|_| Err(Fail::Why(String::new())));
             if !self.open() {
                 return;
             }
@@ -2585,7 +2594,7 @@ impl Page {
                     let approved = self.listed.borrow().iter().filter(|t| t.approved).count();
                     tafs_core::first_pages::card_goes(approved, false).is_some()
                 })
-                .and_then(own_card),
+                .and_then(|d| own_card(&self.w, d)),
         )
         else {
             // Not their first taf, or nothing of its Card to show: a phone's yes has its own page
@@ -2688,6 +2697,8 @@ impl Page {
         let on_phone = !self.signs_here(id);
         // The Card may have changed since it was drawn, while they read its page: a yes is for what they read. Any other
         // is asked of nobody and signed by nothing, and the thread is read again.
+        // Coach's tools as they stood on that card, and only there.
+        let mut coach = None;
         let signed = match tap {
             Tap::Signed => true,
             Tap::Drawn(drawn) => {
@@ -2697,6 +2708,9 @@ impl Page {
                     id,
                     chrono::Utc::now(),
                 );
+                if let Some(DraftShown::Card { coach: c, .. }) = &drawn {
+                    coach = c.clone();
+                }
                 if now != Some(drawn) {
                     self.approved_card(id, self.w.line("version.out_of_date_card").ok());
                     let p = self.clone();
@@ -2810,7 +2824,7 @@ impl Page {
                     if setup_approval::signs_here(&ask, &draft, &version, &tenant) =>
                 {
                     let Some(act) = tafs_core::signed::Act::confirm_draft(&read, false)
-                        .map(|a| a.with_kinds(picked.clone()))
+                        .map(|a| a.with_kinds(picked.clone()).with_coach(coach.as_ref()))
                     else {
                         return p.approved_card(&id, p.w.line("approval.card_words_missing").ok());
                     };
@@ -4868,6 +4882,7 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
             kinds,
             draft,
             may_do,
+            coach,
             version: _,
         } => {
             let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -4907,6 +4922,9 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
                 if may_do.is_none() || !k.all_known() {
                     v.append(&kinds_section(page, draft, k));
                 }
+            }
+            if let Some(c) = coach {
+                v.append(&coach_line(&page.w, c));
             }
             // Right above Approve: the one approval is the agreement.
             if let Some(m) = may_do {
@@ -4948,12 +4966,13 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
 
 /// The taf's own Card for its page before the first yes: the same lines as the approval's, KIFF's
 /// and never an example. None while it isn't read, or isn't the one approved now.
-fn own_card(d: &DraftShown) -> Option<gtk::Widget> {
+fn own_card(w: &WordBook, d: &DraftShown) -> Option<gtk::Widget> {
     let DraftShown::Card {
         title,
         next_words: None,
         lines,
         may_do,
+        coach,
         ..
     } = d
     else {
@@ -4973,7 +4992,51 @@ fn own_card(d: &DraftShown) -> Option<gtk::Widget> {
             }
         }
     }
+    if let Some(c) = coach {
+        v.append(&coach_line(w, c));
+    }
     Some(v.upcast())
+}
+
+/// Coach's own tools beside the job, the last box above Approve: KIFF's one line, and under Details each tool with what it
+/// does and how often, in the card's own two groups. Every word is KIFF's or the shared words.
+fn coach_line(w: &WordBook, c: &tafs_core::drafts::CoachOffer) -> gtk::Widget {
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    v.set_widget_name("approval.coach");
+    v.set_margin_top(10);
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    row.add_css_class("tafs-may-do-line");
+    row.append(&text(&c.line, 14, 400, &["tafs-ink"]));
+    v.append(&row);
+    let inside = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    inside.set_margin_top(6);
+    for (key, tone, tools) in [
+        ("may_do.goes_ahead", "tafs-ok", &c.goes_ahead),
+        ("may_do.asks_first", "tafs-amber-text", &c.asks_first),
+    ] {
+        if tools.is_empty() {
+            continue;
+        }
+        let title = w.line(key).unwrap_or_default().to_uppercase();
+        let title = text(&title, 11, 600, &[tone]);
+        title.set_accessible_role(gtk::AccessibleRole::Heading);
+        inside.append(&title);
+        for t in tools {
+            let one = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            one.add_css_class("tafs-may-do-line");
+            one.append(&text(&t.name, 14, 600, &["tafs-ink"]));
+            one.append(&text(&t.does, 13, 400, &["tafs-ink"]));
+            if let Some(limit) = &t.limit {
+                one.append(&text(limit, 12, 400, &["tafs-soft"]));
+            }
+            inside.append(&one);
+        }
+    }
+    let e = gtk::Expander::new(Some(&w.line("common.details").unwrap_or_default()));
+    e.set_widget_name("approval.coach.details");
+    e.set_child(Some(&inside));
+    v.append(&e);
+    v.upcast()
 }
 
 /// What this taf may do for this job, as KIFF serves it on the draft (`lines`,
@@ -5352,7 +5415,9 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     let one_line = reads_here(page) && a.one_line(&page.conv.borrow());
     if let Some(d) = a.draft.as_ref().filter(|_| !one_line) {
         p.append(&draft_shown(page, d));
-        if let Some(own) = own_card(d).filter(|_| OPEN_FIRST_CARD.with(|f| f.replace(false))) {
+        if let Some(own) =
+            own_card(&page.w, d).filter(|_| OPEN_FIRST_CARD.with(|f| f.replace(false)))
+        {
             let pg = page.clone();
             glib::idle_add_local_once(move || {
                 if let Some(root) = pg.composer.view.root() {

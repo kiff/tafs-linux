@@ -21,6 +21,12 @@ pub fn draft_read(id: &str) -> Option<Unsigned> {
     Unsigned::new("GET", draft_path(id), Vec::new())
 }
 
+/// The same read from a computer whose own key gives the yes, which draws Coach's line on the card (`?coach=1`). One that sends
+/// its person to the phone doesn't ask for it: the phone reads and signs its own.
+pub fn draft_read_with_coach(id: &str) -> Option<Unsigned> {
+    Unsigned::new("GET", format!("{}?coach=1", draft_path(id)), Vec::new())
+}
+
 /// The draft with the person's kinds written in, as the session (`draftPicked`): `GET
 /// …/agent-drafts/{id}?kind=<action>:<kind>`, once for each pick, in the actions' order. Its
 /// Cards' "You said…" lines and each Card's `kinds_said` are what a confirm with these picks is
@@ -247,6 +253,63 @@ pub struct AgentDraft {
     /// The apps its one approval connects too, as planque stated them when it was drafted (`connections`); empty for a draft
     /// whose apps are approved by themselves. One that doesn't read leaves the draft unread.
     pub connections: Vec<JobConnection>,
+    /// Coach's own tools, which a yes to this draft would give too (`coach`, read with `?coach=1`). None where KIFF offers none,
+    /// or where any part of the list can't be read: then nothing of it is drawn, and no yes names it.
+    pub coach: Option<CoachOffer>,
+}
+
+/// Coach's own tools beside a job, as KIFF says them in the person's language. The yes names `digest`, the whole list's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoachOffer {
+    pub digest: String,
+    /// The one line that stands on the card.
+    pub line: String,
+    pub goes_ahead: Vec<CoachTool>,
+    pub asks_first: Vec<CoachTool>,
+}
+
+/// One of them. `limit` is KIFF's own sentence on how often a day, and what happens past it: there for each one that goes ahead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoachTool {
+    pub name: String,
+    pub does: String,
+    pub limit: Option<String>,
+}
+
+impl CoachOffer {
+    /// Whole or not at all: a tool with no name, no words or no limit is one that nobody can say yes to, and the digest is of
+    /// the whole list.
+    fn read(v: Option<&Value>) -> Option<CoachOffer> {
+        let o = v?.as_object()?;
+        let said = |o: &serde_json::Map<String, Value>, key: &str| {
+            o.get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+        };
+        let tools = |key: &str, limited: bool| {
+            o.get(key)?
+                .as_array()?
+                .iter()
+                .map(|t| {
+                    let t = t.as_object()?;
+                    let limit = said(t, "limit");
+                    (limit.is_some() || !limited).then_some(CoachTool {
+                        name: said(t, "name")?,
+                        does: said(t, "does")?,
+                        limit,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        let offer = CoachOffer {
+            digest: said(o, "digest")?,
+            line: said(o, "line")?,
+            goes_ahead: tools("goes_ahead", true)?,
+            asks_first: tools("asks_first", false)?,
+        };
+        (!offer.goes_ahead.is_empty() || !offer.asks_first.is_empty()).then_some(offer)
+    }
 }
 
 /// How one of a draft's Cards is shown (`AgentDraft::shown`), with KIFF's own lines.
@@ -585,6 +648,7 @@ impl AgentDraft {
                 })
             })?
             .unwrap_or_default(),
+            coach: CoachOffer::read(o.get("coach")),
         })
     }
 
