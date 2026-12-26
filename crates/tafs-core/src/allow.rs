@@ -523,6 +523,10 @@ pub fn matches(draft: &AgentDraft, offer: &Offer, agent: &str, hold: &str, actio
     if !draft.retires.as_deref().unwrap_or_default().is_empty() {
         return false;
     }
+    // This sheet says what a limit becomes, and not what the taf is for: a draft that would sign that too isn't signed here.
+    if draft.job.is_some() {
+        return false;
+    }
     let named: BTreeSet<&str> = offer
         .changes
         .iter()

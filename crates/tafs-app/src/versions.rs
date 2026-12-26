@@ -728,7 +728,11 @@ impl Opener {
         while let Some(c) = into.first_child() {
             into.remove(&c);
         }
-        into.append(&eyebrow(&self.l("card.its_card"), false));
+        // What the taf is for is signed with its Cards, so it's read above them.
+        match draft.heading(&self.w) {
+            Ok(said) if said.quotes_job => into.append(&crate::widgets::card_heading(&said)),
+            _ => into.append(&eyebrow(&self.l("card.its_card"), false)),
+        }
         for shown in draft.shown(&self.w).unwrap_or_default() {
             let p = panel(false);
             let head = |key: &str| p.append(&eyebrow(&self.l(key), false));
@@ -1466,9 +1470,8 @@ impl Opener {
         }
     }
 
-    /// `installTrial`: asked first, then KIFF's draft read; not confirmed live yet, the key
-    /// approves KIFF's confirm of it; then tafs cloud installs it (the version goes live, the
-    /// trial ends) and the sheet closes.
+    /// `installTrial`: KIFF's draft read first, so its Card stands on the question. A draft that can't be read, or that KIFF sent
+    /// no words for, isn't asked about.
     fn install(
         self: &Rc<Self>,
         t: &OpenTrial,
@@ -1478,7 +1481,67 @@ impl Opener {
         dialog: &adw::Dialog,
         over: &gtk::Button,
     ) {
+        let Some(draft) = t.card().map(str::to_string) else {
+            return self.ask_install(t, l, None, b, slot, dialog, over);
+        };
+        b.set_sensitive(false);
+        let (me, t, l, b, slot, dialog, over) = (
+            self.clone(),
+            t.clone(),
+            l.clone(),
+            b.clone(),
+            slot.clone(),
+            dialog.clone(),
+            over.clone(),
+        );
+        glib::spawn_future_local(async move {
+            let read = me.draft(&draft).await;
+            b.set_sensitive(true);
+            while let Some(said) = slot.first_child() {
+                slot.remove(&said);
+            }
+            let why = match read {
+                Ok(d) if d.confirmed() || Act::confirm_draft(&d, false).is_some() => {
+                    return me.ask_install(&t, &l, Some(d), &b, &slot, &dialog, &over);
+                }
+                Ok(_) => me.l("approval.card_words_missing"),
+                Err(why) => {
+                    me.w.get(
+                        "version.trial.install_unfinished",
+                        &[("n", &t.n.to_string()), ("why", &why)],
+                    )
+                    .unwrap_or_default()
+                }
+            };
+            slot.append(&text(&why, 13, 400, &["tafs-no"]));
+            slot.set_visible(true);
+        });
+    }
+
+    /// Asked with the Card as `read`; not confirmed live yet, the key approves KIFF's confirm of that very draft; then tafs cloud
+    /// installs it (the version goes live, the trial ends) and the sheet closes.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_install(
+        self: &Rc<Self>,
+        t: &OpenTrial,
+        l: &versions::TrialLines,
+        read: Option<tafs_core::drafts::AgentDraft>,
+        b: &gtk::Button,
+        slot: &gtk::Box,
+        dialog: &adw::Dialog,
+        over: &gtk::Button,
+    ) {
         let ask = adw::AlertDialog::new(Some(&l.install_title), Some(&l.install_body));
+        if let Some(d) = &read {
+            let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            self.draw_card(&card, d);
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+            scroller.set_propagate_natural_height(true);
+            scroller.set_max_content_height(360);
+            scroller.set_child(Some(&card));
+            ask.set_extra_child(Some(&scroller));
+        }
         ask.add_response("cancel", &self.l("common.cancel"));
         ask.add_response("install", &l.install);
         ask.set_response_appearance("install", adw::ResponseAppearance::Suggested);
@@ -1495,6 +1558,7 @@ impl Opener {
             if response != "install" {
                 return;
             }
+            let read = read.clone();
             let (me, t, slot, dialog, over) = (
                 me.clone(),
                 t.clone(),
@@ -1503,13 +1567,6 @@ impl Opener {
                 over.clone(),
             );
             glib::spawn_future_local(async move {
-                let unfinished = |why: String| {
-                    me.w.get(
-                        "version.trial.install_unfinished",
-                        &[("n", &t.n.to_string()), ("why", &why)],
-                    )
-                    .unwrap_or_default()
-                };
                 let installed: Rc<dyn Fn()> = {
                     let (me, t, slot, dialog, over) = (
                         me.clone(),
@@ -1562,7 +1619,7 @@ impl Opener {
                     .ok();
                 // No Card of its own: nothing in KIFF to confirm, so the install itself is what
                 // the key approves, and tafs cloud has KIFF check it.
-                let Some(draft) = t.card() else {
+                let Some(d) = read else {
                     let done: Rc<dyn Fn()> = {
                         let (me, n, dialog, over) = (me.clone(), t.n, dialog.clone(), over.clone());
                         Rc::new(move || {
@@ -1583,32 +1640,20 @@ impl Opener {
                     );
                     return;
                 };
-                match me.draft(draft).await {
-                    Ok(d) if d.confirmed() => installed(),
-                    // Signed only through `Act::confirm_draft`: never a Card whose words only KIFF can give, sent
-                    // without them.
-                    Ok(d) => match Act::confirm_draft(&d, false) {
-                        Some(act) => {
-                            crate::approval::refuse_then(
-                                &me.w,
-                                Mode::Kiff,
-                                &act,
-                                what,
-                                vec![],
-                                &slot,
-                                installed,
-                            );
-                        }
-                        None => {
-                            let said = me.l("approval.card_words_missing");
-                            slot.append(&text(&said, 13, 400, &["tafs-no"]));
-                            slot.set_visible(true);
-                        }
-                    },
-                    Err(why) => {
-                        slot.append(&text(&unfinished(why), 13, 400, &["tafs-no"]));
-                        slot.set_visible(true);
-                    }
+                if d.confirmed() {
+                    return installed();
+                }
+                // Signed only through `Act::confirm_draft`, on the draft that stood on the question: KIFF refuses it once it changed.
+                if let Some(act) = Act::confirm_draft(&d, false) {
+                    crate::approval::refuse_then(
+                        &me.w,
+                        Mode::Kiff,
+                        &act,
+                        what,
+                        vec![],
+                        &slot,
+                        installed,
+                    );
                 }
             });
         });
@@ -1828,6 +1873,28 @@ fn ask(
 mod tests {
     /// A yes can take longer than it's waited for, and then "Finish" stands over a version that's live by now: with the versions
     /// not read first, its person was asked for a second yes that nothing needs.
+    /// Attack: a version is installed after its try with a yes to a Card that isn't on the question, or to another than the one
+    /// that is. Every yes to a draft here is given under its Card.
+    #[test]
+    fn a_tried_version_is_installed_under_its_card() {
+        let page = include_str!("versions.rs")
+            .split("mod tests")
+            .next()
+            .unwrap();
+        let ask = page.split("    fn ask_install(").nth(1).unwrap();
+        let ask = ask.split("\n    }\n").next().unwrap();
+        let at = |what: &str| ask.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(at("self.draw_card(&card, d);") < at("ask.connect_response("));
+        assert!(at("ask.connect_response(") < at("Act::confirm_draft(&d, false)"));
+        assert!(
+            !ask.contains(".draft("),
+            "what stood there is what's signed"
+        );
+        // The two others: a version's own Card, and a try's.
+        assert_eq!(page.matches("Act::confirm_draft(").count(), 4);
+        assert_eq!(page.matches("draw_card(&card, ").count(), 5);
+    }
+
     #[test]
     fn finish_looks_before_it_asks() {
         let page = include_str!("versions.rs")

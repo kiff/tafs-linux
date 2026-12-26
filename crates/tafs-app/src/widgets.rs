@@ -584,6 +584,18 @@ pub fn page_column<W: IsA<gtk::Widget>>(child: &W, column: PageColumn) -> adw::C
     clamp
 }
 
+/// What stands over a draft's lines where it's signed: its job as KIFF quotes it, as large as a line and never in capitals; else
+/// its name, as a card's small heading.
+pub fn card_heading(h: &tafs_core::drafts::Heading) -> gtk::Label {
+    let l = if h.quotes_job {
+        text(&h.text, 14, 600, &["tafs-ink"])
+    } else {
+        eyebrow(&h.text, false)
+    };
+    l.set_widget_name("approval.card-heading");
+    l
+}
+
 thread_local! {
     /// The folds somebody opened, by what's in them.
     static OPEN_FOLDS: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();

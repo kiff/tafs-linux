@@ -9,7 +9,7 @@
 //! words say why it's answered on the phone. A taf whose check keeps failing opens its page
 //! ("Open the taf"). Later moves a decision to the next brief at tafs cloud; nothing is signed.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -96,6 +96,21 @@ thread_local! {
     /// `--page mission-log:<mission id>`: that mission's log open over the brief, for a
     /// screenshot (the iPad's `-screen mission-log`).
     pub static LOG: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Whether the page's list of all that waits is open, and whether the next page opens on it (`stay`).
+    static LIST: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+}
+
+/// The page is drawn again by itself, for what's new on Home: a list its person has open stays open. Chosen by hand, the page
+/// opens on the brief.
+pub fn stay() {
+    LIST.with(|l| l.set((l.get().0, l.get().0)));
+}
+
+/// Whether a page made now opens on its list; what `stay` said is for that one page.
+fn list_open_first() -> bool {
+    let (_, stays) = LIST.with(Cell::get);
+    LIST.with(|l| l.set((stays, false)));
+    stays
 }
 
 /// Below this width the pane is an iPhone's: one column.
@@ -119,7 +134,7 @@ pub fn page(
             expanded: false,
             compact: false,
             gated: ANSWERED.with(|a| a.borrow().iter().cloned().collect()),
-            needs_you_open: false,
+            needs_you_open: list_open_first(),
             log_open: None,
             log: None,
         }),
@@ -170,6 +185,11 @@ pub fn page(
 }
 
 impl Page {
+    fn open_list(&self, open: bool) {
+        self.state.borrow_mut().needs_you_open = open;
+        LIST.with(|l| l.set((open, false)));
+    }
+
     fn draw(self: &Rc<Self>) {
         while let Some(c) = self.root.first_child() {
             self.root.remove(&c);
@@ -196,7 +216,7 @@ impl Page {
             back.update_property(&[gtk::accessible::Property::Label(&b.words.title)]);
             let p = self.clone();
             back.connect_clicked(move |_| {
-                p.state.borrow_mut().needs_you_open = false;
+                p.open_list(false);
                 p.draw();
             });
             self.root.append(&back);
@@ -505,7 +525,7 @@ impl Page {
     }
 
     fn open_needs_you(self: &Rc<Self>) {
-        self.state.borrow_mut().needs_you_open = true;
+        self.open_list(true);
         self.draw();
     }
 
@@ -1008,6 +1028,30 @@ pub fn chips_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: somebody sets a reply aside, Home answers, and they stand on the brief with the list closed; or they choose Your
+    /// brief themselves, and land in a list they left long ago.
+    #[test]
+    fn a_page_drawn_again_by_itself_keeps_its_open_list() {
+        let opened_by_hand = |open| LIST.with(|l| l.set((open, false)));
+        assert!(!list_open_first());
+        opened_by_hand(true);
+        for _ in 0..2 {
+            stay();
+            assert!(list_open_first(), "each time Home says something new");
+        }
+        assert!(!list_open_first(), "chosen by hand");
+        stay();
+        assert!(!list_open_first(), "and that one stays on the brief");
+        opened_by_hand(true);
+        opened_by_hand(false);
+        stay();
+        assert!(!list_open_first(), "closed with Back");
+        // The shell says so right before it draws the open page again, and nowhere else.
+        let shell = include_str!("shell.rs");
+        assert_eq!(shell.matches("brief::stay();").count(), 1);
+        assert!(shell.contains("crate::brief::stay();\n                select(open);"));
+    }
 
     fn en() -> WordBook {
         WordBook::load(&WordBook::default_root(), "en").expect("the words at the pin")

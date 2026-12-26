@@ -358,7 +358,7 @@ pub enum DraftShown {
     /// The Card's lines under its title, or, as the one approved next, under tafs cloud's words
     /// for it and dimmed.
     Card {
-        title: Option<String>,
+        title: Option<crate::drafts::Heading>,
         next_words: Option<String>,
         lines: Vec<String>,
         /// What this taf may do, by kind, under the Card being approved (`tool_kinds`): none for
@@ -1606,7 +1606,10 @@ fn approval_lines(
             why: w.line("approval.card_words_missing")?,
             try_again: w.line("common.try_again")?,
         }),
-        (Some(d), _) if d.cards.is_some() && if next { next_words.is_some() } else { d.says() } => {
+        (Some(d), _)
+            if (d.cards.is_some() || d.job.is_some())
+                && if next { next_words.is_some() } else { d.says() } =>
+        {
             // The person's kinds on it, and KIFF's draft read with them written in: its lines, with
             // "You said…", are what's drawn and signed. None read yet for these picks: the Card as
             // drafted, and the confirm refuses until one is (`tool_kinds::to_confirm`).
@@ -1619,7 +1622,7 @@ fn approval_lines(
             Some(DraftShown::Card {
                 draft: d.id.clone(),
                 version: d.version.clone(),
-                title: if next { None } else { Some(d.card_title(w)?) },
+                title: if next { None } else { Some(d.heading(w)?) },
                 kinds: if next {
                     None
                 } else {
@@ -3669,6 +3672,34 @@ mod tests {
         .unwrap()
     }
 
+    /// Attack: a taf with no app has no Card, so nothing stood on its approval, and the yes signed what it's for unread.
+    #[test]
+    fn a_job_alone_is_drawn_or_the_draft_isnt_offered() {
+        let with = |title: &str| {
+            let mut c = approval_thread(None);
+            let d = json!({"id": "drf_s1", "agent_id": "refunds-x", "status": "draft", "version": "v1", "label": "Refunds",
+                "no_tools": true, "job": "answer refunds", "card_title": title});
+            c.took_draft(
+                "drf_s1",
+                Ok(AgentDraft::read(d.to_string().as_bytes()).unwrap()),
+            );
+            approval_of(&c).draft
+        };
+        let quoted = "Refunds' Card: \u{201C}answer refunds\u{201D}";
+        match with(quoted) {
+            Some(DraftShown::Card { title, lines, .. }) => {
+                let title = title.unwrap();
+                assert_eq!((title.text.as_str(), title.quotes_job), (quoted, true));
+                assert!(lines.is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            with("Refunds' Card"),
+            Some(DraftShown::NotRead { .. })
+        ));
+    }
+
     #[test]
     fn an_approvals_draft_is_read_said_or_drawn() {
         let mut c = approval_thread(None);
@@ -3697,7 +3728,10 @@ mod tests {
         assert_eq!(
             a.draft,
             Some(DraftShown::Card {
-                title: Some("Refunds' Card".into()),
+                title: Some(crate::drafts::Heading {
+                    text: "Refunds' Card".into(),
+                    quotes_job: false,
+                }),
                 next_words: None,
                 lines: vec!["Refund a payment: up to €5 each".into()],
                 kinds: None,

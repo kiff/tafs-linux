@@ -156,6 +156,15 @@ fn a_draft_is_signed_only_when_its_exactly_what_was_offered() {
         |_| {},
     );
     assert!(ok(&d, &o));
+    // It would sign what the taf is for as well, and this sheet doesn't say it.
+    let job = draft_with(
+        |c| cap(c, 32000),
+        |d| {
+            d["job"] = json!("answer refunds");
+            d["card_title"] = json!("Refunds: \u{201C}answer refunds\u{201D}");
+        },
+    );
+    assert!(!ok(&job, &o));
 
     // The same openings in another order, on the Card in force and the draft alike: the same terms.
     let opens = |c: &mut serde_json::Value, list: serde_json::Value| c["grants"][0]["opens"] = list;
