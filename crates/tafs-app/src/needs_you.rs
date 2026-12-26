@@ -1777,7 +1777,7 @@ mod tests {
         let taken = page
             .find("o.borrow_mut().take_if(|(key, _)| *key == t.key)")
             .unwrap();
-        assert!(taken < page.find(".open_case(case);").unwrap());
+        assert!(taken < page.find("Some(case) => doors.open_case(case),").unwrap());
     }
     use tafs_core::signin::KiffError;
 

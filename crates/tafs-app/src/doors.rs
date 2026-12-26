@@ -87,16 +87,61 @@ pub struct DoorsState {
     pub cases: Vec<CaseRow>,
     /// The case open on Activity: its newest messages, and the earlier ones read since.
     pub open_case: Option<CaseView>,
+    /// The case that was pressed and isn't open yet: its place says that it's being read, or why it couldn't be.
+    pub case_coming: Option<CaseComing>,
     /// The 20 messages before the open case's are being read (`older`).
     pub earlier_reading: bool,
     /// Activity's record sections are served and drawn: the cases and knocks are listed there,
-    /// so the doors' panel only draws an open thread.
+    /// so the doors' panel draws neither.
     pub record_served: bool,
     /// The last cases read failed: the last list stays, and Activity says it wasn't read, since
     /// a knock its threads cover is left out of the knocks and would otherwise vanish unsaid.
     pub cases_not_read: bool,
     pub error: Option<String>,
     pub busy: bool,
+}
+
+/// A case from the press on, until it's open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaseComing {
+    pub case: String,
+    /// Why it couldn't be read; none while it's being read.
+    pub why: Option<String>,
+}
+
+impl DoorsState {
+    /// `case` was asked for. Another's thread goes at once, with what was said of it; its own stays while it's read again.
+    fn ask_case(&mut self, case: &str) {
+        if self.open_case.as_ref().is_some_and(|o| o.id == case) {
+            return;
+        }
+        (self.open_case, self.earlier_reading, self.error) = (None, false, None);
+        self.case_coming = Some(CaseComing {
+            case: case.to_string(),
+            why: None,
+        });
+    }
+
+    /// What reading `case` gave. Nothing where it was closed meanwhile, or another was asked for.
+    fn case_read(&mut self, case: &str, read: Result<Option<CaseView>, String>) {
+        let coming = self.case_coming.as_ref().is_some_and(|c| c.case == case);
+        if !coming && self.open_case.as_ref().is_none_or(|o| o.id != case) {
+            return;
+        }
+        match read {
+            // An action's own outcome stays on screen: reading the thread says nothing new.
+            Ok(Some(v)) => (self.open_case, self.case_coming) = (Some(v), None),
+            Ok(None) => self.case_coming = None,
+            Err(why) => match &mut self.case_coming {
+                Some(c) if coming => c.why = Some(why),
+                _ => self.error = Some(why),
+            },
+        }
+    }
+
+    fn shut_case(&mut self) {
+        (self.open_case, self.case_coming, self.earlier_reading) = (None, None, false);
+    }
 }
 
 type Listeners = Rc<RefCell<Vec<(u64, Rc<dyn Fn()>)>>>;
@@ -403,6 +448,8 @@ impl DoorsModel {
     /// Opens one of the taf's mail threads, read whole from tafs cloud. A screenshot's opens with
     /// what its list shows, and no messages.
     pub fn open_case(&self, case: &str) {
+        self.state.borrow_mut().ask_case(case);
+        self.changed();
         let me = self.clone();
         let case = case.to_string();
         glib::spawn_future_local(async move {
@@ -433,24 +480,14 @@ impl DoorsModel {
             })
             .await
             .unwrap_or_else(|_| Err(String::new()));
-            {
-                let mut s = me.state.borrow_mut();
-                match read {
-                    // An action's own outcome stays on screen: reading the thread says nothing new.
-                    Ok(Some(v)) => s.open_case = Some(v),
-                    Ok(None) => {}
-                    Err(why) => s.error = Some(why),
-                }
-            }
+            me.state.borrow_mut().case_read(&case, read);
             me.changed();
         });
     }
 
     /// Back from a thread to the list.
     pub fn close_case(&self) {
-        let mut s = self.state.borrow_mut();
-        (s.open_case, s.earlier_reading) = (None, false);
-        drop(s);
+        self.state.borrow_mut().shut_case();
         self.changed();
     }
 
@@ -2744,4 +2781,52 @@ fn setting_sheet(sheet: &doors::DoorSettingSheet, parent: &gtk::Widget) {
     dialog.set_child(Some(&toolbar));
     dialog.set_content_width(520);
     dialog.present(Some(parent));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(id: &str) -> CaseView {
+        let json = format!(
+            r#"{{"id":"{id}","door":"d1","from":"ana@example.com","status":"waiting_on_you","messages":[]}}"#
+        );
+        door_cases::read_case(json.as_bytes()).unwrap()
+    }
+
+    /// Attack: a press that says nothing until its read ends; one case's thread shown for another's; a case that comes back after
+    /// Back; or a failed read that leaves "Loading…" for good.
+    #[test]
+    fn a_case_says_each_way_its_read_can_end() {
+        let mut s = DoorsState::default();
+        let open = |s: &DoorsState| s.open_case.as_ref().map(|o| o.id.clone());
+        let coming = |s: &DoorsState| s.case_coming.clone().map(|c| (c.case, c.why));
+        s.ask_case("a");
+        assert_eq!((open(&s), coming(&s)), (None, Some(("a".into(), None))));
+        s.case_read("a", Err("No answer.".into()));
+        let failed = Some(("a".into(), Some("No answer.".into())));
+        assert_eq!((open(&s), coming(&s)), (None, failed));
+        assert_eq!(s.error, None, "said in the case's place, not on the list");
+        s.ask_case("a");
+        assert_eq!(coming(&s), Some(("a".into(), None)), "Try again reads it");
+        s.case_read("a", Ok(Some(view("a"))));
+        assert_eq!((open(&s), coming(&s)), (Some("a".into()), None));
+        // Read again after an action: it stays on screen, and so does why the action was refused.
+        s.error = Some("Already sent.".into());
+        s.ask_case("a");
+        assert_eq!((open(&s), coming(&s)), (Some("a".into()), None));
+        s.case_read("a", Ok(Some(view("a"))));
+        assert_eq!(s.error.as_deref(), Some("Already sent."));
+        // Another: the first goes at the press, with what was said of it, and its late read changes nothing.
+        s.ask_case("b");
+        assert_eq!((open(&s), coming(&s)), (None, Some(("b".into(), None))));
+        assert_eq!(s.error, None);
+        s.case_read("a", Ok(Some(view("a"))));
+        s.case_read("a", Err("Late.".into()));
+        assert_eq!((open(&s), coming(&s)), (None, Some(("b".into(), None))));
+        // Closed before its read ended.
+        s.shut_case();
+        s.case_read("b", Ok(Some(view("b"))));
+        assert_eq!((open(&s), coming(&s)), (None, None));
+    }
 }

@@ -392,8 +392,6 @@ pub fn page(
             id.clone(),
             Some(t.name.clone()),
             t.doors.clone(),
-            // A case's Connect an app opens Connect apps: shown only to whoever manages the taf.
-            Some(open_connect.clone()),
         ));
     }
     // Its held calls: here, or in the side column beside it on a wide window.
@@ -595,7 +593,22 @@ pub fn page(
         fold.watch(&scroller);
     }
     let panes = gtk::Stack::new();
-    panes.add_named(&scroller, Some("activity"));
+    let activity: gtk::Widget = match (t.sample, t.manages, &t.cloud_id) {
+        (false, true, Some(id)) if !matches!(t.doors, crate::knocks::DoorsSource::None) => {
+            crate::knocks::case_place(
+                w.clone(),
+                id.clone(),
+                Some(t.name.clone()),
+                t.doors.clone(),
+                // A case's Connect an app opens Connect apps: shown only to whoever manages the taf.
+                Some(open_connect.clone()),
+                &scroller,
+            )
+            .upcast()
+        }
+        _ => scroller.clone().upcast(),
+    };
+    panes.add_named(&activity, Some("activity"));
     panes.add_named(&card_scroller, Some("card"));
     // Its dial, shared by Setup's screens and its doors (`knobs[tafID]`), signed in with KIFF.
     let dial_knobs = match (
@@ -868,8 +881,13 @@ pub fn page(
         });
     }
     let next_at = OPEN_NEXT.with(|o| o.borrow_mut().take_if(|(key, _)| *key == t.key));
-    if let (Some((_, Some(case))), Some(id)) = (&next_at, &t.cloud_id) {
-        crate::doors::shared(w.clone(), id.clone(), t.doors.clone()).open_case(case);
+    if let (Some((_, case)), Some(id)) = (&next_at, &t.cloud_id) {
+        let doors = crate::doors::shared(w.clone(), id.clone(), t.doors.clone());
+        match case {
+            Some(case) => doors.open_case(case),
+            // The list, and not a case left open before.
+            None => doors.close_case(),
+        }
     }
     if t.opens_on_setup && has_setup {
         setup_tab.set_active(true);
