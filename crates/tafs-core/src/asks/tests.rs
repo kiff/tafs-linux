@@ -412,7 +412,7 @@ fn kiffs_refusals_read_by_status_and_word() {
     for (name, line) in [
         (
             json!("Pixel 9"),
-            "You're signed out of tafs on Pixel 9. Sign in there again, then ask again.",
+            "Your phone “Pixel 9” is signed out. Sign in there again, then ask again.",
         ),
         (
             json!(""),

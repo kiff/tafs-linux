@@ -73,6 +73,9 @@ pub const VERSION: &str = "kiff.pair.v1";
 pub const PLATFORM: &str = "linux";
 /// How long a code is shown before a new one takes its place (`PairingPayload.lifetime`).
 pub const LIFETIME: Duration = Duration::from_secs(5 * 60);
+/// How long the claim goes on past the code's end: a phone's yes in the last seconds is kept for this computer, and its last
+/// claim may have gone just before.
+pub const LAST_YES: Duration = Duration::from_secs(12);
 /// The wait between two claims (`Waiting.until(interval: 3, …)`).
 pub const INTERVAL: Duration = Duration::from_secs(3);
 /// What `slow_down` adds to the wait, for the rest of it.
@@ -350,8 +353,8 @@ pub fn kept(token: &DeviceToken, key: &DeviceKey, now: i64) -> KeptSession {
 }
 
 /// `Waiting.until` for a pairing: one interval before the first claim and between claims; "not
-/// yet" claims again; "slow down" adds 5 seconds to the interval for good; past the code's
-/// lifetime it ends as expired without claiming again; any other answer ends the wait.
+/// yet" claims again; "slow down" adds 5 seconds to the interval for good; `LAST_YES` past the
+/// code's lifetime it ends as expired without claiming again; any other answer ends the wait.
 pub fn wait(
     t: &dyn Transport,
     clock: &dyn Clock,
@@ -360,7 +363,7 @@ pub fn wait(
 ) -> Result<DeviceToken, Stopped> {
     let mut interval = INTERVAL;
     let mut waited = Duration::ZERO;
-    let limit = LIFETIME.min(LONGEST);
+    let limit = (LIFETIME + LAST_YES).min(LONGEST);
     loop {
         if waited + interval > limit {
             return Err(Stopped::Failed(KiffError::Expired));
@@ -744,9 +747,28 @@ mod tests {
             None,
         );
         assert_eq!(got, Err(Stopped::Failed(KiffError::Expired)));
-        // 100 claims of 3 s is the 5 minutes; none after.
-        assert_eq!(t.sent.borrow().len(), 100);
-        assert_eq!(clock.elapsed(), LIFETIME);
+        // 100 claims of 3 s is the 5 minutes, and 4 for a yes in their last seconds; none after.
+        assert_eq!(t.sent.borrow().len(), 104);
+        assert_eq!(clock.elapsed(), LIFETIME + LAST_YES);
+    }
+
+    /// Attack: the phone says yes in the code's last second, after this computer's last claim, and the computer isn't added.
+    #[test]
+    fn a_yes_in_the_codes_last_second_adds_the_computer() {
+        let mut answers: Vec<_> = (0..100)
+            .map(|_| refused(400, "authorization_pending"))
+            .collect();
+        answers.push(session());
+        let t = Script::new(answers);
+        let clock = Ticks::new();
+        let got = wait(
+            &t,
+            &clock,
+            &claim_body("n", "p", "q", &Consent::AlreadySignedIn),
+            None,
+        );
+        assert_eq!(got.unwrap().access_token, "tok");
+        assert!(clock.elapsed() > LIFETIME);
     }
 
     #[test]

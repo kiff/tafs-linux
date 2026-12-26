@@ -40,7 +40,8 @@
         ],
         "why": "All three match their orders and were checked by Bill pay.",
         "meanwhile": "other payouts carry on; these three wait.",
-        "deadline": "by Fri 12:00",
+        "deadline": "2026-11-20T11:00:00Z",
+        "deadline_words": "by Fri 12:00",
         "urgent": false,
         "later": {
           "words": "Later"

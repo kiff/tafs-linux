@@ -227,6 +227,10 @@ impl Now {
                 now.overview != was_.overview || now.recipes.is_some() != was_.recipes.is_some()
             }
             Selection::NeedsYou => now.needs_you != was_.needs_you || brief(now) != brief(was_),
+            // Only a Record that couldn't be read: one somebody reads or searches in stays as it is.
+            Selection::Record => {
+                was_.record.unread.is_some() && now.record.unread != was_.record.unread
+            }
             Selection::Taf(key) | Selection::Held { taf: key, .. } => {
                 self.lists(key) && !was.lists(key)
             }

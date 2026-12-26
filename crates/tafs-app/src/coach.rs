@@ -954,13 +954,20 @@ impl Page {
         }
         let p = self.clone();
         glib::spawn_future_local(async move {
-            let set_up = p.conv.borrow().setup.is_some();
-            if set_up {
-                p.load_thread().await;
-            } else {
-                p.load_setup().await;
-            }
-            p.send_waiting();
+            let unread = || match p.open() {
+                true => p.conv.borrow().error.clone(),
+                false => None,
+            };
+            let read = || async {
+                let set_up = p.conv.borrow().setup.is_some();
+                if set_up {
+                    p.load_thread().await;
+                } else {
+                    p.load_setup().await;
+                }
+                p.send_waiting();
+            };
+            crate::internet::read_again(unread, read).await
         });
     }
 

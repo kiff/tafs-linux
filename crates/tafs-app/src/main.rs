@@ -110,6 +110,12 @@ struct Cloud {
     held: Vec<CardException>,
     /// KIFF's held calls this app couldn't read, left out of `held`: counted in Needs you.
     held_unread: usize,
+    /// Why none of them could be read, when KIFF gave no list: nobody knows then that nothing is waiting.
+    held_failed: Option<String>,
+    /// Why KIFF's activity couldn't be read: an empty Record doesn't say then that nothing happened.
+    activity_failed: Option<String>,
+    /// Why "Did this happen?" couldn't be read.
+    unproven_failed: Option<String>,
     /// The account's connections from planque, as this computer read them.
     grants: Vec<tafs_core::connections::Grant>,
     /// The KIFF account (`GET /v1/me`), once read.
@@ -1119,6 +1125,9 @@ fn activate(app: &adw::Application, o: &Options) {
             held: held_file(held),
             // A screenshot's held file is read whole, or not at all: none left out to count.
             held_unread: 0,
+            held_failed: None,
+            activity_failed: None,
+            unproven_failed: None,
             // A screenshot reads no connection from planque.
             grants: vec![],
             account: o.me.as_deref().map(|path| {
@@ -1944,6 +1953,15 @@ impl App {
         });
     }
 
+    /// What's known of an account that hasn't been read: none where it was read, or where there's none to read (the sample, or
+    /// signed out). A page that would say that there's nothing asks here first.
+    fn unread(&self, mode: Mode, cloud: Option<&Cloud>) -> Option<Unread> {
+        if mode != Mode::Kiff || cloud.is_some() || self.kept.borrow().is_none() {
+            return None;
+        }
+        Some(unread_as(&self.words, self.unreachable.get().map(|u| u.0)))
+    }
+
     /// Home couldn't be read (`refreshFailed`): said quietly at the sidebar's foot, and read again
     /// a moment later, then less often, and no more after a few tries.
     fn unreachable_now(
@@ -2553,6 +2571,11 @@ impl App {
         };
         record::RecordData {
             entries,
+            unread: match self.unread(mode, cloud) {
+                Some(Unread::Failed(why)) => Some(why),
+                _ => cloud.and_then(|c| c.activity_failed.clone()),
+            },
+            reading: self.unread(mode, cloud) == Some(Unread::Yet),
             tafs,
             waiting: Rc::new(move |e| !kiff || still_held.contains(&e.id)),
             search,
@@ -3123,8 +3146,21 @@ impl App {
         // KIFF's held calls this app couldn't read: how many, and never "Nothing is waiting.".
         let needs_you = match &cloud {
             Some(c) => tafs_core::needs_you::with_unread(needs_you, words, c.held_unread)
+                .and_then(|n| {
+                    // What did come is shown as it is: only an empty page would say that nothing waits.
+                    let unproven = c.unproven_failed.as_deref().filter(|_| n.empty.is_some());
+                    let why = c.held_failed.as_deref().or(unproven);
+                    tafs_core::needs_you::with_none_read(n, words, why)
+                })
                 .unwrap_or_else(|e| fail(e)),
-            None => needs_you,
+            None => match self.unread(mode, None) {
+                Some(Unread::Yet) => tafs_core::needs_you::not_read_yet(needs_you),
+                Some(Unread::Failed(why)) => {
+                    tafs_core::needs_you::with_none_read(needs_you, words, Some(&why))
+                        .unwrap_or_else(|e| fail(e))
+                }
+                None => needs_you,
+            },
         };
         // Knocks at the tafs' doors, in the tafs' own order, after the held calls.
         let needs_you = match &cloud {
@@ -3763,6 +3799,38 @@ fn read_contract(path: &str) -> Option<Home> {
 /// (`listedTafs`, `byRecent`); Your tafs those relevant now, and tafs cloud's count of what waits.
 /// Everything the window reads at tafs cloud and KIFF as the session (`refresh`): Home, KIFF's held
 /// calls and activity, the account, and the rest the screens draw. Blocking: off the main loop.
+/// An account that isn't read: still on its way, or not to be had, and why.
+#[derive(Debug, PartialEq)]
+enum Unread {
+    Yet,
+    Failed(String),
+}
+
+fn unread_as(w: &WordBook, failed: Option<tafs_core::sidebar::Unreachable>) -> Unread {
+    use tafs_core::{sidebar::Unreachable, signin::KiffError};
+    let why = match failed {
+        None => return Unread::Yet,
+        Some(Unreachable::Network) => KiffError::Offline,
+        Some(Unreachable::Error) => KiffError::Unreadable,
+    };
+    Unread::Failed(why.words(w).unwrap_or_default())
+}
+
+/// Why KIFF gave no list, of held calls or of what happened, if it gave none that `reads`. A 403 is an answer: this person has
+/// none to see. A 401 signs this computer out, as anywhere.
+fn list_failed(
+    answer: &Result<tafs_core::signin::Answer, tafs_core::signin::KiffError>,
+    reads: impl Fn(&[u8]) -> bool,
+) -> Option<tafs_core::signin::KiffError> {
+    match answer {
+        Err(e) => Some(e.clone()),
+        Ok(a) if matches!(a.status, 401 | 403) => None,
+        Ok(a) if a.status != 200 => Some(tafs_core::signin::refusal(a, None)),
+        Ok(a) if !reads(&a.body) => Some(tafs_core::signin::KiffError::Unreadable),
+        Ok(_) => None,
+    }
+}
+
 fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) -> Read {
     let token = kept.token.as_str();
     let signed_out = |a: &tafs_core::signin::Answer| a.status == 401;
@@ -3770,8 +3838,8 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     // Everything that rests on nothing else is read beside the list, which alone can take some seconds.
     let (home, me, held, activity, rest) = std::thread::scope(|on| {
         let me = on.spawn(|| kiff::me(token, languages).ok());
-        let held = on.spawn(|| kiff::held(token, languages).ok());
-        let activity = on.spawn(|| kiff::activity(token, languages).ok());
+        let held = on.spawn(|| kiff::held(token, languages));
+        let activity = on.spawn(|| kiff::activity(token, languages));
         // `loadRecipes`, then `loadGallery`: one that can't be read lists none.
         let jobs = on.spawn(|| {
             let recipes = good(kiff::recipes(token, languages))
@@ -3817,8 +3885,11 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         (
             home,
             me.join().unwrap_or_default(),
-            held.join().unwrap_or_default(),
-            activity.join().unwrap_or_default(),
+            held.join()
+                .unwrap_or(Err(tafs_core::signin::KiffError::Unreadable)),
+            activity
+                .join()
+                .unwrap_or(Err(tafs_core::signin::KiffError::Unreadable)),
             (
                 jobs.join().unwrap_or_default(),
                 account.join().unwrap_or_default(),
@@ -3838,6 +3909,12 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         Ok(_) => None,
     };
     let home = home.ok();
+    let held_failed = list_failed(&held, |b| tafs_core::held::read_held_each(b).is_some())
+        .map(|e| e.words(words).unwrap_or_default());
+    let held = held.ok();
+    let activity_failed = list_failed(&activity, |b| tafs_core::record::read_activity(b).is_some())
+        .map(|e| e.words(words).unwrap_or_default());
+    let activity = activity.ok();
     // KIFF ended the session (a 401 on any of them: the computer removed in Devices,
     // the account gone): this computer is signed out (`forgetSession`).
     if [&me, &home, &held, &activity]
@@ -3849,9 +3926,13 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
     }
     let account = me.and_then(|a| Account::read(&a).ok());
     // "Did this happen?", only for someone who may answer holds (`loadUnproven`).
-    // None read, none shown; a 401 there signs this computer out as anywhere.
+    // One that couldn't be read is kept with why; a 401 there signs this computer out as anywhere.
+    let mut unproven_failed = None;
     let unproven = if account.as_ref().is_none_or(|a| a.allows("holds.answer")) {
-        match kiff::did_this_happen(token, languages) {
+        let answer = kiff::did_this_happen(token, languages);
+        unproven_failed = list_failed(&answer, |b| tafs_core::unproven::read_unproven(b).is_some())
+            .map(|e| e.words(words).unwrap_or_default());
+        match answer {
             Ok(a) if signed_out(&a) => return Read::SignedOut,
             Ok(a) if a.status == 200 => {
                 tafs_core::unproven::read_unproven(&a.body).unwrap_or_default()
@@ -3923,6 +4004,9 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         home,
         held,
         held_unread,
+        held_failed,
+        activity_failed,
+        unproven_failed,
         account,
         activity,
         call_refs,
@@ -4033,19 +4117,22 @@ fn taf_reads(w: &WordBook, token: &str, languages: &[&'static str], home: &Home)
             languages,
             tafs_core::people::GROUPS_PATH,
         ))
-        .and_then(|b| tafs_core::people::Group::read_all(&b))
-        .unwrap_or_default();
+        .and_then(|b| tafs_core::people::Group::read_all(&b));
         let people = ok(kiff::kiff_get(
             token,
             languages,
             tafs_core::people::PEOPLE_PATH,
         ))
-        .and_then(|b| tafs_core::people::Person::read_all(&b))
-        .unwrap_or_default();
-        let (groups, people) = tafs_core::people::arrange(groups, people);
+        .and_then(|b| tafs_core::people::Person::read_all(&b));
+        let (groups, people) =
+            tafs_core::people::arrange(groups.unwrap_or_default(), people.unwrap_or_default());
         let lines = side_by_side(&managed, |t| {
             let shares = ok(kiff::kiff_get(token, languages, &shares_path(&t.agent)))
                 .and_then(|b| read_shares(&b))?;
+            // Shared with somebody the lists don't name, read or not: no line, never " · 0 people" nor an id.
+            if tafs_core::share::unnamed(&shares, &groups, &people, &|_| false) {
+                return None;
+            }
             Some((t.agent.clone(), used_by(w, &shares, &groups, &people).ok()?))
         });
         used.extend(lines.into_iter().flatten());
@@ -4563,7 +4650,68 @@ mod tests {
         assert!(main.contains("(read.calls, read.unread)"));
         assert!(main.contains("        held_unread,\n"));
         assert!(main.contains("tafs_core::needs_you::with_unread(needs_you, words, c.held_unread)"));
+        // Nor with either list that couldn't be read at all: the held calls', or "Did this happen?"'s.
+        assert!(main.contains("let why = c.held_failed.as_deref().or(unproven);"));
+        assert!(main.contains("tafs_core::needs_you::with_none_read(n, words, why)"));
+        assert!(main.contains("unproven_failed = list_failed(&answer,"));
         let page = include_str!("needs_you.rs");
         assert!(page.contains("if let Some(unread) = &n.held_unread {"));
+    }
+
+    /// Attack: "Nothing is waiting." and "Nothing yet." as the app opens, or with KIFF out of reach, where nobody asked or
+    /// nobody answered.
+    #[test]
+    fn an_account_not_read_yet_isnt_one_that_couldnt_be() {
+        use super::{unread_as, Unread};
+        use tafs_core::sidebar::Unreachable;
+        let w = tafs_core::words::WordBook::load(&tafs_core::words::WordBook::default_root(), "en")
+            .unwrap();
+        assert_eq!(unread_as(&w, None), Unread::Yet);
+        let offline = w.line("error.offline").unwrap();
+        assert_eq!(
+            unread_as(&w, Some(Unreachable::Network)),
+            Unread::Failed(offline.clone())
+        );
+        let Unread::Failed(ours) = unread_as(&w, Some(Unreachable::Error)) else {
+            panic!("it failed")
+        };
+        assert!(!ours.is_empty() && ours != offline);
+        // Both pages ask before they say that there's nothing.
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        assert!(
+            main.contains("Some(Unread::Yet) => tafs_core::needs_you::not_read_yet(needs_you),")
+        );
+        assert!(main.contains("reading: self.unread(mode, cloud) == Some(Unread::Yet),"));
+        assert!(include_str!("needs_you.rs").contains("if n.reading {"));
+        assert!(include_str!("record.rs").contains("if data.reading {"));
+    }
+
+    /// Attack: KIFF gives no list of held calls, and Needs you says that nothing is waiting. Each way that read can end is told
+    /// apart: a list, none for this person, no answer, a refusal, and one this app can't read.
+    #[test]
+    fn no_list_of_held_calls_isnt_an_empty_one() {
+        use tafs_core::signin::{Answer, KiffError};
+        let held_failed = |answer: &Result<Answer, KiffError>| {
+            super::list_failed(answer, |b| tafs_core::held::read_held_each(b).is_some())
+        };
+        let a = |status: u16, body: &str| {
+            Ok(Answer {
+                status,
+                body: body.as_bytes().to_vec(),
+            })
+        };
+        assert_eq!(held_failed(&a(200, r#"{"exceptions":[]}"#)), None);
+        assert_eq!(held_failed(&a(403, "{}")), None);
+        assert_eq!(held_failed(&a(401, "{}")), None);
+        assert_eq!(
+            held_failed(&Err(KiffError::Offline)),
+            Some(KiffError::Offline)
+        );
+        assert!(matches!(
+            held_failed(&a(503, "{}")),
+            Some(KiffError::Server { status: 503, .. })
+        ));
+        assert_eq!(held_failed(&a(200, "<html>")), Some(KiffError::Unreadable));
     }
 }

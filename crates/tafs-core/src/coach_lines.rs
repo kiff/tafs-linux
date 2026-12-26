@@ -2061,6 +2061,19 @@ fn card(
     now: DateTime<Utc>,
 ) -> Result<Option<Card>, WordsError> {
     let c = &shown.component;
+    // Over, and nobody answered it: tafs cloud's line, with no check and nothing to press. An approval says it on its own card.
+    let noted = thread.answer_to(&c.id).filter(|a| a.noted());
+    if let (Some(a), true) = (noted, c.kind != Kind::Approval) {
+        return Ok(nonblank(a.words.as_deref()).map(|text| {
+            Card::Outcome(Outcome {
+                text,
+                tone: Tone::Dim,
+                mark: Mark::Minus,
+                more: false,
+                hint: None,
+            })
+        }));
+    }
     Ok(Some(match c.kind {
         Kind::Steps => return Ok(None),
         Kind::Notice => Card::Notice {
@@ -5283,6 +5296,47 @@ mod tests {
         assert!(again.approve.is_none() && again.card_on_phone.is_none() && again.gate.is_none());
         let yes = shown("Genehmigt", "approved");
         assert_eq!(yes.folded.map(|f| f.mark), Some(Mark::Check));
+        // Its request ran out: over, with nothing to approve and nothing to read again.
+        let late = shown("Abgelaufen um 14:05", "ran out");
+        assert_eq!((late.failed.as_ref(), late.unread.as_ref()), (None, None));
+        assert_eq!(
+            late.folded.map(|f| (f.text, f.tone, f.mark)),
+            Some(("Abgelaufen um 14:05".into(), Tone::Dim, Mark::Minus))
+        );
+        assert!(late.approve.is_none() && late.card_on_phone.is_none() && late.gate.is_none());
+    }
+
+    /// Attack: a request ran out, and its card says that it was answered, with a green check, or that Coach drove the app.
+    #[test]
+    fn a_card_that_ran_out_never_reads_as_done() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let (read_drafts, errors) = (HashMap::new(), HashMap::new());
+        let drafts = Drafts {
+            read: &read_drafts,
+            errors: &errors,
+            grants: None,
+            grants_failed: false,
+            knobs: None,
+            key_approves: false,
+            approving: None,
+            kinds: None,
+        };
+        for kind in ["confirm", "questions", "sign_in", "drive", "app_event"] {
+            let t = read(&json!({"messages": [], "components": [{
+                "at": "2026-12-23T12:09:00.000Z", "session": "s", "run": "r", "seq": 1, "key": "s#c",
+                "component": {"type": kind, "id": "c", "text": "Drive Gmail", "options": [], "questions": []},
+                "answer": {"state": "answered", "words": "Ran out 14:05", "answer": "ran out",
+                           "at": "2026-12-23T13:05:00.000Z"}}]}));
+            let drawn = card(&w, &t, &t.components[0], &[], Mode::Kiff, drafts, now());
+            let Ok(Some(Card::Outcome(o))) = drawn else {
+                panic!("{kind}")
+            };
+            assert_eq!(
+                (o.text.as_str(), o.tone, o.mark),
+                ("Ran out 14:05", Tone::Dim, Mark::Minus),
+                "{kind}"
+            );
+        }
     }
 
     /// Attack: a read comes without a card's marks, the card shrinks, and Refuse stands where Approve was. The same card
