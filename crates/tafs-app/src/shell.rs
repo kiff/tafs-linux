@@ -326,11 +326,21 @@ pub fn build(
         let (w, now, open) = (w.clone(), now.clone(), open.clone());
         mode.set_page(Rc::new(move |chrome| {
             let at = now.borrow().clone();
+            // What Coach opens is behind it: from the whole window it goes back to its width first, or nothing seems to happen.
+            let open: Rc<dyn Fn(Selection)> = {
+                let (open, full, narrow) = (open.clone(), chrome.full, chrome.toggle_full.clone());
+                Rc::new(move |s| {
+                    if full {
+                        narrow();
+                    }
+                    open(s);
+                })
+            };
             crate::coach::page(
                 w.clone(),
                 at.screens.coach.clone(),
                 at.screens.coach_listed.clone(),
-                open.clone(),
+                open,
                 Some(chrome),
             )
         }));
@@ -1650,4 +1660,19 @@ fn view_only_notice(w: &WordBook, why: ViewOnly) -> gtk::Box {
     add.connect_clicked(move |_| add_this());
     b.append(&add);
     b
+}
+
+#[cfg(test)]
+mod opened_from_coach_tests {
+    /// Attack: Coach fills the window, "Open the taf" opens it behind Coach, and to its person nothing happens.
+    #[test]
+    fn what_coach_opens_is_seen_from_the_whole_window_too() {
+        let this = include_str!("shell.rs");
+        let page = &this[this.find("mode.set_page(Rc::new(move |chrome| {").unwrap()..];
+        let page = &page[..page.find("\n        }));\n").unwrap()];
+        let narrows = page.find("narrow();").unwrap();
+        assert!(page.contains("chrome.full, chrome.toggle_full.clone()"));
+        assert!(narrows < page.find("open(s);").unwrap());
+        assert!(!page[page.find("crate::coach::page(").unwrap()..].contains("open.clone()"));
+    }
 }

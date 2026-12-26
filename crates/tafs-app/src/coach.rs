@@ -5460,7 +5460,13 @@ fn connection_ask(
     failed: bool,
     refuse: Option<&tafs_core::coach_lines::Refuse>,
 ) {
-    let asks = match (ask, &page.source) {
+    let stands = refuse.filter(|_| ask.is_none()).and_then(|r| {
+        let c = page.conv.borrow();
+        let shown = c.thread.components.iter().rev();
+        let mut of = shown.filter(|s| s.component.id == r.id);
+        crate::ask_phone::yes_on(of.next()?.component.grant.as_deref()?)
+    });
+    let asks = match (ask.or(stands.as_ref()), &page.source) {
         (
             Some(ask),
             CoachSource::Cloud {

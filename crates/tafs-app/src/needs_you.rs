@@ -143,7 +143,7 @@ pub fn page(
                 back(tafs_core::sidebar::Selection::Taf(key));
             }
         });
-        column.append(&ran_out_card(&w, ran_out, ended, aside.clone()));
+        column.append(&ran_out_card(&w, ran_out, false, ended, aside.clone()));
     }
     // The reading column (`PageColumn::Reading`): at most 720, centred, 16 from each edge.
     column.set_valign(gtk::Align::Start);
@@ -186,7 +186,7 @@ pub(crate) fn ran_out_in_chat(
         let row = r.0.iter().find(|l| l.from.id == id).cloned()?;
         Some((row, r.1.clone()))
     })?;
-    Some(ran_out_card(w, &row, ended, source))
+    Some(ran_out_card(w, &row, true, ended, source))
 }
 
 /// One taf's, by its id at tafs cloud.
@@ -561,10 +561,11 @@ fn question_card(
 /// when it was asked and when it ran out, on a panel with no amber edge, since nothing waits. "Do it now" starts its taf again
 /// and opens its chat; "Leave it" takes it away. Neither is an approval, and nothing is signed.
 ///
-/// `ended`: it's over, by the press named.
+/// `on_taf`: in its taf's own chat, which doesn't name it. `ended`: it's over, by the press named.
 fn ran_out_card(
     w: &Rc<WordBook>,
     r: &tafs_core::ran_out::RanOutLines,
+    on_taf: bool,
     ended: Rc<dyn Fn(tafs_core::ran_out::Press)>,
     aside: Option<Rc<SetAsideSource>>,
 ) -> gtk::Box {
@@ -575,7 +576,7 @@ fn ran_out_card(
     label.add_css_class("tafs-amber-text");
     p.append(&label);
     p.append(&text(&r.title, 16, 600, &["tafs-ink"]));
-    if !r.from.taf_name.is_empty() {
+    if !on_taf && !r.from.taf_name.is_empty() {
         p.append(&text(&r.from.taf_name, 14, 600, &["tafs-ink"]));
     }
     if let Some(about) = &r.about {
