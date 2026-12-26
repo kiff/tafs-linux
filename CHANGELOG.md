@@ -3,6 +3,12 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.41
+
+- **What a taf is for is read where it's signed.** A draft's version holds its job, so a yes to it is a yes to those words too, and this app drew none of them. KIFF's own title stands over the lines now, on a job's card, on the taf's page before its first yes and on a version's Card, with the job quoted in it word for word and never in capitals. A job that KIFF's title doesn't hold whole, or with something in it that draws nothing, breaks the line or turns the direction, leaves the draft unread and unsigned. "Allow from now on" signs no draft with a job, since that sheet doesn't say it. A taf with no app, which has no Card, shows its job where its Card would stand.
+- **A version that was tried is installed under its Card.** "Install" after a try asked for the yes with a sentence alone, and signed the draft as KIFF had it at the press. The Card is read first, stands on that question, and is what's signed; one that can't be read says why, and nothing is asked.
+- **The list of what waits stays open when Home says something new.** It closed back to Your brief each time, a press on "Set aside" of its own person's included. Chosen by hand, Your brief opens as the brief.
+
 ## v1.2.40
 
 - **A reply that waits for you to send it has its row in Needs you.** A taf that wrote an answer to somebody outside and waits for its Send was counted on Home ("25 need you") and stood nowhere: this app never read `replies`, `reply_line`, `reply_case`, `reply_run` and `reply_set_aside` on a door's light. Each such taf has a row now, with tafs cloud's own line; it opens the taf on its Activity, at that case, and "Set aside" under it sends nothing and keeps the reply in the taf's doors. The line, the case and the button are always one door's. The row is gone at the press of "Set aside", since the taf's next reply can read word for word the same.

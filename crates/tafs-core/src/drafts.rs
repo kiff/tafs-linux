@@ -236,6 +236,11 @@ pub struct AgentDraft {
     pub no_tools: Option<bool>,
     /// The name it was submitted with, such as the taf's.
     pub label: Option<String>,
+    /// What the taf is for (`job`), the assistant's words. The draft's version holds it, so whoever signs it signs these words
+    /// too. None on most drafts.
+    pub job: Option<String>,
+    /// KIFF's own title for the draft (`card_title`), with the job quoted after the name where it has one.
+    pub served_title: Option<String>,
     /// The Cards it retires, by id.
     pub retires: Option<Vec<String>>,
     /// Those Cards' terms in force, in the same order: what stops with this draft. None for one that came without them: KIFF
@@ -326,6 +331,13 @@ pub enum CardShown {
     Unchanged(Vec<String>),
     /// A Card in force that goes: what it allows stops.
     Removes(Vec<String>),
+}
+
+/// What stands over a draft's lines (`AgentDraft::heading`). One that quotes the job is drawn as it's written, never in capitals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub text: String,
+    pub quotes_job: bool,
 }
 
 /// An app a draft's one approval connects: planque's request, at the digest the draft holds.
@@ -441,12 +453,13 @@ impl DraftCard {
 }
 
 impl AgentDraft {
-    /// Whether it has anything to show: a Card, a line by category, or a Card it retires. One with none draws no box:
+    /// Whether it has anything to show: a Card, a line by category, a Card it retires, or what the taf is for. One with none draws no box:
     /// an empty "…'s Card" under "it has no Card" would say the opposite of the line above it.
     pub fn says(&self) -> bool {
         self.cards.as_ref().is_some_and(|c| !c.is_empty())
             || !self.may_do.is_empty()
             || self.retires.as_ref().is_some_and(|r| !r.is_empty())
+            || self.job.is_some()
     }
 
     /// A Card, the Card in force it revises, or a Card it retires, with terms (`DraftCard::has_terms`) sent without
@@ -454,7 +467,9 @@ impl AgentDraft {
     /// the words are missing instead) or signed (`Act::confirm_draft`, `Act::allow_from_now_on`).
     pub fn words_missing(&self) -> bool {
         let cards = self.cards.as_deref().unwrap_or_default();
-        self.retires_unworded
+        // A job is signed with the draft: one that can't be shown is words missing from what's signed.
+        self.job.is_some() && self.title_with_job().is_none()
+            || self.retires_unworded
             || cards.iter().any(|c| c.unworded())
             || cards
                 .iter()
@@ -639,6 +654,8 @@ impl AgentDraft {
             cards: array_if(o, "cards", draft_card)?,
             no_tools: bool_if(o, "no_tools")?,
             label: text_if(o, "label")?,
+            job: text_if(o, "job")?.filter(|j| !j.is_empty()),
+            served_title: text_if(o, "card_title")?,
             may_do: may_do_lines(o.get("category_lines")),
             connections: array_if(o, "connections", |c| {
                 let c = object(c)?;
@@ -737,6 +754,27 @@ impl AgentDraft {
         Ok(self.card_lines(w)?.into_iter().flatten().collect())
     }
 
+    /// KIFF's title, with the job in it word for word where the draft has one. None where it shows something else than what's
+    /// signed: a title without the job, or with something in it that draws nothing, breaks the line or turns the direction.
+    fn title_with_job(&self) -> Option<&str> {
+        let title = self.served_title.as_deref()?;
+        let whole = crate::held::drawn(Some(title)).as_deref() == Some(title);
+        let job = self.job.as_deref().unwrap_or("");
+        (whole && title.contains(job) && (job.is_empty() || crate::held::has_words(job)))
+            .then_some(title)
+    }
+
+    /// What stands over its lines where they're signed: KIFF's title, else its name.
+    pub fn heading(&self, w: &WordBook) -> Result<Heading, WordsError> {
+        Ok(Heading {
+            text: match self.title_with_job() {
+                Some(title) => title.to_string(),
+                None => self.card_title(w)?,
+            },
+            quotes_job: self.job.is_some(),
+        })
+    }
+
     /// `cardTitle`: "Refunds assistant's Card", never its agent id.
     pub fn card_title(&self, w: &WordBook) -> Result<String, WordsError> {
         let name = self.label.as_deref().unwrap_or("").trim();
@@ -766,6 +804,60 @@ impl DraftCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: somebody signs what the taf is for, and never read it. The words over the lines are KIFF's, with the job in them word
+    /// for word; any title that shows something else leaves the draft unsigned.
+    #[test]
+    fn a_job_is_read_over_the_lines_or_the_draft_isnt_signed() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let job = "follow up on a customer's late deliveries";
+        let read = |job: Option<&str>, title: Option<&str>| {
+            let mut d = serde_json::json!({"id": "drf_1", "agent_id": "a", "status": "draft", "version": "v1",
+                "label": "Deliveries", "cards": [{"lines": ["Finds an email"], "actions": ["find"]}]});
+            if let Some(j) = job {
+                d["job"] = j.into();
+            }
+            if let Some(t) = title {
+                d["card_title"] = t.into();
+            }
+            AgentDraft::read(&serde_json::to_vec(&d).unwrap()).unwrap()
+        };
+        let signs = |d: &AgentDraft| crate::signed::Act::confirm_draft(d, false).is_some();
+        let quoted = format!("Deliveries' Card: \u{201C}{job}\u{201D}");
+        let d = read(Some(job), Some(&quoted));
+        let h = d.heading(&w).unwrap();
+        assert_eq!((h.text.as_str(), h.quotes_job), (quoted.as_str(), true));
+        assert!(!d.words_missing() && signs(&d));
+        for title in [
+            None,
+            Some("Deliveries' Card".to_string()),
+            Some(quoted.replace("late", "all")),
+            Some(quoted.replace("late", "LATE")),
+            Some(quoted.replace("late", "\u{202E}late")),
+            Some(quoted.replace("Card: ", "Card:\n")),
+            Some(format!("{quoted}\u{200B}")),
+        ] {
+            let d = read(Some(job), title.as_deref());
+            assert!(d.words_missing() && !signs(&d), "{title:?}");
+        }
+        // A job that draws nothing isn't one that was read.
+        let d = read(
+            Some("\u{200B}"),
+            Some("Deliveries' Card: \u{201C}\u{200B}\u{201D}"),
+        );
+        assert!(d.words_missing() && !signs(&d));
+        // Most drafts have none: KIFF's title, else the name, and the yes as before.
+        for (title, says) in [
+            (Some("The Card for Deliveries"), "The Card for Deliveries"),
+            (Some("De\u{202E}liveries"), "Deliveries' Card"),
+            (None, "Deliveries' Card"),
+        ] {
+            let d = read(None, title);
+            let h = d.heading(&w).unwrap();
+            assert_eq!((h.text.as_str(), h.quotes_job), (says, false));
+            assert!(!d.words_missing() && signs(&d));
+        }
+    }
 
     /// KIFF serves a draft's lines as `category_lines`; a top-level `lines` is no longer read, as
     /// KIFF no longer sends it, so it can't stand in for the lines KIFF words.

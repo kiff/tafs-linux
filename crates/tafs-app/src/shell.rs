@@ -915,6 +915,7 @@ pub fn build(
                 let place = stack.visible_child().and_then(|p| scroller_in(&p));
                 let place = place.map_or(0.0, |s| s.vadjustment().value());
                 selection.borrow_mut().take();
+                crate::brief::stay();
                 select(open);
                 if let Some(s) = stack.visible_child().and_then(|p| scroller_in(&p)) {
                     // Once it's laid out: before, there's nothing to scroll.

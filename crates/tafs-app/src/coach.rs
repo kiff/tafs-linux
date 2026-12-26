@@ -4881,7 +4881,7 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
                 l.set_widget_name("approval.card-next");
                 v.append(&l);
             } else if let Some(t) = title {
-                v.append(&eyebrow(t, false));
+                v.append(&crate::widgets::card_heading(t));
             }
             let tone = if next_words.is_some() {
                 "tafs-dim"
@@ -4970,7 +4970,7 @@ fn own_card(w: &WordBook, d: &DraftShown) -> Option<gtk::Widget> {
     v.add_css_class("tafs-card-words");
     v.set_widget_name("first.own-card");
     if let Some(t) = title {
-        v.append(&eyebrow(t, false));
+        v.append(&crate::widgets::card_heading(t));
     }
     match may_do {
         Some(m) => v.append(&may_do_section(m)),
