@@ -1755,6 +1755,30 @@ fn tap_for_screenshot(which: &'static str, b: &gtk::Button) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: the row says that a reply waits, and opens the taf on its chat, where nothing of it stands; or "Set aside" sends it.
+    #[test]
+    fn a_reply_that_waits_opens_where_its_read() {
+        let row = include_str!("needs_you.rs");
+        let row = &row[row.find("fn reply_row(").unwrap()..];
+        let row = &row[..row.find("\n}\n").unwrap()];
+        let at = |what: &str| row.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(
+            at("crate::taf::open_next_at(&key, case.as_deref());")
+                < at("open(tafs_core::sidebar::Selection::Taf(key.clone()));")
+        );
+        assert!(row.contains("SET_ASIDE_REPLY") && !row.contains("\"send\""));
+        assert_eq!(
+            tafs_core::needs_you::SET_ASIDE_REPLY,
+            br#"{"action":"set_aside"}"#
+        );
+        let page = include_str!("taf.rs");
+        assert!(page.contains("else if has_chat && !t.opens_on_activity && next_at.is_none() {"));
+        let taken = page
+            .find("o.borrow_mut().take_if(|(key, _)| *key == t.key)")
+            .unwrap();
+        assert!(taken < page.find(".open_case(case);").unwrap());
+    }
     use tafs_core::signin::KiffError;
 
     /// Not now and OK decline the one hand their card is on, through `hands::decline`, which signs
