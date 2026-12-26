@@ -5000,6 +5000,30 @@ mod tests {
             json!({"state": "answered", "words": "Approved", "answer": "approved", "at": "2026-10-16T12:00:40.000Z"}),
         );
         assert!(told.has_its_answer("card"));
+        // Attack: another card came meanwhile, under the same id or for the same connection, and the no lands on it.
+        let one = |id: &str, key: &str, at: &str| {
+            json!({"at": at, "session": "sess1", "run": key, "seq": 6, "key": key,
+                   "component": {"type": "approval", "id": id, "grant": "g1", "waits": "owner"}})
+        };
+        let mut c = card(Value::Null);
+        c.setup = Some("setup".into());
+        let first = one("card", "k1", "2026-10-16T12:00:25.000Z");
+        c.took(read(&json!({"messages": [], "components": [first]})), now());
+        let no = c
+            .answer_drawn("card", Kind::Approval, "declined", None)
+            .unwrap();
+        assert!(!c.refusal_is_late(&no));
+        for id in ["card", "newer"] {
+            let next = one(id, "k2", "2026-10-16T12:00:30.000Z");
+            c.took(
+                read(&json!({"messages": [], "components": [first, next]})),
+                now(),
+            );
+            assert!(c.refusal_is_late(&no), "{id}");
+        }
+        // Nothing of it read holds no no back.
+        c.took(read(&json!({"messages": [], "components": []})), now());
+        assert!(!c.refusal_is_late(&no));
         // A yes that didn't go through leaves a card that can still be declined.
         let failed = card(
             json!({"state": "answered", "words": "Approve", "answer": "failed: not reached", "at": "2026-10-16T12:00:40.000Z"}),

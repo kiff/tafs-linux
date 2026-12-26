@@ -6,7 +6,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 ## v1.2.38
 
 - **A card says its yes at once.** A connection approved on the phone had nothing left to ask for, and until Coach went on its card offered "Decline" alone, with no word of the yes. It says "Approved on {device}." for those seconds.
-- **Decline reads the chat first.** Where a yes was given meanwhile, on any device, the card shows it and no refusal is sent, nor while KIFF is taking that yes in. A yes that didn't go through can still be declined. A read that fails or takes more than four seconds holds no refusal back.
+- **Decline reads the chat first.** Where a yes was given meanwhile, on any device, the card shows it and no refusal is sent, nor while KIFF is taking that yes in. A yes that didn't go through can still be declined. A refusal goes to the card it was pressed on, whatever chat is open by then. A read that fails or takes more than four seconds holds no refusal back.
 - **What Coach opens is in sight.** With Coach in the whole window, "Open the taf" opened it behind Coach. Coach goes back to its width first.
 - **A table's columns share the chat's width,** so three of them fit in a window of the usual size. The last one ran out of sight, and had to be scrolled to.
 - **A question that ran out stays for a week,** in Needs you and in its taf's chat: what it was, how much, that nothing was done, when it was asked and when it ran out. "Do it now" has the taf look again and do it with what's true then, asking where it still needs a yes; "Leave it" takes it away. Neither is an approval. It's there once tafs cloud lists them; asked for with `?can=ran_out`.

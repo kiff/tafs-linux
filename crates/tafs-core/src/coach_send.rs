@@ -1102,6 +1102,17 @@ impl Conversation {
             .is_some_and(|d| d.signed() || d.status == "confirming")
     }
 
+    /// A no built for `card` comes too late, by the chat as read since: it has its answer, or a newer card took its place. A card
+    /// the chat no longer names holds no no back.
+    pub fn refusal_is_late(&self, card: &CardSend) -> bool {
+        let mut shown = self.thread.components.iter().rev();
+        shown.find(|s| s.component.id == card.id).is_some_and(|s| {
+            s.card_ref() != card.card_ref
+                || self.thread.replaced(&card.id)
+                || self.has_its_answer(&card.id)
+        })
+    }
+
     /// The drafts to read after a thread read (`loadSetupThread`'s last step): each one an
     /// approval or a sign-in names that isn't read as confirmed, once each, in the thread's order.
     pub fn drafts_to_read(&self) -> Vec<String> {

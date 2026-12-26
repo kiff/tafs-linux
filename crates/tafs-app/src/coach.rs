@@ -2321,7 +2321,12 @@ impl Page {
     /// followed; one refused says why under the card, in tafs cloud's words (`Refusal::under_card`),
     /// and the thread is read again.
     fn answer(self: &Rc<Self>, id: &str, kind: Kind, words: &str) {
-        self.answer_drawn(id, kind, words, None);
+        self.answer_drawn(id, kind, words, None, false);
+    }
+
+    /// A no: the chat is read between the press and the send (`answer_drawn`'s `refuses`).
+    fn refuse(self: &Rc<Self>, id: &str, kind: Kind, words: &str) {
+        self.answer_drawn(id, kind, words, None, true);
     }
 
     /// A card answered with what was drawn for it (`answer`): a confirm's Agree over a notice's
@@ -2330,7 +2335,17 @@ impl Page {
     /// the rows again. The card is marked as answering before the proof is signed, so a second
     /// click sends nothing. Without a proof, tafs cloud answers 409 `rows_none` and the thread is
     /// read again.
-    fn answer_drawn(self: &Rc<Self>, id: &str, kind: Kind, words: &str, rows_digest: Option<&str>) {
+    ///
+    /// `refuses`: a no. It's built for its card and its chat as pressed, then the chat is read, and it goes only where it isn't
+    /// late. With another chat opened meanwhile it still goes to its own card, never to one there under the same id.
+    fn answer_drawn(
+        self: &Rc<Self>,
+        id: &str,
+        kind: Kind,
+        words: &str,
+        rows_digest: Option<&str>,
+        refuses: bool,
+    ) {
         if matches!(self.source, CoachSource::File { .. }) {
             return;
         }
@@ -2343,6 +2358,21 @@ impl Page {
         self.draw();
         let p = self.clone();
         glib::spawn_future_local(async move {
+            if refuses {
+                let read = {
+                    let p = p.clone();
+                    glib::spawn_future_local(async move { p.read_thread_now().await })
+                };
+                let _ = glib::future_with_timeout(REFUSAL_READS_FOR, read).await;
+                let late = {
+                    let c = p.conv.borrow();
+                    c.generation == generation && c.refusal_is_late(&send)
+                } || p.conv.borrow().generation == generation && p.yes_stands(&send.id);
+                if late {
+                    p.conv.borrow_mut().answer_not_taken(&send, None);
+                    return p.draw();
+                }
+            }
             let CardSend {
                 setup,
                 id,
@@ -4619,7 +4649,7 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                     .filter(|_| value == tafs_core::coach::Component::AGREE);
                 b.connect_clicked(move |_| {
                     if let Some(p) = p.upgrade() {
-                        p.answer_drawn(&id, Kind::Confirm, &value, digest.as_deref());
+                        p.answer_drawn(&id, Kind::Confirm, &value, digest.as_deref(), false);
                     }
                 });
                 row.insert(&b, -1);
@@ -5404,26 +5434,10 @@ fn refuse_button(page: &Rc<Page>, r: &tafs_core::coach_lines::Refuse) -> gtk::Bu
     b.set_widget_name(&format!("card.refuse.{}", r.id));
     b.set_sensitive(!page.conv.borrow().is_answered(&r.id));
     let (p, r) = (Rc::downgrade(page), r.clone());
-    b.connect_clicked(move |b| {
-        let Some(p) = p.upgrade() else { return };
-        b.set_sensitive(false);
-        let (b, r) = (b.downgrade(), r.clone());
-        glib::spawn_future_local(async move {
-            let read = {
-                let p = p.clone();
-                glib::spawn_future_local(async move { p.read_thread_now().await })
-            };
-            let _ = glib::future_with_timeout(REFUSAL_READS_FOR, read).await;
-            let over = p.conv.borrow().has_its_answer(&r.id) || p.yes_stands(&r.id);
-            if over {
-                p.draw();
-            } else {
-                p.answer(&r.id, r.kind, r.answer);
-            }
-            if let Some(b) = b.upgrade() {
-                b.set_sensitive(!over && !p.conv.borrow().is_answered(&r.id));
-            }
-        });
+    b.connect_clicked(move |_| {
+        if let Some(p) = p.upgrade() {
+            p.refuse(&r.id, r.kind, r.answer);
+        }
     });
     b
 }
@@ -6753,16 +6767,26 @@ mod tests {
     fn a_no_reads_the_chat_first_and_none_is_held_back_by_a_read() {
         let this = include_str!("coach.rs");
         let refuse = &this[this.find("\nfn refuse_button(").unwrap()..];
-        let refuse = &refuse[..refuse.find("\n}\n").unwrap()];
-        let at = |what: &str| refuse.find(what).unwrap_or_else(|| panic!("{what}"));
-        assert!(at("read_thread_now()") < at("future_with_timeout(REFUSAL_READS_FOR, read)"));
-        assert!(at("future_with_timeout") < at("has_its_answer(&r.id) || p.yes_stands(&r.id)"));
-        // One or the other, never both.
-        let words: Vec<&str> = refuse.split_whitespace().collect();
-        assert!(words
-            .join(" ")
-            .contains("if over { p.draw(); } else { p.answer(&r.id, r.kind, r.answer); }"));
-        assert_eq!(refuse.matches("p.answer(").count(), 1);
+        assert!(
+            refuse[..refuse.find("\n}\n").unwrap()].contains("p.refuse(&r.id, r.kind, r.answer);")
+        );
+        let send = &this[this.find("\n    fn answer_drawn(").unwrap()..];
+        let send = &send[..send.find("\n    }\n").unwrap()];
+        // Built for its card first, then the chat is read, then it goes or is taken back.
+        let at = |what: &str| send.find(what).unwrap_or_else(|| panic!("{what}"));
+        let steps = [
+            "c.answer_drawn(id, kind, words, rows_digest)",
+            "if refuses {",
+            "p.read_thread_now().await",
+            "future_with_timeout(REFUSAL_READS_FOR, read)",
+            "c.generation == generation && c.refusal_is_late(&send)",
+            "p.yes_stands(&send.id)",
+            "p.conv.borrow_mut().answer_not_taken(&send, None);\n                    return p.draw();",
+            "p.post(path, body).await",
+        ];
+        for two in steps.windows(2) {
+            assert!(at(two[0]) < at(two[1]), "{two:?}");
+        }
     }
 
     /// Attack: two cards wait and one is declined. Coach goes on only once both are answered, so until then tafs cloud says
