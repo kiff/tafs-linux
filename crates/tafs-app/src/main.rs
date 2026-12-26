@@ -3110,7 +3110,9 @@ impl App {
             account.as_ref(),
             cloud.as_ref().and_then(|c| c.account_failed.as_deref()),
         );
-        let manages_cards = account.as_ref().is_none_or(|a| a.allows("cards.manage"));
+        let unread = cloud.as_ref().and_then(|c| c.account_failed.clone());
+        let manages_cards =
+            tafs_core::needs_you::may(account.as_ref(), unread.as_deref(), "cards.manage");
         let allow_live = account
             .as_ref()
             .is_some_and(|a| tafs_core::allow::is_live(a.capabilities.as_deref()));
@@ -3369,7 +3371,11 @@ impl App {
                 Rc::new(ai_consent::Reads {
                     source,
                     may_use_coach: model.may_use_coach,
-                    manages_cards: account.as_ref().is_none_or(|a| a.allows("cards.manage")),
+                    manages_cards: tafs_core::needs_you::may(
+                        account.as_ref(),
+                        unread.as_deref(),
+                        "cards.manage",
+                    ),
                 })
             }),
             record,
@@ -3378,10 +3384,11 @@ impl App {
                 (Mode::Kiff, Some(kept)) => usage::UsageSource::Cloud {
                     token: kept.token.clone(),
                     languages: self.languages.clone(),
-                    manages_billing: cloud
-                        .as_deref()
-                        .and_then(|c| c.account.as_ref())
-                        .is_none_or(|a| a.allows("billing.manage")),
+                    manages_billing: tafs_core::needs_you::may(
+                        cloud.as_deref().and_then(|c| c.account.as_ref()),
+                        unread.as_deref(),
+                        "billing.manage",
+                    ),
                     may_use_coach: model.may_use_coach,
                 },
                 _ => match &self.usage_file {

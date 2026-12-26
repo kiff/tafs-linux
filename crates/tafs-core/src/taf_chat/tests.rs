@@ -653,6 +653,40 @@ fn the_wait_ends_with_an_answer_work_or_two_minutes() {
     assert!(c.awaiting.is_none());
 }
 
+/// Attack: somebody writes while their taf's card waits, and the chat isn't read again: "reads this when it carries on" stands there
+/// after it carried on, and its answer isn't shown until they come back.
+#[test]
+fn what_a_paused_run_holds_is_followed_until_it_was_read_or_the_run_is_over() {
+    let held = |status: &str, untaken: &str| {
+        chat_of(&format!(
+            r#"{{"messages":[{},{}],"steering":{{"run":"r","status":"{status}","untaken":[{untaken}]}}}}"#,
+            owner("Hi", "2026-11-16T09:00:00Z", "s"),
+            taf("Shall I?", "2026-11-16T09:00:03Z", "s")
+        ))
+    };
+    let one = r#"{"text":"is it done?","at":"2026-11-16T09:01:00Z"}"#;
+    let c = held("PAUSED", one);
+    assert!(!c.awaiting_reply() && !c.thinking());
+    assert!(c.follows());
+    assert_eq!(c.followed_for(), crate::follow::COACH_CARD_WINDOW);
+    // Followed by what it holds: a second message begins the window again.
+    let two = held(
+        "PAUSED",
+        &format!(r#"{one},{{"text":"well?","at":"2026-11-16T09:05:00Z"}}"#),
+    );
+    assert!(c.to_follow().is_some() && two.to_follow() != c.to_follow());
+    // Read by now, or the run is over: nothing to follow.
+    for over in [
+        held("PAUSED", ""),
+        held("COMPLETED", one),
+        held("CANCELLED", one),
+    ] {
+        assert!(!over.follows());
+        assert_eq!(over.to_follow(), None);
+        assert_eq!(over.followed_for(), crate::follow::CHAT_WINDOW);
+    }
+}
+
 #[test]
 fn reads_follow_the_owners_last_message_while_the_taf_owes_an_answer() {
     let mut c = chat_of(&format!(

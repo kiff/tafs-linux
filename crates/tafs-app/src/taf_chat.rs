@@ -1515,11 +1515,12 @@ impl Page {
                 }
                 continue;
             };
-            let due = self.polls.borrow_mut().tick(
-                tafs_core::follow::TICK,
-                Some(owner),
-                glib::random_double(),
-            );
+            let lasts = self.chat.borrow().followed_for();
+            let due = {
+                let mut polls = self.polls.borrow_mut();
+                polls.lasts(lasts);
+                polls.tick(tafs_core::follow::TICK, Some(owner), glib::random_double())
+            };
             if due {
                 self.load().await;
                 let thread = self.chat.borrow().thread.clone();

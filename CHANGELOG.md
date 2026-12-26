@@ -8,10 +8,10 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **The card before a yes is shorter.** What helps somebody decide stands on top, in KIFF's words: what goes ahead, what asks, what it can't do, and every figure. The lines KIFF folds (`folded`) stand word for word under Details, on the same card, with the tools by kind where KIFF knows every one of them. Where it doesn't know one, the list stays on the card.
 - **A Card's lines are said once on one screen:** the panel beside Coach's chat names the Card and says that it's a draft, and no longer repeats its lines while the approval stands beside it.
 - **A connection's words are KIFF's version 2** (`?v=2`), as on the phones: without "isn't pinned to a version, so KIFF checks it daily", which is KIFF's own upkeep and nothing to decide on. Shown and signed as KIFF sent them; version 1 is read as before.
-- **An account that couldn't be read is no yes and no no.** A waiting call offered its buttons then, as to somebody with every right. It says that the account couldn't be read, and why.
+- **An account that couldn't be read is no yes and no no.** A waiting call offered its buttons then, as to somebody with every right. It says that the account couldn't be read, and why. Nor does it count as managing Cards or billing. What stops a taf stays offered.
 - **A table in an answer is a table,** Coach's and a taf's: the header, a line under it, and the rows, which scroll sideways by themselves where they're wider than the chat. It stood as "| Sender | Subject |" and a row of dashes.
 - **The phone's yes stays said** in the button's place until the chat has been read again. Approve stood there once more for some seconds in between.
-- **A message written while a card waits stands once,** with "Coach reads this when it carries on" and no three dots: nobody is at work on it then. It stood twice, for two minutes.
+- **A message written while a card waits stands once,** with "Coach reads this when it carries on" and no three dots: nobody is at work on it then. It stood twice, for two minutes. The chat is read again for as long as a run holds it, half an hour at most, so its answer shows by itself.
 - **"Open {app}'s sign-in again" stands on one line** where there's room for it beside Decline.
 
 ## v1.2.36

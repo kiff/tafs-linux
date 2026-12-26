@@ -687,6 +687,14 @@ pub(crate) fn not_with_the_run(
     sent
 }
 
+/// What a run that isn't over holds of the person's and hasn't read, the last of it by run and time: the thread is read again for
+/// it, or nobody sees that it was read, and answered.
+pub(crate) fn unread_with_the_run(steering: Option<&Steering>) -> Option<String> {
+    let s = steering.filter(|s| !s.over())?;
+    let last = s.untaken.iter().chain(&s.held).map(|m| m.at).max()?;
+    Some(format!("{}|{}", s.run, last.timestamp_millis()))
+}
+
 /// Whether what was written last waits with a run that waits itself, on a card: nobody is at work on an answer.
 pub(crate) fn waits_with_the_card(steering: Option<&Steering>) -> bool {
     steering.is_some_and(|s| s.status == "PAUSED" && !s.untaken.is_empty())
@@ -2183,6 +2191,9 @@ impl Conversation {
 
     /// How long this thread is followed from there: longer while a card waits that the owner's phone may answer.
     pub fn followed_for(&self) -> std::time::Duration {
+        if unread_with_the_run(self.thread.steering.as_ref()).is_some() {
+            return crate::follow::COACH_CARD_WINDOW;
+        }
         match crate::setup_shape::waiting(self).map(|s| s.component.kind) {
             Some(Kind::Approval | Kind::SignIn) => crate::follow::COACH_CARD_WINDOW,
             _ => crate::follow::COACH_WINDOW,
@@ -2791,6 +2802,21 @@ mod tests {
             took(vec![ask()], run("PAUSED", &["is it done?"])),
             (0, false)
         );
+        // What the run holds is followed for as long as a card is, whatever the card.
+        let held = |s: Steering| Conversation {
+            thread: SetupThread {
+                steering: Some(s),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            held(run("PAUSED", &["is it done?"])).followed_for(),
+            crate::follow::COACH_CARD_WINDOW
+        );
+        for over in [run("PAUSED", &[]), run("COMPLETED", &["is it done?"])] {
+            assert_eq!(held(over).followed_for(), crate::follow::COACH_WINDOW);
+        }
         // Written twice and one of them held: the other is still on its way.
         assert_eq!(
             took(vec![ask(), ask()], run("PAUSED", &["is it done?"])).0,

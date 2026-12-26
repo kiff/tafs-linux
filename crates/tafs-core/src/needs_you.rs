@@ -30,6 +30,15 @@ pub enum MayAnswer {
     Unread(String),
 }
 
+/// Whether somebody may do `right`: what the account lists, and no while it couldn't be read. Not read yet, and the sample, are as
+/// before. What stops a taf (Halt, ending a connection) doesn't ask here: a failed read never takes the brake away.
+pub fn may(account: Option<&crate::account::Account>, unread: Option<&str>, right: &str) -> bool {
+    match account {
+        Some(a) => a.allows(right),
+        None => unread.is_none(),
+    }
+}
+
 impl MayAnswer {
     /// By the account as read, else by why it wasn't. With neither (the sample, before anything is read), they may.
     pub fn of(account: Option<&crate::account::Account>, unread: Option<&str>) -> MayAnswer {
@@ -695,6 +704,12 @@ mod tests {
             "Account couldn't be read: KIFF didn't answer."
         );
         assert!(said(&MayAnswer::No).starts_with("Someone who approves"));
+        // Managing Cards and billing: no while it couldn't be read, what's listed once it was, and as before until then.
+        let (yes, no) = (account(r#""cards.manage""#), account(""));
+        assert!(!super::may(None, Some("offline"), "cards.manage"));
+        assert!(super::may(Some(&yes), Some("offline"), "cards.manage"));
+        assert!(!super::may(Some(&no), None, "cards.manage"));
+        assert!(super::may(None, None, "cards.manage"));
     }
 
     /// Attack: the app has just been opened, and Needs you says that nothing is waiting before it asked anybody.
