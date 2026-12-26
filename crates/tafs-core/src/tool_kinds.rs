@@ -414,6 +414,20 @@ pub struct KindLines {
     pub refused: Option<String>,
 }
 
+impl KindLines {
+    /// KIFF knows every tool, and nothing here waits for the person: the list may stand under Details. Where it doesn't, or
+    /// where they said themselves what a tool does, or their word was dropped, it stands on the card.
+    pub fn all_known(&self) -> bool {
+        self.unknown_count.is_none()
+            && self.refused.is_none()
+            && self
+                .groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .all(|r| r.sureness == Sureness::Known && !r.picked)
+    }
+}
+
 /// One kind's tools: "Reads · always allowed", then each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KindGroup {

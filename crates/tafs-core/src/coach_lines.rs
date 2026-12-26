@@ -383,13 +383,16 @@ pub enum DraftShown {
 }
 
 /// What a taf may do for this job (`MayDoLinesView`, design/card-lines-apple-mockup): the heading,
-/// the groups that have a line in the approval's order, each line in KIFF's words with its
-/// category's name, and the line that the approval is the agreement, right above Approve. Every
+/// the groups that have a line in the approval's order, each line in KIFF's words, what KIFF folds
+/// under Details, and the line that the approval is the agreement, right above Approve. Every
 /// word is KIFF's or the shared words: none is this app's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MayDoShown {
     pub heading: String,
     pub groups: Vec<MayDoGroupShown>,
+    /// "Details", and under it, on the same card, every line KIFF folds, word for word, then the names of the other
+    /// lines' categories, each once and none of what it can't do.
+    pub details: Option<(String, Vec<String>)>,
     pub one_approval: String,
 }
 
@@ -405,14 +408,12 @@ pub struct MayDoLineShown {
     pub words: String,
     /// KIFF's category id, for the line's name in the accessibility tree.
     pub category: String,
-    /// The category's name by its id (`card.category.<id>`), with no mapping: an id KIFF adds
-    /// later has no chip.
-    pub category_name: Option<String>,
 }
 
-/// The categories KIFF names (tafs#3559's nine), each with its name in the shared words.
-const MAY_DO_CATEGORIES: [&str; 9] = [
-    "read", "search", "change", "send", "identity", "data_out", "money", "closed", "unclear",
+/// The categories whose name says more than their line does, each in the shared words (`card.category.<id>`). "Unclear"
+/// and "Change, send or data leaving" only repeat theirs, and an id KIFF adds later has no name here.
+const MAY_DO_CATEGORIES: [&str; 7] = [
+    "read", "search", "change", "send", "identity", "data_out", "money",
 ];
 
 /// A draft's lines as the approval draws them; none when it has none.
@@ -424,19 +425,28 @@ pub fn may_do_shown(
     if lines.is_empty() {
         return Ok(None);
     }
+    // Were every line folded, the card would say nothing before a yes: then none is.
+    let fold = lines.iter().any(|l| !l.folded);
     let mut groups = vec![];
+    let (mut folded, mut names): (Vec<String>, Vec<String>) = (vec![], vec![]);
     for g in MayDoGroup::ORDER {
         let mut shown = vec![];
         for l in lines.iter().filter(|l| l.group == g) {
+            if fold && l.folded {
+                folded.push(l.words.clone());
+                continue;
+            }
             shown.push(MayDoLineShown {
                 words: l.words.clone(),
                 category: l.category.clone(),
-                category_name: if MAY_DO_CATEGORIES.contains(&l.category.as_str()) {
-                    Some(w.line(&format!("card.category.{}", l.category))?)
-                } else {
-                    None
-                },
             });
+            // A name alone would read as something it may do: none from what it can't.
+            if g != MayDoGroup::Cant && MAY_DO_CATEGORIES.contains(&l.category.as_str()) {
+                let name = w.line(&format!("card.category.{}", l.category))?;
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
         }
         if !shown.is_empty() {
             groups.push(MayDoGroupShown {
@@ -449,6 +459,14 @@ pub fn may_do_shown(
     Ok(Some(MayDoShown {
         heading: w.line("may_do.heading")?,
         groups,
+        details: {
+            folded.append(&mut names);
+            if folded.is_empty() {
+                None
+            } else {
+                Some((w.line("common.details")?, folded))
+            }
+        },
         one_approval: w.line("may_do.one_approval")?,
     }))
 }
@@ -3683,6 +3701,66 @@ mod tests {
         ])
     }
 
+    /// Attack: a line that a signature covers is folded and nowhere to be read, or every line is folded and the card says
+    /// nothing before a yes.
+    #[test]
+    fn what_kiff_folds_stands_under_details_word_for_word() {
+        let line = |group: &str, category: &str, words: &str, folded: serde_json::Value| json!({"group": group, "category": category, "words": words, "folded": folded});
+        let shown = |lines: serde_json::Value| {
+            let mut c = approval_thread(None);
+            c.took_draft("drf_s1", Ok(with_lines(lines)));
+            match approval_of(&c).draft {
+                Some(DraftShown::Card {
+                    may_do: Some(m), ..
+                }) => m,
+                d => panic!("{d:?}"),
+            }
+        };
+        let words = |m: &MayDoShown| -> Vec<String> {
+            m.groups
+                .iter()
+                .flat_map(|g| g.lines.iter().map(|l| l.words.clone()))
+                .collect()
+        };
+        let step = "If it can't tell what a step would do, it doesn't do it.";
+        let m = shown(json!([
+            line(
+                "goes_ahead",
+                "read",
+                "Read in Outlook: goes ahead",
+                json!(null)
+            ),
+            line(
+                "goes_ahead",
+                "read",
+                "Read in Drive: goes ahead",
+                json!(false)
+            ),
+            line("cant", "unclear", step, json!(true)),
+            line(
+                "cant",
+                "closed",
+                "It can't send, change or share anything.",
+                json!("true")
+            ),
+        ]));
+        assert_eq!(
+            words(&m),
+            [
+                "Read in Outlook: goes ahead",
+                "Read in Drive: goes ahead",
+                "It can't send, change or share anything."
+            ],
+            "only a line KIFF says is folded leaves the card"
+        );
+        let (title, details) = m.details.clone().unwrap();
+        assert_eq!(title, "Details");
+        assert_eq!(details, [step, "Read or navigate, results pages included"]);
+        let all = shown(json!([line("cant", "unclear", step, json!(true))]));
+        assert_eq!(words(&all), [step], "a card never says nothing");
+        assert_eq!(all.details, None);
+    }
+
     #[test]
     fn the_card_being_approved_says_what_it_may_do_by_category_in_kiffs_words() {
         let mut c = approval_thread(None);
@@ -3708,17 +3786,22 @@ mod tests {
             goes[0].words, "Refunds a payment, up to €40 each",
             "no direction characters"
         );
-        assert_eq!(goes[0].category_name.as_deref(), Some("Money"));
+        // The categories' names are under Details, each once, and never "Send or publish", which it can't.
         assert_eq!(
-            goes[1].category_name.as_deref(),
-            Some("Read or navigate, results pages included")
+            m.details,
+            Some((
+                "Details".into(),
+                vec![
+                    "Money".into(),
+                    "Read or navigate, results pages included".into()
+                ]
+            ))
         );
         let asks = &m.groups[1].lines;
         assert_eq!(asks.len(), 2);
-        assert_eq!(asks[1].category, "teleport");
         assert_eq!(
-            asks[1].category_name, None,
-            "a category KIFF adds later has no chip"
+            asks[1].category, "teleport",
+            "and KIFF's later one has no name"
         );
         assert_eq!(m.groups[2].lines.len(), 1);
         assert!(!m.one_approval.is_empty());
