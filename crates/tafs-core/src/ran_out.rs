@@ -178,6 +178,16 @@ mod tests {
             "{}",
             money.ran_out
         );
+        // A payment whose amount wasn't served: still nothing paid, and no figure made up.
+        let bare = RanOut {
+            amount: None,
+            ..list[0].clone()
+        };
+        let bare = lines(&w, &bare, &now).unwrap();
+        assert_eq!(
+            (bare.title.as_str(), bare.nothing.as_str()),
+            ("Refund a payment", "Nothing was paid.")
+        );
         let other = lines(&w, &list[1], &now).unwrap();
         assert_eq!(
             (other.title.as_str(), other.nothing.as_str()),
