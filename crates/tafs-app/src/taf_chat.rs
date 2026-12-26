@@ -3062,10 +3062,11 @@ impl Page {
                     } else {
                         LinkFrom::TafAnswer
                     };
-                    let answer = if *streaming && pacing == Some(i) {
+                    let answer: gtk::Widget = if *streaming && pacing == Some(i) {
                         crate::chat::steady_answer_words(&self.w, words, &self.live_shown, from)
+                            .upcast()
                     } else {
-                        crate::chat::answer_words(&self.w, words, from)
+                        crate::chat::answer_body(&self.w, words, from).upcast()
                     };
                     answer.set_widget_name("taf-message");
                     v.append(&answer);

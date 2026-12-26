@@ -3002,6 +3002,81 @@ pub fn healed_prefix(text: &str, count: usize) -> String {
     healed(&text.chars().take(count).collect::<String>())
 }
 
+/// A part of an answer, in its order: its words, or a table's rows, the header first (`MarkdownBlock.Kind.table`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnswerPart {
+    Words(String),
+    Table(Vec<Vec<String>>),
+}
+
+/// A table row's cells: the text between its pipes, without the outer ones. A pipe written as \\| stays in its cell.
+fn cells(line: &str) -> Vec<String> {
+    let row = line.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let row = match row.strip_suffix('|') {
+        Some(r) if !r.ends_with('\\') => r,
+        _ => row,
+    };
+    row.replace("\\|", "\u{1f}")
+        .split('|')
+        .map(|c| c.replace('\u{1f}', "|").trim().to_string())
+        .collect()
+}
+
+/// An answer's words and its tables, by the iPad's rules (`MarkdownBlock.parse`): a header, its |---| line and the rows;
+/// anything less is text, as written, and so is all that stands in a code block. Every row has the header's cells: one that
+/// has fewer is filled up, and what one has more stands in its last cell, so that nothing written is left out.
+pub fn answer_parts(text: &str) -> Vec<AnswerPart> {
+    let rule = |l: &str| {
+        let c = cells(l);
+        c.len() >= 2
+            && c.iter()
+                .all(|c| c.contains('-') && c.chars().all(|c| c == '-' || c == ':'))
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut parts, mut words, mut code, mut at) = (vec![], Vec::<&str>::new(), false, 0);
+    while at < lines.len() {
+        let line = lines[at].trim();
+        if line.starts_with("```") {
+            code = !code;
+        }
+        let head = cells(line);
+        let table = !code
+            && line.starts_with('|')
+            && head.len() >= 2
+            && lines.get(at + 1).is_some_and(|l| rule(l));
+        if !table {
+            words.push(lines[at]);
+            at += 1;
+            continue;
+        }
+        let said = words.join("\n");
+        if !said.trim().is_empty() {
+            parts.push(AnswerPart::Words(said.trim_matches('\n').to_string()));
+        }
+        words.clear();
+        let mut rows = vec![head];
+        at += 2;
+        while let Some(l) = lines.get(at).filter(|l| l.contains('|')) {
+            let mut row = cells(l);
+            let wide = rows[0].len();
+            if row.len() > wide {
+                let last = row.split_off(wide - 1).join(" | ");
+                row.push(last);
+            }
+            row.resize(wide, String::new());
+            rows.push(row);
+            at += 1;
+        }
+        parts.push(AnswerPart::Table(rows));
+    }
+    let said = words.join("\n");
+    if !said.trim().is_empty() || parts.is_empty() {
+        parts.push(AnswerPart::Words(said.trim_start_matches('\n').to_string()));
+    }
+    parts
+}
+
 /// Coach's Markdown as Pango markup (`MarkdownText`), the parts Coach writes: headings, lists,
 /// bold, italic, code and links (their words). Everything else is its text, escaped.
 pub fn markup(text: &str) -> String {
@@ -3699,6 +3774,36 @@ mod tests {
             {"group": "goes_ahead", "category": "read", "words": "Looks up the payments the job needs"},
             {"group": "asks_first", "category": "teleport", "words": "Moves things it hasn't named"}
         ])
+    }
+
+    /// Attack: a taf answers with a list in a table, and its person reads "| Sender | Subject |" and a row of dashes.
+    #[test]
+    fn a_table_in_an_answer_is_a_table_and_loses_no_word() {
+        let words = |s: &str| AnswerPart::Words(s.into());
+        let row = |c: &[&str]| c.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            answer_parts("Two came in.\n\n| Sender | File |\n|---|:--|\n| Sample Paper | a\\|b.pdf |\n| Tipografia |\n| X | y | z |\n\nI changed nothing."),
+            [
+                words("Two came in."),
+                AnswerPart::Table(vec![
+                    row(&["Sender", "File"]),
+                    row(&["Sample Paper", "a|b.pdf"]),
+                    row(&["Tipografia", ""]),
+                    row(&["X", "y | z"]),
+                ]),
+                words("I changed nothing."),
+            ]
+        );
+        for as_written in [
+            "Runs | asks",
+            "| one | two |",
+            "| one | two |\nno rule",
+            "```\n| a | b |\n|---|---|\n```",
+            "",
+            "Line one\n\nLine two",
+        ] {
+            assert_eq!(answer_parts(as_written), [words(as_written)]);
+        }
     }
 
     /// Attack: a line that a signature covers is folded and nowhere to be read, or every line is folded and the card says

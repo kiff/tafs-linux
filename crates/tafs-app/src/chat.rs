@@ -5,7 +5,7 @@
 use adw::prelude::*;
 use gtk::glib;
 use tafs_core::chat_links::{LinkFrom, LinkStep};
-use tafs_core::coach_lines::{StepStatus, WorkLines};
+use tafs_core::coach_lines::{AnswerPart, StepStatus, WorkLines};
 use tafs_core::signin::Answer;
 use tafs_core::words::WordBook;
 
@@ -658,8 +658,52 @@ pub fn answer(w: &WordBook, work: Option<&WorkLines>, words: &str, from: LinkFro
     if let Some(work) = work {
         v.append(&work_summary(work));
     }
-    v.append(&answer_words(w, words, from));
+    v.append(&answer_body(w, words, from));
     v
+}
+
+/// An answer that's whole, Coach's or a taf's: its words, and its tables as tables.
+pub fn answer_body(w: &WordBook, words: &str, from: LinkFrom) -> gtk::Box {
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    for part in tafs_core::coach_lines::answer_parts(words) {
+        match part {
+            AnswerPart::Words(words) => v.append(&answer_words(w, &words, from)),
+            AnswerPart::Table(rows) => v.append(&answer_table(w, &rows, from)),
+        }
+    }
+    v
+}
+
+/// A table in an answer (`MarkdownTable`): its header in bold with a line under it, each cell's words wrapping in their
+/// column; wider than the chat, it scrolls sideways by itself.
+fn answer_table(w: &WordBook, rows: &[Vec<String>], from: LinkFrom) -> gtk::Widget {
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(16);
+    grid.set_row_spacing(6);
+    for (y, row) in rows.iter().enumerate() {
+        // The header, the line under it, then the rows.
+        let y = if y == 0 { 0 } else { y as i32 + 1 };
+        for (x, cell) in row.iter().enumerate() {
+            let words = if y == 0 {
+                format!("**{}**", cell.replace("**", ""))
+            } else {
+                cell.clone()
+            };
+            let l = answer_words(w, if cell.is_empty() { "" } else { &words }, from);
+            l.set_valign(gtk::Align::Start);
+            l.set_hexpand(false);
+            l.set_max_width_chars(28);
+            grid.attach(&l, x as i32, y, 1, 1);
+        }
+    }
+    let line = gtk::Separator::new(gtk::Orientation::Horizontal);
+    grid.attach(&line, 0, 1, rows[0].len() as i32, 1);
+    let s = gtk::ScrolledWindow::new();
+    s.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+    s.set_propagate_natural_height(true);
+    s.set_child(Some(&grid));
+    s.set_widget_name("chat.answer-table");
+    s.upcast()
 }
 
 /// The answer's words alone: Markdown as Pango markup, 16, selectable. Its links are links, each
