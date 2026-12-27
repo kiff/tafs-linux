@@ -1050,7 +1050,7 @@ mod tests {
         // The shell says so right before it draws the open page again, and nowhere else.
         let shell = include_str!("shell.rs");
         assert_eq!(shell.matches("brief::stay();").count(), 1);
-        assert!(shell.contains("crate::brief::stay();\n                select(open);"));
+        assert!(shell.contains("crate::brief::stay();\n                select(open.clone());"));
     }
 
     fn en() -> WordBook {

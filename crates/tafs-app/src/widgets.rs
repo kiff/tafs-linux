@@ -504,6 +504,88 @@ pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<String> {
     Some(held.widget_name().to_string())
 }
 
+/// Where somebody reads in a page that scrolls: the first card in view, by its name, and how far its top is from the view's; and
+/// how far down the page is, for one whose cards have no name, or whose card is gone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    down: f64,
+    card: Option<(String, f64)>,
+}
+
+/// Each widget under `root` that was given a name, the outer before the inner.
+fn named_under(root: &gtk::Widget, each: &mut impl FnMut(&gtk::Widget) -> bool) -> bool {
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        if (w.widget_name() != w.type_().name() && each(&w)) || named_under(&w, each) {
+            return true;
+        }
+        child = w.next_sibling();
+    }
+    false
+}
+
+fn top_in(w: &gtk::Widget, scroller: &gtk::ScrolledWindow) -> Option<f64> {
+    let p = w.compute_point(scroller, &gtk::graphene::Point::new(0.0, 0.0))?;
+    Some(f64::from(p.y()))
+}
+
+pub fn reading_at(scroller: &gtk::ScrolledWindow) -> Reading {
+    let mut card = None;
+    let down = scroller.vadjustment().value();
+    if down > 0.0 {
+        named_under(scroller.upcast_ref(), &mut |w| {
+            card = top_in(w, scroller)
+                .filter(|top| w.is_mapped() && top + f64::from(w.height()) > 0.0)
+                .map(|top| (w.widget_name().to_string(), top));
+            card.is_some()
+        });
+    }
+    Reading { down, card }
+}
+
+/// Puts `scroller` where `at` was read, on a page drawn anew: once it's laid out, which on a slow computer takes a while, and for as
+/// long as it settles. It stops when the person moves it, and says when it's `done`.
+pub fn read_on(scroller: &gtk::ScrolledWindow, at: Reading, done: impl Fn() + 'static) {
+    if at.down <= 0.0 {
+        return done();
+    }
+    let begun = std::time::Instant::now();
+    let (put, still) = (std::cell::Cell::new(None::<f64>), std::cell::Cell::new(0));
+    scroller.add_tick_callback(move |scroller, _| {
+        let a = scroller.vadjustment();
+        let theirs = put.get().is_some_and(|v| (a.value() - v).abs() > 1.0);
+        let late = begun.elapsed() > std::time::Duration::from_secs(5);
+        if theirs || late || still.get() > 10 {
+            done();
+            return gtk::glib::ControlFlow::Break;
+        }
+        // Not laid out yet: there's nothing to scroll.
+        let room = a.upper() - a.page_size();
+        if a.page_size() <= 0.0 || room <= 0.0 {
+            return gtk::glib::ControlFlow::Continue;
+        }
+        let mut to = at.down;
+        if let Some((name, top)) = &at.card {
+            named_under(scroller.upcast_ref(), &mut |w| {
+                let it = w.widget_name() == name.as_str();
+                if let Some(now) = top_in(w, scroller).filter(|_| it) {
+                    to = a.value() + now - top;
+                }
+                it
+            });
+        }
+        let to = to.clamp(0.0, room);
+        still.set(if put.get().is_some_and(|v| (v - to).abs() < 1.0) {
+            still.get() + 1
+        } else {
+            0
+        });
+        a.set_value(to);
+        put.set(Some(a.value()));
+        gtk::glib::ControlFlow::Continue
+    });
+}
+
 /// Brings `w` into view once it's laid out, in whatever scrolls around it: what a press says stands where the person looks, and
 /// not below the window's edge. What's in view already doesn't move.
 pub fn into_view(w: &impl IsA<gtk::Widget>) {
@@ -911,6 +993,88 @@ mod window_bar_tests {
                 screen.lines().next().unwrap_or_default()
             );
         }
+    }
+
+    /// Attack: the list stays open and stands at its top again, since the page wasn't laid out when its place was put back; or a new
+    /// card above pushes what somebody reads out of sight; or the page is pulled back while they scroll.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_page_drawn_again_stands_at_the_card_somebody_read() {
+        use gtk::prelude::*;
+        let page = |cards: std::ops::Range<i32>| {
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            for n in cards {
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                card.set_widget_name(&format!("card.{n}"));
+                card.set_size_request(200, 100);
+                column.append(&card);
+            }
+            let s = gtk::ScrolledWindow::new();
+            s.set_child(Some(&column));
+            s
+        };
+        let window = gtk::Window::new();
+        window.set_default_size(300, 400);
+        let wait = |ms: u64| {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            while std::time::Instant::now() < until {
+                gtk::glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        // A slow computer lays a page out when it can: what's waited for is the thing itself.
+        let until = |what: &str, is: &dyn Fn() -> bool| {
+            let begun = std::time::Instant::now();
+            while !is() {
+                assert!(begun.elapsed().as_secs() < 20, "never: {what}");
+                wait(5);
+            }
+        };
+        let laid_out = |s: &gtk::ScrolledWindow| {
+            let a = s.vadjustment();
+            a.page_size() > 0.0 && a.upper() >= 2_800.0
+        };
+        let done = std::rc::Rc::new(std::cell::Cell::new(0));
+        let put = |s: &gtk::ScrolledWindow, at: super::Reading| {
+            let done = done.clone();
+            super::read_on(s, at, move || done.set(done.get() + 1));
+        };
+        let first = page(0..30);
+        window.set_child(Some(&first));
+        window.present();
+        until("the first page laid out", &|| laid_out(&first));
+        first.vadjustment().set_value(1030.0);
+        until("card 10 under the top", &|| {
+            super::reading_at(&first).card == Some(("card.10".into(), -30.0))
+        });
+        let at = super::reading_at(&first);
+        assert_eq!(at.down, 1030.0);
+        // Two cards came in above: the same card stands at the same height.
+        let second = page(-2..30);
+        window.set_child(Some(&second));
+        put(&second, at.clone());
+        until("the second put back", &|| done.get() == 1);
+        assert_eq!(second.vadjustment().value(), 1230.0);
+        // The card is gone: as far down as it was.
+        let third = page(11..40);
+        window.set_child(Some(&third));
+        put(&third, at.clone());
+        until("the third put back", &|| done.get() == 2);
+        assert_eq!(third.vadjustment().value(), 1030.0);
+        // They scroll while it settles: it's theirs.
+        let fourth = page(0..30);
+        window.set_child(Some(&fourth));
+        put(&fourth, at);
+        until("the fourth begun", &|| {
+            fourth.vadjustment().value() > 1000.0
+        });
+        fourth.vadjustment().set_value(300.0);
+        until("the fourth let go", &|| done.get() == 3);
+        assert_eq!(fourth.vadjustment().value(), 300.0);
+        // From the top there's nothing to put back.
+        put(&page(0..30), super::reading_at(&page(0..30)));
+        assert_eq!(done.get(), 4);
+        window.destroy();
     }
 
     /// Attack: "Details" shuts by itself while somebody reads what they're about to sign, since the chat was read again.
