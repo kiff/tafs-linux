@@ -1121,7 +1121,7 @@ impl Opener {
             v.append(&text(&sw.title, 15, 600, &["tafs-amber-text"]));
             v.append(&text(&sw.waits, 13, 400, &["tafs-soft"]));
             let waits_for = state.switching.as_ref().and_then(|s| s.card());
-            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let buttons = crate::widgets::wrap_row(8);
             buttons.set_homogeneous(true);
             if let Some(finish) = &sw.finish {
                 let b = outline(finish);
@@ -1131,13 +1131,13 @@ impl Opener {
                     let (me, n, slot, body) = (self.clone(), sw.n, slot.clone(), body.clone());
                     b.connect_clicked(move |b| me.finish(b, n, &slot, &body));
                 }
-                buttons.append(&b);
+                crate::widgets::in_row(&buttons, &b);
             }
             let cancel = outline(&sw.cancel);
             cancel.add_css_class("tafs-no");
             let (me, body2) = (self.clone(), body.clone());
             cancel.connect_clicked(move |b| me.cancel_switch(b, &body2));
-            buttons.append(&cancel);
+            crate::widgets::in_row(&buttons, &cancel);
             v.append(&buttons);
             p.append(&v);
         }
@@ -1163,7 +1163,7 @@ impl Opener {
             for t in &row.tried {
                 r.append(&text(t, 12, 400, &["tafs-soft"]));
             }
-            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let buttons = crate::widgets::wrap_row(8);
             buttons.set_homogeneous(true);
             // On a line of its own: three side by side are wider than Coach's panel.
             let mut no: Option<gtk::Button> = None;
@@ -1174,7 +1174,7 @@ impl Opener {
                         let b = outline(words);
                         let (me, t) = (self.clone(), t.clone());
                         b.connect_clicked(move |b| me.trial(&t, b));
-                        buttons.append(&b);
+                        crate::widgets::in_row(&buttons, &b);
                     }
                 }
                 Offers::Declined(said) => r.append(&text(said, 13, 400, &["tafs-dim"])),
@@ -1196,7 +1196,7 @@ impl Opener {
                             glib::idle_add_local_once(move || t.emit_clicked());
                         }
                     }
-                    buttons.append(&t);
+                    crate::widgets::in_row(&buttons, &t);
                     let i = outline(install);
                     i.set_sensitive(*install_open);
                     let card = state
@@ -1211,7 +1211,7 @@ impl Opener {
                         let shows = Some(Shows::of(version.as_ref()));
                         me.install_version(b, n, card, &slot2, shows, me.ends_here(&body2, n))
                     });
-                    buttons.append(&i);
+                    crate::widgets::in_row(&buttons, &i);
                     if let Some(words) = decline {
                         let (me, body2) = (self.clone(), body.clone());
                         let was = (state.clone(), trial.cloned());
@@ -2029,7 +2029,7 @@ impl Opener {
         head.append(&text(&l.trying, 15, 600, &["tafs-ink"]));
         head.append(&tag(&l.not_live, "amber"));
         bar.append(&head);
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let buttons = crate::widgets::wrap_row(8);
         buttons.set_homogeneous(true);
         let slot = crate::approval::refusal_slot();
         let back = outline(&l.go_back);
@@ -2088,7 +2088,7 @@ impl Opener {
                 )
             });
         }
-        buttons.append(&back);
+        crate::widgets::in_row(&buttons, &back);
         // Install: asked, then KIFF's confirm of the draft goes live with this computer's key or on
         // the phone, then tafs cloud installs it. With no Card of its own, the key approves the
         // install itself; without one, disabled, with why under the bar.
@@ -2113,7 +2113,7 @@ impl Opener {
             );
             install.connect_clicked(move |b| me.install(&t, &l, b, &slot, &dialog, &over));
         }
-        buttons.append(&install);
+        crate::widgets::in_row(&buttons, &install);
         bar.append(&buttons);
         // Why it can't go from here, unless this computer's security key approves it.
         if let (false, Ok(Some(n))) = (
