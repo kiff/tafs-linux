@@ -2,7 +2,7 @@
 //! under a tafs cloud taf's name ("Version 2 · live", and "Trying v3 · Resume" while a trial is
 //! open), the versions in a sheet, newest first, and the open trial in a sheet of its own, with
 //! its own chat (`tafs-core/versions.rs`). What the phone signs is drawn up to the signature, and
-//! goes from here only with this computer's security key:
+//! goes from here with this computer's security key, or is asked of the phone (`ask_phone`):
 //! - Install this version and Finish, for a version with no Card draft: the switch begun as the
 //!   session, then the key approves `POST …/live` and `{}` (`Act::InstallVersion`). A version that
 //!   brings a Card still says this computer can't approve, and its switch isn't begun.
@@ -13,8 +13,8 @@
 //! - Go back: KIFF's trial Card ended with the key (none for a trial with no Card), then tafs
 //!   cloud's trial ended as the session.
 //!
-//! Without a key they stand disabled, or say why (`ApprovalNotice`). Cancelling a switch, and
-//! chatting with the trial, are sent.
+//! Without a key two stand disabled and say why (`ApprovalNotice`), since no phone draws them yet: Start trying, and the Install
+//! of a trial with no Card of its own. Cancelling a switch, and chatting with the trial, are sent.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -461,6 +461,12 @@ impl Opener {
                     coach: None,
                 },
             )
+    }
+
+    /// Whether an act that needs a yes goes to the phone from here (`refuse_then`), signed in with KIFF.
+    fn asks_phone(&self) -> bool {
+        let kept = crate::store::load(chrono::Utc::now().timestamp());
+        self.session().is_some() && crate::ask_phone::offers(kept.as_ref())
     }
 
     /// Whether this computer's security key approves `act` here, signed in with KIFF.
@@ -1744,11 +1750,13 @@ impl Opener {
             });
         }
         buttons.append(&back);
-        // Install: with a security key, from here (asked, then the key confirms the draft live,
-        // then tafs cloud installs it; with no Card of its own, the key approves the install
-        // itself); without one, disabled, with why under the bar.
+        // Install: asked, then KIFF's confirm of the draft goes live with this computer's key or on
+        // the phone, then tafs cloud installs it. With no Card of its own, the key approves the
+        // install itself; without one, disabled, with why under the bar.
         let keyed = match t.card() {
-            Some(_) => self.key_confirms(),
+            // Its yes is KIFF's confirm of the draft, which a phone draws with its Card: asked there where there's no key here.
+            Some(_) => self.key_confirms() || self.asks_phone(),
+            // The install itself is what's signed, and no phone draws that yet.
             None => self.key_approves(&Act::InstallTrial {
                 taf: self.taf.id.clone(),
             }),
@@ -1893,6 +1901,11 @@ mod tests {
         // The two others: a version's own Card, and a try's.
         assert_eq!(page.matches("Act::confirm_draft(").count(), 4);
         assert_eq!(page.matches("draw_card(&card, ").count(), 5);
+        // Without a key it's asked of the phone; a try, which no phone draws, isn't.
+        let bar = page.split("    fn trial(").nth(1).unwrap();
+        assert!(bar.contains("Some(_) => self.key_confirms() || self.asks_phone(),"));
+        assert_eq!(page.matches("self.asks_phone()").count(), 1);
+        assert!(!page.contains("me.asks_phone()"));
     }
 
     #[test]
