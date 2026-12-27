@@ -6920,7 +6920,7 @@ mod tests {
         let tall = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, super::CHOICE_ROW).0;
         assert!(tall(&first) > tall(&second));
         // Short ones stay in a row.
-        assert!(all(&["Yes", "No"]).is::<gtk::FlowBox>());
+        assert!(all(&["Blue", "Green"]).is::<gtk::FlowBox>());
         assert!(!long.is::<gtk::FlowBox>());
         // Coach's questions and its yes or no are both drawn by it.
         let code = include_str!("coach.rs")
