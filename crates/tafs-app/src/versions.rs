@@ -226,7 +226,8 @@ pub fn yes_on_card(
                 });
             })
         };
-        me.install_version(&b, n, card, &slot, Ends { yes, drawn: after });
+        // The card that was pressed says what changes.
+        me.install_version(&b, n, card, &slot, None, Ends { yes, drawn: after });
     });
 }
 
@@ -489,13 +490,15 @@ impl Opener {
     /// the session, then the key approves `POST …/live` and `{}`; the panel is read again after.
     /// A switch that waits on a Card after all is dropped, and says this computer can't approve.
     /// The key's sheet closed drops the switch, so the taf runs as it was. A version that brings a
-    /// Card, or a computer whose key can't approve, says why as before and begins nothing.
+    /// Card, or a computer whose key can't approve, begins nothing: where the phone is asked, once the version is ready and its Card
+    /// was read here (`ready_then`; `shows`: its note, none where the pressed card showed it), and else it says why.
     fn install_version(
         self: &Rc<Self>,
         b: &gtk::Button,
         n: i64,
         brings_card: bool,
         slot: &gtk::Box,
+        shows: Option<String>,
         ends: Ends,
     ) {
         let act = Act::InstallVersion {
@@ -503,15 +506,18 @@ impl Opener {
             version: n,
         };
         if brings_card || !self.key_approves(&act) {
-            crate::approval::refuse(
-                &self.w,
-                Mode::Kiff,
-                &version_act(&self.taf.id, n),
-                slot,
-                ends.yes,
-            );
-            crate::ask_phone::in_place_of(b, slot);
-            return;
+            let call: Rc<dyn Fn()> = {
+                let (me, b, slot, yes) = (self.clone(), b.clone(), slot.clone(), ends.yes);
+                Rc::new(move || {
+                    let act = version_act(&me.taf.id, n);
+                    crate::approval::refuse(&me.w, Mode::Kiff, &act, &slot, yes.clone());
+                    crate::ask_phone::in_place_of(&b, &slot);
+                })
+            };
+            if self.asks_phone() {
+                return self.ready_then(b, n, slot, shows, call);
+            }
+            return call();
         }
         let Some((token, languages)) = self.session() else {
             return;
@@ -1010,9 +1016,12 @@ impl Opener {
                         .iter()
                         .find(|v| v.n == row.n)
                         .is_none_or(|v| v.draft.is_some());
+                    let note = state.versions.iter().find(|v| v.n == row.n);
+                    let note = note.and_then(|v| v.note.clone()).unwrap_or_default();
                     let (me, n, slot, body) = (self.clone(), row.n, slot.clone(), body.clone());
                     i.connect_clicked(move |b| {
-                        me.install_version(b, n, card, &slot, me.ends_here(&body, n))
+                        let shows = Some(note.clone());
+                        me.install_version(b, n, card, &slot, shows, me.ends_here(&body, n))
                     });
                     buttons.append(&i);
                 }
@@ -1037,7 +1046,12 @@ impl Opener {
                 return me.draw(&body, now);
             }
             b.set_sensitive(true);
-            me.install_version(&b, n, false, &slot, me.ends_here(&body, n));
+            let note = match &now {
+                Read::Got(g) => g.0.versions.iter().find(|v| v.n == n),
+                _ => None,
+            };
+            let shows = Some(note.and_then(|v| v.note.clone()).unwrap_or_default());
+            me.install_version(&b, n, false, &slot, shows, me.ends_here(&body, n));
         });
     }
 
@@ -1524,6 +1538,99 @@ impl Opener {
         });
     }
 
+    /// "Install version 3?", with the Card that its yes is for under it.
+    fn install_question(
+        &self,
+        title: &str,
+        body: &str,
+        card: Option<gtk::Box>,
+    ) -> adw::AlertDialog {
+        let ask = adw::AlertDialog::new(Some(title), Some(body));
+        if let Some(card) = card {
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+            scroller.set_propagate_natural_height(true);
+            scroller.set_max_content_height(360);
+            scroller.set_child(Some(&card));
+            ask.set_extra_child(Some(&scroller));
+        }
+        ask.add_response("cancel", &self.l("common.cancel"));
+        ask.add_response("install", &self.l("version.install"));
+        ask.set_response_appearance("install", adw::ResponseAppearance::Suggested);
+        ask.set_default_response(Some("cancel"));
+        ask.set_close_response("cancel");
+        ask
+    }
+
+    /// Before a phone is called for version `n`: tafs cloud makes it ready, and what would refuse the yes is said here, with nobody
+    /// called. Then its Card is shown and asked about (`shows`: its note), unless the card that was pressed showed it already; and
+    /// only then `call`.
+    fn ready_then(
+        self: &Rc<Self>,
+        b: &gtk::Button,
+        n: i64,
+        slot: &gtk::Box,
+        shows: Option<String>,
+        call: Rc<dyn Fn()>,
+    ) {
+        while let Some(c) = slot.first_child() {
+            slot.remove(&c);
+        }
+        b.set_sensitive(false);
+        let (me, b, slot) = (self.clone(), b.clone(), slot.clone());
+        glib::spawn_future_local(async move {
+            let made = match me
+                .send(
+                    "POST",
+                    versions::ready_path(&me.taf.id, n),
+                    Some(b"{}".to_vec()),
+                )
+                .await
+            {
+                Err(why) => Err(why),
+                Ok(body) => match versions::read_ready(&body) {
+                    Some(versions::Ready::Draft(id)) => me.sheet_draft(&id).await.map(Some),
+                    Some(versions::Ready::Unchanged) => Ok(None),
+                    None => Err(tafs_core::signin::plain_words(&me.w, 200).unwrap_or_default()),
+                },
+            };
+            b.set_sensitive(true);
+            let draft = match made {
+                Ok(d) => d,
+                Err(why) => {
+                    let said =
+                        me.w.get(
+                            "version.cant_go_live",
+                            &[("n", &n.to_string()), ("why", &why)],
+                        )
+                        .unwrap_or(why);
+                    slot.append(&text(&said, 13, 400, &["tafs-no"]));
+                    slot.set_visible(true);
+                    return;
+                }
+            };
+            let Some(note) = shows else {
+                return call();
+            };
+            let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            match &draft {
+                Some(d) => me.draw_card(&card, d),
+                // Its Card stays as it is.
+                None => card.append(&text(&me.l("version.unchanged"), 14, 400, &["tafs-ink"])),
+            }
+            let title =
+                me.w.get("version.install_title", &[("version", &n.to_string())])
+                    .unwrap_or_default();
+            let ask = me.install_question(&title, &note, Some(card));
+            ask.connect_response(None, move |_, response| {
+                if response == "install" {
+                    call();
+                }
+            });
+            ask.present(Some(&b));
+        });
+    }
+
     /// Asked with the Card as `read`; not confirmed live yet, the key approves KIFF's confirm of that very draft; then tafs cloud
     /// installs it (the version goes live, the trial ends) and the sheet closes.
     #[allow(clippy::too_many_arguments)]
@@ -1537,22 +1644,12 @@ impl Opener {
         dialog: &adw::Dialog,
         over: &gtk::Button,
     ) {
-        let ask = adw::AlertDialog::new(Some(&l.install_title), Some(&l.install_body));
-        if let Some(d) = &read {
+        let card = read.as_ref().map(|d| {
             let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
             self.draw_card(&card, d);
-            let scroller = gtk::ScrolledWindow::new();
-            scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
-            scroller.set_propagate_natural_height(true);
-            scroller.set_max_content_height(360);
-            scroller.set_child(Some(&card));
-            ask.set_extra_child(Some(&scroller));
-        }
-        ask.add_response("cancel", &self.l("common.cancel"));
-        ask.add_response("install", &l.install);
-        ask.set_response_appearance("install", adw::ResponseAppearance::Suggested);
-        ask.set_default_response(Some("cancel"));
-        ask.set_close_response("cancel");
+            card
+        });
+        let ask = self.install_question(&l.install_title, &l.install_body, card);
         let (me, t, slot, dialog, over) = (
             self.clone(),
             t.clone(),
@@ -1900,15 +1997,16 @@ mod tests {
         );
         // The two others: a version's own Card, and a try's.
         assert_eq!(page.matches("Act::confirm_draft(").count(), 4);
-        assert_eq!(page.matches("draw_card(&card, ").count(), 5);
+        assert_eq!(page.matches("draw_card(&card, ").count(), 6);
         // Every sheet a version is signed on is drawn from a draft that says what's signed; what came of a yes is read as it is.
-        assert_eq!(page.matches(".sheet_draft(").count(), 4);
+        assert_eq!(page.matches(".sheet_draft(").count(), 5);
         assert_eq!(page.matches("me.draft(").count(), 0);
         assert_eq!(page.matches("self.draft(").count(), 2);
         // Without a key it's asked of the phone; a try, which no phone draws, isn't.
         let bar = page.split("    fn trial(").nth(1).unwrap();
         assert!(bar.contains("Some(_) => self.key_confirms() || self.asks_phone(),"));
-        assert_eq!(page.matches("self.asks_phone()").count(), 1);
+        // Asked for in two places: Install after a try, and Install of a version, made ready first (`ready_then`).
+        assert_eq!(page.matches("self.asks_phone()").count(), 2);
         assert!(!page.contains("me.asks_phone()"));
     }
 
@@ -1931,6 +2029,20 @@ mod tests {
         let install = install.split("\n    }\n").next().unwrap();
         assert_eq!(install.matches("crate::approval::refuse(").count(), 2);
         assert_eq!(install.matches("ask_phone::in_place_of(").count(), 2);
+        // Where the phone is asked, tafs cloud makes the version ready first, and its Card is read and asked about here.
+        let at = |what: &str| install.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(at("if self.asks_phone() {") < at("return self.ready_then("));
+        assert!(at("return self.ready_then(") < at("return call();"));
+        let ready = page.split("    fn ready_then(").nth(1).unwrap();
+        let ready = ready.split("\n    }\n").next().unwrap();
+        assert_eq!(ready.matches("call()").count(), 2);
+        let at = |what: &str| ready.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(at("versions::ready_path(") < at("me.sheet_draft(&id)"));
+        assert!(at("me.sheet_draft(&id)") < at("version.cant_go_live"));
+        assert!(at("version.cant_go_live") < at("return call();"));
+        assert!(at("me.draw_card(&card, d)") < at("if response == \"install\""));
+        // The card in Coach's chat showed it already; the list and Finish show it now.
+        assert_eq!(page.matches("&slot, None, Ends").count(), 1);
         let finish = page.split("fn finish(").nth(1).unwrap();
         let finish = finish.split("\n    }\n").next().unwrap();
         let at = |what: &str| finish.find(what).unwrap_or_else(|| panic!("no {what}"));

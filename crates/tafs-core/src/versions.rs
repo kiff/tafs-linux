@@ -248,6 +248,35 @@ pub fn switch_body() -> Vec<u8> {
     br#"{"redraft":false,"stop_blocking":false}"#.to_vec()
 }
 
+/// `ready`: a version made ready for its yes, as the session. Nothing begins by it and nothing is put in force; what would refuse
+/// the yes is said here, before anybody is called to a phone.
+pub fn ready_path(taf: &str, n: i64) -> String {
+    format!("/v1/tafs/{}/versions/{n}/ready", escaped(taf))
+}
+
+/// What a version that's ready has for its yes: KIFF's draft, whose lines are shown first, or its Card as it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ready {
+    Draft(String),
+    Unchanged,
+}
+
+/// `ready`'s answer (`{together, draft?, version?}`); none when it can't be read, a draft that isn't an id included, which is never
+/// taken for no change.
+pub fn read_ready(body: &[u8]) -> Option<Ready> {
+    #[derive(Deserialize)]
+    struct Answer {
+        #[serde(rename = "together")]
+        _together: bool,
+        draft: Option<String>,
+    }
+    match serde_json::from_slice::<Answer>(body).ok()?.draft {
+        None => Some(Ready::Unchanged),
+        Some(d) if d.trim().is_empty() => None,
+        Some(d) => Some(Ready::Draft(d)),
+    }
+}
+
 /// The switch's answer: the KIFF draft it waits on, or none (no Card changes); none at all when
 /// it can't be read.
 pub fn read_switch(body: &[u8]) -> Option<Option<String>> {
@@ -744,6 +773,7 @@ mod tests {
 
     #[test]
     fn a_switch_names_the_card_it_waits_on_or_none() {
+        assert_eq!(ready_path("t 1", 4), "/v1/tafs/t%201/versions/4/ready");
         assert_eq!(switch_path("t 1", 4), "/v1/tafs/t%201/versions/4/switch");
         assert_eq!(live_path("t 1", 4), "/v1/tafs/t%201/versions/4/live");
         assert_eq!(
@@ -869,6 +899,27 @@ mod tests {
         assert_eq!(cancel_switch_path("t 1"), "/v1/tafs/t%201/switching");
         for p in [trial_conversation_path("t1"), trial_messages_path("t1")] {
             assert!(!crate::signed::signed_at_cloud("POST", &p), "{p}");
+        }
+    }
+
+    /// What `readyForItsYes` answers at tafs cloud, and what isn't an answer of its.
+    #[test]
+    fn a_version_is_ready_with_its_draft_or_with_its_card_as_it_stands() {
+        let r = |s: &str| read_ready(s.as_bytes());
+        assert_eq!(
+            r(r#"{"together":true,"draft":"adr_1","version":"v7"}"#),
+            Some(Ready::Draft("adr_1".into()))
+        );
+        assert_eq!(r(r#"{"together":false}"#), Some(Ready::Unchanged));
+        for unread in [
+            "{}",
+            "[]",
+            "nope",
+            r#"{"together":true,"draft":" "}"#,
+            r#"{"together":true,"draft":7}"#,
+            r#"{"draft":"adr_1"}"#,
+        ] {
+            assert_eq!(r(unread), None, "{unread}");
         }
     }
 }
