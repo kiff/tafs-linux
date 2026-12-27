@@ -307,6 +307,8 @@ pub fn decline_button(
                     for n in &no.versions {
                         crate::ask_phone::take_back(&me.w, &version_act(&me.taf.id, *n));
                     }
+                    // Coach's card for it, which may stand behind the page this was pressed on, says so at once.
+                    crate::coach::said_no(&me.taf.id, &no);
                     done(no);
                 }
                 Err(why) => {
@@ -511,6 +513,13 @@ pub fn home_read() {
             }
         });
     }
+}
+
+/// What a screen reader adds to a button's words: the number of the version its row is of.
+fn of_version(b: &gtk::Widget, number: &gtk::Label) {
+    b.update_relation(&[gtk::accessible::Relation::DescribedBy(&[
+        number.upcast_ref()
+    ])]);
 }
 
 /// Whether a phone is asked, or was, in a box under `at`: `approval.` begins the name of each.
@@ -1156,6 +1165,8 @@ impl Opener {
             }
             let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             buttons.set_homogeneous(true);
+            // On a line of its own: three side by side are wider than Coach's panel.
+            let mut no: Option<gtk::Button> = None;
             match &row.offers {
                 Offers::None => {}
                 Offers::Resume(words) => {
@@ -1215,7 +1226,7 @@ impl Opener {
                                 }
                             });
                         });
-                        buttons.append(&decline_button(
+                        no = Some(decline_button(
                             &self.w,
                             self.taf.clone(),
                             row.n,
@@ -1229,13 +1240,15 @@ impl Opener {
             // Each says the same words on every row: a screen reader hears of which version.
             let mut b = buttons.first_child();
             while let Some(at) = b {
-                at.update_relation(&[gtk::accessible::Relation::DescribedBy(&[
-                    number.upcast_ref()
-                ])]);
                 b = at.next_sibling();
+                of_version(&at, &number);
             }
             if buttons.first_child().is_some() {
                 r.append(&buttons);
+            }
+            if let Some(no) = no {
+                of_version(no.upcast_ref(), &number);
+                r.append(&no);
             }
             p.append(&r);
         }
@@ -2328,16 +2341,22 @@ mod tests {
         assert_eq!(page.matches("versions::decline_path(").count(), 1);
         assert_eq!(coach.matches("crate::versions::decline_button(").count(), 1);
         assert_eq!(coach.matches("&decline(page, no, &slot)").count(), 2);
-        assert_eq!(page.matches("&decline_button(").count(), 1);
+        assert_eq!(page.matches("no = Some(decline_button(").count(), 1);
+        // Three side by side don't fit in Coach's panel, in any language.
+        let row = page.split("for row in &l.rows {").nth(1).unwrap();
+        assert!(row.contains("r.append(&no);") && !row.contains("buttons.append(&no"));
         let button = page.split("pub fn decline_button(").nth(1).unwrap();
         let button = button.split("\n}\n").next().unwrap();
         let at = |what: &str| button.find(what).unwrap_or_else(|| panic!("no {what}"));
         assert!(at("versions::read_declined(n, &body)") < at("ask_phone::take_back("));
-        assert!(at("ask_phone::take_back(") < at("done(no);"));
+        assert!(at("ask_phone::take_back(") < at("coach::said_no(&me.taf.id, &no);"));
+        assert!(at("coach::said_no(") < at("done(no);"));
         assert!(!button.contains("approve") && !button.contains("refuse("));
         // A read that fails after the no leaves what tafs cloud answered.
         assert!(page.contains("Read::Failed(_) => me.draw(&body, Read::Got(Box::new(was))),"));
-        assert!(coach.contains("v.declined(&said);"));
+        let told = coach.split("pub fn said_no(").nth(1).unwrap();
+        let told = told.split("\n}\n").next().unwrap();
+        assert!(told.find("v.declined(no);").unwrap() < told.find("page.draw();").unwrap());
     }
 
     /// Attack: a version that got its no on the phone keeps Install and Decline on a page that stands open here; or the look that
@@ -2376,10 +2395,10 @@ mod tests {
         let read = coach.split("pub fn home_read(").nth(1).unwrap();
         let read = read.split("\n}\n").next().unwrap();
         assert!(read.contains("versions_moved()") && read.contains("page.read_versions("));
-        let row = page
-            .split("Each says the same words on every row")
-            .nth(1)
-            .unwrap();
-        assert!(row.contains("Relation::DescribedBy(&["));
+        assert_eq!(
+            page.matches("of_version(").count(),
+            3,
+            "both ways, and what it is"
+        );
     }
 }

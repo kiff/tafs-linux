@@ -113,6 +113,19 @@ pub fn home_read(listed: Rc<Vec<Listed>>) {
     }
 }
 
+/// A version got its no here, on Coach's card or on its own page: Coach's card for it says so at once, with nothing read.
+pub fn said_no(taf: &str, no: &tafs_core::versions::Declined) {
+    let Some(page) = ON_SCREEN.with(|p| p.borrow().upgrade()) else {
+        return;
+    };
+    if let Some(v) = page.conv.borrow_mut().versions.get_mut(taf) {
+        v.declined(no);
+    }
+    if page.open() {
+        page.draw();
+    }
+}
+
 /// What a message that waits in a chat with Coach needs to go while that chat isn't on screen.
 struct Away {
     w: Rc<WordBook>,
@@ -4847,12 +4860,8 @@ fn decline(
     };
     let done = {
         let (page, taf) = (Rc::downgrade(page), no.taf.clone());
-        Rc::new(move |said: tafs_core::versions::Declined| {
+        Rc::new(move |_| {
             let Some(p) = page.upgrade() else { return };
-            if let Some(v) = p.conv.borrow_mut().versions.get_mut(&taf) {
-                v.declined(&said);
-            }
-            p.draw();
             let taf = taf.clone();
             glib::spawn_future_local(async move {
                 p.read_versions(vec![taf]).await;
@@ -5972,6 +5981,7 @@ fn result(page: &Rc<Page>, r: &ResultLines, open: &Rc<dyn Fn(Selection)>) -> gtk
     }
     if let Some(no) = &r.decline {
         let slot = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        slot.set_visible(false);
         p.append(&decline(page, no, &slot));
         p.append(&slot);
     }
