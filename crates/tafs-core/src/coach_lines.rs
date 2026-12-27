@@ -4626,6 +4626,12 @@ mod tests {
             Some(("taf-1".into(), 3))
         );
         assert!(waits.see_version.is_some());
+        // One that ran before waits for no answer: it can be looked at, and not turned down.
+        let ran = drawn(
+            r#","trials":[{"started":"2026-12-02T09:00:00Z","ended":"2026-12-02T10:00:00Z","why":"installed","calls":0,"held":0,"refused":0}]"#,
+        );
+        assert_eq!(ran.decline, None);
+        assert!(ran.see_version.is_some());
         let said_no = drawn(r#","declined":true,"declined_words":"Declined""#);
         assert_eq!((said_no.decline, said_no.see_version), (None, None));
         assert_eq!(said_no.lines, [("Declined".to_string(), Tone::Dim)]);
