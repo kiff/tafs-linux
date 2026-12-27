@@ -181,6 +181,7 @@ pub fn back_refused(error: &str) -> Outcome {
         other => Outcome::Failed(KiffError::Server {
             status: 400,
             message: other.to_string(),
+            words: None,
         }),
     }
 }

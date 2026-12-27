@@ -55,6 +55,8 @@ pub enum KiffError {
     Server {
         status: u16,
         message: String,
+        /// What it says to the person, in their language (`words`), where it writes any.
+        words: Option<String>,
     },
     /// It didn't reach KIFF (the iPad's `URLError`s that `transient` lists).
     Offline,
@@ -74,7 +76,12 @@ impl KiffError {
             KiffError::Server {
                 status: 403,
                 message,
+                ..
             } if message == "view_only" => w.line("approval.device_can_not_approve_phone"),
+            // Written for the person, in their language. `message` is for the code, in English, and never drawn.
+            KiffError::Server {
+                words: Some(said), ..
+            } => Ok(said.clone()),
             KiffError::Server { status, .. } => plain_words(w, *status),
             // Linux has no system line for it, as Windows: the iPad's offline line.
             KiffError::Offline => w.line("error.offline"),
@@ -119,7 +126,7 @@ pub trait Transport {
 }
 
 /// What a refusal says (`send`'s refusal branch): 401 is signed out; otherwise KIFF's `error`,
-/// or "KIFF answered 400" when it gave none.
+/// or "KIFF answered 400" when it gave none, and its `words` for the person.
 pub fn refusal(answer: &Answer, w: Option<&WordBook>) -> KiffError {
     if answer.status == 401 {
         return KiffError::Unauthorized;
@@ -140,9 +147,17 @@ pub fn refusal(answer: &Answer, w: Option<&WordBook>) -> KiffError {
         })
         .unwrap_or_else(|| format!("KIFF answered {}", answer.status))
     });
+    let words = fields
+        .as_ref()
+        .and_then(|f| f.get("words"))
+        .and_then(Value::as_str)
+        .map(crate::held::visible)
+        .map(|said| said.trim().to_string())
+        .filter(|said| crate::held::has_words(said));
     KiffError::Server {
         status: answer.status,
         message,
+        words,
     }
 }
 
@@ -229,6 +244,41 @@ pub fn is_kiff_link(link: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: "bad_request" or "The grant is not yours" on the screen of somebody who reads German, where KIFF wrote them a line.
+    #[test]
+    fn a_refusal_says_kiffs_words_and_never_its_code() {
+        let w = WordBook::load(&WordBook::default_root(), "de").unwrap();
+        let says = |status: u16, body: &str| {
+            let a = Answer {
+                status,
+                body: body.as_bytes().to_vec(),
+            };
+            refusal(&a, Some(&w)).words(&w).unwrap()
+        };
+        let said = r#"{"error":"not_yours","message":"The grant is not yours","words":" Das gehört jemand anderem. "}"#;
+        assert_eq!(says(400, said), "Das gehört jemand anderem.");
+        assert_eq!(says(409, said), "Das gehört jemand anderem.");
+        // None, or none that shows anything: the line for the status.
+        let changed = w.line("error.changed").unwrap();
+        for words in [
+            "",
+            r#","words":"""#,
+            ",\"words\":\"\u{200B} \"",
+            r#","words":{"line":"x"}"#,
+        ] {
+            let body =
+                format!(r#"{{"error":"not_yours","message":"The grant is not yours"{words}}}"#);
+            assert_eq!(says(409, &body), changed, "{body}");
+        }
+        assert_eq!(says(409, "<html>"), changed);
+        // Signed out is signed out, and this computer's own line stands before KIFF's.
+        assert_eq!(says(401, said), w.line("error.signed_out").unwrap());
+        assert_eq!(
+            says(403, r#"{"error":"view_only","words":"Nur ansehen."}"#),
+            w.line("approval.device_can_not_approve_phone").unwrap()
+        );
+    }
 
     #[test]
     fn this_computers_key_is_named_as_a_passkey_only_software_key() {

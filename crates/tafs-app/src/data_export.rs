@@ -699,6 +699,7 @@ mod tests {
         let server = |status| KiffError::Server {
             status,
             message: String::new(),
+            words: None,
         };
         assert!(refused(&KiffError::Unauthorized));
         assert!(refused(&server(401)));
@@ -752,6 +753,7 @@ mod tests {
             KiffError::Server {
                 status: 503,
                 message: String::new(),
+                words: None,
             },
         ] {
             let read = Read::Why(why(&w, &failed));

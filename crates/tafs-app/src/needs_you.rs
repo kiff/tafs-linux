@@ -852,7 +852,7 @@ fn sign_in_card(
     } else {
         "amber-edge"
     });
-    p.set_widget_name("needs-you.sign-in-need");
+    p.set_widget_name(&format!("needs-you.sign-in-need.{}", need.id()));
     if let Some(eyebrow) = &words.eyebrow {
         let e = crate::widgets::eyebrow(eyebrow, false);
         e.add_css_class(if need.stopped() {
@@ -1192,6 +1192,7 @@ fn held_mail(w: &WordBook, mail: &tafs_core::held_mail::HeldMail) -> gtk::Box {
 /// the card sits in that chat or its taf's page already.
 pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Box {
     let p = panel(true);
+    p.set_widget_name(&format!("held-call.{}", c.id));
     let face = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     if let Some((initial, color)) = &c.avatar {
@@ -1949,18 +1950,22 @@ mod tests {
             KiffError::Server {
                 status: 404,
                 message: "not_found".into(),
+                words: None,
             },
             KiffError::Server {
                 status: 403,
                 message: "forbidden".into(),
+                words: None,
             },
             KiffError::Server {
                 status: 502,
                 message: "KIFF answered 502".into(),
+                words: None,
             },
             KiffError::Server {
                 status: 429,
                 message: "busy".into(),
+                words: None,
             },
         ];
         for e in &errors {

@@ -849,6 +849,12 @@ pub fn build(
         let (select, now, stack) = (select.clone(), now.clone(), stack.clone());
         let (w, rows, finishes, selection) =
             (w.clone(), rows.clone(), finishes.clone(), selection.clone());
+        // The place being put back, and on which page: drawn again before it's there, that page has no place of its own yet.
+        type GoingBack = Option<(
+            gtk::glib::WeakRef<gtk::ScrolledWindow>,
+            crate::widgets::Reading,
+        )>;
+        let going_back: Rc<RefCell<GoingBack>> = Rc::default();
         let (side, list_now, icon_now, unreachable, screens) = (
             side.clone(),
             list_now.clone(),
@@ -911,18 +917,23 @@ pub fn build(
             crate::coach::home_read(at.screens.coach_listed.clone());
             let open = selection.borrow().clone();
             if let Some(open) = open.filter(|s| at.outdates(&was, s)) {
-                // Drawn again by itself, it stays where the person was reading.
-                let place = stack.visible_child().and_then(|p| scroller_in(&p));
-                let place = place.map_or(0.0, |s| s.vadjustment().value());
+                // Drawn again by itself, it stays where the person was reading; drawn twice in a row, where they were at the first.
+                let scroller = || stack.visible_child().and_then(|p| scroller_in(&p));
+                let place = scroller().map(|s| {
+                    going_back
+                        .take()
+                        .filter(|(page, _)| page.upgrade().as_ref() == Some(&s))
+                        .map_or_else(|| crate::widgets::reading_at(&s), |(_, place)| place)
+                });
                 selection.borrow_mut().take();
                 crate::brief::stay();
-                select(open);
-                if let Some(s) = stack.visible_child().and_then(|p| scroller_in(&p)) {
-                    // Once it's laid out: before, there's nothing to scroll.
-                    gtk::glib::timeout_add_local_once(
-                        std::time::Duration::from_millis(80),
-                        move || s.vadjustment().set_value(place),
-                    );
+                select(open.clone());
+                if let (Some(s), Some(place)) = (scroller(), place) {
+                    going_back.replace(Some((s.downgrade(), place.clone())));
+                    let going_back = going_back.clone();
+                    crate::widgets::read_on(&s, place, move || {
+                        going_back.take();
+                    });
                 }
             }
         })

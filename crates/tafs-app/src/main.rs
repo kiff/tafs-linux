@@ -1949,6 +1949,7 @@ impl App {
                         );
                     }
                     me.watch_holds(&cloud);
+                    me.watch_home();
                 }
                 Read::SignedOut => me.signed_out_by_kiff(),
                 Read::Unreachable(why) => me.unreachable_now(why, kept, view_only, generation),
@@ -2585,6 +2586,58 @@ impl App {
             receipts,
             receipt,
         }
+    }
+
+    /// While the window is seen, Home alone is asked for, less often while nothing changes (`follow::HOME`), and the whole account
+    /// is read again when it moved: nothing else tells an open window. As long as `watch_holds`, whose number ends both.
+    fn watch_home(self: &Rc<Self>) {
+        const TICK: std::time::Duration = std::time::Duration::from_secs(5);
+        let watch = self.held_watch.get();
+        let Some(token) = self.kept.borrow().as_ref().map(|k| k.token.clone()) else {
+            return;
+        };
+        let (me, languages) = (self.clone(), self.languages.clone());
+        glib::spawn_future_local(async move {
+            let mut looks = tafs_core::follow::home();
+            let mut hidden = false;
+            loop {
+                glib::timeout_future(TICK).await;
+                if me.held_watch.get() != watch {
+                    return;
+                }
+                if !chat::seen(me.window.upcast_ref()) {
+                    hidden = true;
+                    continue;
+                }
+                if std::mem::take(&mut hidden) {
+                    looks.seen_again();
+                }
+                // A read under way brings it.
+                if !looks.tick(TICK, None, glib::random_double()) || me.home_reading.get() {
+                    continue;
+                }
+                let (token, languages) = (token.clone(), languages.clone());
+                let read = gio::spawn_blocking(move || kiff::home(&token, &languages).ok())
+                    .await
+                    .ok()
+                    .flatten()
+                    .filter(|a| a.status == 200)
+                    .and_then(|a| Home::read(&a.body));
+                if me.held_watch.get() != watch {
+                    return;
+                }
+                // One that failed changes nothing.
+                let Some(home) = read else {
+                    looks.failed(glib::random_double());
+                    continue;
+                };
+                looks.read(&home, glib::random_double());
+                let moved = me.cloud.borrow().as_ref().is_some_and(|c| c.home != home);
+                if moved {
+                    me.home_moved();
+                }
+            }
+        });
     }
 
     /// While tafs runs, KIFF's held calls read once a minute, as Windows does (a computer gets no

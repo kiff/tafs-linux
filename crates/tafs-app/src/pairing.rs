@@ -230,12 +230,13 @@ fn failed_note(step: &Step, w: &WordBook, device: &str) -> Option<String> {
 
 /// Where a claim KIFF refused stops. KIFF answers 409 `already_paired` (or `key_registered`) when
 /// the claim's key is already one of the account's devices: that's said in words, alone
-/// (`pair.refused_key_registered`), and the next code makes a new key. Anything else is KIFF's
-/// reason inside `pair.failed`.
+/// (`pair.refused_key_registered`), and the next code makes a new key. Anything else says why
+/// inside `pair.failed`.
 fn claim_step(e: &KiffError, w: &WordBook) -> Step {
     if let KiffError::Server {
         status: 409,
         message,
+        ..
     } = e
     {
         if message == "already_paired" || message == "key_registered" {
@@ -248,13 +249,10 @@ fn claim_step(e: &KiffError, w: &WordBook) -> Step {
     Step::Failed(why(e, w))
 }
 
-/// Why a pairing didn't work, as `pair.failed` names it: KIFF's own code for a refusal, else the
-/// app's line for what happened.
+/// Why a pairing didn't work, as `pair.failed` names it: KIFF's words for the person, else the app's line for what happened.
+/// Never KIFF's own code.
 fn why(e: &KiffError, w: &WordBook) -> String {
-    let why = match e {
-        KiffError::Server { message, .. } => message.clone(),
-        other => other.words(w).unwrap_or_default(),
-    };
+    let why = e.words(w).unwrap_or_default();
     // `pair.failed` ends the sentence itself.
     why.trim_end_matches('.').to_string()
 }
@@ -971,6 +969,7 @@ mod tests {
                 let e = KiffError::Server {
                     status: 409,
                     message: code.into(),
+                    words: None,
                 };
                 let note = failed_note(&claim_step(&e, &w), &w, &device).unwrap();
                 assert_eq!(note, line, "{language}: {code} is its own line");
@@ -985,8 +984,11 @@ mod tests {
         let other = KiffError::Server {
             status: 409,
             message: "nonce_used".into(),
+            words: None,
         };
         let note = failed_note(&claim_step(&other, &w), &w, "this computer").unwrap();
-        assert!(note.contains("nonce_used"), "{note}");
+        let line = w.line("error.changed").unwrap();
+        assert!(note.contains(line.trim_end_matches('.')), "{note}");
+        assert!(!note.contains("nonce_used"), "{note}");
     }
 }

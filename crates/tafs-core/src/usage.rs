@@ -1150,6 +1150,7 @@ pub fn upgrade_line(w: &WordBook, e: &UpgradeError) -> Result<String, WordsError
         UpgradeError::Refused { status, code, .. } => KiffError::Server {
             status: *status,
             message: code.clone(),
+            words: None,
         }
         .words(w)?,
         UpgradeError::Failed(e) => e.words(w)?,
