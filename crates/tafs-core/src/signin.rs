@@ -132,11 +132,15 @@ pub fn refusal(answer: &Answer, w: Option<&WordBook>) -> KiffError {
         return KiffError::Unauthorized;
     }
     let fields: Option<Value> = serde_json::from_slice(&answer.body).ok();
-    let error = fields
-        .as_ref()
-        .and_then(|f| f.get("error"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let said = |key: &str| {
+        let f = fields.as_ref()?;
+        f.get(key)?.as_str().map(str::to_string)
+    };
+    // KIFF names a refusal in `error`. tafs cloud writes a sentence there and names it in `code`: "this computer can't" is no
+    // question of its person's role.
+    let error = said("code")
+        .filter(|code| code == "view_only")
+        .or_else(|| said("error"));
     let message = error.unwrap_or_else(|| {
         w.and_then(|w| {
             w.get(
@@ -274,10 +278,18 @@ mod tests {
         assert_eq!(says(409, "<html>"), changed);
         // Signed out is signed out, and this computer's own line stands before KIFF's.
         assert_eq!(says(401, said), w.line("error.signed_out").unwrap());
-        assert_eq!(
-            says(403, r#"{"error":"view_only","words":"Nur ansehen."}"#),
-            w.line("approval.device_can_not_approve_phone").unwrap()
-        );
+        for view_only in [
+            r#"{"error":"view_only","words":"Nur ansehen."}"#,
+            r#"{"error":"This device only views.","code":"view_only"}"#,
+        ] {
+            assert_eq!(
+                says(403, view_only),
+                w.line("approval.device_can_not_approve_phone").unwrap(),
+                "{view_only}"
+            );
+        }
+        let role = r#"{"error":"not yours","code":"no_access"}"#;
+        assert_eq!(says(403, role), w.line("error.not_allowed").unwrap());
     }
 
     #[test]
