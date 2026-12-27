@@ -1,0 +1,159 @@
+{
+  "actions": [
+    {
+      "action": "read_charge",
+      "tool": "read_charge"
+    },
+    {
+      "action": "post_message",
+      "tool": "post_message"
+    }
+  ],
+  "agent_id": "rae",
+  "card_title": "Rae's Card",
+  "cards": [
+    {
+      "aggregates": [
+        {
+          "limit": 1,
+          "quantity": "count",
+          "quantity_of": {
+            "kind": "count"
+          },
+          "window": "rolling_7d"
+        }
+      ],
+      "domain": "gateway",
+      "grants": [
+        {
+          "action": "post_message",
+          "gate": "none",
+          "kind_choices": [
+            "write",
+            "irreversible",
+            "delete"
+          ],
+          "kind_floor": "write",
+          "kind_known": true,
+          "title": "post message",
+          "tool_class": "write"
+        }
+      ],
+      "hold_expiry": "24h",
+      "id": "card-746cfbb5373aa567-1",
+      "lines": [
+        "post message",
+        "1 call in any 7 days, then it asks you",
+        "If you don't answer within 1 day, nothing is done."
+      ],
+      "location": "UTC",
+      "on_exceed": "owner",
+      "subject": "rae"
+    }
+  ],
+  "category_lines": [
+    {
+      "apps": [
+        "Slack"
+      ],
+      "category": "change",
+      "group": "goes_ahead",
+      "words": "Add or change something in Slack: goes ahead"
+    },
+    {
+      "category": "limit",
+      "group": "goes_ahead",
+      "words": "1 call in any 7 days, then it asks you"
+    },
+    {
+      "category": "limit",
+      "group": "asks_first",
+      "words": "If you don't answer within 1 day, nothing is done."
+    },
+    {
+      "category": "as_before",
+      "group": "goes_ahead",
+      "words": "Stripe: as before"
+    },
+    {
+      "category": "unclear",
+      "folded": true,
+      "group": "cant",
+      "words": "If it can't tell what a step would do, it doesn't do it."
+    },
+    {
+      "category": "closed",
+      "group": "cant",
+      "words": "It can't send, change or share anything else."
+    }
+  ],
+  "confirm_key": "critical",
+  "created_at": "2026-10-14T12:00:00Z",
+  "created_by": "alice",
+  "expires_at": "2026-10-15T12:00:00Z",
+  "holds": [
+    {
+      "action": "post_message",
+      "ceiling": false,
+      "each_call": "runs",
+      "limits": [
+        {
+          "most": 1,
+          "of": "count",
+          "past": "asks",
+          "wait_seconds": 86400,
+          "window": "rolling_7d"
+        }
+      ],
+      "opens": [],
+      "wait_seconds": 86400
+    },
+    {
+      "action": "read_charge",
+      "ceiling": true,
+      "each_call": "runs",
+      "limits": [],
+      "opens": [],
+      "wait_seconds": 86400
+    }
+  ],
+  "id": "drf_01M4X4H7G0DXRGTYE8MV7VVGMN",
+  "label": "Rae",
+  "review_url": "/agent-drafts/drf_01M4X4H7G0DXRGTYE8MV7VVGMN",
+  "revision": true,
+  "rules": [
+    {
+      "each_call": "runs",
+      "tool": "read_charge"
+    },
+    {
+      "each_call": "runs",
+      "limits": [
+        {
+          "most": 1,
+          "of": "count",
+          "past": "asks",
+          "window": "rolling_7d"
+        }
+      ],
+      "tool": "post_message"
+    }
+  ],
+  "rules_digest": "802bdd1790966b73e5327e7ac39aa0b86464c3e999fdfe9ab86907e8113aedfb",
+  "status": "draft",
+  "suggested": [],
+  "terms": {
+    "card-746cfbb5373aa567-1": [
+      "1 call in any 7 days, then it asks you",
+      "If you don't answer within 1 day, nothing is done."
+    ]
+  },
+  "version": "265801d5482a67ca02874886f3b51171b09e9de3cf65df74cba9e98ca9c0d648",
+  "widens": [
+    {
+      "card": "card-746cfbb5373aa567-1",
+      "kind": "new_card",
+      "words": "Adds a Card beside the ones its holder already has"
+    }
+  ]
+}

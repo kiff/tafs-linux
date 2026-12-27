@@ -243,13 +243,8 @@ pub struct AgentDraft {
     pub served_title: Option<String>,
     /// The Cards it retires, by id.
     pub retires: Option<Vec<String>>,
-    /// Those Cards' terms in force, in the same order: what stops with this draft. None for one that came without them: KIFF
-    /// couldn't read it, or no longer finds it.
-    pub retired: Vec<Option<DraftCard>>,
     /// The held call it was made from (`allow-draft`), when KIFF says.
     pub from_hold: Option<String>,
-    /// A Card it retires was sent without its terms, or without KIFF's lines for them (`words_missing`).
-    pub retires_unworded: bool,
     /// What its owner reads, by category (KIFF's `category_lines` on the draft, design/card-lines.md;
     /// a top-level `lines` is no longer read, as KIFF no longer sends it): each
     /// line's group, category and served words. Empty from a draft with none, or none that reads:
@@ -329,8 +324,6 @@ pub enum CardShown {
     },
     /// Issued again as it is.
     Unchanged(Vec<String>),
-    /// A Card in force that goes: what it allows stops.
-    Removes(Vec<String>),
 }
 
 /// What stands over a draft's lines (`AgentDraft::heading`). One that quotes the job is drawn as it's written, never in capitals.
@@ -462,14 +455,47 @@ impl AgentDraft {
             || self.job.is_some()
     }
 
-    /// A Card, the Card in force it revises, or a Card it retires, with terms (`DraftCard::has_terms`) sent without
+    /// Something in force goes with this draft, and no line of KIFF's says what: a Card it retires has no line of its own here, since
+    /// a limit that goes takes its Card along while the tool stays. KIFF's lines (`may_do`) are kept whole or not at all, so one in a
+    /// form this app doesn't know leaves none. KIFF sends them until the yes is given, and one that's signed is asked for no more.
+    pub fn goes_unsaid(&self) -> bool {
+        !self.signed()
+            && self.may_do.is_empty()
+            && self.retires.as_ref().is_some_and(|r| !r.is_empty())
+    }
+
+    /// Why its sheet can't take a yes here: KIFF sent no words for a Card, it doesn't say what goes, or not one line of it would be
+    /// drawn, whatever the reason. The last two are said with where it can be answered. None for one whose sheet says what's signed,
+    /// and for one that's signed already.
+    pub fn no_yes_here(&self, w: &WordBook) -> Result<Option<String>, WordsError> {
+        let drawn = |lines: &[String]| lines.iter().any(|l| crate::held::has_words(l));
+        let blank = || -> Result<bool, WordsError> {
+            Ok(self.may_do.is_empty()
+                && self.job.is_none()
+                && !self.shown(w)?.iter().any(|c| match c {
+                    CardShown::New(lines) | CardShown::Unchanged(lines) => drawn(lines),
+                    CardShown::Changes { now, after } => drawn(now) || drawn(after),
+                }))
+        };
+        Ok(if self.signed() {
+            None
+        } else if self.goes_unsaid() || blank()? {
+            Some(w.line("coach.card_other_device")?)
+        } else if self.words_missing() {
+            Some(w.line("approval.card_words_missing")?)
+        } else {
+            None
+        })
+    }
+
+    /// A Card, or the Card in force it revises, with terms (`DraftCard::has_terms`) sent without
     /// KIFF's lines. This app words no Card's terms itself, so such a draft is never drawn (`DraftCard::lines` says
     /// the words are missing instead) or signed (`Act::confirm_draft`, `Act::allow_from_now_on`).
     pub fn words_missing(&self) -> bool {
         let cards = self.cards.as_deref().unwrap_or_default();
         // A job is signed with the draft: one that can't be shown is words missing from what's signed.
         self.job.is_some() && self.title_with_job().is_none()
-            || self.retires_unworded
+            || self.goes_unsaid()
             || cards.iter().any(|c| c.unworded())
             || cards
                 .iter()
@@ -624,27 +650,15 @@ impl AgentDraft {
         text_if(o, "claim_secret")?;
         array_if(o, "card_ids", strings)?;
         let from_hold = text_if(o, "from_hold")?;
-        // `array_if` takes an `Fn`, so the flag is a `Cell` set from inside it.
-        let retires_unworded = std::cell::Cell::new(false);
-        let retired = std::cell::RefCell::new(Vec::new());
         let retires = array_if(o, "retires", |r| {
             let r = object(r)?;
-            let id = text(r, "id")?;
-            let now = match field(r, "current") {
-                Some(c) => Some(terms(object(c)?)?),
-                None => None,
-            };
-            // What goes has to be said: with no terms, or none of KIFF's words for them, nobody can read what they'd lose.
-            if now.as_ref().is_none_or(DraftCard::unworded) {
-                retires_unworded.set(true);
+            if let Some(c) = field(r, "current") {
+                terms(object(c)?)?;
             }
-            retired.borrow_mut().push(now);
-            Ok(id)
+            text(r, "id")
         })?;
         Ok(AgentDraft {
             retires,
-            retired: retired.into_inner(),
-            retires_unworded: retires_unworded.get(),
             from_hold,
             id: text(o, "id")?,
             agent_id: text(o, "agent_id")?,
@@ -739,12 +753,6 @@ impl AgentDraft {
                     }
                 }
             }
-        }
-        for card in &self.retired {
-            all.push(CardShown::Removes(match card {
-                Some(card) => card.lines(w)?,
-                None => vec![w.line("approval.card_words_missing")?],
-            }));
         }
         Ok(all)
     }
@@ -990,13 +998,6 @@ mod tests {
             "the Card in force it revises, unworded"
         );
         assert!(!read("[]").words_missing());
-        let retired = r#"{"id":"d","agent_id":"a","status":"draft","version":"v1","cards":[],"retires":[{"id":"m9","current":{"grants":[{"action":"list"}]}}]}"#;
-        assert!(
-            AgentDraft::read(retired.as_bytes())
-                .unwrap()
-                .words_missing(),
-            "a Card it retires"
-        );
         // Drawn, it says KIFF's words are missing, never this app's own lines.
         let w = words("en");
         let said = w.line("approval.card_words_missing").unwrap();
@@ -1127,9 +1128,9 @@ mod tests {
         }
     }
 
-    /// What changes and what goes are said, and not only what will be: the owner of a version reads what their taf loses by it.
+    /// What changes is said, and not only what will be. What goes has no Card's lines: those say it of the whole Card, tool and all.
     #[test]
-    fn a_draft_says_what_changes_and_what_goes() {
+    fn a_drafts_own_cards_say_what_changes() {
         let w = words("en");
         let card = |lines: &str, more: &str| {
             format!(
@@ -1173,24 +1174,76 @@ mod tests {
                     after: lines(&["Finds an email"]),
                 },
                 CardShown::Unchanged(lines(&["Finds an email", "Opens a file"])),
-                CardShown::Removes(lines(&["Sends an email"])),
-                // One that KIFF sends by its id alone goes too: it's said, and never left out.
-                CardShown::Removes(vec![w.line("approval.card_words_missing").unwrap()]),
             ]
         );
-        assert!(d.words_missing(), "nobody can read what they'd lose by m3");
         assert_eq!(d.retires.as_ref().unwrap().len(), 2);
-        // A Card that goes with no words of KIFF's says that they're missing, and the draft is never asked for.
-        let bare = draft(
-            &[],
-            r#"{"id":"m2","current":{"grants":[{"action":"x__send","title":"Send"}]}}"#,
-        );
+        assert!(d.words_missing(), "nobody can read what they'd lose");
+    }
+
+    /// Attack: a change that only takes something away has no Card at all, so its sheet stands empty and takes a yes; or it says that
+    /// the taf can't do a thing any more of which only the limit goes. KIFF's own answers, made by its test of these lines.
+    #[test]
+    fn what_a_version_takes_away_is_said_by_kiff_or_nobody_is_asked() {
+        let w = words("en");
+        let body = |name: &str| {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/version-sheet");
+            std::fs::read_to_string(format!("{dir}/{name}.json")).unwrap()
+        };
+        let read = |body: &str| AgentDraft::read(body.as_bytes()).unwrap();
+        let said = |d: &AgentDraft| -> Vec<String> {
+            crate::coach_lines::may_do_shown(&w, &d.may_do)
+                .unwrap()
+                .map(|m| m.groups.into_iter().flat_map(|g| g.lines).map(|l| l.words))
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        let goes = body("a-figure-for-each-goes");
+        let d = read(&goes);
+        assert_eq!(d.cards.as_deref(), Some(&[][..]));
         assert_eq!(
-            bare.shown(&w).unwrap(),
-            [CardShown::Removes(vec![w
-                .line("approval.card_words_missing")
-                .unwrap()])]
+            said(&d),
+            ["No longer: refund charge: up to €80 each; more asks you first"]
         );
-        assert!(bare.words_missing());
+        assert!(d.shown(&w).unwrap().is_empty());
+        assert!(crate::signed::Act::confirm_draft(&d, false).is_some());
+        let dropped = said(&read(&body("a-tool-with-a-limit-the-look-dropped")));
+        assert!(dropped.contains(&"No longer: read charge".to_string()));
+        let kept = said(&read(&body("a-tool-with-a-limit-the-look-kept")));
+        assert!(kept.contains(&"Stripe: as before".to_string()));
+        // A kind of line that KIFF writes one day and this app doesn't know: none is kept, and there's no yes to that.
+        let newer = goes.replace("\"goes_ahead\"", "\"goes_sideways\"");
+        assert_ne!(newer, goes);
+        for trial in [true, false] {
+            assert!(crate::signed::Act::confirm_draft(&read(&newer), trial).is_none());
+        }
+        let elsewhere = Some(w.line("coach.card_other_device").unwrap());
+        assert_eq!(read(&newer).no_yes_here(&w).unwrap(), elsewhere);
+        assert_eq!(d.no_yes_here(&w).unwrap(), None);
+        // One of which nothing at all would be drawn, whatever the reason; and one with a line of its Card's.
+        let of = |cards: &str| {
+            read(&format!(
+                r#"{{"id":"d","agent_id":"a","status":"draft","version":"v","cards":{cards}}}"#
+            ))
+        };
+        for blank in [
+            "[]",
+            r#"[{"id":"c"}]"#,
+            r#"[{"id":"c","lines":["\u200B"]}]"#,
+        ] {
+            assert_eq!(of(blank).no_yes_here(&w).unwrap(), elsewhere, "{blank}");
+        }
+        let worded = r#"[{"lines":["Read charges"],"grants":[{"action":"x","title":"x"}]}]"#;
+        assert_eq!(of(worded).no_yes_here(&w).unwrap(), None);
+        let unworded = r#"[{"grants":[{"action":"x","title":"x"}]}]"#;
+        assert_eq!(
+            of(unworded).no_yes_here(&w).unwrap(),
+            Some(w.line("approval.card_words_missing").unwrap())
+        );
+        // Signed already, it has no lines any more: what's left to do goes on.
+        let signed = newer.replace("\"status\": \"draft\"", "\"status\": \"confirmed\"");
+        assert_ne!(signed, newer);
+        assert!(!read(&signed).words_missing());
+        assert_eq!(read(&signed).no_yes_here(&w).unwrap(), None);
     }
 }

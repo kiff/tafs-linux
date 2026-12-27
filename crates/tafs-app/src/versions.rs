@@ -447,6 +447,16 @@ impl Opener {
         .unwrap_or_else(|_| Err(String::new()))
     }
 
+    /// The draft a version's sheet is drawn from, where it's tried or installed: one whose sheet wouldn't say what's signed is none,
+    /// with why (`AgentDraft::no_yes_here`), so there's nothing to press.
+    async fn sheet_draft(&self, id: &str) -> Result<tafs_core::drafts::AgentDraft, String> {
+        let d = self.draft(id).await?;
+        match d.no_yes_here(&self.w) {
+            Ok(None) => Ok(d),
+            why => Err(why.ok().flatten().unwrap_or_default()),
+        }
+    }
+
     /// Whether this computer's security key approves a trial Card's confirm here.
     fn key_confirms(&self) -> bool {
         let kept = crate::store::load(chrono::Utc::now().timestamp());
@@ -739,6 +749,15 @@ impl Opener {
             Ok(said) if said.quotes_job => into.append(&crate::widgets::card_heading(&said)),
             _ => into.append(&eyebrow(&self.l("card.its_card"), false)),
         }
+        // KIFF's lines, what the change takes away and what stays among them, as Coach's card has them. Only where KIFF gave none,
+        // each Card by its own; and what goes has no Card to say it.
+        if let Ok(Some(m)) = tafs_core::coach_lines::may_do_shown(&self.w, &draft.may_do) {
+            into.append(&crate::coach::may_do_section(&m));
+            if m.details.is_some() {
+                into.append(&crate::coach::may_do_details(&self.w, &draft.id, &m, None));
+            }
+            return;
+        }
         for shown in draft.shown(&self.w).unwrap_or_default() {
             let p = panel(false);
             let head = |key: &str| p.append(&eyebrow(&self.l(key), false));
@@ -763,25 +782,6 @@ impl Opener {
                 CardShown::Unchanged(lines) => {
                     head("version.unchanged");
                     say(lines, 400, "tafs-soft");
-                }
-                CardShown::Removes(lines) => {
-                    head("version.removes_card");
-                    for line in lines {
-                        let gone = text(line, 14, 400, &["tafs-soft"]);
-                        let struck = gtk::pango::AttrList::new();
-                        if let Some(was) = gone.attributes() {
-                            was.attributes().into_iter().for_each(|a| struck.insert(a));
-                        }
-                        struck.insert(gtk::pango::AttrInt::new_strikethrough(true));
-                        gone.set_attributes(Some(&struck));
-                        p.append(&gone);
-                    }
-                    p.append(&text(
-                        &self.l("version.cant_any_more"),
-                        12,
-                        400,
-                        &["tafs-dim"],
-                    ));
                 }
             }
             into.append(&p);
@@ -1067,7 +1067,7 @@ impl Opener {
             body.clone(),
         );
         glib::spawn_future_local(async move {
-            let why = match me.draft(&id).await {
+            let why = match me.sheet_draft(&id).await {
                 Ok(d) => match Act::confirm_draft(&d, false) {
                     Some(act) => {
                         me.draw_card(&card, &d);
@@ -1216,7 +1216,7 @@ impl Opener {
                     .await
                 {
                     Ok(body) => match versions::read_try(&body) {
-                        Some(versions::Tried::Draft(id)) => me.draft(&id).await,
+                        Some(versions::Tried::Draft(id)) => me.sheet_draft(&id).await,
                         Some(versions::Tried::Cardless(words)) => {
                             while let Some(c) = card.first_child() {
                                 card.remove(&c);
@@ -1344,7 +1344,7 @@ impl Opener {
                 };
                 error.set_visible(false);
                 // What the owner read is what the key approves: changed since, read it again.
-                let now = match me.draft(&was.id).await {
+                let now = match me.sheet_draft(&was.id).await {
                     Ok(d) => d,
                     Err(why) => {
                         error.set_label(
@@ -1501,7 +1501,7 @@ impl Opener {
             over.clone(),
         );
         glib::spawn_future_local(async move {
-            let read = me.draft(&draft).await;
+            let read = me.sheet_draft(&draft).await;
             b.set_sensitive(true);
             while let Some(said) = slot.first_child() {
                 slot.remove(&said);
@@ -1901,6 +1901,10 @@ mod tests {
         // The two others: a version's own Card, and a try's.
         assert_eq!(page.matches("Act::confirm_draft(").count(), 4);
         assert_eq!(page.matches("draw_card(&card, ").count(), 5);
+        // Every sheet a version is signed on is drawn from a draft that says what's signed; what came of a yes is read as it is.
+        assert_eq!(page.matches(".sheet_draft(").count(), 4);
+        assert_eq!(page.matches("me.draft(").count(), 0);
+        assert_eq!(page.matches("self.draft(").count(), 2);
         // Without a key it's asked of the phone; a try, which no phone draws, isn't.
         let bar = page.split("    fn trial(").nth(1).unwrap();
         assert!(bar.contains("Some(_) => self.key_confirms() || self.asks_phone(),"));
