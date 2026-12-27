@@ -931,8 +931,10 @@ pub fn build(
                 if let (Some(s), Some(place)) = (scroller(), place) {
                     going_back.replace(Some((s.downgrade(), place.clone())));
                     let going_back = going_back.clone();
+                    let page = s.downgrade();
                     crate::widgets::read_on(&s, place, move || {
-                        going_back.take();
+                        // Its own, and not a newer page's.
+                        going_back.borrow_mut().take_if(|(of, _)| *of == page);
                     });
                 }
             }

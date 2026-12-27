@@ -4895,7 +4895,8 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
                 // What KIFF folds, and the tools by kind where it knows every one, on the same card before the yes.
                 let by_kind = kinds.as_ref().filter(|k| k.all_known());
                 if m.details.is_some() || by_kind.is_some() {
-                    section.append(&may_do_details(page, draft, m, by_kind));
+                    let by_kind = by_kind.map(|k| kinds_section(page, draft, k));
+                    section.append(&may_do_details(&page.w, draft, m, by_kind));
                 }
                 if next_words.is_some() {
                     section.set_opacity(0.6);
@@ -5034,7 +5035,7 @@ fn coach_line(w: &WordBook, c: &tafs_core::drafts::CoachOffer) -> gtk::Widget {
 /// design/card-lines.md), drawn by design/card-lines-apple-mockup's frames: the groups in order,
 /// each only with a line, its dot and title in its tone; each line in KIFF's words. Every word is
 /// KIFF's or the shared words.
-fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Box {
+pub(crate) fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Box {
     use tafs_core::drafts::MayDoGroup;
     let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
     v.set_widget_name("approval.may-do");
@@ -5072,18 +5073,15 @@ fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Box {
 }
 
 /// Details of what a taf may do: the lines KIFF folds, word for word, then the tools by kind.
-fn may_do_details(
-    page: &Rc<Page>,
+pub(crate) fn may_do_details(
+    w: &WordBook,
     draft: &str,
     m: &tafs_core::coach_lines::MayDoShown,
-    by_kind: Option<&tafs_core::tool_kinds::KindLines>,
+    by_kind: Option<gtk::Widget>,
 ) -> gtk::Widget {
     let (label, lines) = match &m.details {
         Some((label, lines)) => (label.clone(), lines.as_slice()),
-        None => (
-            page.w.line("common.details").unwrap_or_default(),
-            [].as_slice(),
-        ),
+        None => (w.line("common.details").unwrap_or_default(), [].as_slice()),
     };
     let inside = gtk::Box::new(gtk::Orientation::Vertical, 6);
     inside.set_margin_top(6);
@@ -5091,7 +5089,7 @@ fn may_do_details(
         inside.append(&text(line, 13, 400, &["tafs-soft"]));
     }
     if let Some(k) = by_kind {
-        inside.append(&kinds_section(page, draft, k));
+        inside.append(&k);
     }
     let e = crate::widgets::kept_fold(&format!("may-do.{draft}"), &label);
     e.set_widget_name("may-do.details");
