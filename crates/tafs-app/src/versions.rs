@@ -16,7 +16,7 @@
 //! Without a key two stand disabled and say why (`ApprovalNotice`), since no phone draws them yet: Start trying, and the Install
 //! of a trial with no Card of its own. Cancelling a switch, and chatting with the trial, are sent.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -164,6 +164,8 @@ pub fn push(w: Rc<WordBook>, taf: VersionsTaf, nav: &adw::NavigationView) -> boo
         source,
         taf,
         agreed: RefCell::default(),
+        shown: RefCell::default(),
+        pressed: Cell::new(false),
     });
     let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
     me.fill(&body);
@@ -213,6 +215,8 @@ pub fn yes_on_card(
         source,
         taf,
         agreed: RefCell::default(),
+        shown: RefCell::default(),
+        pressed: Cell::new(false),
     });
     b.set_sensitive(false);
     let (b, slot) = (b.clone(), slot.clone());
@@ -279,6 +283,8 @@ pub fn decline_button(
             source,
             taf: taf.clone(),
             agreed: RefCell::default(),
+            shown: RefCell::default(),
+            pressed: Cell::new(false),
         };
         while let Some(c) = slot.first_child() {
             slot.remove(&c);
@@ -363,6 +369,8 @@ pub fn link(w: Rc<WordBook>, taf: VersionsTaf) -> gtk::Box {
             source: source.clone(),
             taf: taf.clone(),
             agreed: RefCell::default(),
+            shown: RefCell::default(),
+            pressed: Cell::new(false),
         });
         LINK.with(|l| *l.borrow_mut() = Some((taf.id.clone(), row2.downgrade())));
         let Some((b, r)) = open.draw_link(&row2, &state, trial.as_ref()) else {
@@ -443,6 +451,8 @@ pub fn changes_row(
         source,
         taf: taf.clone(),
         agreed: RefCell::default(),
+        shown: RefCell::default(),
+        pressed: Cell::new(false),
     });
     b.connect_clicked(move |b| open.versions(b));
     let id = taf.id.clone();
@@ -467,12 +477,70 @@ struct Opener {
     taf: VersionsTaf,
     /// The draft a version's yes was given under, from that yes to the next drawing of its page and no longer (`draw`).
     agreed: RefCell<Option<versions::Agreed>>,
+    /// The versions as its page shows them now, to see whether a later look brings anything else (`look_again`).
+    shown: RefCell<Option<(VersionState, Option<OpenTrial>)>>,
+    /// Install was pressed, and its question isn't there yet.
+    pressed: Cell<bool>,
+}
+
+thread_local! {
+    /// The versions' pages that are open, each with what fills it.
+    static PAGES: RefCell<Vec<(glib::WeakRef<gtk::Box>, Rc<Opener>)>> = const { RefCell::new(vec![]) };
+}
+
+/// Home was read again, as it is once anything of the account's moved: a version that got its no, or was installed, on another
+/// device takes its buttons from a page that stands open. Drawn anew only where the versions are others than it shows.
+pub fn home_read() {
+    let pages = PAGES.with(|p| {
+        p.borrow_mut().retain(|(body, _)| body.upgrade().is_some());
+        p.borrow().clone()
+    });
+    for (body, me) in pages {
+        let Some(body) = body.upgrade().filter(|b| b.is_mapped()) else {
+            continue;
+        };
+        glib::spawn_future_local(async move {
+            if me.in_hand(&body) {
+                return;
+            }
+            if let Read::Got(now) = read(&me.w, &me.source, &me.taf.id).await {
+                let same = me.shown.borrow().as_ref() == Some(&*now);
+                if !same && !me.in_hand(&body) {
+                    me.draw(&body, Read::Got(now));
+                }
+            }
+        });
+    }
+}
+
+/// Whether a phone is asked, or was, in a box under `at`: `approval.` begins the name of each.
+fn asks_a_phone(at: &gtk::Widget) -> bool {
+    let mut child = at.first_child();
+    while let Some(c) = child {
+        if c.widget_name().starts_with("approval.") || asks_a_phone(&c) {
+            return true;
+        }
+        child = c.next_sibling();
+    }
+    false
 }
 
 /// The draft a trial's Card is, as read here: tafs cloud's id for it and KIFF's draft.
 type Shown = Rc<RefCell<Option<tafs_core::drafts::AgentDraft>>>;
 
 impl Opener {
+    /// Somebody is in the middle of something on this page: a question stands over it, Install was just pressed, or a phone is
+    /// asked. What comes of that draws the page itself.
+    fn in_hand(&self, body: &gtk::Box) -> bool {
+        self.pressed.get()
+            || self.agreed.borrow().is_some()
+            || body
+                .root()
+                .and_then(|r| r.downcast::<adw::ApplicationWindow>().ok())
+                .is_some_and(|w| w.visible_dialog().is_some())
+            || asks_a_phone(body.upcast_ref())
+    }
+
     fn l(&self, key: &str) -> String {
         self.w.line(key).unwrap_or_default()
     }
@@ -963,6 +1031,12 @@ impl Opener {
         }
         match read {
             Read::Got(got) => {
+                *self.shown.borrow_mut() = Some((*got).clone());
+                PAGES.with(|p| {
+                    let mut p = p.borrow_mut();
+                    p.retain(|(b, _)| b.upgrade().is_some_and(|b| b != *body));
+                    p.push((body.downgrade(), self.clone()));
+                });
                 self.panel(body, &got.0, got.1.as_ref(), agreed);
                 let link = LINK.with(|l| {
                     let l = l.borrow();
@@ -1065,7 +1139,8 @@ impl Opener {
             let r = gtk::Box::new(gtk::Orientation::Vertical, 6);
             r.set_widget_name(&format!("version.{}", row.n));
             let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            head.append(&text(&row.number, 15, 600, &["tafs-ink"]));
+            let number = text(&row.number, 15, 600, &["tafs-ink"]);
+            head.append(&number);
             if let Some(live) = &row.live {
                 head.append(&tag(live, "ok"));
             } else if let Some(trying) = &row.trying {
@@ -1150,6 +1225,14 @@ impl Opener {
                         ));
                     }
                 }
+            }
+            // Each says the same words on every row: a screen reader hears of which version.
+            let mut b = buttons.first_child();
+            while let Some(at) = b {
+                at.update_relation(&[gtk::accessible::Relation::DescribedBy(&[
+                    number.upcast_ref()
+                ])]);
+                b = at.next_sibling();
             }
             if buttons.first_child().is_some() {
                 r.append(&buttons);
@@ -1712,6 +1795,7 @@ impl Opener {
             slot.remove(&c);
         }
         b.set_sensitive(false);
+        self.pressed.set(true);
         let (me, b, slot) = (self.clone(), b.clone(), slot.clone());
         glib::spawn_future_local(async move {
             let ready = match me
@@ -1734,6 +1818,7 @@ impl Opener {
                 Ok(None) => Ok(None),
             };
             b.set_sensitive(true);
+            me.pressed.set(false);
             let draft = match made {
                 Ok(d) => d,
                 Err(why) => {
@@ -2253,5 +2338,48 @@ mod tests {
         // A read that fails after the no leaves what tafs cloud answered.
         assert!(page.contains("Read::Failed(_) => me.draw(&body, Read::Got(Box::new(was))),"));
         assert!(coach.contains("v.declined(&said);"));
+    }
+
+    /// Attack: a version that got its no on the phone keeps Install and Decline on a page that stands open here; or the look that
+    /// takes them away does so under somebody's question, or while their phone is asked.
+    #[test]
+    fn an_open_page_looks_again_once_home_was_read() {
+        let page = include_str!("versions.rs")
+            .split("mod tests")
+            .next()
+            .unwrap();
+        let (coach, shell) = (include_str!("coach.rs"), include_str!("shell.rs"));
+        assert_eq!(shell.matches("crate::versions::home_read();").count(), 1);
+        assert_eq!(shell.matches("crate::coach::home_read(").count(), 1);
+        let look = page.split("pub fn home_read()").nth(1).unwrap();
+        let look = look.split("\n}\n").next().unwrap();
+        assert_eq!(
+            look.matches("me.in_hand(&body)").count(),
+            2,
+            "before the read and after it"
+        );
+        assert!(look.find("let same = ").unwrap() < look.find("me.draw(").unwrap());
+        assert!(
+            !look.contains("Read::Failed"),
+            "a look that failed leaves the page"
+        );
+        let hand = page.split("fn in_hand(").nth(1).unwrap();
+        let hand = hand.split("\n    }\n").next().unwrap();
+        for what in [
+            "self.pressed",
+            "self.agreed",
+            "visible_dialog()",
+            "asks_a_phone(",
+        ] {
+            assert!(hand.contains(what), "{what}");
+        }
+        let read = coach.split("pub fn home_read(").nth(1).unwrap();
+        let read = read.split("\n}\n").next().unwrap();
+        assert!(read.contains("versions_moved()") && read.contains("page.read_versions("));
+        let row = page
+            .split("Each says the same words on every row")
+            .nth(1)
+            .unwrap();
+        assert!(row.contains("Relation::DescribedBy(&["));
     }
 }

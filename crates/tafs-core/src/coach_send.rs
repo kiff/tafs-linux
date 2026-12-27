@@ -1236,7 +1236,7 @@ impl Conversation {
         self.knobs.insert(taf.to_string(), knob);
     }
 
-    /// How much stands in the chat: a no given on another device is told to Coach, so something new stands there.
+    /// How much stands in the chat: a change of Coach's, or its yes, is something new there.
     fn stands(&self) -> (Option<String>, usize) {
         let t = &self.thread;
         (self.chat.clone(), t.messages.len() + t.components.len())
@@ -1271,6 +1271,11 @@ impl Conversation {
             self.versions.insert(taf.to_string(), v);
             self.versions_at.insert(taf.to_string(), stood);
         }
+    }
+
+    /// Something of the account's moved elsewhere: each taf's versions are to be read again. What was read stays till then.
+    pub fn versions_moved(&mut self) {
+        self.versions_at.clear();
     }
 
     /// The chat as it stands, for `took_versions`.

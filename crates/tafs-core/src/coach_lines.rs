@@ -6720,6 +6720,11 @@ mod tests {
             "something came into the chat"
         );
         c.thread.components.pop();
+        // Home read again, for whatever moved: read once more, and what's known stands till then.
+        assert!(c.versions_to_read(&listed).is_empty());
+        c.versions_moved();
+        assert_eq!(c.versions_to_read(&listed), ["taf-1"]);
+        assert!(knob_of(&c).decline.is_some());
         // Its yes, for the version it shows: here with the key, or asked of the phone.
         let yes = k.yes.unwrap();
         assert_eq!(

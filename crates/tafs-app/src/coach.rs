@@ -96,8 +96,20 @@ pub fn home_read(listed: Rc<Vec<Listed>>) {
         return;
     };
     if page.open() {
-        *page.listed.borrow_mut() = listed;
+        *page.listed.borrow_mut() = listed.clone();
         page.draw();
+        // A no given on another device is told to nobody in this chat: Home alone is read again for it.
+        let versions = {
+            let mut c = page.conv.borrow_mut();
+            c.versions_moved();
+            c.versions_to_read(&listed)
+        };
+        if !versions.is_empty() {
+            glib::spawn_future_local(async move {
+                page.read_versions(versions).await;
+                page.draw();
+            });
+        }
     }
 }
 
