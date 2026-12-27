@@ -1949,18 +1949,22 @@ mod tests {
             KiffError::Server {
                 status: 404,
                 message: "not_found".into(),
+                words: None,
             },
             KiffError::Server {
                 status: 403,
                 message: "forbidden".into(),
+                words: None,
             },
             KiffError::Server {
                 status: 502,
                 message: "KIFF answered 502".into(),
+                words: None,
             },
             KiffError::Server {
                 status: 429,
                 message: "busy".into(),
+                words: None,
             },
         ];
         for e in &errors {

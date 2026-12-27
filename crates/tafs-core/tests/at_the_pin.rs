@@ -617,6 +617,7 @@ fn errors_read_in_each_language() {
             KiffError::Server {
                 status: 503,
                 message: "x".into(),
+                words: None,
             },
             KiffError::Unreadable,
         ] {

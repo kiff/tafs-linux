@@ -260,7 +260,7 @@ pub fn claim_body(nonce: &str, pub_key: &str, proof: &str, consent: &Consent) ->
 
 /// Whether KIFF refused a claim because the terms changed since the tick.
 pub fn is_terms_outdated(e: &KiffError) -> bool {
-    matches!(e, KiffError::Server { status: 409, message } if message == "terms_outdated")
+    matches!(e, KiffError::Server { status: 409, message, .. } if message == "terms_outdated")
 }
 
 /// One claim (`POST /v1/pair/claim`): the session, or why not yet. KIFF's answers map as
@@ -280,6 +280,7 @@ pub fn claim(
         KiffError::Server {
             status: 400,
             message,
+            words,
         } => match message.as_str() {
             "authorization_pending" => Err(KiffError::AuthorizationPending),
             "slow_down" => Err(KiffError::SlowDown),
@@ -287,6 +288,7 @@ pub fn claim(
             _ => Err(KiffError::Server {
                 status: 400,
                 message,
+                words,
             }),
         },
         other => Err(other),
@@ -690,14 +692,16 @@ mod tests {
             one(refused(403, "invalid_proof")),
             Err(KiffError::Server {
                 status: 403,
-                message: "invalid_proof".into()
+                message: "invalid_proof".into(),
+                words: None,
             })
         );
         assert_eq!(
             one(refused(400, "invalid_request")),
             Err(KiffError::Server {
                 status: 400,
-                message: "invalid_request".into()
+                message: "invalid_request".into(),
+                words: None,
             })
         );
         assert_eq!(
@@ -787,7 +791,8 @@ mod tests {
             got,
             Err(Stopped::Failed(KiffError::Server {
                 status: 403,
-                message: "invalid_proof".into()
+                message: "invalid_proof".into(),
+                words: None,
             }))
         );
         let t = Script::new(vec![Err(KiffError::Offline)]);
@@ -825,7 +830,8 @@ mod tests {
             .is_none());
         assert!(is_terms_outdated(&KiffError::Server {
             status: 409,
-            message: "terms_outdated".into()
+            message: "terms_outdated".into(),
+            words: None,
         }));
         assert!(!is_terms_outdated(&KiffError::Expired));
     }
