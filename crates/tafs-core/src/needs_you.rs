@@ -362,6 +362,9 @@ pub fn lines(
             Some(t) => t.name.to_string(),
             None => w.line("needs_you.a_taf")?,
         };
+        // A yes names what it's given to: a call whose taf the account's list doesn't name (made on another device a moment
+        // ago) is refused here and nothing else, till the list read again names it. The call's own words name nobody.
+        let named = taf.is_some_and(|t| !t.name.trim().is_empty());
         // A money call's amount is KIFF's own (`moves`, as Android's and the iPhone's): its text
         // when KIFF read it in a currency, that it couldn't when it couldn't, never a figure
         // worked out here; with no `moves`, the figure as before. A screen reader says it as
@@ -432,9 +435,13 @@ pub fn lines(
             // A fill in the person's Chrome needs the phone's release beside its answer: never
             // answered with this computer's key, once or with extra room.
             // Nor Coach's install of a version: approving it is installing it (kiff/tafs#206).
-            approvable_once: call.approvable_once && !call.needs_release && !call.is_install(),
+            approvable_once: named
+                && call.approvable_once
+                && !call.needs_release
+                && !call.is_install(),
             accounting_version: call.accounting_version,
-            extra_room: may_answer.yes()
+            extra_room: named
+                && may_answer.yes()
                 && manages_cards
                 && !call.approvable_once
                 && !call.needs_release
@@ -443,7 +450,8 @@ pub fn lines(
             needs_release: call.needs_release,
             install: call.is_install(),
             kiff_id: call.kiff_id.clone(),
-            allow: allow_live
+            allow: named
+                && allow_live
                 && !matches!(may_answer, MayAnswer::Unread(_))
                 && manages_cards
                 && crate::allow::cloud_taf(&call.taf)
@@ -453,7 +461,7 @@ pub fn lines(
             partly_read: call.partly_read,
             mail: call.mail.clone(),
             purchase: call.purchase,
-            askable: call.askable,
+            askable: named && call.askable,
             taf: call.taf.clone(),
             record: crate::record::held_key(
                 call.proposal_id.as_deref(),
@@ -891,6 +899,59 @@ mod tests {
         );
     }
 
+    /// "A taf · Read inbox emails" with Approve under it: a taf made on another device, whose first question came before this
+    /// computer's list had it. It takes no yes in any form, and each comes back once the list names it.
+    #[test]
+    fn a_call_whose_taf_has_no_name_here_takes_no_yes() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let call = |total: bool| {
+            let e: crate::held::CardException = serde_json::from_value(serde_json::json!({
+                "id": "exc_1", "subject": "agt_shop", "action": "order", "entity_id": "ch_1",
+                "status": "held", "created_at": "2026-12-15T10:00:00Z", "expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+                "accounting_version": 7, "summary": "Place an order", "details": [], "reason_text": "Held for you",
+                "arguments": {"item": "Paper"},
+                "breaches": [{"mandate_id": "m1", "outcome": "limit_reached"}], "askable": true,
+            }))
+            .unwrap();
+            let mut call = crate::held::held(&w, &e, "taf-1").unwrap();
+            call.approvable_once = !total;
+            call
+        };
+        let card = |total: bool, key: &str, name: &str| {
+            let holder = Holder {
+                key,
+                name,
+                initial: "S",
+                color: 0,
+            };
+            lines(
+                &w,
+                &[call(total)],
+                &[holder],
+                &MayAnswer::Yes,
+                true,
+                true,
+                chrono::Local::now(),
+            )
+            .unwrap()
+            .cards
+            .remove(0)
+        };
+        let a_taf = w.line("needs_you.a_taf").unwrap();
+        for (key, name) in [("taf-2", "Another"), ("taf-1", " ")] {
+            let c = card(false, key, name);
+            assert!(!c.approvable_once && !c.asks_phone() && !c.allow, "{key}");
+            assert!(!card(true, key, name).extra_room, "{key}");
+            // Its no stays: KIFF's own page, where it's refused.
+            assert!(matches!(c.answers, Answers::InKiff { .. }), "{key}");
+        }
+        assert_eq!(card(false, "taf-2", "Another").holder, a_taf);
+        let named = card(false, "taf-1", "Shop");
+        assert_eq!(named.holder, "Shop");
+        assert!(named.approvable_once && named.asks_phone());
+        assert!(card(true, "taf-1", "Shop").extra_room);
+    }
+
     /// Which holds ask the phone (`CardLines::asks_phone`): those KIFF says are `askable`, by the
     /// rule it holds the ask to, and that this computer reads whole. The app keeps no copy of
     /// KIFF's rule, so a hold KIFF says nothing about is never asked.
@@ -916,7 +977,12 @@ mod tests {
             lines(
                 &w,
                 &[call],
-                &[],
+                &[Holder {
+                    key: "taf-1",
+                    name: "Shop",
+                    initial: "S",
+                    color: 0,
+                }],
                 &MayAnswer::Yes,
                 true,
                 false,
