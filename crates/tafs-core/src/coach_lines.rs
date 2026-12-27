@@ -486,6 +486,8 @@ pub struct Drafts<'a> {
     pub grants_failed: bool,
     /// Each dial card's taf's dial, by tafs cloud's id, as read.
     pub knobs: Option<&'a HashMap<String, crate::knob::Knob>>,
+    /// The versions of each taf that a card names, by tafs cloud's id, as read.
+    pub versions: Option<&'a HashMap<String, crate::versions::VersionState>>,
     /// This computer approves with its security key: an approval's Card step is offered here.
     pub key_approves: bool,
     /// The card whose Card step is being approved now.
@@ -554,6 +556,8 @@ pub struct ResultLines {
     /// The new version, made, of a taf listed here: its button's words ("See version 3"), and
     /// the taf's key and name, whose Versions it opens.
     pub see_version: Option<(String, String, String)>,
+    /// Decline, while that version waits for its person's answer.
+    pub decline: Option<VersionYes>,
 }
 
 /// A card, by its kind.
@@ -1956,6 +1960,7 @@ fn result(
     thread: &SetupThread,
     shown: &ShownComponent,
     listed: &[Listed],
+    drafts: Drafts,
 ) -> Result<Card, WordsError> {
     let c = &shown.component;
     let card = shown.card_ref();
@@ -1975,25 +1980,29 @@ fn result(
             lines: vec![],
             preparing: None,
             see_version: None,
+            decline: None,
         };
-        // The taf it improves (`improvedTaf`): by its id at tafs cloud, else by its agent.
-        let improved = c.taf.as_ref().and_then(|t| {
-            let improves = t.improves.as_deref();
-            listed
-                .iter()
-                .find(|l| Some(l.key.as_str()) == improves)
-                .or_else(|| listed.iter().find(|l| Some(l.agent.as_str()) == improves))
-                .or_else(|| listed.iter().find(|l| l.agent == t.agent))
-        });
+        let improved = improved(c, listed);
         match thread.improvement(&card) {
             // Its Versions, where it's tried and switched to; a taf not listed here, in words.
             Improvement::Made(n) => match improved {
                 Some(l) => {
-                    out.see_version = Some((
-                        w.get("coach.result.see_version", &[("version", &n.to_string())])?,
-                        l.key.clone(),
-                        l.name.clone(),
-                    ))
+                    let versions = drafts.versions.and_then(|v| v.get(&l.key));
+                    let of = versions.and_then(|s| s.versions.iter().find(|v| v.n == n));
+                    match of.map(|v| v.said_no(w)).transpose()?.flatten() {
+                        Some(said) => out.lines.push((said, Tone::Dim)),
+                        None => {
+                            out.see_version = Some((
+                                w.get("coach.result.see_version", &[("version", &n.to_string())])?,
+                                l.key.clone(),
+                                l.name.clone(),
+                            ));
+                            out.decline = versions
+                                .is_some_and(|s| s.waits(n))
+                                .then(|| no_to(w, l, n))
+                                .transpose()?;
+                        }
+                    }
                 }
                 None => out.lines.push((
                     w.get("coach.result.version_made", &[("version", &n.to_string())])?,
@@ -2045,6 +2054,7 @@ fn result(
         lines: vec![],
         preparing: None,
         see_version: None,
+        decline: None,
     };
     match thread.hand_over(&card, started.is_some()) {
         HandOver::SetUp => {
@@ -2214,7 +2224,7 @@ fn card(
         }
         Kind::Approval => Card::Approval(Box::new(approval_lines(w, thread, c, mode, drafts)?)),
         Kind::SignIn => sign_in(w, thread, c, mode, drafts)?,
-        Kind::Result => result(w, thread, shown, listed)?,
+        Kind::Result => result(w, thread, shown, listed, drafts)?,
         Kind::Drive => {
             let task = match (&c.text, &c.title) {
                 (Some(t), _) | (None, Some(t)) => t.clone(),
@@ -2311,9 +2321,11 @@ pub struct KnobLines {
     pub one_confirmation: Option<String>,
     /// The yes to the version this card names, on the card itself: this computer's key gives it, or its phone is asked.
     pub yes: Option<VersionYes>,
+    /// Decline, while that version waits for its person's answer: tafs cloud ends it, on every device.
+    pub decline: Option<VersionYes>,
 }
 
-/// A change's yes: the taf, by its id at tafs cloud and its name, the version the card shows, and the button's words.
+/// A change's yes, or its no: the taf, by its id at tafs cloud and its name, the version the card shows, and the button's words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionYes {
     pub taf: String,
@@ -2335,6 +2347,8 @@ pub enum KnobBody {
         words: Vec<String>,
     },
     Replaced(String),
+    /// Its person said no to it: tafs cloud's word for that.
+    Declined(String),
     Reading,
 }
 
@@ -2354,6 +2368,27 @@ fn rings(
     .filter(|(_, l)| !l.is_empty())
     .map(|(k, l)| Ok((w.line(k)?, l.to_vec())))
     .collect()
+}
+
+/// Decline, for version `n` of a taf listed here.
+fn no_to(w: &WordBook, taf: &Listed, n: i64) -> Result<VersionYes, WordsError> {
+    Ok(VersionYes {
+        taf: taf.key.clone(),
+        name: taf.name.clone(),
+        version: n,
+        words: w.line("coach.approval.decline")?,
+    })
+}
+
+/// The taf that a new version's card improves (`improvedTaf`): by its id at tafs cloud, else by its agent. None for another card.
+pub fn improved<'a>(c: &Component, listed: &'a [Listed]) -> Option<&'a Listed> {
+    let t = c.taf.as_ref()?;
+    let improves = t.improves.as_deref()?;
+    listed
+        .iter()
+        .find(|l| l.key == improves)
+        .or_else(|| listed.iter().find(|l| l.agent == improves))
+        .or_else(|| listed.iter().find(|l| l.agent == t.agent))
 }
 
 /// A dial card's lines, once tafs cloud's id names its taf; none without one (its title stands).
@@ -2381,9 +2416,19 @@ fn knob_card(
         gate: None,
         one_confirmation: None,
         yes: None,
+        decline: None,
+    };
+    let versions = drafts.versions.and_then(|v| v.get(id));
+    let said_no = match versions
+        .zip(c.version)
+        .and_then(|(s, n)| s.versions.iter().find(|v| v.n == n))
+    {
+        Some(v) => v.said_no(w)?,
+        None => None,
     };
     lines.body = match (c.version, live, draft) {
         (Some(v), Some(l), _) if l >= v => KnobBody::Live(w.line("knob.live")?),
+        _ if said_no.is_some() => KnobBody::Declined(said_no.unwrap_or_default()),
         (v, _, Some(d)) if v == Some(d.version) => {
             let groups = if !d.groups.is_empty() {
                 d.groups
@@ -2418,6 +2463,11 @@ fn knob_card(
                 None if d.unchecked => {}
                 None => lines.gate = gate(w, mode)?,
             }
+            // A no needs no comparison: also where the two versions couldn't be compared.
+            lines.decline = taf
+                .filter(|_| versions.is_some_and(|s| s.waits(d.version)))
+                .map(|l| no_to(w, l, d.version))
+                .transpose()?;
             lines.one_confirmation = (!d.unchecked)
                 .then(|| w.line("knob.one_confirmation"))
                 .transpose()?;
@@ -2627,6 +2677,7 @@ pub fn lines(
                 grants: None,
                 grants_failed: false,
                 knobs: None,
+                versions: None,
                 key_approves: false,
                 approving: None,
                 kinds: None,
@@ -2705,6 +2756,7 @@ pub fn conversation_lines(
                 grants: c.grants.as_deref(),
                 grants_failed: c.grants_failed,
                 knobs: Some(&c.knobs),
+                versions: Some(&c.versions),
                 key_approves: c.key_approves,
                 approving: c.approving.as_deref(),
                 kinds: Some(c),
@@ -4539,6 +4591,50 @@ mod tests {
         let r = result(&[]);
         assert_eq!(r.see_version, None);
         assert_eq!(r.lines.len(), 1);
+        // A new version's card takes a no as a change's does, while it waits; once said no to, it says so and opens nothing.
+        let mut c = crate::coach_send::Conversation::default();
+        c.thread = t.clone();
+        assert_eq!(c.versions_to_read(&listed), ["taf-1"]);
+        assert!(c.versions_to_read(&[]).is_empty());
+        let read = |rest: &str| {
+            crate::versions::read_versions(
+                format!(
+                    r#"{{"versions":[{{"n":2,"created":"2026-12-01T09:00:00Z","live":true}},{{"n":3,"created":"2026-12-02T09:00:00Z","live":false{rest}}}]}}"#
+                )
+                .as_bytes(),
+            )
+        };
+        let mut drawn = |rest: &str| {
+            let stood = c.as_it_stands();
+            c.took_versions("taf-1", read(rest), stood);
+            conversation_lines(&w, &c, &listed, Mode::Kiff, now())
+                .unwrap()
+                .lines
+                .into_iter()
+                .find_map(|line| match line {
+                    Line::Card {
+                        card: Card::Result(r),
+                        ..
+                    } => Some(r),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let waits = drawn("");
+        assert_eq!(
+            waits.decline.map(|d| (d.taf, d.version)),
+            Some(("taf-1".into(), 3))
+        );
+        assert!(waits.see_version.is_some());
+        // One that ran before waits for no answer: it can be looked at, and not turned down.
+        let ran = drawn(
+            r#","trials":[{"started":"2026-12-02T09:00:00Z","ended":"2026-12-02T10:00:00Z","why":"installed","calls":0,"held":0,"refused":0}]"#,
+        );
+        assert_eq!(ran.decline, None);
+        assert!(ran.see_version.is_some());
+        let said_no = drawn(r#","declined":true,"declined_words":"Declined""#);
+        assert_eq!((said_no.decline, said_no.see_version), (None, None));
+        assert_eq!(said_no.lines, [("Declined".to_string(), Tone::Dim)]);
     }
 
     #[test]
@@ -5708,6 +5804,7 @@ mod tests {
             grants: None,
             grants_failed: false,
             knobs: None,
+            versions: None,
             key_approves: false,
             approving: None,
             kinds: None,
@@ -6583,6 +6680,57 @@ mod tests {
             }
         );
         assert_eq!(k.change.as_deref(), Some("Change"));
+        // Its versions aren't read yet, so no Decline is offered; they're asked for once, and again when something new comes.
+        assert_eq!(k.decline, None);
+        assert_eq!(c.versions_to_read(&listed), ["taf-1"]);
+        let versions = |declined: &str| {
+            crate::versions::read_versions(
+                format!(
+                    r#"{{"versions":[{{"n":7,"created":"2026-12-01T09:00:00Z","live":true}},{{"n":8,"created":"2026-12-02T09:00:00Z","live":false{declined}}}]}}"#
+                )
+                .as_bytes(),
+            )
+        };
+        let stood = c.as_it_stands();
+        c.took_versions("taf-1", None, stood.clone());
+        assert_eq!(
+            c.versions_to_read(&listed),
+            ["taf-1"],
+            "unread is asked for again"
+        );
+        c.took_versions("taf-1", versions(""), stood.clone());
+        assert!(c.versions_to_read(&listed).is_empty());
+        let no = knob_of(&c).decline.unwrap();
+        assert_eq!(
+            (no.taf.as_str(), no.version, no.words.as_str()),
+            ("taf-1", 8, "Decline")
+        );
+        // Said no to, here or on the phone: tafs cloud's word, never "A newer card replaced this one.", and nothing to press.
+        c.took_versions(
+            "taf-1",
+            versions(r#","declined":true,"declined_words":"Declined""#),
+            stood.clone(),
+        );
+        let turned_down = knob_of(&c);
+        assert_eq!(turned_down.body, KnobBody::Declined("Declined".into()));
+        assert_eq!(
+            (turned_down.yes, turned_down.decline, turned_down.change),
+            (None, None, None)
+        );
+        c.took_versions("taf-1", versions(""), stood);
+        let again = c.thread.components[0].clone();
+        c.thread.components.push(again);
+        assert_eq!(
+            c.versions_to_read(&listed),
+            ["taf-1"],
+            "something came into the chat"
+        );
+        c.thread.components.pop();
+        // Home read again, for whatever moved: read once more, and what's known stands till then.
+        assert!(c.versions_to_read(&listed).is_empty());
+        c.versions_moved();
+        assert_eq!(c.versions_to_read(&listed), ["taf-1"]);
+        assert!(knob_of(&c).decline.is_some());
         // Its yes, for the version it shows: here with the key, or asked of the phone.
         let yes = k.yes.unwrap();
         assert_eq!(

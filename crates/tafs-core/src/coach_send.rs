@@ -976,6 +976,10 @@ pub struct Conversation {
     pub grants_failed: bool,
     /// Each dial card's taf's dial as tafs cloud read it, by tafs cloud's id (`knobs`).
     pub knobs: HashMap<String, crate::knob::Knob>,
+    /// The versions of each taf that a change's card or a new version's names, by tafs cloud's id: whether that one waits still, or
+    /// its person said no to it. With the chat they were read in, and how much stood there then (`versions_to_read`).
+    pub versions: HashMap<String, crate::versions::VersionState>,
+    pub versions_at: HashMap<String, (Option<String>, usize)>,
     /// The taf this new conversation improves, until its first message has gone
     /// (`setupImproving`).
     pub improving: Option<Improving>,
@@ -1230,6 +1234,53 @@ impl Conversation {
     /// `loadKnob`'s answer for a dial card's taf.
     pub fn took_knob(&mut self, taf: &str, knob: crate::knob::Knob) {
         self.knobs.insert(taf.to_string(), knob);
+    }
+
+    /// How much stands in the chat: a change of Coach's, or its yes, is something new there.
+    fn stands(&self) -> (Option<String>, usize) {
+        let t = &self.thread;
+        (self.chat.clone(), t.messages.len() + t.components.len())
+    }
+
+    /// The tafs whose versions a card here is drawn from, and that weren't read since something came into this chat.
+    pub fn versions_to_read(&self, listed: &[crate::coach_lines::Listed]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for c in self.thread.components.iter().map(|c| &c.component) {
+            let id = match c.kind {
+                Kind::Knob => c.taf_id.clone().filter(|i| !i.is_empty()),
+                Kind::Result => crate::coach_lines::improved(c, listed).map(|l| l.key.clone()),
+                _ => None,
+            };
+            if let Some(id) = id {
+                if self.versions_at.get(&id) != Some(&self.stands()) && !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    }
+
+    /// A taf's versions as read, asked for while the chat stood as `stood`. What couldn't be read leaves what was.
+    pub fn took_versions(
+        &mut self,
+        taf: &str,
+        read: Option<crate::versions::VersionState>,
+        stood: (Option<String>, usize),
+    ) {
+        if let Some(v) = read {
+            self.versions.insert(taf.to_string(), v);
+            self.versions_at.insert(taf.to_string(), stood);
+        }
+    }
+
+    /// Something of the account's moved elsewhere: each taf's versions are to be read again. What was read stays till then.
+    pub fn versions_moved(&mut self) {
+        self.versions_at.clear();
+    }
+
+    /// The chat as it stands, for `took_versions`.
+    pub fn as_it_stands(&self) -> (Option<String>, usize) {
+        self.stands()
     }
 
     /// `readCardDraft`'s answer: the draft, kept and its error gone; or KIFF's reason, kept for

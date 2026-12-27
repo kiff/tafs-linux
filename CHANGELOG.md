@@ -3,6 +3,13 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.46
+
+- **Decline, on a version that waits for its person's answer.** On both of Coach's cards for one, "A change to …" and "New version", and beside Install on the taf's Versions page, by one piece of code. tafs cloud ends the version on every device, with every older one that waits; nothing is signed, and a request for it that waits on a phone is taken back. It's offered only on a version newer than the live one that never ran and isn't being switched to.
+- **A version that was declined says so,** in tafs cloud's word, wherever the no was given, and offers neither Try it nor Install. Coach's card said "A newer card replaced this one.", which wasn't so.
+- **A page that stands open hears of an answer given elsewhere.** Once Home is read again, which every change of the account's asks for, the open Versions page and Coach's open chat look at the versions once more, and are drawn anew only where they changed; never under a question that's being read, or while a phone is asked.
+- **A screen reader hears which version Try it, Install and Decline are for.**
+
 ## v1.2.45
 
 - **"Install this version" and Finish show the version's Card here before the phone is asked.** tafs cloud makes the version ready first, which begins nothing and puts nothing in force; what would refuse the yes is said here, and nobody is called. Then its Card stands under "Install version 3?", or "Unchanged" where the version brings none, and only Install calls the phone. One whose Card has its yes already, and which is only to be finished, shows that Card. A change's card in Coach's chat showed its lines already, so there the phone is asked once the version is ready.

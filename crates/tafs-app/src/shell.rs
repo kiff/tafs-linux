@@ -915,6 +915,7 @@ pub fn build(
             }
             // Coach's results open the tafs there are now.
             crate::coach::home_read(at.screens.coach_listed.clone());
+            crate::versions::home_read();
             let open = selection.borrow().clone();
             if let Some(open) = open.filter(|s| at.outdates(&was, s)) {
                 // Drawn again by itself, it stays where the person was reading; drawn twice in a row, where they were at the first.

@@ -121,6 +121,20 @@ pub fn act_under_way(w: &Rc<WordBook>, act: &Act, done: Rc<dyn Fn()>) -> Option<
         })
 }
 
+/// An act that's no longer wanted, taken back from the phone while it waits there: as its own Cancel does.
+pub fn take_back(w: &Rc<WordBook>, act: &Act) {
+    let languages =
+        tafs_core::language::screen_languages(&tafs_core::language::preferred_from_env())
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+    let act = What::Act {
+        act: act.clone(),
+        done: Rc::new(|| {}),
+    };
+    cancel(glib::WeakRef::new(), w.clone(), act, languages);
+}
+
 /// Coach's tools step asked of the phone while they're another device's to give: its Give sends
 /// KIFF the batch exactly as tafs cloud served it, signed by the device key with nothing asked of
 /// the person, then shows who it went to and the time left, with Cancel, then how it ended.
