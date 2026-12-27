@@ -1611,7 +1611,7 @@ mod lists_tests {
     /// Needs you doesn't go away as if nothing waited.
     #[test]
     fn what_waits_in_homes_lists_is_counted_when_no_count_comes() {
-        let answer = contract("home-sign-ins.json")["answer"].clone();
+        let answer = contract("shared/contracts/home-sign-ins.json");
         let mut a = answer.clone();
         let sent = Home::read(&serde_json::to_vec(&a).unwrap()).unwrap();
         assert_eq!(sent.needs_you.as_ref().map(|n| n.count), Some(sent.waits()));
