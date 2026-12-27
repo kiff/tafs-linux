@@ -118,6 +118,7 @@ pub fn page(
             let (words, token, languages) = ((*w).clone(), token.clone(), languages.clone());
             let (data, redraw) = (data.clone(), redraw.clone());
             let p = path(&from, &to);
+            let asked = (from.clone(), to.clone());
             gtk::glib::spawn_future_local(async move {
                 let read = gtk::gio::spawn_blocking(move || {
                     let why = |why: String| {
@@ -132,7 +133,7 @@ pub fn page(
                             .words(&words)
                             .unwrap_or_default()));
                     }
-                    CalendarRead::read(&a.body).ok_or_else(|| {
+                    CalendarRead::answer(&a.body, &asked.0, &asked.1).ok_or_else(|| {
                         why(tafs_core::signin::plain_words(&words, 200).unwrap_or_default())
                     })
                 })
@@ -145,14 +146,7 @@ pub fn page(
                     }
                     d.reading = None;
                     match read {
-                        Ok(mut r) => {
-                            // The range asked for, so `current` matches it.
-                            if r.from.is_empty() {
-                                r.from = from;
-                                r.to = to;
-                            }
-                            d.read = Some(r);
-                        }
+                        Ok(r) => d.read = Some(r),
                         Err(e) => d.error = Some(e),
                     }
                 }
