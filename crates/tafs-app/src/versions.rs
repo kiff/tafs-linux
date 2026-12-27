@@ -174,6 +174,21 @@ pub fn push(w: Rc<WordBook>, taf: VersionsTaf, nav: &adw::NavigationView) -> boo
     true
 }
 
+/// What an install from the list shows of its version before a phone is called for it: its note, and its own draft, if any.
+struct Shows {
+    note: String,
+    card: Option<String>,
+}
+
+impl Shows {
+    fn of(v: Option<&Version>) -> Shows {
+        Shows {
+            note: v.and_then(|v| v.note.clone()).unwrap_or_default(),
+            card: v.and_then(|v| v.draft.clone()),
+        }
+    }
+}
+
 /// What follows Install, where it was pressed: `yes` once the phone gave it, `drawn` once this computer's key did, or nothing was.
 struct Ends {
     yes: crate::approval::Then,
@@ -505,14 +520,14 @@ impl Opener {
     /// A switch that waits on a Card after all is dropped, and says this computer can't approve.
     /// The key's sheet closed drops the switch, so the taf runs as it was. A version that brings a
     /// Card, or a computer whose key can't approve, begins nothing: where the phone is asked, once the version is ready and its Card
-    /// was read here (`ready_then`; `shows`: its note, none where the pressed card showed it), and else it says why.
+    /// was read here (`ready_then`; `shows`: none where the pressed card showed it), and else it says why.
     fn install_version(
         self: &Rc<Self>,
         b: &gtk::Button,
         n: i64,
         brings_card: bool,
         slot: &gtk::Box,
-        shows: Option<String>,
+        shows: Option<Shows>,
         ends: Ends,
     ) {
         let act = Act::InstallVersion {
@@ -1043,11 +1058,10 @@ impl Opener {
                         .iter()
                         .find(|v| v.n == row.n)
                         .is_none_or(|v| v.draft.is_some());
-                    let note = state.versions.iter().find(|v| v.n == row.n);
-                    let note = note.and_then(|v| v.note.clone()).unwrap_or_default();
+                    let version = state.versions.iter().find(|v| v.n == row.n).cloned();
                     let (me, n, slot, body) = (self.clone(), row.n, slot.clone(), body.clone());
                     i.connect_clicked(move |b| {
-                        let shows = Some(note.clone());
+                        let shows = Some(Shows::of(version.as_ref()));
                         me.install_version(b, n, card, &slot, shows, me.ends_here(&body, n))
                     });
                     buttons.append(&i);
@@ -1073,11 +1087,11 @@ impl Opener {
                 return me.draw(&body, now);
             }
             b.set_sensitive(true);
-            let note = match &now {
-                Read::Got(g) => g.0.versions.iter().find(|v| v.n == n),
-                _ => None,
+            // Not read: said so, and nobody is asked for a version that can't be told.
+            let Read::Got(got) = &now else {
+                return me.draw(&body, now);
             };
-            let shows = Some(note.and_then(|v| v.note.clone()).unwrap_or_default());
+            let shows = Some(Shows::of(got.0.versions.iter().find(|v| v.n == n)));
             me.install_version(&b, n, false, &slot, shows, me.ends_here(&body, n));
         });
     }
@@ -1600,14 +1614,14 @@ impl Opener {
     }
 
     /// Before a phone is called for version `n`: tafs cloud makes it ready, and what would refuse the yes is said here, with nobody
-    /// called. Then its Card is shown and asked about (`shows`: its note), unless the card that was pressed showed it already; and
+    /// called. Then its Card is shown and asked about (`shows`), unless the card that was pressed showed it already; and
     /// only then `call`.
     fn ready_then(
         self: &Rc<Self>,
         b: &gtk::Button,
         n: i64,
         slot: &gtk::Box,
-        shows: Option<String>,
+        shows: Option<Shows>,
         call: Rc<dyn Fn(Option<versions::Agreed>)>,
     ) {
         while let Some(c) = slot.first_child() {
@@ -1616,7 +1630,7 @@ impl Opener {
         b.set_sensitive(false);
         let (me, b, slot) = (self.clone(), b.clone(), slot.clone());
         glib::spawn_future_local(async move {
-            let made = match me
+            let ready = match me
                 .send(
                     "POST",
                     versions::ready_path(&me.taf.id, n),
@@ -1625,11 +1639,15 @@ impl Opener {
                 .await
             {
                 Err(why) => Err(why),
-                Ok(body) => match versions::read_ready(&body) {
-                    Some(versions::Ready::Draft(id)) => me.sheet_draft(&id).await.map(Some),
-                    Some(versions::Ready::Unchanged) => Ok(None),
-                    None => Err(tafs_core::signin::plain_words(&me.w, 200).unwrap_or_default()),
-                },
+                Ok(body) => versions::read_ready(&body)
+                    .ok_or_else(|| tafs_core::signin::plain_words(&me.w, 200).unwrap_or_default()),
+            };
+            // The Card still to sign; or the version's own, which has its yes already.
+            let own = shows.as_ref().and_then(|s| s.card.as_deref());
+            let made = match ready.map(|r| r.shown(own)) {
+                Err(why) => Err(why),
+                Ok(Some(id)) => me.sheet_draft(&id).await.map(Some),
+                Ok(None) => Ok(None),
             };
             b.set_sensitive(true);
             let draft = match made {
@@ -1646,19 +1664,19 @@ impl Opener {
                     return;
                 }
             };
-            let Some(note) = shows else {
+            let Some(shows) = shows else {
                 return call(None);
             };
             let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
             match &draft {
                 Some(d) => me.draw_card(&card, d),
-                // Its Card stays as it is.
+                // It brings no Card: the taf's stays as it is.
                 None => card.append(&text(&me.l("version.unchanged"), 14, 400, &["tafs-ink"])),
             }
             let title =
                 me.w.get("version.install_title", &[("version", &n.to_string())])
                     .unwrap_or_default();
-            let ask = me.install_question(&title, &note, Some(card));
+            let ask = me.install_question(&title, &shows.note, Some(card));
             let agreed = draft.map(|d| versions::Agreed {
                 n,
                 draft: d.id,
@@ -2081,6 +2099,7 @@ mod tests {
         assert_eq!(ready.matches("call(").count(), 2);
         let at = |what: &str| ready.find(what).unwrap_or_else(|| panic!("no {what}"));
         assert!(at("versions::ready_path(") < at("me.sheet_draft(&id)"));
+        assert!(at("r.shown(own)") < at("me.sheet_draft(&id)"));
         assert!(at("me.sheet_draft(&id)") < at("version.cant_go_live"));
         assert!(at("version.cant_go_live") < at("return call(None);"));
         assert!(at("me.draw_card(&card, d)") < at("if response == \"install\""));

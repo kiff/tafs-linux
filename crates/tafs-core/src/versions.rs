@@ -254,11 +254,22 @@ pub fn ready_path(taf: &str, n: i64) -> String {
     format!("/v1/tafs/{}/versions/{n}/ready", escaped(taf))
 }
 
-/// What a version that's ready has for its yes: KIFF's draft, whose lines are shown first, or its Card as it stands.
+/// What a version that's ready has for its yes: KIFF's draft, whose lines are shown first, or none left to sign.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ready {
     Draft(String),
-    Unchanged,
+    NoneToSign,
+}
+
+impl Ready {
+    /// The draft whose Card is shown before the version's yes: the one still to sign, or `own`, the version's (`Version::draft`), when
+    /// it has its yes already and only the version is left to finish. None: it brings no Card, and the taf's stays as it is.
+    pub fn shown(&self, own: Option<&str>) -> Option<String> {
+        match self {
+            Ready::Draft(d) => Some(d.clone()),
+            Ready::NoneToSign => own.filter(|d| !d.trim().is_empty()).map(str::to_string),
+        }
+    }
 }
 
 /// `ready`'s answer (`{together, draft?, version?}`); none when it can't be read, a draft that isn't an id included, which is never
@@ -271,7 +282,7 @@ pub fn read_ready(body: &[u8]) -> Option<Ready> {
         draft: Option<String>,
     }
     match serde_json::from_slice::<Answer>(body).ok()?.draft {
-        None => Some(Ready::Unchanged),
+        None => Some(Ready::NoneToSign),
         Some(d) if d.trim().is_empty() => None,
         Some(d) => Some(Ready::Draft(d)),
     }
@@ -926,7 +937,7 @@ mod tests {
             r(r#"{"together":true,"draft":"adr_1","version":"v7"}"#),
             Some(Ready::Draft("adr_1".into()))
         );
-        assert_eq!(r(r#"{"together":false}"#), Some(Ready::Unchanged));
+        assert_eq!(r(r#"{"together":false}"#), Some(Ready::NoneToSign));
         for unread in [
             "{}",
             "[]",
@@ -937,6 +948,19 @@ mod tests {
         ] {
             assert_eq!(r(unread), None, "{unread}");
         }
+    }
+
+    /// Attack: "Unchanged" over a version whose own new Card has its yes already, so that only the version is left to finish.
+    /// tafs cloud's answer names no draft for it, nor for a version that brings none.
+    #[test]
+    fn nothing_left_to_sign_isnt_nothing_changed() {
+        let none = read_ready(br#"{"together":false}"#).unwrap();
+        assert_eq!(none.shown(None), None, "it brings no Card");
+        assert_eq!(none.shown(Some(" ")), None);
+        assert_eq!(none.shown(Some("adr_1")).as_deref(), Some("adr_1"));
+        let draft = read_ready(br#"{"together":true,"draft":"adr_2","version":"v7"}"#).unwrap();
+        assert_eq!(draft.shown(Some("adr_1")).as_deref(), Some("adr_2"));
+        assert_eq!(draft.shown(None).as_deref(), Some("adr_2"));
     }
 
     /// Attack: after the version's yes the phone is asked by itself for a Card that nobody read here, for another version of it, or
