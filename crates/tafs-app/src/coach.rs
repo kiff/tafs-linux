@@ -4636,6 +4636,14 @@ fn wrap_row(spacing: u32) -> gtk::FlowBox {
     f
 }
 
+/// One button more in a row that wraps. The row's own place around it takes no focus, so Tab goes from button to button.
+fn in_row(row: &gtk::FlowBox, b: &gtk::Button) {
+    row.insert(b, -1);
+    if let Some(place) = b.parent() {
+        place.set_focusable(false);
+    }
+}
+
 /// How wide the widest choice may be and still stand in a row: what Coach's side panel has for one.
 const CHOICE_ROW: i32 = 300;
 
@@ -4911,7 +4919,8 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
             }
         }
     }
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    // They go on in a second row: in Hungarian the three are wider than Coach's panel, and the last one was cut off.
+    let row = wrap_row(8);
     if let Some(change) = &k.change {
         let b = outline(change);
         b.set_halign(gtk::Align::Start);
@@ -4919,7 +4928,7 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
         b.connect_clicked(move |_| {
             page.composer.view.grab_focus();
         });
-        row.append(&b);
+        in_row(&row, &b);
         p.append(&row);
     }
     let slot = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -4958,12 +4967,12 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
                         after.clone(),
                     );
                 });
-                row.append(&b);
+                in_row(&row, &b);
             }
         }
     }
     if let Some(no) = &k.decline {
-        row.append(&decline(page, no, &slot));
+        in_row(&row, &decline(page, no, &slot));
     }
     p.append(&slot);
     if let Some(g) = &k.gate {
@@ -7028,6 +7037,41 @@ mod tests {
             .next()
             .unwrap();
         assert_eq!(code.matches("v.append(&choice_rows(row));").count(), 2);
+    }
+
+    /// A change's card in a language of long words: its last button, Decline, was cut off at the panel's edge.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_changes_buttons_go_on_in_a_second_row() {
+        use gtk::prelude::*;
+        let row = super::wrap_row(8);
+        let all: Vec<_> = ["Módosítás", "Megerősítés a telefonodon", "Elutasítás most"]
+            .iter()
+            .map(|s| gtk::Button::with_label(s))
+            .collect();
+        for b in &all {
+            super::in_row(&row, b);
+            assert!(!b.parent().unwrap().is_focusable());
+        }
+        let wide = |b: &gtk::Button| b.measure(gtk::Orientation::Horizontal, -1).0;
+        let (sum, widest) = (
+            all.iter().map(wide).sum::<i32>(),
+            all.iter().map(wide).max().unwrap(),
+        );
+        // It asks for no more than its widest button, and is taller where they don't fit beside each other.
+        assert!(row.measure(gtk::Orientation::Horizontal, -1).0 < sum);
+        let tall = |w: i32| row.measure(gtk::Orientation::Vertical, w).0;
+        assert!(tall(widest + 20) > tall(sum + 100));
+        // The card's three are each put in that row.
+        let code = include_str!("coach.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        let card = code.split("\nfn knob_card(").nth(1).unwrap();
+        let card = card.split("\n}\n").next().unwrap();
+        assert!(card.contains("let row = wrap_row(8);"));
+        assert_eq!(card.matches("in_row(&row, &").count(), 3);
+        assert!(!card.contains("row.append("));
     }
 
     fn src() -> &'static str {
