@@ -32,6 +32,14 @@ pub const PEOPLE: [Duration; 4] = [
     Duration::from_secs(120),
 ];
 
+/// Home, while its window is seen: each minute, then 2 and 5 minutes apart while nothing changes. One request, and the account's
+/// other reads only when it moved.
+pub const HOME: [Duration; 3] = [
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+];
+
 /// How long a taf's chat is followed after the owner last wrote (`chatPollBudget`'s 30 reads of
 /// 4 s).
 pub const CHAT_WINDOW: Duration = Duration::from_secs(120);
@@ -50,6 +58,11 @@ pub const TICK: Duration = Duration::from_millis(500);
 /// People's reads, from their first wait, for as long as the screen is open.
 pub fn people() -> Follow<u64> {
     Follow::new(&PEOPLE, Duration::MAX)
+}
+
+/// Home's looks, from their first wait, for as long as the account's window is there.
+pub fn home() -> Follow<crate::home::Home> {
+    Follow::new(&HOME, Duration::MAX)
 }
 
 /// `d`, made from 80% to 120% of itself by `r`, a random number from 0 to 1.
@@ -129,6 +142,12 @@ impl<T: PartialEq + Clone> Follow<T> {
     pub fn seen_again(&mut self) {
         self.quiet = 0;
         self.due = self.since;
+    }
+
+    /// A read that failed says nothing of the thread: the next is a step further, so a server that's down isn't asked more.
+    pub fn failed(&mut self, r: f64) {
+        self.quiet += 1;
+        self.due = self.since + jitter(self.step(), r);
     }
 
     /// The wait the next read is at now, unjittered (for tests and the docs).
@@ -213,6 +232,30 @@ mod tests {
         // where 20 s made 60.
         assert_eq!(reads[..5], [20, 40, 80, 140, 260]);
         assert_eq!(reads.len(), 12, "{reads:?}");
+    }
+
+    /// Attack: a window left open all day asks for Home each minute, or a server that's down is asked at every tick.
+    #[test]
+    fn home_is_looked_at_less_while_nothing_moves_and_at_the_minute_once_it_does() {
+        let mut f = Follow::<u32>::new(&HOME, Duration::MAX);
+        let tick = Duration::from_secs(5);
+        f.tick(tick, None, 0.5);
+        let mut at = 0;
+        let mut looks = vec![];
+        while at < 3_600 {
+            at += 5;
+            if f.tick(tick, None, 0.5) {
+                looks.push(at);
+                match at {
+                    // A change at the fifth look, and a failure at the one after it.
+                    1_140 => f.read(&1, 0.5),
+                    1_200 => f.failed(0.5),
+                    _ => f.read(&u32::from(at > 1_140), 0.5),
+                }
+            }
+        }
+        assert_eq!(looks[..8], [60, 120, 240, 540, 840, 1_140, 1_200, 1_320]);
+        assert_eq!(looks.len(), 15, "{looks:?}");
     }
 
     #[test]
