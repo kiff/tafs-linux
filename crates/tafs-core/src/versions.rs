@@ -277,6 +277,22 @@ pub fn read_ready(body: &[u8]) -> Option<Ready> {
     }
 }
 
+/// The draft that stood on "Install version 3?" when Install was pressed under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Agreed {
+    pub n: i64,
+    pub draft: String,
+    pub version: String,
+}
+
+impl Agreed {
+    /// Whether a switch to version `n` that waits for `d` waits for the very draft its person read: then its yes is asked for without
+    /// another press. Another draft, another version of it, or one that's answered already isn't.
+    pub fn still_asks(&self, n: i64, d: &crate::drafts::AgentDraft) -> bool {
+        self.n == n && self.draft == d.id && self.version == d.version && d.status == "draft"
+    }
+}
+
 /// The switch's answer: the KIFF draft it waits on, or none (no Card changes); none at all when
 /// it can't be read.
 pub fn read_switch(body: &[u8]) -> Option<Option<String>> {
@@ -920,6 +936,43 @@ mod tests {
             r#"{"draft":"adr_1"}"#,
         ] {
             assert_eq!(r(unread), None, "{unread}");
+        }
+    }
+
+    /// Attack: after the version's yes the phone is asked by itself for a Card that nobody read here, for another version of it, or
+    /// for one that has its answer.
+    #[test]
+    fn a_card_is_asked_for_by_itself_only_when_its_the_very_one_that_was_read() {
+        let d = |id: &str, version: &str, status: &str| {
+            crate::drafts::AgentDraft::read(
+                format!(
+                    r#"{{"id":"{id}","agent_id":"a","status":"{status}","version":"{version}"}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let read = Agreed {
+            n: 3,
+            draft: "adr_1".into(),
+            version: "v7".into(),
+        };
+        assert!(read.still_asks(3, &d("adr_1", "v7", "draft")));
+        assert!(!read.still_asks(4, &d("adr_1", "v7", "draft")));
+        assert!(!read.still_asks(3, &d("adr_2", "v7", "draft")));
+        assert!(!read.still_asks(3, &d("adr_1", "v8", "draft")));
+        for answered in [
+            "confirming",
+            "confirmed",
+            "claimed",
+            "discarding",
+            "discarded",
+            "failed",
+        ] {
+            assert!(
+                !read.still_asks(3, &d("adr_1", "v7", answered)),
+                "{answered}"
+            );
         }
     }
 }

@@ -4155,6 +4155,17 @@ fn home_model(
         tafs: l.tafs,
         held: l.held,
         cloud_needs_you: h.needs_you.as_ref().map(|n| n.count),
+        waits_here: h.waits()
+            + if tafs_core::needs_you::MayAnswer::of(
+                c.account.as_ref(),
+                c.account_failed.as_deref(),
+            )
+            .yes()
+            {
+                c.unproven.len() as i64
+            } else {
+                0
+            },
         shared: l.shared,
         others: l.others,
         setting_up: h
@@ -4278,6 +4289,7 @@ fn kiff_model() -> SidebarModel {
         home_words: None,
         account_name: None,
         cloud_needs_you: None,
+        waits_here: 0,
         account_halt: None,
         shared: Default::default(),
         others: vec![],

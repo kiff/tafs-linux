@@ -159,7 +159,12 @@ pub fn push(w: Rc<WordBook>, taf: VersionsTaf, nav: &adw::NavigationView) -> boo
     let Some(source) = Source::of(&taf.chat) else {
         return false;
     };
-    let me = Rc::new(Opener { w, source, taf });
+    let me = Rc::new(Opener {
+        w,
+        source,
+        taf,
+        agreed: RefCell::default(),
+    });
     let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
     me.fill(&body);
     nav.push(&crate::starts_when::page(
@@ -188,7 +193,12 @@ pub fn yes_on_card(
     let Some(source) = Source::of(&taf.chat) else {
         return;
     };
-    let me = Rc::new(Opener { w, source, taf });
+    let me = Rc::new(Opener {
+        w,
+        source,
+        taf,
+        agreed: RefCell::default(),
+    });
     b.set_sensitive(false);
     let (b, slot) = (b.clone(), slot.clone());
     glib::spawn_future_local(async move {
@@ -279,6 +289,7 @@ pub fn link(w: Rc<WordBook>, taf: VersionsTaf) -> gtk::Box {
             w: w2.clone(),
             source: source.clone(),
             taf: taf.clone(),
+            agreed: RefCell::default(),
         });
         LINK.with(|l| *l.borrow_mut() = Some((taf.id.clone(), row2.downgrade())));
         let Some((b, r)) = open.draw_link(&row2, &state, trial.as_ref()) else {
@@ -358,6 +369,7 @@ pub fn changes_row(
         w: w.clone(),
         source,
         taf: taf.clone(),
+        agreed: RefCell::default(),
     });
     b.connect_clicked(move |b| open.versions(b));
     let id = taf.id.clone();
@@ -380,6 +392,8 @@ struct Opener {
     w: Rc<WordBook>,
     source: Source,
     taf: VersionsTaf,
+    /// The draft a version's yes was given under, from that yes to the next drawing of its page and no longer (`draw`).
+    agreed: RefCell<Option<versions::Agreed>>,
 }
 
 /// The draft a trial's Card is, as read here: tafs cloud's id for it and KIFF's draft.
@@ -506,18 +520,23 @@ impl Opener {
             version: n,
         };
         if brings_card || !self.key_approves(&act) {
-            let call: Rc<dyn Fn()> = {
+            let call: Rc<dyn Fn(Option<versions::Agreed>)> = {
                 let (me, b, slot, yes) = (self.clone(), b.clone(), slot.clone(), ends.yes);
-                Rc::new(move || {
+                Rc::new(move |agreed| {
                     let act = version_act(&me.taf.id, n);
-                    crate::approval::refuse(&me.w, Mode::Kiff, &act, &slot, yes.clone());
+                    let (opener, yes) = (me.clone(), yes.clone());
+                    let then: crate::approval::Then = Rc::new(move || {
+                        *opener.agreed.borrow_mut() = agreed.clone();
+                        yes();
+                    });
+                    crate::approval::refuse(&me.w, Mode::Kiff, &act, &slot, then);
                     crate::ask_phone::in_place_of(&b, &slot);
                 })
             };
             if self.asks_phone() {
                 return self.ready_then(b, n, slot, shows, call);
             }
-            return call();
+            return call(None);
         }
         let Some((token, languages)) = self.session() else {
             return;
@@ -864,12 +883,14 @@ impl Opener {
     }
 
     fn draw(self: &Rc<Self>, body: &gtk::Box, read: Read) {
+        // Good for this one drawing, whatever it shows: nothing is asked for twice.
+        let agreed = self.agreed.take();
         while let Some(c) = body.first_child() {
             body.remove(&c);
         }
         match read {
             Read::Got(got) => {
-                self.panel(body, &got.0, got.1.as_ref());
+                self.panel(body, &got.0, got.1.as_ref(), agreed);
                 let link = LINK.with(|l| {
                     let l = l.borrow();
                     let (taf, row) = l.as_ref()?;
@@ -925,7 +946,13 @@ impl Opener {
         Some((b, r))
     }
 
-    fn panel(self: &Rc<Self>, body: &gtk::Box, state: &VersionState, trial: Option<&OpenTrial>) {
+    fn panel(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        state: &VersionState,
+        trial: Option<&OpenTrial>,
+        agreed: Option<versions::Agreed>,
+    ) {
         let Ok(l) = versions::lines(&self.w, state, trial) else {
             return;
         };
@@ -943,7 +970,7 @@ impl Opener {
             if let Some(finish) = &sw.finish {
                 let b = outline(finish);
                 if let Some(draft) = waits_for {
-                    self.finish_card((sw.n, draft), &b, &v, &slot, body);
+                    self.finish_card((sw.n, draft), agreed, &b, &v, &slot, body);
                 } else {
                     let (me, n, slot, body) = (self.clone(), sw.n, slot.clone(), body.clone());
                     b.connect_clicked(move |b| me.finish(b, n, &slot, &body));
@@ -1058,9 +1085,12 @@ impl Opener {
     /// Finish, for a switch that waits for its version's Card: the Card is read from KIFF and drawn here, and the press asks for
     /// that very draft's confirm, of the phone or this computer's security key. The version's own yes was the one before it.
     /// tafs cloud makes the version live once KIFF has the Card, at the next read of the versions (`after_yes`).
+    /// `agreed`: the version's yes was just given from this page, under that draft. While the page is still shown and the switch
+    /// waits for that very draft, the phone is asked for it without another press, once; it signs nothing. Else Finish stands.
     fn finish_card(
         self: &Rc<Self>,
         (n, draft): (i64, &str),
+        agreed: Option<versions::Agreed>,
         finish: &gtk::Button,
         into: &gtk::Box,
         slot: &gtk::Box,
@@ -1087,6 +1117,10 @@ impl Opener {
                         me.draw_card(&card, &d);
                         // Confirmed already, here or on another device: nobody is asked again, and what came of it is read.
                         let signed = d.signed();
+                        let goes_on = agreed.is_some_and(|a| a.still_asks(n, &d))
+                            && me.asks_phone()
+                            && !me.key_confirms();
+                        let page = body.clone();
                         finish.connect_clicked(move |_| {
                             let then = me.after_yes(&body, n, true);
                             if signed {
@@ -1096,6 +1130,9 @@ impl Opener {
                             }
                         });
                         finish.set_sensitive(true);
+                        if goes_on && page.is_mapped() {
+                            finish.emit_clicked();
+                        }
                         return;
                     }
                     // KIFF sent no words for it: never drawn in the app's own, and never asked for.
@@ -1571,7 +1608,7 @@ impl Opener {
         n: i64,
         slot: &gtk::Box,
         shows: Option<String>,
-        call: Rc<dyn Fn()>,
+        call: Rc<dyn Fn(Option<versions::Agreed>)>,
     ) {
         while let Some(c) = slot.first_child() {
             slot.remove(&c);
@@ -1610,7 +1647,7 @@ impl Opener {
                 }
             };
             let Some(note) = shows else {
-                return call();
+                return call(None);
             };
             let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
             match &draft {
@@ -1622,9 +1659,14 @@ impl Opener {
                 me.w.get("version.install_title", &[("version", &n.to_string())])
                     .unwrap_or_default();
             let ask = me.install_question(&title, &note, Some(card));
+            let agreed = draft.map(|d| versions::Agreed {
+                n,
+                draft: d.id,
+                version: d.version,
+            });
             ask.connect_response(None, move |_, response| {
                 if response == "install" {
-                    call();
+                    call(agreed.clone());
                 }
             });
             ask.present(Some(&b));
@@ -2007,7 +2049,8 @@ mod tests {
         assert!(bar.contains("Some(_) => self.key_confirms() || self.asks_phone(),"));
         // Asked for in two places: Install after a try, and Install of a version, made ready first (`ready_then`).
         assert_eq!(page.matches("self.asks_phone()").count(), 2);
-        assert!(!page.contains("me.asks_phone()"));
+        // And before a Card's ask goes by itself (`finish_card`).
+        assert_eq!(page.matches("me.asks_phone()").count(), 1);
     }
 
     #[test]
@@ -2032,14 +2075,14 @@ mod tests {
         // Where the phone is asked, tafs cloud makes the version ready first, and its Card is read and asked about here.
         let at = |what: &str| install.find(what).unwrap_or_else(|| panic!("no {what}"));
         assert!(at("if self.asks_phone() {") < at("return self.ready_then("));
-        assert!(at("return self.ready_then(") < at("return call();"));
+        assert!(at("return self.ready_then(") < at("return call(None);"));
         let ready = page.split("    fn ready_then(").nth(1).unwrap();
         let ready = ready.split("\n    }\n").next().unwrap();
-        assert_eq!(ready.matches("call()").count(), 2);
+        assert_eq!(ready.matches("call(").count(), 2);
         let at = |what: &str| ready.find(what).unwrap_or_else(|| panic!("no {what}"));
         assert!(at("versions::ready_path(") < at("me.sheet_draft(&id)"));
         assert!(at("me.sheet_draft(&id)") < at("version.cant_go_live"));
-        assert!(at("version.cant_go_live") < at("return call();"));
+        assert!(at("version.cant_go_live") < at("return call(None);"));
         assert!(at("me.draw_card(&card, d)") < at("if response == \"install\""));
         // The card in Coach's chat showed it already; the list and Finish show it now.
         assert_eq!(page.matches("&slot, None, Ends").count(), 1);
@@ -2049,5 +2092,42 @@ mod tests {
         assert!(at("read(&me.w") < at("came_of_yes(n, false)"));
         assert!(at("came_of_yes(n, false)") < at("return me.draw("));
         assert!(at("return me.draw(") < at("me.install_version("));
+    }
+
+    /// After the version's yes the page asks for its Card by itself: under the draft that stood on the question, at the first drawing
+    /// after that yes and at no other, and while the page is shown. A no leaves nothing to go by: the yes alone sets it.
+    #[test]
+    fn a_cards_ask_goes_by_itself_once_after_the_versions_yes() {
+        let page = include_str!("versions.rs")
+            .split("mod tests")
+            .next()
+            .unwrap();
+        let part = |name: &str| {
+            let f = page
+                .split(name)
+                .nth(1)
+                .unwrap_or_else(|| panic!("no {name}"));
+            f.split("\n    }\n").next().unwrap()
+        };
+        let at = |of: &str, what: &str| of.find(what).unwrap_or_else(|| panic!("no {what}"));
+        // Set in one place: what runs once the phone said yes.
+        assert_eq!(page.matches("agreed.borrow_mut()").count(), 1);
+        let install = part("    fn install_version(");
+        let then = at(install, "let then: crate::approval::Then");
+        assert!(then < at(install, "*opener.agreed.borrow_mut() = agreed.clone();"));
+        assert!(at(install, "agreed.borrow_mut()") < at(install, "&slot, then);"));
+        // Gone at the next drawing, whatever that shows.
+        assert_eq!(page.matches("self.agreed.take()").count(), 1);
+        let draw = part("    fn draw(self");
+        assert!(at(draw, "self.agreed.take()") < at(draw, "match read {"));
+        // The very draft, the phone's to answer, and a page that's still shown.
+        let card = part("    fn finish_card(");
+        assert!(at(card, "a.still_asks(n, &d)") < at(card, "&& me.asks_phone()"));
+        assert!(at(card, "finish.connect_clicked(") < at(card, "if goes_on && page.is_mapped() {"));
+        assert_eq!(page.matches("finish.emit_clicked()").count(), 1);
+        // The question's own draft is what the yes carries.
+        let ready = part("    fn ready_then(");
+        assert!(at(ready, "draft: d.id,") < at(ready, "call(agreed.clone());"));
+        assert!(ready.contains("return call(None);"));
     }
 }
