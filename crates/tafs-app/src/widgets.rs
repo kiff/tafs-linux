@@ -524,6 +524,20 @@ fn named_under(root: &gtk::Widget, each: &mut impl FnMut(&gtk::Widget) -> bool) 
     false
 }
 
+/// The names that stand on one widget alone under `root`. A part of a card can have the name of the same part on its neighbour,
+/// which is another request: whoever read the one is never put at the other.
+fn once_named(root: &gtk::Widget) -> std::collections::HashSet<String> {
+    let mut times = std::collections::HashMap::<String, usize>::new();
+    named_under(root, &mut |w| {
+        *times.entry(w.widget_name().to_string()).or_default() += 1;
+        false
+    });
+    times
+        .into_iter()
+        .filter_map(|(name, n)| (n == 1).then_some(name))
+        .collect()
+}
+
 fn top_in(w: &gtk::Widget, scroller: &gtk::ScrolledWindow) -> Option<f64> {
     let p = w.compute_point(scroller, &gtk::graphene::Point::new(0.0, 0.0))?;
     Some(f64::from(p.y()))
@@ -533,8 +547,10 @@ pub fn reading_at(scroller: &gtk::ScrolledWindow) -> Reading {
     let mut card = None;
     let down = scroller.vadjustment().value();
     if down > 0.0 {
+        let once = once_named(scroller.upcast_ref());
         named_under(scroller.upcast_ref(), &mut |w| {
             card = top_in(w, scroller)
+                .filter(|_| once.contains(w.widget_name().as_str()))
                 .filter(|top| w.is_mapped() && top + f64::from(w.height()) > 0.0)
                 .map(|top| (w.widget_name().to_string(), top));
             card.is_some()
@@ -543,19 +559,57 @@ pub fn reading_at(scroller: &gtk::ScrolledWindow) -> Reading {
     Reading { down, card }
 }
 
+/// Calls `taken` when the person's own hand moves `scroller`: the wheel or touchpad, a finger, its scrollbar, or a key. A move of the
+/// view says nothing of whose it is: GTK scrolls to whatever gets the focus, and a new layout can move it too.
+fn on_hand(scroller: &gtk::ScrolledWindow, taken: impl Fn() + Clone + 'static) {
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let t = taken.clone();
+    wheel.connect_scroll(move |_, _, _| {
+        t();
+        gtk::glib::Propagation::Proceed
+    });
+    scroller.add_controller(wheel);
+    let finger = gtk::GestureDrag::new();
+    finger.set_touch_only(true);
+    finger.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let t = taken.clone();
+    finger.connect_drag_begin(move |_, _, _| t());
+    scroller.add_controller(finger);
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let t = taken.clone();
+    keys.connect_key_pressed(move |_, _, _, _| {
+        t();
+        gtk::glib::Propagation::Proceed
+    });
+    scroller.add_controller(keys);
+    let bar = gtk::GestureClick::new();
+    bar.set_propagation_phase(gtk::PropagationPhase::Capture);
+    bar.connect_pressed(move |_, _, _, _| taken());
+    scroller.vscrollbar().add_controller(bar);
+}
+
 /// Puts `scroller` where `at` was read, on a page drawn anew: once it's laid out, which on a slow computer takes a while, and for as
-/// long as it settles. It stops when the person moves it, and says when it's `done`.
+/// long as it settles, the page before it gone and the focus come to rest among it. It stops at the person's hand, and says when
+/// it's `done`.
 pub fn read_on(scroller: &gtk::ScrolledWindow, at: Reading, done: impl Fn() + 'static) {
     if at.down <= 0.0 {
         return done();
     }
-    let begun = std::time::Instant::now();
+    let theirs = std::rc::Rc::new(std::cell::Cell::new(false));
+    {
+        let theirs = theirs.clone();
+        on_hand(scroller, move || theirs.set(true));
+    }
+    // Counted from its first layout, however long that took.
+    let laid = std::cell::Cell::new(None::<std::time::Instant>);
     let (put, still) = (std::cell::Cell::new(None::<f64>), std::cell::Cell::new(0));
     scroller.add_tick_callback(move |scroller, _| {
         let a = scroller.vadjustment();
-        let theirs = put.get().is_some_and(|v| (a.value() - v).abs() > 1.0);
-        let late = begun.elapsed() > std::time::Duration::from_secs(5);
-        if theirs || late || still.get() > 10 {
+        let since = laid.get().map(|at| at.elapsed()).unwrap_or_default();
+        let settled = still.get() > 10 && since > SETTLES;
+        if theirs.get() || settled || since > HELD {
             done();
             return gtk::glib::ControlFlow::Break;
         }
@@ -564,8 +618,13 @@ pub fn read_on(scroller: &gtk::ScrolledWindow, at: Reading, done: impl Fn() + 's
         if a.page_size() <= 0.0 || room <= 0.0 {
             return gtk::glib::ControlFlow::Continue;
         }
+        laid.set(laid.get().or_else(|| Some(std::time::Instant::now())));
         let mut to = at.down;
-        if let Some((name, top)) = &at.card {
+        let here = at
+            .card
+            .as_ref()
+            .filter(|(name, _)| once_named(scroller.upcast_ref()).contains(name));
+        if let Some((name, top)) = here {
             named_under(scroller.upcast_ref(), &mut |w| {
                 let it = w.widget_name() == name.as_str();
                 if let Some(now) = top_in(w, scroller).filter(|_| it) {
@@ -575,16 +634,20 @@ pub fn read_on(scroller: &gtk::ScrolledWindow, at: Reading, done: impl Fn() + 's
             });
         }
         let to = to.clamp(0.0, room);
-        still.set(if put.get().is_some_and(|v| (v - to).abs() < 1.0) {
-            still.get() + 1
-        } else {
-            0
-        });
+        let stood = (a.value() - to).abs() < 1.0 && put.get().is_some_and(|v| (v - to).abs() < 1.0);
+        still.set(if stood { still.get() + 1 } else { 0 });
         a.set_value(to);
         put.set(Some(a.value()));
         gtk::glib::ControlFlow::Continue
     });
 }
+
+/// The longest it's held there, for a page that never comes to rest.
+const HELD: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long a page drawn anew is held at its reader's place at least: the shell takes the page before it away after 300 ms, and what
+/// stands above can come to its height a moment later.
+const SETTLES: std::time::Duration = std::time::Duration::from_millis(800);
 
 /// Brings `w` into view once it's laid out, in whatever scrolls around it: what a press says stands where the person looks, and
 /// not below the window's edge. What's in view already doesn't move.
@@ -1068,12 +1131,139 @@ mod window_bar_tests {
         until("the fourth begun", &|| {
             fourth.vadjustment().value() > 1000.0
         });
+        // Moved by anything but a hand, it goes back; the wheel makes it theirs.
+        fourth.vadjustment().set_value(0.0);
+        until("the fourth put back", &|| {
+            fourth.vadjustment().value() > 1000.0
+        });
+        let heard = fourth.observe_controllers();
+        let mut turned = 0;
+        for n in 0..heard.n_items() {
+            let Some(c) = heard
+                .item(n)
+                .and_then(|c| c.downcast::<gtk::EventControllerScroll>().ok())
+                .filter(|c| c.propagation_phase() == gtk::PropagationPhase::Capture)
+            else {
+                continue;
+            };
+            c.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]);
+            turned += 1;
+        }
+        assert!(turned > 0, "nothing hears the wheel");
         fourth.vadjustment().set_value(300.0);
         until("the fourth let go", &|| done.get() == 3);
         assert_eq!(fourth.vadjustment().value(), 300.0);
+        // Requests that nobody named, each with a part of one name: whoever reads the second stays at the second, and isn't put at
+        // the first; also where only one of them has that part by then.
+        let unnamed = |parts: &[bool]| {
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            for has in parts {
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                card.set_size_request(200, 1_000);
+                let part = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                part.set_size_request(200, 900);
+                if *has {
+                    part.set_widget_name("held.mail");
+                }
+                card.append(&part);
+                column.append(&card);
+            }
+            let s = gtk::ScrolledWindow::new();
+            s.set_child(Some(&column));
+            s
+        };
+        let two = unnamed(&[true, true, false]);
+        window.set_child(Some(&two));
+        until("the two laid out", &|| laid_out(&two));
+        two.vadjustment().set_value(1_200.0);
+        wait(200);
+        let second = super::reading_at(&two);
+        assert_eq!((second.down, second.card.clone()), (1_200.0, None));
+        for (n, parts) in [[true, true, false], [true, false, false]]
+            .iter()
+            .enumerate()
+        {
+            let again = unnamed(parts);
+            window.set_child(Some(&again));
+            put(&again, second.clone());
+            until("the second request kept", &|| done.get() == 4 + n);
+            assert_eq!(again.vadjustment().value(), 1_200.0);
+        }
+        // One that was the only one of its name then, and has a neighbour of the same name now: as far down as it was.
+        let was = super::Reading {
+            down: 1_200.0,
+            card: Some(("held.mail".into(), -200.0)),
+        };
+        let again = unnamed(&[true, true, false]);
+        window.set_child(Some(&again));
+        put(&again, was);
+        until("no neighbour taken for it", &|| done.get() == 6);
+        assert_eq!(again.vadjustment().value(), 1_200.0);
+        // As the shell draws it: a press at the top left the focus there, the page is changed in a stack, and the one before it goes
+        // 300 ms later. GTK gives the focus to the new page's first button, and scrolls to it.
+        let pressed = |s: &gtk::ScrolledWindow| {
+            let column = s.child().and_then(|v| v.first_child()).unwrap();
+            let b = gtk::Button::with_label("Set all aside");
+            column.downcast::<gtk::Box>().unwrap().prepend(&b);
+            b
+        };
+        let stack = gtk::Stack::new();
+        stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        stack.set_transition_duration(250);
+        window.set_child(Some(&stack));
+        let read = page(0..30);
+        let b = pressed(&read);
+        stack.add_child(&read);
+        until("the stack's page laid out", &|| laid_out(&read));
+        b.grab_focus();
+        wait(200);
+        read.vadjustment().set_value(1_500.0);
+        wait(200);
+        let at = super::reading_at(&read);
+        assert_eq!(at.down, 1_500.0);
+        let anew = page(0..30);
+        pressed(&anew);
+        stack.add_child(&anew);
+        stack.set_visible_child(&anew);
+        put(&anew, at);
+        wait(300);
+        stack.remove(&read);
+        until("the stack's page put back", &|| done.get() == 7);
+        wait(400);
+        let focus = gtk::prelude::GtkWindowExt::focus(&window).map(|f| f.type_().name());
+        assert_eq!(anew.vadjustment().value(), 1_500.0, "focus: {focus:?}");
+        // A computer so busy that nothing is laid out for longer than the place is held: it's put back all the same.
+        let slow = page(0..30);
+        window.set_child(Some(&slow));
+        let at = super::Reading {
+            down: 1_030.0,
+            card: Some(("card.10".into(), -30.0)),
+        };
+        put(&slow, at);
+        std::thread::sleep(super::HELD + std::time::Duration::from_millis(300));
+        until("the slow page put back", &|| done.get() == 8);
+        assert_eq!(slow.vadjustment().value(), 1_030.0);
+        // Something above comes to its height a moment later, as a picture does: the card stays where it's read.
+        let grows = page(0..30);
+        window.set_child(Some(&grows));
+        let at = super::Reading {
+            down: 1_030.0,
+            card: Some(("card.10".into(), -30.0)),
+        };
+        put(&grows, at);
+        until("the page that grows put back", &|| {
+            grows.vadjustment().value() == 1_030.0
+        });
+        wait(400);
+        let above = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        above.set_size_request(200, 200);
+        let column = grows.child().and_then(|v| v.first_child()).unwrap();
+        column.downcast::<gtk::Box>().unwrap().prepend(&above);
+        until("the grown page put back", &|| done.get() == 9);
+        assert_eq!(grows.vadjustment().value(), 1_230.0);
         // From the top there's nothing to put back.
         put(&page(0..30), super::reading_at(&page(0..30)));
-        assert_eq!(done.get(), 4);
+        assert_eq!(done.get(), 10);
         window.destroy();
     }
 
