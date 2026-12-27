@@ -806,6 +806,7 @@ fn activate(app: &adw::Application, o: &Options) {
         home_rereads: Cell::new(0),
         home_reading: Cell::new(false),
         home_again: Cell::new(false),
+        home_missed: Cell::new(false),
         home_read_at: Cell::new(None),
         home_pulling: Cell::new(false),
         drawn_view_only: Cell::new(None),
@@ -1428,6 +1429,8 @@ struct App {
     /// A reread of Home is under way, and whether something moved since it began (`home_moved`).
     home_reading: Cell<bool>,
     home_again: Cell<bool>,
+    /// The last read of Home in place failed, and nothing said so: it's made again at the next minute's look at KIFF.
+    home_missed: Cell<bool>,
     /// When Home was last asked for, so coming back to the window asks again at most once a minute.
     home_read_at: Cell<Option<std::time::Instant>>,
     /// A pull of the sidebar is on its way: another asks nothing more. Any read of Home that
@@ -2698,8 +2701,11 @@ impl App {
                     continue;
                 };
                 let seen = me.held_seen.borrow().clone();
-                // One came, or was answered on another device: every screen says so.
-                if seen != Some(holds.iter().map(|h| h.id.clone()).collect()) {
+                // One came, or was answered on another device: every screen says so. A read of Home that failed since is made again,
+                // or what moved then would stay off every screen until something else moves.
+                if me.home_missed.get()
+                    || seen != Some(holds.iter().map(|h| h.id.clone()).collect())
+                {
                     me.home_moved();
                 }
                 for hold in hold_alert::gone(seen.as_ref(), &holds) {
@@ -2973,6 +2979,7 @@ impl App {
             }
             match read {
                 Read::Cloud(mut cloud) => {
+                    me.home_missed.set(false);
                     needs_you::still_held(&mut cloud.held, asked);
                     let view_only = view_only_as_read(&cloud, kept.approval_mode.is_view_only());
                     me.home_was_read(Some(Rc::new(*cloud)), view_only);
@@ -2983,7 +2990,8 @@ impl App {
                     let generation = me.account_reads.get();
                     me.unreachable_now(why, kept, view_only, generation);
                 }
-                Read::Unreachable(_) => {}
+                // Nobody asked for it, so nobody is told; the minute's look at KIFF makes it again (`watch_holds`).
+                Read::Unreachable(_) => me.home_missed.set(true),
             }
             if again {
                 me.home_moved();
@@ -4698,6 +4706,25 @@ mod tests {
             let code = chat.split("#[cfg(test)]").next().unwrap();
             assert!(code.contains("crate::shell::home_moved();"));
         }
+    }
+
+    /// Attack: a call comes while tafs cloud is out of reach. The look at KIFF marks it as seen, the read of Home that it asked for
+    /// fails, and once all is reachable again no screen shows the call, since nothing moves any more.
+    #[test]
+    fn a_read_of_home_that_failed_is_made_again() {
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        let body = |name: &str| {
+            let f = &main[main.find(name).unwrap()..];
+            &f[..f.find("\n    }\n").unwrap()]
+        };
+        let read = body("    fn reread_home_as(");
+        assert!(read.contains("Read::Unreachable(_) => me.home_missed.set(true),"));
+        let at = |of: &str, what: &str| of.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(at(read, "Read::Cloud(mut cloud) => {") < at(read, "me.home_missed.set(false);"));
+        assert_eq!(main.matches("home_missed.set(false)").count(), 1);
+        let watch = body("    fn watch_holds(");
+        assert!(at(watch, "if me.home_missed.get()") < at(watch, "me.home_moved();"));
     }
 
     /// The Overview's report read, from its source: the report of a run that started keeps why
