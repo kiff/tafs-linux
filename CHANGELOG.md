@@ -3,6 +3,12 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.44
+
+- **A held call whose taf has no name here takes no yes.** A taf made on another device a moment ago asked as "A taf", with Approve once, the phone's ask, Extra room and "Allow from now on" under it. Each comes back once the account's list names it, and Coach's own calls are named Coach; the answer in KIFF, where it's refused, stays.
+- **A call answered here isn't brought back by an older read.** One that was asked for before the answer drew its card again, with its Approve, until the next.
+- **Coach's choices stand under each other and wrap when one is wider than the side panel.** A web address has no space to break at, so it made the chat wider than the window, and each line was cut off.
+
 ## v1.2.43
 
 - **A version's sheet says what the change takes away and what stays,** in KIFF's own lines, as the card in Coach's chat does: where it's tried, installed, and installed after a try. A limit that goes while its tool stays read as a whole Card struck through, with "Your taf can't do this any more", which isn't so; a Card's own lines stand only where KIFF gave none.

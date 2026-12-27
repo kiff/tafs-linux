@@ -2953,7 +2953,8 @@ impl App {
         let reread = self.home_rereads.get() + 1;
         self.home_rereads.set(reread);
         self.home_reading.set(true);
-        self.home_read_at.set(Some(std::time::Instant::now()));
+        let asked = std::time::Instant::now();
+        self.home_read_at.set(Some(asked));
         let (me, languages, reading) = (self.clone(), self.languages.clone(), kept.clone());
         let words: WordBook = (*self.words).clone();
         glib::spawn_future_local(async move {
@@ -2971,7 +2972,8 @@ impl App {
                 return;
             }
             match read {
-                Read::Cloud(cloud) => {
+                Read::Cloud(mut cloud) => {
+                    needs_you::still_held(&mut cloud.held, asked);
                     let view_only = view_only_as_read(&cloud, kept.approval_mode.is_view_only());
                     me.home_was_read(Some(Rc::new(*cloud)), view_only);
                 }

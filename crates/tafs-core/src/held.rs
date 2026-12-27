@@ -1170,8 +1170,46 @@ pub fn read_gone_on(status: u16, body: &[u8]) -> GoneOn {
     }
 }
 
+/// What a read of the held calls says is held, without those answered on this computer since it was asked for (`answered`: when KIFF took
+/// each answer): it's older than the answer, and would draw the card again with its Approve on it. A later read says what KIFF says.
+pub fn still_held(
+    held: &mut Vec<CardException>,
+    answered: &std::collections::HashMap<String, std::time::Instant>,
+    asked: std::time::Instant,
+) {
+    held.retain(|h| answered.get(&h.id).is_none_or(|at| *at < asked));
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_read_asked_for_before_the_answer_doesnt_bring_the_call_back() {
+        let held = |ids: &[&str]| -> Vec<CardException> {
+            ids.iter()
+                .map(|id| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "subject": "agt_1", "action": "order", "entity_id": "e", "status": "held",
+                        "created_at": "2026-12-27T10:00:00Z", "accounting_version": 1, "summary": "s", "details": [],
+                        "reason_text": "r", "breaches": [], "expires_at": null,
+                    }))
+                    .unwrap()
+                })
+                .collect()
+        };
+        let ids = |h: &[CardException]| h.iter().map(|h| h.id.clone()).collect::<Vec<_>>();
+        let start = std::time::Instant::now();
+        let later = |s| start + std::time::Duration::from_secs(s);
+        let answered = std::collections::HashMap::from([("ce_1".to_string(), later(5))]);
+        // Asked for before the answer: that one is over, and the other stays.
+        let mut read = held(&["ce_1", "ce_2"]);
+        still_held(&mut read, &answered, later(4));
+        assert_eq!(ids(&read), ["ce_2"]);
+        // Asked for after it: what KIFF says is held is held.
+        let mut read = held(&["ce_1", "ce_2"]);
+        still_held(&mut read, &answered, later(6));
+        assert_eq!(ids(&read), ["ce_1", "ce_2"]);
+    }
+
     use super::*;
 
     #[test]

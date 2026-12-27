@@ -203,6 +203,8 @@ pub fn ran_out_of(taf: &str) -> Vec<tafs_core::ran_out::RanOutLines> {
 thread_local! {
     /// What was said after an answer, and when: its card may be gone by the time it's said.
     static SAID: RefCell<Vec<(std::time::Instant, String)>> = RefCell::default();
+    /// The held calls whose answer KIFF took from this computer, and when (`tafs_core::held::still_held`).
+    static ANSWERED: RefCell<std::collections::HashMap<String, std::time::Instant>> = RefCell::default();
     /// Where the page there is now says it.
     static SAID_AT: RefCell<glib::WeakRef<gtk::Box>> = RefCell::default();
     /// `--page needs-you-alerts`: drawn as a computer holding the session's device key, with
@@ -1577,6 +1579,7 @@ pub(crate) fn go_on(
     back: Option<Back>,
 ) {
     use tafs_core::held::GoneOn;
+    ANSWERED.with_borrow_mut(|a| a.insert(call.to_string(), std::time::Instant::now()));
     let Some(path) = tafs_core::held::continue_path(taf, call) else {
         return;
     };
@@ -1664,6 +1667,12 @@ fn why(w: &WordBook, e: &tafs_core::signin::KiffError) -> String {
 /// Signed out: nothing said to the last account stays.
 pub fn forget() {
     SAID.with_borrow_mut(Vec::clear);
+    ANSWERED.with_borrow_mut(|a| a.clear());
+}
+
+/// A read of the held calls that was asked for at `asked`, without those answered here since.
+pub fn still_held(held: &mut Vec<tafs_core::held::CardException>, asked: std::time::Instant) {
+    ANSWERED.with_borrow(|a| tafs_core::held::still_held(held, a, asked));
 }
 
 fn said_line(said: &str) -> gtk::Box {

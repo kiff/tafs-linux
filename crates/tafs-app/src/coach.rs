@@ -4571,6 +4571,35 @@ fn wrap_row(spacing: u32) -> gtk::FlowBox {
     f
 }
 
+/// How wide the widest choice may be and still stand in a row: what Coach's side panel has for one.
+const CHOICE_ROW: i32 = 300;
+
+/// A question's choices, each with its lines: in a row that wraps, a line each, since a wrapping label can't tell the row its height.
+/// With one that's wider than the side panel (a web address has no space to break at), they stand under each other and wrap: in the
+/// row it made the whole chat wider than the window, and every line of it was cut off.
+fn choice_rows(all: Vec<(gtk::Button, Vec<gtk::Label>)>) -> gtk::Widget {
+    let wide = all.iter().any(|(_, lines)| {
+        lines
+            .iter()
+            .any(|l| l.measure(gtk::Orientation::Horizontal, -1).1 > CHOICE_ROW)
+    });
+    if !wide {
+        let row = wrap_row(8);
+        for (b, _) in &all {
+            row.insert(b, -1);
+        }
+        return row.upcast();
+    }
+    let stack = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    for (b, lines) in &all {
+        for l in lines {
+            l.set_wrap(true);
+        }
+        stack.append(b);
+    }
+    stack.upcast()
+}
+
 fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
     let open = &page.open;
     match card {
@@ -4649,7 +4678,7 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                 });
                 v.append(&again);
             }
-            let row = wrap_row(8);
+            let mut row = Vec::new();
             // Coach at work doesn't stop a tap: the answer waits for it. Answered here, it's quiet.
             let answered = page.conv.borrow().is_answered(id);
             for (label, value) in options {
@@ -4667,9 +4696,10 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                         p.answer_drawn(&id, Kind::Confirm, &value, digest.as_deref(), false);
                     }
                 });
-                row.insert(&b, -1);
+                let line = b.child().and_downcast::<gtk::Label>();
+                row.push((b, line.into_iter().collect()));
             }
-            v.append(&row);
+            v.append(&choice_rows(row));
             if let Some(n) = card_note(page, id) {
                 v.append(&n);
             }
@@ -5970,7 +6000,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
     for (q, lines) in asked.iter().zip(questions) {
         let v = gtk::Box::new(gtk::Orientation::Vertical, 10);
         v.append(&text(&lines.title, 16, 600, &["tafs-ink"]));
-        let row = wrap_row(8);
+        let mut row = Vec::new();
         let own_open = selection.own_open.contains(&q.id);
         let choices = q
             .options
@@ -5997,14 +6027,15 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                 b.add_css_class("on");
             }
             let inner = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            // One line each in the row: a wrapping label can't tell the row its height.
             let l = text(&label, 15, if on { 600 } else { 400 }, &[]);
             l.set_wrap(false);
             inner.append(&l);
+            let mut lines = vec![l];
             if let Some(d) = &detail {
                 let l = text(d, 12, 400, &["detail"]);
                 l.set_wrap(false);
                 inner.append(&l);
+                lines.push(l);
             }
             b.set_child(Some(&inner));
             b.set_sensitive(!busy);
@@ -6032,9 +6063,9 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                 }
                 pg.draw();
             });
-            row.insert(&b, -1);
+            row.push((b, lines));
         }
-        v.append(&row);
+        v.append(&choice_rows(row));
         if own_open {
             let entry = gtk::Entry::new();
             entry.add_css_class("tafs-own-answer");
@@ -6857,6 +6888,48 @@ fn read_watch_file(path: &std::path::Path, date: Option<&str>) -> Option<Vec<u8>
 
 #[cfg(test)]
 mod tests {
+    /// A shop's web address among Coach's choices, met by hand on a signed file: in the side panel the whole chat was wider than
+    /// the window, and each line of it was cut off.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_choice_with_a_long_web_address_never_widens_the_chat() {
+        use gtk::prelude::*;
+        let all = |labels: &[&str]| {
+            super::choice_rows(
+                labels
+                    .iter()
+                    .map(|s| {
+                        let l = crate::widgets::text(s, 15, 400, &[]);
+                        l.set_wrap(false);
+                        let b = gtk::Button::new();
+                        b.set_child(Some(&l));
+                        (b, vec![l])
+                    })
+                    .collect(),
+            )
+        };
+        let least = |w: &gtk::Widget| w.measure(gtk::Orientation::Horizontal, -1).0;
+        let long = all(&[
+            "a-shop-with-a-very-long-name-and-no-space-in-it.shops.example.com",
+            "Something else…",
+        ]);
+        assert!(least(&long) <= super::CHOICE_ROW, "{}", least(&long));
+        // Both stand there, under each other, and the long one is as tall as its lines.
+        let (first, second) = (long.first_child().unwrap(), long.last_child().unwrap());
+        assert_ne!(first, second);
+        let tall = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, super::CHOICE_ROW).0;
+        assert!(tall(&first) > tall(&second));
+        // Short ones stay in a row.
+        assert!(all(&["Blue", "Green"]).is::<gtk::FlowBox>());
+        assert!(!long.is::<gtk::FlowBox>());
+        // Coach's questions and its yes or no are both drawn by it.
+        let code = include_str!("coach.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert_eq!(code.matches("v.append(&choice_rows(row));").count(), 2);
+    }
+
     fn src() -> &'static str {
         let s = include_str!("coach.rs");
         &s[..s.find("\n#[cfg(test)]\nmod tests").unwrap()]

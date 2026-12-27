@@ -2054,6 +2054,7 @@ impl Page {
             return false;
         };
         let (token, languages, signed_out) = (token.clone(), languages.clone(), signed_out.clone());
+        let asked = std::time::Instant::now();
         let read = gtk::gio::spawn_blocking(move || crate::kiff::held(&token, &languages).ok())
             .await
             .ok()
@@ -2063,12 +2064,13 @@ impl Page {
             signed_out();
             return true;
         }
-        let Some(exceptions) = (answer.status == 200)
+        let Some(mut exceptions) = (answer.status == 200)
             .then(|| tafs_core::held::read_held(&answer.body))
             .flatten()
         else {
             return false;
         };
+        crate::needs_you::still_held(&mut exceptions, asked);
         let calls: Vec<_> = exceptions
             .iter()
             .filter(|e| e.subject == r.agent)
