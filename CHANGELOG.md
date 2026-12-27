@@ -3,6 +3,13 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.45
+
+- **"Install this version" and Finish show the version's Card here before the phone is asked.** tafs cloud makes the version ready first, which begins nothing and puts nothing in force; what would refuse the yes is said here, and nobody is called. Then its Card stands under "Install version 3?", or "Unchanged" where the version brings none, and only Install calls the phone. One whose Card has its yes already, and which is only to be finished, shows that Card. A change's card in Coach's chat showed its lines already, so there the phone is asked once the version is ready.
+- **After the version's yes, its Card's yes is asked for without another press.** Once, while the page is shown, and only for the very draft that stood on the question; another one is shown and waits for Finish. It signs nothing. Before, the taf stood still until somebody came back to press Finish. A change's card in Coach's chat has no Finish on it, so there it stays as it was.
+- **The number beside Needs you counts what's listed when tafs cloud sends none.** It leaves its count out when a part of it couldn't be read; the app then counted held calls alone, and with none of those the number went away.
+- **What came while tafs cloud was out of reach is shown once it's back.** A read of the lists that failed wasn't made again until something else moved, so a request could be missing from every page with everything reachable. It's made again at the next minute's look at KIFF, one read a minute at most, and none once it came.
+
 ## v1.2.44
 
 - **A held call whose taf has no name here takes no yes.** A taf made on another device a moment ago asked as "A taf", with Approve once, the phone's ask, Extra room and "Allow from now on" under it. Each comes back once the account's list names it, and Coach's own calls are named Coach; the answer in KIFF, where it's refused, stays.

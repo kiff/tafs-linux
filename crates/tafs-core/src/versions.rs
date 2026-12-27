@@ -248,6 +248,62 @@ pub fn switch_body() -> Vec<u8> {
     br#"{"redraft":false,"stop_blocking":false}"#.to_vec()
 }
 
+/// `ready`: a version made ready for its yes, as the session. Nothing begins by it and nothing is put in force; what would refuse
+/// the yes is said here, before anybody is called to a phone.
+pub fn ready_path(taf: &str, n: i64) -> String {
+    format!("/v1/tafs/{}/versions/{n}/ready", escaped(taf))
+}
+
+/// What a version that's ready has for its yes: KIFF's draft, whose lines are shown first, or none left to sign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ready {
+    Draft(String),
+    NoneToSign,
+}
+
+impl Ready {
+    /// The draft whose Card is shown before the version's yes: the one still to sign, or `own`, the version's (`Version::draft`), when
+    /// it has its yes already and only the version is left to finish. None: it brings no Card, and the taf's stays as it is.
+    pub fn shown(&self, own: Option<&str>) -> Option<String> {
+        match self {
+            Ready::Draft(d) => Some(d.clone()),
+            Ready::NoneToSign => own.filter(|d| !d.trim().is_empty()).map(str::to_string),
+        }
+    }
+}
+
+/// `ready`'s answer (`{together, draft?, version?}`); none when it can't be read, a draft that isn't an id included, which is never
+/// taken for no change.
+pub fn read_ready(body: &[u8]) -> Option<Ready> {
+    #[derive(Deserialize)]
+    struct Answer {
+        #[serde(rename = "together")]
+        _together: bool,
+        draft: Option<String>,
+    }
+    match serde_json::from_slice::<Answer>(body).ok()?.draft {
+        None => Some(Ready::NoneToSign),
+        Some(d) if d.trim().is_empty() => None,
+        Some(d) => Some(Ready::Draft(d)),
+    }
+}
+
+/// The draft that stood on "Install version 3?" when Install was pressed under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Agreed {
+    pub n: i64,
+    pub draft: String,
+    pub version: String,
+}
+
+impl Agreed {
+    /// Whether a switch to version `n` that waits for `d` waits for the very draft its person read: then its yes is asked for without
+    /// another press. Another draft, another version of it, or one that's answered already isn't.
+    pub fn still_asks(&self, n: i64, d: &crate::drafts::AgentDraft) -> bool {
+        self.n == n && self.draft == d.id && self.version == d.version && d.status == "draft"
+    }
+}
+
 /// The switch's answer: the KIFF draft it waits on, or none (no Card changes); none at all when
 /// it can't be read.
 pub fn read_switch(body: &[u8]) -> Option<Option<String>> {
@@ -744,6 +800,7 @@ mod tests {
 
     #[test]
     fn a_switch_names_the_card_it_waits_on_or_none() {
+        assert_eq!(ready_path("t 1", 4), "/v1/tafs/t%201/versions/4/ready");
         assert_eq!(switch_path("t 1", 4), "/v1/tafs/t%201/versions/4/switch");
         assert_eq!(live_path("t 1", 4), "/v1/tafs/t%201/versions/4/live");
         assert_eq!(
@@ -869,6 +926,77 @@ mod tests {
         assert_eq!(cancel_switch_path("t 1"), "/v1/tafs/t%201/switching");
         for p in [trial_conversation_path("t1"), trial_messages_path("t1")] {
             assert!(!crate::signed::signed_at_cloud("POST", &p), "{p}");
+        }
+    }
+
+    /// What `readyForItsYes` answers at tafs cloud, and what isn't an answer of its.
+    #[test]
+    fn a_version_is_ready_with_its_draft_or_with_its_card_as_it_stands() {
+        let r = |s: &str| read_ready(s.as_bytes());
+        assert_eq!(
+            r(r#"{"together":true,"draft":"adr_1","version":"v7"}"#),
+            Some(Ready::Draft("adr_1".into()))
+        );
+        assert_eq!(r(r#"{"together":false}"#), Some(Ready::NoneToSign));
+        for unread in [
+            "{}",
+            "[]",
+            "nope",
+            r#"{"together":true,"draft":" "}"#,
+            r#"{"together":true,"draft":7}"#,
+            r#"{"draft":"adr_1"}"#,
+        ] {
+            assert_eq!(r(unread), None, "{unread}");
+        }
+    }
+
+    /// Attack: "Unchanged" over a version whose own new Card has its yes already, so that only the version is left to finish.
+    /// tafs cloud's answer names no draft for it, nor for a version that brings none.
+    #[test]
+    fn nothing_left_to_sign_isnt_nothing_changed() {
+        let none = read_ready(br#"{"together":false}"#).unwrap();
+        assert_eq!(none.shown(None), None, "it brings no Card");
+        assert_eq!(none.shown(Some(" ")), None);
+        assert_eq!(none.shown(Some("adr_1")).as_deref(), Some("adr_1"));
+        let draft = read_ready(br#"{"together":true,"draft":"adr_2","version":"v7"}"#).unwrap();
+        assert_eq!(draft.shown(Some("adr_1")).as_deref(), Some("adr_2"));
+        assert_eq!(draft.shown(None).as_deref(), Some("adr_2"));
+    }
+
+    /// Attack: after the version's yes the phone is asked by itself for a Card that nobody read here, for another version of it, or
+    /// for one that has its answer.
+    #[test]
+    fn a_card_is_asked_for_by_itself_only_when_its_the_very_one_that_was_read() {
+        let d = |id: &str, version: &str, status: &str| {
+            crate::drafts::AgentDraft::read(
+                format!(
+                    r#"{{"id":"{id}","agent_id":"a","status":"{status}","version":"{version}"}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let read = Agreed {
+            n: 3,
+            draft: "adr_1".into(),
+            version: "v7".into(),
+        };
+        assert!(read.still_asks(3, &d("adr_1", "v7", "draft")));
+        assert!(!read.still_asks(4, &d("adr_1", "v7", "draft")));
+        assert!(!read.still_asks(3, &d("adr_2", "v7", "draft")));
+        assert!(!read.still_asks(3, &d("adr_1", "v8", "draft")));
+        for answered in [
+            "confirming",
+            "confirmed",
+            "claimed",
+            "discarding",
+            "discarded",
+            "failed",
+        ] {
+            assert!(
+                !read.still_asks(3, &d("adr_1", "v7", answered)),
+                "{answered}"
+            );
         }
     }
 }

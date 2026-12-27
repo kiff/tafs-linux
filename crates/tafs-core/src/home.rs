@@ -745,6 +745,20 @@ impl Home {
         serde_json::from_slice(body).ok()
     }
 
+    /// What waits for the person in Home's own lists, each as tafs cloud counts it: all but KIFF's held calls and its calls that
+    /// may have happened, which come from KIFF.
+    pub fn waits(&self) -> i64 {
+        let all = self.card_unit_exceptions.as_ref().map_or(0, Vec::len)
+            + self.your_steps.as_ref().map_or(0, Vec::len)
+            + self.coach_waiting.as_ref().map_or(0, Vec::len)
+            + self.sign_ins.len()
+            + self.your_turns.len()
+            + self.held_sends.len()
+            + self.refusals.len()
+            + self.replies_waiting.len();
+        all as i64
+    }
+
     /// `homeLabels`: the account's labels, in order; none with no labelled taf.
     pub fn labels(&self) -> Vec<crate::brief::Label> {
         crate::brief::label_list(&self.labels).unwrap_or_default()
@@ -1591,5 +1605,19 @@ mod lists_tests {
             Some("/v1/needs-you/sign-in/grt_cloud/portal.example/later")
         );
         assert_eq!(home.needs_you.as_ref().map(|n| n.count), Some(2));
+    }
+
+    /// tafs cloud leaves its count out when a part of it couldn't be read: the lists beside it are counted here, so the number beside
+    /// Needs you doesn't go away as if nothing waited.
+    #[test]
+    fn what_waits_in_homes_lists_is_counted_when_no_count_comes() {
+        let answer = contract("shared/contracts/home-sign-ins.json");
+        let mut a = answer.clone();
+        let sent = Home::read(&serde_json::to_vec(&a).unwrap()).unwrap();
+        assert_eq!(sent.needs_you.as_ref().map(|n| n.count), Some(sent.waits()));
+        a.as_object_mut().unwrap().remove("needs_you");
+        let home = Home::read(&serde_json::to_vec(&a).unwrap()).unwrap();
+        assert!(home.needs_you.is_none());
+        assert_eq!(home.waits(), 2);
     }
 }

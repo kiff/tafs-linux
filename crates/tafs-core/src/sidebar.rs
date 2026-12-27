@@ -146,8 +146,10 @@ pub struct SidebarModel {
     pub home_words: Option<String>,
     /// The account's name, once KIFF says it (`kiffAccount.name`).
     pub account_name: Option<String>,
-    /// Home's count from tafs cloud (`homeNeedsYou`); none counts the held calls here.
+    /// Home's count from tafs cloud (`homeNeedsYou`); none counts what's listed here.
     pub cloud_needs_you: Option<i64>,
+    /// What Needs you lists beside the held calls, for when tafs cloud gives no count.
+    pub waits_here: i64,
     /// The account's halt, where it's offered (`showsAccountHalt`): its row, and its state.
     pub account_halt: Option<crate::halt::Halt>,
     /// The tafs shared with this person to use, not theirs to manage (`sharedWithMe`), by key:
@@ -280,11 +282,12 @@ impl SidebarModel {
         self.mode == Mode::Kiff || self.screenshot_signed_in
     }
 
-    /// `needsYouCount`: tafs cloud's count, or the app's own count of held calls.
+    /// `needsYouCount`: tafs cloud's count, or the app's own of everything it lists. tafs cloud leaves its count out when a part
+    /// of it couldn't be read, and that's never the same as nothing waiting.
     pub fn needs_you_count(&self) -> i64 {
         self.cloud_needs_you
             .map(|n| n.max(0))
-            .unwrap_or(self.held.len() as i64)
+            .unwrap_or(self.held.len() as i64 + self.waits_here)
     }
 
     /// `coachAvailable || Screenshots.signedIn`: signed in to KIFF and allowed to use Coach.
@@ -575,6 +578,7 @@ mod tests {
             home_words: None,
             account_name: None,
             cloud_needs_you: None,
+            waits_here: 0,
             account_halt: None,
             shared: Default::default(),
             others: vec![],
@@ -666,6 +670,11 @@ mod tests {
         assert_eq!(item.accessible, "Your brief, 2");
         m.cloud_needs_you = Some(0);
         assert_eq!(first(&m).accessible, "Your brief");
+        // No count from tafs cloud: what's listed here is counted, and its own count is never added to.
+        m.waits_here = 24;
+        assert_eq!(first(&m).badge, None);
+        m.cloud_needs_you = None;
+        assert_eq!(first(&m).badge.as_deref(), Some("24"));
     }
 
     #[test]
