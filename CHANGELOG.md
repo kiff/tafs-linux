@@ -3,6 +3,10 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.45
+
+- **"Install this version" and Finish show the version's Card here before the phone is asked.** tafs cloud makes the version ready first, which begins nothing and puts nothing in force; what would refuse the yes is said here, and nobody is called. Then its Card stands under "Install version 3?", or "Unchanged" where it stays as it is, and only Install calls the phone. A change's card in Coach's chat showed its lines already, so there the phone is asked once the version is ready.
+
 ## v1.2.44
 
 - **A held call whose taf has no name here takes no yes.** A taf made on another device a moment ago asked as "A taf", with Approve once, the phone's ask, Extra room and "Allow from now on" under it. Each comes back once the account's list names it, and Coach's own calls are named Coach; the answer in KIFF, where it's refused, stays.
