@@ -1066,6 +1066,46 @@ impl Page {
             self.read_knobs(knobs).await;
             self.draw();
         }
+        // Whether the version that a card names waits still, or its person said no to it.
+        let versions = {
+            let listed = self.listed.borrow().clone();
+            self.conv.borrow().versions_to_read(&listed)
+        };
+        if !versions.is_empty() {
+            self.read_versions(versions).await;
+            self.draw();
+        }
+    }
+
+    /// The versions of each taf that a card names, as the session; what can't be read leaves what was read before.
+    async fn read_versions(self: &Rc<Self>, ids: Vec<String>) {
+        let CoachSource::Cloud {
+            kept, languages, ..
+        } = self.source.clone()
+        else {
+            return;
+        };
+        for id in ids {
+            let stood = self.conv.borrow().as_it_stands();
+            let (token, languages, path) = (
+                kept.token.clone(),
+                languages.clone(),
+                tafs_core::versions::versions_path(&id),
+            );
+            let read = gtk::gio::spawn_blocking(move || {
+                crate::kiff::cloud(&token, &languages, &path)
+                    .ok()
+                    .filter(|a| (200..300).contains(&a.status))
+                    .and_then(|a| tafs_core::versions::read_versions(&a.body))
+            })
+            .await
+            .ok()
+            .flatten();
+            if !self.open() {
+                return;
+            }
+            self.conv.borrow_mut().took_versions(&id, read, stood);
+        }
     }
 
     /// `loadKnob` for each dial card's taf, as the session; one that can't be read stays reading.
@@ -4782,6 +4822,35 @@ fn app_event_card(page: &Rc<Page>, e: &tafs_core::coach_lines::AppEventLines) ->
     p.upcast()
 }
 
+/// Decline on a card of Coach's: the version ends, the card says so at once, and what the card is drawn from is read again.
+fn decline(
+    page: &Rc<Page>,
+    no: &tafs_core::coach_lines::VersionYes,
+    slot: &gtk::Box,
+) -> gtk::Button {
+    let taf = crate::versions::VersionsTaf {
+        id: no.taf.clone(),
+        name: no.name.clone(),
+        chat: versions_chat(&page.source),
+    };
+    let done = {
+        let (page, taf) = (Rc::downgrade(page), no.taf.clone());
+        Rc::new(move |said: tafs_core::versions::Declined| {
+            let Some(p) = page.upgrade() else { return };
+            if let Some(v) = p.conv.borrow_mut().versions.get_mut(&taf) {
+                v.declined(&said);
+            }
+            p.draw();
+            let taf = taf.clone();
+            glib::spawn_future_local(async move {
+                p.read_versions(vec![taf]).await;
+                p.draw();
+            });
+        })
+    };
+    crate::versions::decline_button(&page.w, taf, no.version, &no.words, slot, done)
+}
+
 /// `KnobDraftCard`: whose dial it is, then its rings in tafs cloud's words, each connection's
 /// apart, under the ring's name in its colour; Change, which goes back to the message box, and
 /// the gate's line where Confirm would be; or that it's live, replaced, or still being read.
@@ -4793,7 +4862,7 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
     }
     match &k.body {
         KnobBody::Live(l) => p.append(&text(l, 14, 400, &["tafs-ok"])),
-        KnobBody::Replaced(l) => p.append(&text(l, 14, 400, &["tafs-dim"])),
+        KnobBody::Replaced(l) | KnobBody::Declined(l) => p.append(&text(l, 14, 400, &["tafs-dim"])),
         KnobBody::Reading => {
             let s = gtk::Spinner::new();
             s.start();
@@ -4832,15 +4901,16 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
         row.append(&b);
         p.append(&row);
     }
+    let slot = gtk::Box::new(gtk::Orientation::Vertical, 8);
     if let Some(yes) = &k.yes {
-        let slot = gtk::Box::new(gtk::Orientation::Vertical, 8);
         let after: Rc<dyn Fn()> = {
             let (page, taf) = (Rc::downgrade(page), yes.taf.clone());
             Rc::new(move || {
                 let Some(p) = page.upgrade() else { return };
                 let taf = taf.clone();
                 glib::spawn_future_local(async move {
-                    p.read_knobs(vec![taf]).await;
+                    p.read_knobs(vec![taf.clone()]).await;
+                    p.read_versions(vec![taf]).await;
                     p.draw();
                 });
             })
@@ -4870,8 +4940,11 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
                 row.append(&b);
             }
         }
-        p.append(&slot);
     }
+    if let Some(no) = &k.decline {
+        row.append(&decline(page, no, &slot));
+    }
+    p.append(&slot);
     if let Some(g) = &k.gate {
         p.append(&crate::approval::not_ready(g));
     }
@@ -5884,6 +5957,11 @@ fn result(page: &Rc<Page>, r: &ResultLines, open: &Rc<dyn Fn(Selection)>) -> gtk
             open(Selection::Taf(key.clone()));
         });
         p.append(&b);
+    }
+    if let Some(no) = &r.decline {
+        let slot = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        p.append(&decline(page, no, &slot));
+        p.append(&slot);
     }
     if let Some(preparing) = &r.preparing {
         // While the version is made: the button is there, dimmed.

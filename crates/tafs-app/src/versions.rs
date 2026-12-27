@@ -256,6 +256,64 @@ pub fn yes_on_card(
     });
 }
 
+/// Decline, wherever a version waits for its person's answer: on a change's card and on a new version's, both Coach's, and beside
+/// Install. tafs cloud ends the version on every device, with every older one that waits, and nothing is signed. `done` once it
+/// took the no; else why stands in `slot`, and the version goes on waiting.
+pub fn decline_button(
+    w: &Rc<WordBook>,
+    taf: VersionsTaf,
+    n: i64,
+    words: &str,
+    slot: &gtk::Box,
+    done: Rc<dyn Fn(versions::Declined)>,
+) -> gtk::Button {
+    let b = outline(words);
+    b.set_widget_name("version.decline");
+    let (w, slot) = (w.clone(), slot.clone());
+    b.connect_clicked(move |b| {
+        let Some(source) = Source::of(&taf.chat) else {
+            return;
+        };
+        let me = Opener {
+            w: w.clone(),
+            source,
+            taf: taf.clone(),
+            agreed: RefCell::default(),
+        };
+        while let Some(c) = slot.first_child() {
+            slot.remove(&c);
+        }
+        b.set_sensitive(false);
+        let (b, slot, done) = (b.clone(), slot.clone(), done.clone());
+        glib::spawn_future_local(async move {
+            let path = versions::decline_path(&me.taf.id, n);
+            let no = me
+                .send("POST", path, Some(b"{}".to_vec()))
+                .await
+                .and_then(|body| {
+                    versions::read_declined(n, &body).ok_or_else(|| {
+                        tafs_core::signin::plain_words(&me.w, 200).unwrap_or_default()
+                    })
+                });
+            match no {
+                Ok(no) => {
+                    // A yes to it that a phone was asked for isn't wanted any more.
+                    for n in &no.versions {
+                        crate::ask_phone::take_back(&me.w, &version_act(&me.taf.id, *n));
+                    }
+                    done(no);
+                }
+                Err(why) => {
+                    slot.append(&text(&why, 13, 400, &["tafs-no"]));
+                    slot.set_visible(true);
+                    b.set_sensitive(true);
+                }
+            }
+        });
+    });
+    b
+}
+
 /// A yes to version `n` that the phone was asked for and hasn't answered yet: a card drawn again shows it as it stands.
 pub fn yes_under_way(w: &Rc<WordBook>, taf: &str, n: i64, after: Rc<dyn Fn()>) -> Option<gtk::Box> {
     crate::ask_phone::act_under_way(w, &version_act(taf, n), after)
@@ -1033,11 +1091,13 @@ impl Opener {
                         buttons.append(&b);
                     }
                 }
+                Offers::Declined(said) => r.append(&text(said, 13, 400, &["tafs-dim"])),
                 Offers::TryAndInstall {
                     try_it,
                     try_open,
                     install,
                     install_open,
+                    decline,
                 } => {
                     let t = outline(try_it);
                     t.set_sensitive(*try_open);
@@ -1059,12 +1119,36 @@ impl Opener {
                         .find(|v| v.n == row.n)
                         .is_none_or(|v| v.draft.is_some());
                     let version = state.versions.iter().find(|v| v.n == row.n).cloned();
-                    let (me, n, slot, body) = (self.clone(), row.n, slot.clone(), body.clone());
+                    let (me, n) = (self.clone(), row.n);
+                    let (slot2, body2) = (slot.clone(), body.clone());
                     i.connect_clicked(move |b| {
                         let shows = Some(Shows::of(version.as_ref()));
-                        me.install_version(b, n, card, &slot, shows, me.ends_here(&body, n))
+                        me.install_version(b, n, card, &slot2, shows, me.ends_here(&body2, n))
                     });
                     buttons.append(&i);
+                    if let Some(words) = decline {
+                        let (me, body2) = (self.clone(), body.clone());
+                        let was = (state.clone(), trial.cloned());
+                        let done = Rc::new(move |no: versions::Declined| {
+                            let (me, body, mut was) = (me.clone(), body2.clone(), was.clone());
+                            glib::spawn_future_local(async move {
+                                was.0.declined(&no);
+                                // What tafs cloud answered stands, though the read after it fails.
+                                match read(&me.w, &me.source, &me.taf.id).await {
+                                    Read::Failed(_) => me.draw(&body, Read::Got(Box::new(was))),
+                                    now => me.draw(&body, now),
+                                }
+                            });
+                        });
+                        buttons.append(&decline_button(
+                            &self.w,
+                            self.taf.clone(),
+                            row.n,
+                            words,
+                            &slot,
+                            done,
+                        ));
+                    }
                 }
             }
             if buttons.first_child().is_some() {
@@ -2148,5 +2232,26 @@ mod tests {
         let ready = part("    fn ready_then(");
         assert!(at(ready, "draft: d.id,") < at(ready, "call(agreed.clone());"));
         assert!(ready.contains("return call(None);"));
+    }
+
+    /// Attack: Decline on one card and not on the other, or one that signs, ends nothing, or leaves the phone asking. One piece of
+    /// code draws it: on Coach's two cards and beside Install.
+    #[test]
+    fn a_no_to_a_version_is_one_piece_of_code_in_three_places() {
+        let code = |file: &'static str| file.split("mod tests").next().unwrap();
+        let (page, coach) = (code(include_str!("versions.rs")), include_str!("coach.rs"));
+        assert_eq!(page.matches("versions::decline_path(").count(), 1);
+        assert_eq!(coach.matches("crate::versions::decline_button(").count(), 1);
+        assert_eq!(coach.matches("&decline(page, no, &slot)").count(), 2);
+        assert_eq!(page.matches("&decline_button(").count(), 1);
+        let button = page.split("pub fn decline_button(").nth(1).unwrap();
+        let button = button.split("\n}\n").next().unwrap();
+        let at = |what: &str| button.find(what).unwrap_or_else(|| panic!("no {what}"));
+        assert!(at("versions::read_declined(n, &body)") < at("ask_phone::take_back("));
+        assert!(at("ask_phone::take_back(") < at("done(no);"));
+        assert!(!button.contains("approve") && !button.contains("refuse("));
+        // A read that fails after the no leaves what tafs cloud answered.
+        assert!(page.contains("Read::Failed(_) => me.draw(&body, Read::Got(Box::new(was))),"));
+        assert!(coach.contains("v.declined(&said);"));
     }
 }

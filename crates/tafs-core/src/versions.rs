@@ -46,6 +46,25 @@ pub struct Version {
     /// Its trials that ended, oldest first.
     #[serde(default)]
     pub trials: Option<Vec<TrialSummary>>,
+    /// Its person said no to it, here or on another device: it's listed, and never tried or installed.
+    #[serde(default)]
+    pub declined: bool,
+    /// tafs cloud's word for that no.
+    #[serde(default)]
+    pub declined_words: Option<String>,
+}
+
+impl Version {
+    /// What stands for a version that its person said no to; none where they didn't.
+    pub fn said_no(&self, w: &WordBook) -> Result<Option<String>, WordsError> {
+        if !self.declined {
+            return Ok(None);
+        }
+        match self.declined_words.as_deref().map(str::trim) {
+            Some(said) if !said.is_empty() => Ok(Some(said.to_string())),
+            _ => Ok(Some(w.line("coach.answer.declined_short")?)),
+        }
+    }
 }
 
 /// A switch to version `n` under way: nothing of the taf runs until it ends.
@@ -72,6 +91,33 @@ pub struct VersionState {
 }
 
 impl VersionState {
+    /// Whether version `n` still waits for its person's answer, as tafs cloud has it (`declineOf`): newer than the one that runs,
+    /// not being switched to, and not turned down. One that ran before is known here by a trial that was installed; tafs cloud
+    /// knows the others, and refuses a no to one with its words.
+    pub fn waits(&self, n: i64) -> bool {
+        let live = self.versions.iter().find(|v| v.live).map(|v| v.n);
+        self.switching.as_ref().is_none_or(|s| s.n != n)
+            && self.versions.iter().any(|v| {
+                v.n == n
+                    && !v.live
+                    && !v.declined
+                    && live.is_none_or(|l| n > l)
+                    && v.trials.iter().flatten().all(|t| t.why != "installed")
+            })
+    }
+
+    /// A no that tafs cloud took, kept here at once, so it stands though the read after it fails.
+    pub fn declined(&mut self, no: &Declined) {
+        for v in self
+            .versions
+            .iter_mut()
+            .filter(|v| no.versions.contains(&v.n))
+        {
+            v.declined = true;
+            v.declined_words = no.words.clone().or(v.declined_words.take());
+        }
+    }
+
     /// Whether these versions, read after the phone's yes to version `n`, say what came of it: it's live, or, after the first of
     /// two yeses (`card_asked` is the second), its switch waits for its Card.
     pub fn came_of_yes(&self, n: i64, card_asked: bool) -> bool {
@@ -248,6 +294,35 @@ pub fn switch_body() -> Vec<u8> {
     br#"{"redraft":false,"stop_blocking":false}"#.to_vec()
 }
 
+/// Decline: version `n` ends, on every device, with every older one that still waits. As the session: a no lets nothing through,
+/// so nothing is signed.
+pub fn decline_path(taf: &str, n: i64) -> String {
+    format!("/v1/tafs/{}/versions/{n}/decline", escaped(taf))
+}
+
+/// The versions that a no ended, and tafs cloud's word for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declined {
+    pub versions: Vec<i64>,
+    pub words: Option<String>,
+}
+
+/// Decline's answer to a no to `n`. Kept only where it names that version: any other answer is no no, and the version goes on
+/// waiting.
+pub fn read_declined(n: i64, body: &[u8]) -> Option<Declined> {
+    #[derive(Deserialize)]
+    struct Answer {
+        declined: Vec<i64>,
+        #[serde(default)]
+        words: Option<String>,
+    }
+    let a = serde_json::from_slice::<Answer>(body).ok()?;
+    a.declined.contains(&n).then_some(Declined {
+        versions: a.declined,
+        words: a.words.filter(|w| !w.trim().is_empty()),
+    })
+}
+
 /// `ready`: a version made ready for its yes, as the session. Nothing begins by it and nothing is put in force; what would refuse
 /// the yes is said here, before anybody is called to a phone.
 pub fn ready_path(taf: &str, n: i64) -> String {
@@ -376,6 +451,8 @@ fn date(w: &WordBook, at: &DateTime<Utc>) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Offers {
     None,
+    /// Its person said no: tafs cloud's word for it, and nothing to press.
+    Declined(String),
     Resume(String),
     TryAndInstall {
         try_it: String,
@@ -384,6 +461,8 @@ pub enum Offers {
         install: String,
         /// One switch at a time, and none while a trial is open.
         install_open: bool,
+        /// Decline, on a version that still waits for its person's answer.
+        decline: Option<String>,
     },
 }
 
@@ -495,6 +574,8 @@ pub fn lines(
         let trying = trial.is_some_and(|t| t.n == v.n);
         let offers = if v.live {
             Offers::None
+        } else if let Some(said) = v.said_no(w)? {
+            Offers::Declined(said)
         } else if trying {
             Offers::Resume(w.line("version.resume_trial")?)
         } else {
@@ -507,6 +588,10 @@ pub fn lines(
                         .switching
                         .as_ref()
                         .is_none_or(|sw| sw.n == v.n && sw.card().is_none()),
+                decline: state
+                    .waits(v.n)
+                    .then(|| w.line("coach.approval.decline"))
+                    .transpose()?,
             }
         };
         rows.push(Row {
@@ -792,6 +877,8 @@ mod tests {
             live: false,
             draft: None,
             trials: None,
+            declined: false,
+            declined_words: None,
         };
         assert_eq!(start_lines(&w, &v, Some(&words)).unwrap().lines, words);
         assert_eq!(start_lines(&w, &v, None).unwrap().lines.len(), 4);
@@ -998,5 +1085,93 @@ mod tests {
                 "{answered}"
             );
         }
+    }
+
+    fn served(name: &str) -> Vec<u8> {
+        let path = format!(
+            "{}/../../shared/contracts/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        serde_json::to_vec(&v["answer"]).unwrap()
+    }
+
+    /// A version its person said no to, as tafs cloud lists it: its word stands, and there's nothing to press.
+    #[test]
+    fn a_declined_version_says_so_and_offers_nothing() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let declined = read_versions(&served("taf-versions-declined.json")).unwrap();
+        let row = |s: &VersionState, n: i64| {
+            let l = lines(&w, s, None).unwrap();
+            l.rows.into_iter().find(|r| r.n == n).unwrap().offers
+        };
+        assert_eq!(row(&declined, 2), Offers::Declined("Declined".into()));
+        assert!(!declined.waits(2));
+        // The same version before the no: it can be tried, installed and declined; the live one offers nothing.
+        let mut waiting = read_versions(&served("taf-versions.json")).unwrap();
+        assert!(waiting.waits(2) && !waiting.waits(1) && !waiting.waits(9));
+        match row(&waiting, 2) {
+            Offers::TryAndInstall { decline, .. } => {
+                assert_eq!(decline.as_deref(), Some("Decline"))
+            }
+            other => panic!("{other:?}"),
+        }
+        // And said at once from the no's own answer, whatever the read after it does.
+        let no = read_declined(2, &served("version-declined.json")).unwrap();
+        waiting.declined(&no);
+        assert_eq!(row(&waiting, 2), Offers::Declined("Declined".into()));
+        assert!(!waiting.versions[0].declined);
+    }
+
+    /// Attack: a no to an older version than the live one, to one that ran, to one being switched to, or taken from an answer that
+    /// doesn't name it.
+    #[test]
+    fn only_a_version_that_waits_takes_a_no() {
+        let v = |n: i64, live: bool, why: &str| {
+            let trials = if why.is_empty() {
+                "[]".to_string()
+            } else {
+                format!(
+                    r#"[{{"started":"2026-12-01T09:00:00Z","ended":"2026-12-01T10:00:00Z","why":"{why}","calls":0,"held":0,"refused":0}}]"#
+                )
+            };
+            format!(
+                r#"{{"n":{n},"created":"2026-12-01T09:00:00Z","live":{live},"trials":{trials}}}"#
+            )
+        };
+        let state = |rows: &[String], switching: &str| {
+            let body = format!(
+                r#"{{"versions":[{}],"switching":{switching}}}"#,
+                rows.join(",")
+            );
+            read_versions(body.as_bytes()).unwrap()
+        };
+        let s = state(
+            &[
+                v(1, false, ""),
+                v(2, true, ""),
+                v(3, false, "back"),
+                v(4, false, ""),
+            ],
+            "null",
+        );
+        assert!(!s.waits(1) && !s.waits(2) && s.waits(3) && s.waits(4));
+        let went_back = state(
+            &[v(1, true, ""), v(2, false, "installed"), v(3, false, "")],
+            "null",
+        );
+        assert!(!went_back.waits(2) && went_back.waits(3));
+        let switching = r#"{"n":3,"at":"2026-12-01T09:00:00Z"}"#;
+        assert!(!state(&[v(1, true, ""), v(3, false, "")], switching).waits(3));
+        for no in [
+            r#"{"declined":[2],"words":"Declined"}"#,
+            r#"{"declined":[]}"#,
+            "{}",
+            r#"{"words":"Declined"}"#,
+        ] {
+            assert_eq!(read_declined(3, no.as_bytes()), None, "{no}");
+        }
+        let both = read_declined(3, br#"{"declined":[2,3],"words":" "}"#).unwrap();
+        assert_eq!((both.versions, both.words), (vec![2, 3], None));
     }
 }
