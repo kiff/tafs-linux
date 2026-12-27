@@ -346,6 +346,11 @@ pub struct Holder<'a> {
     pub color: i64,
 }
 
+/// Whether a held call is Coach's own: KIFF's agent for setting tafs up.
+fn coachs(call: &HeldCall) -> bool {
+    call.agent == "setup"
+}
+
 pub fn lines(
     w: &WordBook,
     held: &[HeldCall],
@@ -360,11 +365,13 @@ pub fn lines(
         let taf = tafs.iter().find(|t| t.key == call.taf);
         let holder = match taf {
             Some(t) => t.name.to_string(),
+            // Coach's own agent is no taf on the list, and is named as its alert names it (`hold_alert::named`).
+            None if coachs(call) => w.line("coach.title")?,
             None => w.line("needs_you.a_taf")?,
         };
         // A yes names what it's given to: a call whose taf the account's list doesn't name (made on another device a moment
         // ago) is refused here and nothing else, till the list read again names it. The call's own words name nobody.
-        let named = taf.is_some_and(|t| !t.name.trim().is_empty());
+        let named = coachs(call) || taf.is_some_and(|t| !t.name.trim().is_empty());
         // A money call's amount is KIFF's own (`moves`, as Android's and the iPhone's): its text
         // when KIFF read it in a currency, that it couldn't when it couldn't, never a figure
         // worked out here; with no `moves`, the figure as before. A screen reader says it as
@@ -950,6 +957,20 @@ mod tests {
         assert_eq!(named.holder, "Shop");
         assert!(named.approvable_once && named.asks_phone());
         assert!(card(true, "taf-1", "Shop").extra_room);
+        // Coach's is named with no place on the list; one that only says it's Coach's isn't.
+        let mut coach = call(false);
+        coach.agent = "setup".into();
+        let of = |c: HeldCall| {
+            let now = chrono::Local::now();
+            let l = lines(&w, &[c], &[], &MayAnswer::Yes, true, true, now);
+            l.unwrap().cards.remove(0)
+        };
+        let named = of(coach);
+        assert_eq!(named.holder, w.line("coach.title").unwrap());
+        assert!(named.approvable_once && named.asks_phone());
+        let mut says = call(false);
+        says.summary = "Coach".into();
+        assert!(!of(says).asks_phone());
     }
 
     /// Which holds ask the phone (`CardLines::asks_phone`): those KIFF says are `askable`, by the
