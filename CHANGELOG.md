@@ -12,6 +12,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.42
 
+Never published: v1.2.43 has all of it.
+
 - **What stays in place when Home is read again is the card its reader was on,** and no longer how far down the page was. The place was put back before the new page was laid out, so a long list stood at its top again. A card is known by a name that stands once on the page, and each held call has its own, so whoever reads one request is never put at another. A card that comes in above moves nothing, one that's gone leaves the page as far down as it was, and whoever scrolls while it settles keeps their own place.
 - **Home is looked at while the window is seen,** after a minute, then 2 and 5 minutes apart while nothing changes: one request, and the account's other reads only when it moved. It was read again only when the window was come back to, so one left open said nothing new. A window that's hidden looks at nothing and catches up when it's seen.
 - **Install after a try goes to the phone** where this computer has no security key: its Card stands on the question, the phone signs KIFF's confirm of that very draft, and tafs cloud then installs it. It stood grey, with "Approve on another device". Two still do: starting a try, and a version with no Card of its own, since no phone draws either yet.
@@ -19,7 +21,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.41
 
-Never published: v1.2.42 has all of it.
+Never published: v1.2.43 has all of it.
 
 - **What a taf is for is read where it's signed.** A draft's version holds its job, so a yes to it is a yes to those words too, and this app drew none of them. KIFF's own title stands over the lines now, on a job's card, on the taf's page before its first yes and on a version's Card, with the job quoted in it word for word and never in capitals. A job that KIFF's title doesn't hold whole, or with something in it that draws nothing, breaks the line or turns the direction, leaves the draft unread and unsigned. "Allow from now on" signs no draft with a job, since that sheet doesn't say it. A taf with no app, which has no Card, shows its job where its Card would stand.
 - **A version that was tried is installed under its Card.** "Install" after a try asked for the yes with a sentence alone, and signed the draft as KIFF had it at the press. The Card is read first, stands on that question, and is what's signed; one that can't be read says why, and nothing is asked.
