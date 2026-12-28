@@ -1332,10 +1332,17 @@ impl TafChat {
         unread_with_the_run(self.thread.steering.as_ref())
     }
 
+    /// A question of the taf's, or its card that asks whether to go on reading, has no answer yet: it may be given on a phone.
+    fn asks(&self) -> bool {
+        let t = &self.thread;
+        t.questions.iter().any(|q| q.answered.is_none())
+            || t.loop_cards.iter().any(|c| c.answered.is_none())
+    }
+
     /// How long it's read again for: a run that waits on a card goes on when somebody answers, on a phone perhaps, so
-    /// what it holds is followed as long as a card of Coach's is.
+    /// what it holds is followed as long as a card of Coach's is, and so is what it asks.
     pub fn followed_for(&self) -> std::time::Duration {
-        if self.unread().is_some() {
+        if self.unread().is_some() || self.asks() {
             crate::follow::COACH_CARD_WINDOW
         } else {
             crate::follow::CHAT_WINDOW
@@ -1353,18 +1360,24 @@ impl TafChat {
     }
 
     /// A run no person's chat started is working or waiting, so its result card is still to
-    /// come: the thread is read again for it, with no message of the owner's to follow.
+    /// come, or the taf asked something: the thread is read again for it, with no message of the
+    /// owner's to follow.
     pub fn result_to_come(&self) -> bool {
         use crate::taf_result::State;
         self.thread
             .results
             .iter()
             .any(|r| matches!(r.state, State::Working | State::Waiting { .. }))
+            || self.asks()
     }
 
     /// What tells one read of the results from the next: each one's id, state, and whether it
-    /// has come. A different one is a change, and the reads speed up again (`result_wait`).
+    /// has come, then each thing it asked and whether that has its answer. A different one is a change, and the reads speed up
+    /// again (`result_wait`).
     pub fn results_signature(&self) -> String {
+        let t = &self.thread;
+        let questions = t.questions.iter().map(|q| (&q.id, &q.answered));
+        let asked = questions.chain(t.loop_cards.iter().map(|c| (&c.id, &c.answered)));
         self.thread
             .results
             .iter()
@@ -1376,6 +1389,7 @@ impl TafChat {
                     r.result.is_some() || r.answer.is_some()
                 )
             })
+            .chain(asked.map(|(id, answered)| format!("{id}|{}", answered.is_some())))
             .collect::<Vec<_>>()
             .join(";")
     }

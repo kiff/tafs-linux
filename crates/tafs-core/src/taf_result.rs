@@ -840,6 +840,50 @@ mod tests {
         assert!(!c.result_to_come());
     }
 
+    /// Attack: a taf's question, or its card that asks whether to go on, is answered on the phone, and the open chat on the
+    /// computer keeps its buttons, since it had stopped looking two minutes after its person wrote.
+    #[test]
+    fn a_chat_reads_again_while_the_taf_asked_something() {
+        use crate::follow::{CHAT_WINDOW, COACH_CARD_WINDOW};
+        let at = chrono::Utc::now();
+        let new = || crate::taf_chat::TafChat::new("taf_1");
+        let mut asked = new();
+        asked.thread.questions.push(crate::taf_chat::TafQuestion {
+            id: "q1".into(),
+            at,
+            session: "s1".into(),
+            title: String::new(),
+            text: "Which list?".into(),
+            options: vec![],
+            answered: None,
+        });
+        let mut reading = new();
+        reading.thread.loop_cards.push(crate::taf_chat::LoopCard {
+            id: "tafs-loop-1".into(),
+            at,
+            session: "s1".into(),
+            title: String::new(),
+            text: "Still reading".into(),
+            options: vec![],
+            answered: None,
+        });
+        for mut c in [asked, reading] {
+            assert!(c.result_to_come());
+            assert_eq!(c.followed_for(), COACH_CARD_WINDOW);
+            let before = c.results_signature();
+            // Answered, on whichever device: that's a change, and nothing more is read for it.
+            for q in &mut c.thread.questions {
+                q.answered = Some("The short one".into());
+            }
+            for l in &mut c.thread.loop_cards {
+                l.answered = Some(String::new());
+            }
+            assert_ne!(c.results_signature(), before);
+            assert!(!c.result_to_come());
+            assert_eq!(c.followed_for(), CHAT_WINDOW);
+        }
+    }
+
     #[test]
     fn read_aloud_says_the_short_line_then_a_lists_items_and_never_a_file_or_a_cell() {
         let w = WordBook::load(&WordBook::default_root(), "en").expect("words");
