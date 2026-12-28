@@ -5,6 +5,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.48
 
+- **After a run that failed, Try again stands only where tafs cloud says that sending its message again is safe,** in a taf's chat and in Coach's. It stood there always: a taf that had sent or paid something and then broke off was given the whole job anew by one press. Both words are heard now, the stream's own (`retry` in its `end`) first and then the conversation's (`failed.retry`), for that very run. An approval that came after its run had ended keeps its Retry, since nothing ran.
+- **A chat that's read again says that its last run failed,** in tafs cloud's words. It said so only while the run was followed; a taf that broke off at its hour left a chat with no word of it.
 - **An open chat of a taf hears what was answered on another device.** It looked by itself for two minutes after its person wrote, and then no more: a mail approved on the phone eleven minutes later was sent, and the chat went on offering "Approve once", with the taf's answer missing, until it was opened again. Home's own read, which hears of a held call within a minute, tells it now: it reads its calls and its thread, and follows the taf anew.
 - **What a taf asked is followed until it's answered,** for as long as a card of Coach's is: its own question, and the card that asks whether to go on reading.
 - **Coming back to a chat reads it again, however long it was left.** Past those two minutes it read nothing, though the code said that it did.

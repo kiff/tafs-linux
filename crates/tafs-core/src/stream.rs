@@ -155,6 +155,8 @@ pub enum Event {
         done: Vec<DoneCall>,
         code: Option<String>,
         words: Option<String>,
+        /// Whether a failed run's message may be sent again (`retry`): none where tafs cloud doesn't say.
+        retry: Option<bool>,
     },
     /// The stream broke on tafs cloud's side (`error`): the conversation has the rest.
     Broken,
@@ -235,6 +237,7 @@ pub fn event(name: &str, data: &str) -> Option<Event> {
                 .unwrap_or_default(),
             code: said("code"),
             words: said("words"),
+            retry: o.get("retry").and_then(Value::as_bool),
         },
         "error" => Event::Broken,
         "held" => Event::Held {
@@ -564,7 +567,7 @@ mod tests {
         assert_eq!(
             event(
                 "end",
-                r#"{"status":"failed","stop":"error","done":[{"tool":"refund","resource":"pi_1"},{"x":1}],"code":"ai_unavailable","words":" "}"#
+                r#"{"status":"failed","stop":"error","done":[{"tool":"refund","resource":"pi_1"},{"x":1}],"code":"ai_unavailable","words":" ","retry":false}"#
             ),
             Some(Event::End {
                 status: "failed".into(),
@@ -575,7 +578,8 @@ mod tests {
                     invocation: None
                 }],
                 code: Some("ai_unavailable".into()),
-                words: None
+                words: None,
+                retry: Some(false)
             })
         );
         assert_eq!(event("error", ""), Some(Event::Broken));

@@ -3268,12 +3268,15 @@ impl Page {
             let l = text(words, 14, 400, &["tafs-ink"]);
             l.set_hexpand(true);
             h.append(&l);
-            let b = gtk::Button::with_label(retry);
-            b.add_css_class("flat");
-            b.set_sensitive(!busy);
-            let p = self.clone();
-            b.connect_clicked(move |_| p.retry_run());
-            h.append(&b);
+            // Only where tafs cloud says that sending it again is safe.
+            if let Some(retry) = retry {
+                let b = gtk::Button::with_label(retry);
+                b.add_css_class("flat");
+                b.set_sensitive(!busy);
+                let p = self.clone();
+                b.connect_clicked(move |_| p.retry_run());
+                h.append(&b);
+            }
             column.append(&h);
         }
         // Stopped at its own cap, with no words: why.

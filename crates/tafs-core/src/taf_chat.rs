@@ -20,8 +20,8 @@ use crate::coach::{
 use crate::coach_lines::WorkLines;
 use crate::coach_send::{
     already_recorded, merge, not_with_the_run, stamp, steered_into, too_long, unread_with_the_run,
-    waits_with_the_card, ChatTarget, Delivery, Ended, Loaded, Refusal, Sent, Steered, Submit, Then,
-    Unsent, CHAT_LIMIT,
+    waits_with_the_card, ChatTarget, Delivery, Ended, Loaded, Refusal, Repeat, Sent, Steered,
+    Submit, Then, Unsent, CHAT_LIMIT,
 };
 use crate::sidebar::Mode;
 use crate::stream::{DoneCall, Event, LiveAnswer, LiveState, ReplyPart, StepStatus};
@@ -255,6 +255,8 @@ pub struct TafThread {
     /// How the latest run ended, when it ended done with no answer while a call wasn't sent or
     /// its outcome isn't known (`ended`). None while a `failed` is served.
     pub ended: Option<RunEnded>,
+    /// The latest run stopped with no answer, in tafs cloud's words (`failed`).
+    pub failed: Option<crate::run_failed::RunFailed>,
     /// What the taf is handling, and the chat's one line for it (`handling_count`); none with
     /// nothing open.
     pub handling: Option<HandlingCount>,
@@ -403,6 +405,7 @@ impl TafThread {
             results,
             voice: field(r, "voice").and_then(Voice::read),
             ended: RunEnded::read(r),
+            failed: crate::run_failed::RunFailed::read(r),
             handling: HandlingCount::read(r),
         })
     }
@@ -453,6 +456,8 @@ pub struct TafChat {
     pub went_through: Vec<DoneCall>,
     /// tafs cloud's words for why that run stopped (`failedWhy`).
     pub failed_why: Option<String>,
+    /// The failed runs whose message was sent again from here.
+    tried: HashSet<String>,
     /// The runs picked back up here, each once (`resumedRuns`).
     resumed: HashSet<String>,
     /// Loop cards answered here, by id (`loopTaken`): answered at once, until the thread's words
@@ -482,6 +487,8 @@ pub struct Following {
     pub ended: Option<String>,
     pub done: Vec<DoneCall>,
     pub why: Option<String>,
+    /// Whether the run's message may be sent again, as its end said.
+    pub retry: Option<bool>,
 }
 
 /// A steered message's key: its run, time and words, hashed, never kept as words.
@@ -842,8 +849,10 @@ impl TafChat {
                 stop,
                 done,
                 words,
+                retry,
                 ..
             } => {
+                f.retry = *retry;
                 f.ended = Some(status.clone());
                 f.done = done.clone();
                 f.why = words.clone();
@@ -971,6 +980,7 @@ impl TafChat {
             Some("ERROR") => {
                 self.ended = Some(Ended::Failed {
                     retry: text.to_string(),
+                    repeat: Repeat::Heard(f.retry),
                 });
                 self.went_through = f.done.clone();
                 self.failed_why = f.why.clone();
@@ -1055,6 +1065,7 @@ impl TafChat {
             Some(m) => {
                 self.ended = Some(Ended::Failed {
                     retry: m.text.clone(),
+                    repeat: Repeat::AsIs,
                 });
                 self.went_through.clear();
                 self.failed_why = Some(words.to_string());
@@ -1108,13 +1119,30 @@ impl TafChat {
 
     /// `retryChatRun`: the message the run that failed part-way started with, to send again.
     pub fn retry_run(&mut self) -> Option<String> {
-        match self.ended.take() {
-            Some(Ended::Failed { retry }) => Some(retry),
-            other => {
-                self.ended = other;
-                None
-            }
-        }
+        let again = self.try_again()?;
+        self.ended = None;
+        self.tried
+            .extend(self.thread.failed.as_ref().map(|f| f.run.clone()));
+        Some(again.text)
+    }
+
+    /// The thread's own line for a run that failed (`runFailedLine`): not while an answer streams, a message is on its way or
+    /// the taf is at work, nor in a chat with nothing in it. One that failed here has its own.
+    pub fn failed_line(&self) -> Option<&crate::run_failed::RunFailed> {
+        let busy = self.live.is_some() || self.sending || self.thinking();
+        let here = matches!(self.ended, Some(Ended::Failed { .. }));
+        let f = self.thread.failed.as_ref();
+        f.filter(|_| !busy && !here && !self.thread.messages.is_empty())
+    }
+
+    /// Try again under a failed run's line, where sending its message again is safe.
+    pub fn try_again(&self) -> Option<crate::run_failed::TryAgain> {
+        crate::run_failed::try_again(
+            self.ended.as_ref(),
+            self.thread.failed.as_ref(),
+            &self.thread.messages,
+            &self.tried,
+        )
     }
 
     /// Refused for want of the consent, or because the tafs wait for credits (`why`): the message
@@ -1897,8 +1925,9 @@ pub struct ChatLines {
     /// What the taf is doing as its answer streams (`LiveWork`), and the line it goes before:
     /// the answer's first words, else under the rest.
     pub live: Option<(crate::coach_lines::LiveWorkLines, Option<usize>)>,
-    /// The last run failed part-way: what went through before, and Retry.
-    pub failed: Option<(String, String)>,
+    /// The last run failed part-way: what went through before, or tafs cloud's words for it once the thread is read again, and
+    /// Try again where it's safe.
+    pub failed: Option<(String, Option<String>)>,
     /// Written to its run, not read yet, and when it will be.
     pub steering: Vec<(String, String)>,
     /// The latest run stopped at a cap: why.
@@ -2226,6 +2255,10 @@ pub fn lines(
         }
         _ => vec![],
     };
+    let again = match c.try_again() {
+        Some(again) => Some(again.label.map_or_else(|| w.line("chat.retry"), Ok)?),
+        None => None,
+    };
     Ok(ChatLines {
         empty: if items.is_empty() && c.unsent.is_empty() {
             let name = match whose.name {
@@ -2259,14 +2292,16 @@ pub fn lines(
                     &call_amounts(w, &c.record)?,
                     c.failed_why.as_deref(),
                 )?,
-                w.line("chat.retry")?,
+                again,
             )),
+            (_, false) => c.failed_line().map(|f| (f.words.clone(), again)),
             _ => None,
         },
         steering,
         // Stopped needs no line: the chat is simply ready again. Stopped at its own cap, it says why.
         capped: match (&c.capped, thinking, &c.ended) {
             (_, _, Some(Ended::Failed { .. })) => None,
+            _ if c.failed_line().is_some() => None,
             (Some(stop), false, _) => cap_words(w, stop, &the_taf)?,
             _ => None,
         },

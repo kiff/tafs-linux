@@ -880,26 +880,34 @@ pub fn chat_rows(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EndedLines {
     Stopped(String),
-    /// Its line, and Retry, which sends the message that started it again.
+    /// Its line, and Try again, which sends the message that started it again: none where that isn't safe.
     Failed {
         line: String,
-        retry: String,
+        retry: Option<String>,
     },
 }
 
 pub fn ended(
     w: &WordBook,
-    ended: Option<&crate::coach_send::Ended>,
+    c: &crate::coach_send::Conversation,
 ) -> Result<Option<EndedLines>, WordsError> {
     use crate::coach_send::Ended;
-    Ok(match ended {
-        Some(Ended::Stopped) => Some(EndedLines::Stopped(w.line("taf.state.stopped")?)),
-        Some(Ended::Failed { .. }) => Some(EndedLines::Failed {
-            line: w.line("coach.stopped_part_way_before_finished")?,
-            retry: w.line("chat.retry")?,
-        }),
+    let served = c.thread.failed.as_ref();
+    let line = match (&c.ended, served) {
+        (Some(Ended::Stopped), _) => {
+            return Ok(Some(EndedLines::Stopped(w.line("taf.state.stopped")?)))
+        }
+        // Read later, or on another device: nothing here followed it. Not while a message is on its way, nor in a new chat.
+        (None, Some(_)) if c.sending || c.fresh || c.live.is_some() => return Ok(None),
+        (_, Some(f)) if !c.thread.messages.is_empty() => f.words.clone(),
+        (Some(Ended::Failed { .. }), _) => w.line("coach.stopped_part_way_before_finished")?,
+        _ => return Ok(None),
+    };
+    let retry = match c.try_again() {
+        Some(again) => Some(again.label.map_or_else(|| w.line("chat.retry"), Ok)?),
         None => None,
-    })
+    };
+    Ok(Some(EndedLines::Failed { line, retry }))
 }
 
 /// A taf on the account's list, by its KIFF agent, with its key and name.

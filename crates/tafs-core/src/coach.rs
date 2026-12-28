@@ -1195,6 +1195,8 @@ pub struct SetupThread {
     pub drives: Vec<DriveRecap>,
     pub working_run: Option<String>,
     pub steering: Option<Steering>,
+    /// The latest run stopped with no answer, in tafs cloud's words.
+    pub failed: Option<crate::run_failed::RunFailed>,
 }
 
 /// The thread in order (`SetupThread.Item`), the plan left out.
@@ -1374,6 +1376,7 @@ impl SetupThread {
             coach_lines,
             drives,
             steering,
+            failed: crate::run_failed::RunFailed::read(r),
         })
     }
 

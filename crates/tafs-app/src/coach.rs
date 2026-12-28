@@ -3515,9 +3515,7 @@ impl Page {
         let ended = if c.thinking() {
             None
         } else {
-            tafs_core::coach_lines::ended(w, c.ended.as_ref())
-                .ok()
-                .flatten()
+            tafs_core::coach_lines::ended(w, &c).ok().flatten()
         };
         let mut answered: Vec<String> = c.answered.iter().cloned().collect();
         answered.sort();
@@ -4269,15 +4267,18 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
             let l = text(line, 14, 400, &["tafs-ink"]);
             l.set_hexpand(true);
             h.append(&l);
-            let b = gtk::Button::with_label(retry);
-            b.add_css_class("flat");
-            b.set_sensitive(!busy);
-            let pg = page.clone();
-            b.connect_clicked(move |_| {
-                let pg = pg.clone();
-                pg.retry_run();
-            });
-            h.append(&b);
+            // Only where tafs cloud says that sending it again is safe.
+            if let Some(retry) = retry {
+                let b = gtk::Button::with_label(retry);
+                b.add_css_class("flat");
+                b.set_sensitive(!busy);
+                let pg = page.clone();
+                b.connect_clicked(move |_| {
+                    let pg = pg.clone();
+                    pg.retry_run();
+                });
+                h.append(&b);
+            }
             column.append(&h);
         }
         None => {}
