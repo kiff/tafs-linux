@@ -7061,7 +7061,7 @@ mod tests {
         let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
         let (before, after) = (button("before"), button("after"));
         let row = crate::widgets::wrap_row(8);
-        let all = ["yes", "rests", "no", "hidden"].map(button);
+        let all = ["first", "rests", "third", "hidden"].map(button);
         for b in &all {
             crate::widgets::in_row(&row, b);
         }
@@ -7100,11 +7100,11 @@ mod tests {
         assert!(before.grab_focus());
         assert_eq!(
             walk(gtk::DirectionType::TabForward, 3),
-            ["yes", "no", "after"]
+            ["first", "third", "after"]
         );
         assert_eq!(
             walk(gtk::DirectionType::TabBackward, 3),
-            ["no", "yes", "before"]
+            ["third", "first", "before"]
         );
         // One that wakes up, or is shown, is met in its turn.
         all[1].set_sensitive(true);
@@ -7112,7 +7112,7 @@ mod tests {
         turn();
         assert_eq!(
             walk(gtk::DirectionType::TabForward, 5),
-            ["yes", "rests", "no", "hidden", "after"]
+            ["first", "rests", "third", "hidden", "after"]
         );
         // A question's choices stand in the same row.
         let choices = super::choice_rows(
