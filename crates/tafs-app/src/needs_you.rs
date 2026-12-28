@@ -1507,11 +1507,12 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                     &["tafs-soft"],
                 ));
             }
-            p.append(&text(line, 13, 400, &["tafs-soft"]));
-            // Beside Approve once, given here or asked of the phone, answering in KIFF is the other way, not the first.
+            // Beside Approve once, given here or asked of the phone, answering in KIFF is the other way, not the first; and the
+            // line that a phone can't answer yet stands only where neither can, as on the iPad.
             let b = if key_answers || asks_phone {
                 crate::widgets::outline(button)
             } else {
+                p.append(&text(line, 13, 400, &["tafs-soft"]));
                 primary(button)
             };
             let page = page.clone();
@@ -1767,6 +1768,19 @@ mod tests {
     use super::*;
 
     /// Attack: the row says that a reply waits, and opens the taf on its chat, where nothing of it stands; or "Set aside" sends it.
+    /// Attack: a card offers "Approve once" on the phone, and says under it that a phone can't answer yet.
+    #[test]
+    fn a_card_that_can_be_answered_doesnt_say_it_cant() {
+        let this = include_str!("needs_you.rs");
+        let kiff = &this[this.find("        Answers::InKiff {").unwrap()..];
+        let kiff = &kiff[..kiff.find("        Answers::Here {").unwrap()];
+        let line = "p.append(&text(line, 13, 400, &[\"tafs-soft\"]));";
+        assert_eq!(kiff.matches(line).count(), 1);
+        let or = &kiff[kiff.find("if key_answers || asks_phone {").unwrap()..];
+        let other = or.find("} else {").unwrap();
+        assert!(other < or.find(line).unwrap() && or.find(line) < or.find("primary(button)"));
+    }
+
     #[test]
     fn a_reply_that_waits_opens_where_its_read() {
         let row = include_str!("needs_you.rs");
