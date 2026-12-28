@@ -826,13 +826,21 @@ pub fn page(
     // 360 wide, never more: what's in it wanting room mustn't take it from the chat or the
     // activity.
     side_scroller.set_hexpand(false);
-    side_scroller.set_child(Some(&side(&w, t, &card_tab)));
+    // What waits, then its Cards: each is drawn again only as it changes itself.
+    let held_beside = held_box(&w, &t.held);
+    let beside = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    beside.set_margin_top(4);
+    beside.set_margin_bottom(12);
+    beside.append(&held_beside);
+    beside.append(&side(&w, t, &card_tab));
+    side_scroller.set_child(Some(&beside));
     {
-        let (w, side_scroller, card_tab) =
-            (w.clone(), side_scroller.downgrade(), card_tab.downgrade());
+        let (w, beside, card_tab) = (w.clone(), beside.downgrade(), card_tab.downgrade());
+        let held_boxes = [held_here.downgrade(), held_beside.downgrade()];
+        let held = RefCell::new(records(&t.held));
         let last_run = Cell::new(t.held_reread.as_ref().and_then(|r| r.last_run));
         let again: Rc<dyn Fn(&TafPage)> = Rc::new(move |t| {
-            let (Some(scroller), Some(tab)) = (side_scroller.upgrade(), card_tab.upgrade()) else {
+            let (Some(beside), Some(tab)) = (beside.upgrade(), card_tab.upgrade()) else {
                 return;
             };
             // When it runs next, under Runs: it stayed at the hour that had just passed until the page was opened again.
@@ -845,12 +853,24 @@ pub fn page(
             if let Some(runs) = runs {
                 runs(moved);
             }
+            // A call that was answered anywhere leaves the page, and one that came stands on it. It stood here with its Approve
+            // beside the taf's own word that it was done, since only the Cards were held against Home. As they were, the open
+            // Details stay open.
+            let calls = records(&t.held);
+            if held.replace(calls.clone()) != calls {
+                for b in held_boxes.iter().filter_map(|b| b.upgrade()) {
+                    fill_held(&b, &w, &t.held);
+                }
+            }
             // As they were, nothing is drawn again: a Card somebody is reading doesn't move.
             if *cards.borrow() == t.cards {
                 return;
             }
             *cards.borrow_mut() = t.cards.clone();
-            scroller.set_child(Some(&side(&w, t, &tab)));
+            if let Some(was) = beside.last_child() {
+                beside.remove(&was);
+            }
+            beside.append(&side(&w, t, &tab));
             cards_drawn();
         });
         CARDS_AGAIN.with(|c| *c.borrow_mut() = Some((t.key.clone(), again)));
@@ -1400,6 +1420,20 @@ const CHAT_AT_LEAST: i32 = 430;
 /// A taf's held calls under NEEDS YOU in amber; nothing when none waits.
 fn held_box(w: &Rc<WordBook>, held: &[tafs_core::needs_you::CardLines]) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    fill_held(&b, w, held);
+    b
+}
+
+/// The calls that wait, by KIFF's record of each, in the order they're drawn.
+fn records(held: &[tafs_core::needs_you::CardLines]) -> Vec<String> {
+    held.iter().map(|h| h.record.clone()).collect()
+}
+
+/// `held_box`'s own rows, in place of those that stood there.
+fn fill_held(b: &gtk::Box, w: &Rc<WordBook>, held: &[tafs_core::needs_you::CardLines]) {
+    while let Some(was) = b.first_child() {
+        b.remove(&was);
+    }
     if !held.is_empty() {
         b.append(&eyebrow(
             &w.line("needs_you.title").unwrap_or_default(),
@@ -1409,16 +1443,12 @@ fn held_box(w: &Rc<WordBook>, held: &[tafs_core::needs_you::CardLines]) -> gtk::
             b.append(&crate::needs_you::held_card(w, card, None));
         }
     }
-    b
 }
 
-/// `side`: the calls waiting, then CARDS with their stack, and All N Cards, which opens the Card
+/// `side`, under the calls waiting: CARDS with their stack, and All N Cards, which opens the Card
 /// tab.
 fn side(w: &Rc<WordBook>, t: &TafPage, card_tab: &gtk::ToggleButton) -> gtk::Box {
     let v = gtk::Box::new(gtk::Orientation::Vertical, 16);
-    v.set_margin_top(4);
-    v.set_margin_bottom(12);
-    v.append(&held_box(w, &t.held));
     let n = t.cards.len() as i64;
     v.append(&eyebrow(
         &w.count("card.heading", n, &[]).unwrap_or_default(),
@@ -2104,6 +2134,22 @@ pub fn source_row(e: &tafs_core::activity::ActivityEntry) -> gtk::Box {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: a yes given on the phone while the taf's page stands open here. Its Cards are as they were, and the call went on standing
+    /// beside them with "Nothing was approved", under the taf's own word that it was done.
+    #[test]
+    fn an_answered_call_leaves_the_page_though_its_cards_are_as_they_were() {
+        let code = include_str!("taf.rs");
+        let again = &code[code.find("let again: Rc<dyn Fn(&TafPage)>").unwrap()..];
+        let again = &again[..again.find("CARDS_AGAIN.with(").unwrap()];
+        let at = |what: &str| again.find(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("held.replace(calls.clone()) != calls") < at("if *cards.borrow() == t.cards"));
+        assert!(at("fill_held(&b, &w, &t.held);") < at("if *cards.borrow() == t.cards"));
+        // Both places it's drawn in: beside the chat, and over the activity in a narrow window.
+        assert!(code.contains("[held_here.downgrade(), held_beside.downgrade()]"));
+        // Drawn again only where the calls changed, so an open Details stays open.
+        assert_eq!(again.matches("fill_held(").count(), 1);
+    }
 
     /// Attack: a filter pressed while the next page is read: the last filter's page came in under the new one's mark.
     #[test]
