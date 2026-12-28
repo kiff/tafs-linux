@@ -485,20 +485,20 @@ impl Page {
         if others.is_empty() && later.is_none() {
             return;
         }
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let row = crate::widgets::wrap_row(10);
         for a in others {
             let b = outline(&a.words);
             if a.decline {
                 b.add_css_class("tafs-no");
             }
             self.on_answer(&b, d);
-            row.append(&b);
+            crate::widgets::in_row(&row, &b);
         }
         if let Some(later) = later {
             let b = outline(later);
             let (p, d) = (self.clone(), d.clone());
             b.connect_clicked(move |button| p.later(&d, button));
-            row.append(&b);
+            crate::widgets::in_row(&row, &b);
         }
         into.append(&row);
     }

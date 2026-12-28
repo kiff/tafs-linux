@@ -318,13 +318,13 @@ pub(crate) fn step_card(
         ));
         p.append(&v);
     }
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let row = crate::widgets::wrap_row(8);
     row.set_homogeneous(true);
     let slot = crate::approval::refusal_slot();
     let done = crate::widgets::primary(&step.done);
-    row.append(&done);
+    crate::widgets::in_row(&row, &done);
     let skip = outline(&step.skip);
-    row.append(&skip);
+    crate::widgets::in_row(&row, &skip);
     for b in [&done, &skip] {
         let (w, slot, handoff) = (w.clone(), slot.clone(), step.handoff.clone());
         b.connect_clicked(move |_| {
@@ -594,14 +594,14 @@ fn ran_out_card(
         400,
         &["tafs-dim"],
     ));
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let row = crate::widgets::wrap_row(8);
     let now = primary(&r.do_it_now);
     now.set_widget_name("needs-you.ran-out.now");
     let leave = outline(&r.leave_it);
     leave.set_widget_name("needs-you.ran-out.leave");
     for b in [&now, &leave] {
         b.set_hexpand(false);
-        row.append(b);
+        crate::widgets::in_row(&row, b);
     }
     p.append(&row);
     let why = text("", 13, 400, &["tafs-no"]);
@@ -725,7 +725,7 @@ fn hand_card(
     }
     let refused = gtk::Box::new(gtk::Orientation::Vertical, 8);
     refused.set_visible(false);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let row = crate::widgets::wrap_row(10);
     row.set_homogeneous(true);
     for (label, name) in buttons {
         let b = if *name == "open" {
@@ -757,7 +757,7 @@ fn hand_card(
                 });
             }
         });
-        row.append(&b);
+        crate::widgets::in_row(&row, &b);
     }
     p.append(&row);
     p.append(&refused);
@@ -895,7 +895,7 @@ fn sign_in_card(
     }
     p.append(&sign_in);
     p.append(&refused);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let row = crate::widgets::wrap_row(10);
     let other = outline(&words.other);
     other.set_hexpand(false);
     other.set_widget_name(if need.stopped() {
@@ -903,7 +903,7 @@ fn sign_in_card(
     } else {
         "needs-you.sign-in.later"
     });
-    row.append(&other);
+    crate::widgets::in_row(&row, &other);
     // How it's known, in tafs cloud's words: as it is with no title for it, else behind Why?.
     let why_words = words.why.as_ref().map(|why| {
         let l = text(why, 13, 400, &["tafs-dim"]);
@@ -917,7 +917,7 @@ fn sign_in_card(
         b.set_widget_name("needs-you.sign-in.why");
         let label = label.clone();
         b.connect_clicked(move |_| label.set_visible(!label.is_visible()));
-        row.append(&b);
+        crate::widgets::in_row(&row, &b);
     }
     p.append(&row);
     if let Some(label) = &why_words {
@@ -1544,14 +1544,14 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
             if let Some(line) = over_total {
                 p.append(&text(line, 13, 400, &["tafs-soft"]));
             }
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let row = crate::widgets::wrap_row(8);
             row.set_homogeneous(true);
             for step in next_steps {
-                row.append(&outline(step));
+                crate::widgets::in_row(&row, &outline(step));
             }
             let r = outline(refuse);
             r.add_css_class("refuse");
-            row.append(&r);
+            crate::widgets::in_row(&row, &r);
             row.set_sensitive(false);
             p.append(&row);
         }

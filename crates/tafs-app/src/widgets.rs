@@ -764,6 +764,35 @@ pub fn kept_fold(key: &str, label: &str) -> gtk::Expander {
     e
 }
 
+/// A row of buttons that wraps (`WrapRow`).
+pub fn wrap_row(spacing: u32) -> gtk::FlowBox {
+    let f = gtk::FlowBox::new();
+    f.set_selection_mode(gtk::SelectionMode::None);
+    f.set_column_spacing(spacing);
+    f.set_row_spacing(spacing);
+    f.set_homogeneous(false);
+    f.set_max_children_per_line(12);
+    // Filling the row: a row that shrinks to its children misreads its height once they wrap.
+    f.set_halign(gtk::Align::Fill);
+    f.set_valign(gtk::Align::Start);
+    f
+}
+
+/// One button more in a row that wraps. The row's own place around it takes no focus, so Tab goes from button to button. The place
+/// rests and hides with its button: GTK asks the place alone where Tab goes next, and would stand still before one that rests.
+pub fn in_row(row: &gtk::FlowBox, b: &impl IsA<gtk::Widget>) {
+    row.insert(b, -1);
+    if let Some(place) = b.parent() {
+        place.set_focusable(false);
+        place.add_css_class("tafs-place");
+        for follows in ["sensitive", "visible"] {
+            b.bind_property(follows, &place, follows)
+                .sync_create()
+                .build();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Attack: a taf's page is drawn, the taf does its first job, and its Activity still says that nothing happened, since

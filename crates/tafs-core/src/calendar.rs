@@ -72,7 +72,17 @@ impl CalendarRead {
         }
     }
 
-    pub fn read(body: &[u8]) -> Option<CalendarRead> {
+    /// The answer to a read of `from` to `to`: none where it's for other days, which would stand as "being read" without an end.
+    /// One that names no days is for those asked.
+    pub fn answer(body: &[u8], from: &str, to: &str) -> Option<CalendarRead> {
+        let mut r = Self::read(body)?;
+        if r.from.is_empty() && r.to.is_empty() {
+            (r.from, r.to) = (from.into(), to.into());
+        }
+        (r.from == from && r.to == to).then_some(r)
+    }
+
+    fn read(body: &[u8]) -> Option<CalendarRead> {
         let v: Value = serde_json::from_slice(body).ok()?;
         if !v.is_object() {
             return None;
@@ -499,6 +509,34 @@ mod tests {
             words: String::new(),
             count,
         }
+    }
+
+    /// Attack: an answer for other days is kept, and the page says "Reading the calendar…" for good, with no way to ask again.
+    #[test]
+    fn an_answer_for_other_days_is_none() {
+        let answer = |body: &str| CalendarRead::answer(body.as_bytes(), "2026-12-28", "2027-02-07");
+        let right = answer(r#"{"from":"2026-12-28","to":"2027-02-07","more":true}"#).unwrap();
+        assert!(right.more);
+        for none in [
+            r#"{"from":"2026-11-30","to":"2027-01-10"}"#,
+            r#"{"from":"2026-12-28","to":"2027-01-10"}"#,
+            r#"{"from":"2026-12-28"}"#,
+            r#"{"to":"2027-01-10"}"#,
+            "[]",
+            "",
+        ] {
+            assert_eq!(answer(none), None, "{none}");
+        }
+        // It names no days: the ones asked for.
+        let bare = answer("{}").unwrap();
+        assert_eq!(
+            (bare.from.as_str(), bare.to.as_str()),
+            ("2026-12-28", "2027-02-07")
+        );
+        assert!(
+            current(Some(&right), "2027-01-15").is_some()
+                && current(Some(&bare), "2027-01-15").is_some()
+        );
     }
 
     #[test]

@@ -4621,21 +4621,6 @@ fn outcome_with(o: &Outcome, detail: &[String]) -> gtk::Box {
     h
 }
 
-/// A row of buttons that wraps (`WrapRow`).
-fn wrap_row(spacing: u32) -> gtk::FlowBox {
-    let f = gtk::FlowBox::new();
-    f.set_selection_mode(gtk::SelectionMode::None);
-    f.set_column_spacing(spacing);
-    f.set_row_spacing(spacing);
-    f.set_homogeneous(false);
-    f.set_max_children_per_line(12);
-    // Filling the row: a row that shrinks to its children misreads its height once they wrap.
-    f.set_halign(gtk::Align::Fill);
-    f.set_valign(gtk::Align::Start);
-    f.set_can_focus(false);
-    f
-}
-
 /// How wide the widest choice may be and still stand in a row: what Coach's side panel has for one.
 const CHOICE_ROW: i32 = 300;
 
@@ -4649,9 +4634,9 @@ fn choice_rows(all: Vec<(gtk::Button, Vec<gtk::Label>)>) -> gtk::Widget {
             .any(|l| l.measure(gtk::Orientation::Horizontal, -1).1 > CHOICE_ROW)
     });
     if !wide {
-        let row = wrap_row(8);
+        let row = crate::widgets::wrap_row(8);
         for (b, _) in &all {
-            row.insert(b, -1);
+            crate::widgets::in_row(&row, b);
         }
         return row.upcast();
     }
@@ -4911,7 +4896,8 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
             }
         }
     }
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    // They go on in a second row: in Hungarian the three are wider than Coach's panel, and the last one was cut off.
+    let row = crate::widgets::wrap_row(8);
     if let Some(change) = &k.change {
         let b = outline(change);
         b.set_halign(gtk::Align::Start);
@@ -4919,7 +4905,7 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
         b.connect_clicked(move |_| {
             page.composer.view.grab_focus();
         });
-        row.append(&b);
+        crate::widgets::in_row(&row, &b);
         p.append(&row);
     }
     let slot = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -4958,12 +4944,12 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
                         after.clone(),
                     );
                 });
-                row.append(&b);
+                crate::widgets::in_row(&row, &b);
             }
         }
     }
     if let Some(no) = &k.decline {
-        row.append(&decline(page, no, &slot));
+        crate::widgets::in_row(&row, &decline(page, no, &slot));
     }
     p.append(&slot);
     if let Some(g) = &k.gate {
@@ -6230,7 +6216,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
     let line = gtk::Separator::new(gtk::Orientation::Horizontal);
     line.add_css_class("tafs-line");
     p.append(&line);
-    let row = wrap_row(12);
+    let row = crate::widgets::wrap_row(12);
     {
         let (pg, r, id, asked) = (
             Rc::downgrade(page),
@@ -6246,7 +6232,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             }
         });
     }
-    row.insert(&send_button, -1);
+    crate::widgets::in_row(&row, &send_button);
     let chat = gtk::Button::new();
     chat.add_css_class("tafs-coach-link");
     let ch = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -6265,7 +6251,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             }
         });
     }
-    row.insert(&chat, -1);
+    crate::widgets::in_row(&row, &chat);
     p.append(&row);
     if let Some(n) = card_note(page, id) {
         p.append(&n);
@@ -7028,6 +7014,146 @@ mod tests {
             .next()
             .unwrap();
         assert_eq!(code.matches("v.append(&choice_rows(row));").count(), 2);
+    }
+
+    /// A change's card in a language of long words: its last button, Decline, was cut off at the panel's edge.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_changes_buttons_go_on_in_a_second_row() {
+        use gtk::prelude::*;
+        let row = crate::widgets::wrap_row(8);
+        let all: Vec<_> = ["Módosítás", "Megerősítés a telefonodon", "Elutasítás most"]
+            .iter()
+            .map(|s| gtk::Button::with_label(s))
+            .collect();
+        for b in &all {
+            crate::widgets::in_row(&row, b);
+            assert!(!b.parent().unwrap().is_focusable());
+        }
+        let wide = |b: &gtk::Button| b.measure(gtk::Orientation::Horizontal, -1).0;
+        let (sum, widest) = (
+            all.iter().map(wide).sum::<i32>(),
+            all.iter().map(wide).max().unwrap(),
+        );
+        // It asks for no more than its widest button, and is taller where they don't fit beside each other.
+        assert!(row.measure(gtk::Orientation::Horizontal, -1).0 < sum);
+        let tall = |w: i32| row.measure(gtk::Orientation::Vertical, w).0;
+        assert!(tall(widest + 20) > tall(sum + 100));
+        // The card's three are each put in that row.
+        let code = include_str!("coach.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        let card = code.split("\nfn knob_card(").nth(1).unwrap();
+        let card = card.split("\n}\n").next().unwrap();
+        assert!(card.contains("let row = crate::widgets::wrap_row(8);"));
+        assert_eq!(card.matches("in_row(&row, &").count(), 3);
+        assert!(!card.contains("row.append("));
+    }
+
+    /// Attack: Tab passes a card's answers by, so nobody without a mouse can say yes or no; or it stands still for good before
+    /// a button that rests.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn tab_goes_from_answer_to_answer_and_out_of_the_row() {
+        use gtk::prelude::*;
+        let button = |s: &str| gtk::Button::with_label(s);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let (before, after) = (button("before"), button("after"));
+        let row = crate::widgets::wrap_row(8);
+        let all = ["first", "rests", "third", "hidden"].map(button);
+        for b in &all {
+            crate::widgets::in_row(&row, b);
+        }
+        all[1].set_sensitive(false);
+        all[3].set_visible(false);
+        column.append(&before);
+        column.append(&row);
+        column.append(&after);
+        let window = gtk::Window::new();
+        window.set_child(Some(&column));
+        window.present();
+        // Tab goes by where each stands, so the window has to have laid them out.
+        let turn = || {
+            let from = std::time::Instant::now();
+            let there = |b: &gtk::Button| b.width() > 0 || !b.get_visible();
+            while from.elapsed().as_secs() < 5 && !all.iter().all(there) {
+                gtk::glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(all.iter().all(there), "the window never laid them out");
+        };
+        turn();
+        let at = || {
+            let on = gtk::prelude::RootExt::focus(&window);
+            let on = on.and_downcast::<gtk::Button>();
+            on.and_then(|b| b.label()).unwrap_or_default().to_string()
+        };
+        let walk = |to: gtk::DirectionType, steps: usize| -> Vec<String> {
+            (0..steps)
+                .map(|_| {
+                    window.child_focus(to);
+                    at()
+                })
+                .collect()
+        };
+        assert!(before.grab_focus());
+        assert_eq!(
+            walk(gtk::DirectionType::TabForward, 3),
+            ["first", "third", "after"]
+        );
+        assert_eq!(
+            walk(gtk::DirectionType::TabBackward, 3),
+            ["third", "first", "before"]
+        );
+        // One that wakes up, or is shown, is met in its turn.
+        all[1].set_sensitive(true);
+        all[3].set_visible(true);
+        turn();
+        assert_eq!(
+            walk(gtk::DirectionType::TabForward, 5),
+            ["first", "rests", "third", "hidden", "after"]
+        );
+        // A question's choices stand in the same row.
+        let choices = super::choice_rows(
+            ["Blue", "Green"]
+                .map(|s| {
+                    let l = gtk::Label::new(Some(s));
+                    let b = gtk::Button::new();
+                    b.set_child(Some(&l));
+                    (b, vec![l])
+                })
+                .to_vec(),
+        );
+        assert!(choices.can_focus());
+        assert!(choices.first_child().unwrap().has_css_class("tafs-place"));
+        window.destroy();
+    }
+
+    /// The other rows of answers, each by the one row that wraps: on a version, a version being tried, in Needs you and in the brief.
+    #[test]
+    fn every_row_of_answers_is_the_one_that_wraps() {
+        for (page, name, rows, buttons) in [
+            (include_str!("versions.rs"), "buttons", 3, 4),
+            (include_str!("needs_you.rs"), "row", 5, 8),
+            (include_str!("brief.rs"), "row", 1, 2),
+        ] {
+            let page = page.split("mod tests").next().unwrap();
+            let row = format!("let {name} = crate::widgets::wrap_row(");
+            assert_eq!(page.matches(&row).count(), rows, "{name}");
+            let put = format!("crate::widgets::in_row(&{name}, ");
+            assert_eq!(page.matches(&put).count(), buttons, "{name}");
+        }
+        // None is put in past it, a question's choices among them: Tab would stop at the place, or stand still there.
+        for page in [
+            src(),
+            include_str!("versions.rs"),
+            include_str!("needs_you.rs"),
+        ] {
+            assert!(!page.contains("row.insert(") && !page.contains("buttons.insert("));
+        }
+        let look = include_str!("style.rs");
+        assert!(look.contains("flowboxchild.tafs-place { padding: 0;"));
     }
 
     fn src() -> &'static str {

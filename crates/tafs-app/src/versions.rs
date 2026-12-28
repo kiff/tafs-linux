@@ -522,6 +522,13 @@ fn of_version(b: &gtk::Widget, number: &gtk::Label) {
     ])]);
 }
 
+/// A button in a version's own row. It says the same words on every row, so the button itself says which version it's for: the row's
+/// place around it is nothing that a screen reader stops at.
+fn in_versions_row(row: &gtk::FlowBox, b: &gtk::Button, number: &gtk::Label) {
+    crate::widgets::in_row(row, b);
+    of_version(b.upcast_ref(), number);
+}
+
 /// Whether a phone is asked, or was, in a box under `at`: `approval.` begins the name of each.
 fn asks_a_phone(at: &gtk::Widget) -> bool {
     let mut child = at.first_child();
@@ -1121,7 +1128,7 @@ impl Opener {
             v.append(&text(&sw.title, 15, 600, &["tafs-amber-text"]));
             v.append(&text(&sw.waits, 13, 400, &["tafs-soft"]));
             let waits_for = state.switching.as_ref().and_then(|s| s.card());
-            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let buttons = crate::widgets::wrap_row(8);
             buttons.set_homogeneous(true);
             if let Some(finish) = &sw.finish {
                 let b = outline(finish);
@@ -1131,13 +1138,13 @@ impl Opener {
                     let (me, n, slot, body) = (self.clone(), sw.n, slot.clone(), body.clone());
                     b.connect_clicked(move |b| me.finish(b, n, &slot, &body));
                 }
-                buttons.append(&b);
+                crate::widgets::in_row(&buttons, &b);
             }
             let cancel = outline(&sw.cancel);
             cancel.add_css_class("tafs-no");
             let (me, body2) = (self.clone(), body.clone());
             cancel.connect_clicked(move |b| me.cancel_switch(b, &body2));
-            buttons.append(&cancel);
+            crate::widgets::in_row(&buttons, &cancel);
             v.append(&buttons);
             p.append(&v);
         }
@@ -1163,7 +1170,7 @@ impl Opener {
             for t in &row.tried {
                 r.append(&text(t, 12, 400, &["tafs-soft"]));
             }
-            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let buttons = crate::widgets::wrap_row(8);
             buttons.set_homogeneous(true);
             // On a line of its own: three side by side are wider than Coach's panel.
             let mut no: Option<gtk::Button> = None;
@@ -1174,7 +1181,7 @@ impl Opener {
                         let b = outline(words);
                         let (me, t) = (self.clone(), t.clone());
                         b.connect_clicked(move |b| me.trial(&t, b));
-                        buttons.append(&b);
+                        in_versions_row(&buttons, &b, &number);
                     }
                 }
                 Offers::Declined(said) => r.append(&text(said, 13, 400, &["tafs-dim"])),
@@ -1196,7 +1203,7 @@ impl Opener {
                             glib::idle_add_local_once(move || t.emit_clicked());
                         }
                     }
-                    buttons.append(&t);
+                    in_versions_row(&buttons, &t, &number);
                     let i = outline(install);
                     i.set_sensitive(*install_open);
                     let card = state
@@ -1211,7 +1218,7 @@ impl Opener {
                         let shows = Some(Shows::of(version.as_ref()));
                         me.install_version(b, n, card, &slot2, shows, me.ends_here(&body2, n))
                     });
-                    buttons.append(&i);
+                    in_versions_row(&buttons, &i, &number);
                     if let Some(words) = decline {
                         let (me, body2) = (self.clone(), body.clone());
                         let was = (state.clone(), trial.cloned());
@@ -1236,12 +1243,6 @@ impl Opener {
                         ));
                     }
                 }
-            }
-            // Each says the same words on every row: a screen reader hears of which version.
-            let mut b = buttons.first_child();
-            while let Some(at) = b {
-                b = at.next_sibling();
-                of_version(&at, &number);
             }
             if buttons.first_child().is_some() {
                 r.append(&buttons);
@@ -2029,7 +2030,7 @@ impl Opener {
         head.append(&text(&l.trying, 15, 600, &["tafs-ink"]));
         head.append(&tag(&l.not_live, "amber"));
         bar.append(&head);
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let buttons = crate::widgets::wrap_row(8);
         buttons.set_homogeneous(true);
         let slot = crate::approval::refusal_slot();
         let back = outline(&l.go_back);
@@ -2088,7 +2089,7 @@ impl Opener {
                 )
             });
         }
-        buttons.append(&back);
+        crate::widgets::in_row(&buttons, &back);
         // Install: asked, then KIFF's confirm of the draft goes live with this computer's key or on
         // the phone, then tafs cloud installs it. With no Card of its own, the key approves the
         // install itself; without one, disabled, with why under the bar.
@@ -2113,7 +2114,7 @@ impl Opener {
             );
             install.connect_clicked(move |b| me.install(&t, &l, b, &slot, &dialog, &over));
         }
-        buttons.append(&install);
+        crate::widgets::in_row(&buttons, &install);
         bar.append(&buttons);
         // Why it can't go from here, unless this computer's security key approves it.
         if let (false, Ok(Some(n))) = (
@@ -2398,7 +2399,32 @@ mod tests {
         assert_eq!(
             page.matches("of_version(").count(),
             3,
-            "both ways, and what it is"
+            "in the row, on its own line, and what it is"
         );
+        // Go on, Try and Install: each put in with its number.
+        assert_eq!(page.matches("in_versions_row(&buttons, &").count(), 3);
+    }
+
+    /// Attack: the row wraps each button in a place of its own, the place is told the version, and a screen reader hears "Install"
+    /// alone on every row.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_versions_button_itself_says_which_version() {
+        use gtk::prelude::*;
+        let said = |w: &gtk::Widget| unsafe {
+            gtk::ffi::gtk_test_accessible_has_relation(
+                w.upcast_ref::<gtk::Accessible>().as_ptr(),
+                gtk::ffi::GTK_ACCESSIBLE_RELATION_DESCRIBED_BY,
+            ) != 0
+        };
+        let (row, number) = (
+            crate::widgets::wrap_row(8),
+            gtk::Label::new(Some("Version 2")),
+        );
+        let install = gtk::Button::with_label("Install");
+        assert!(!said(install.upcast_ref()));
+        super::in_versions_row(&row, &install, &number);
+        assert!(said(install.upcast_ref()));
+        assert!(!said(&install.parent().unwrap()));
     }
 }

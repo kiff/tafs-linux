@@ -430,6 +430,8 @@ button.tafs-strip-cell { background-color: @tafs_panel; background-image: none; 
 button.tafs-strip-cell.selected { background-color: @tafs_amber; }
 button.tafs-strip-cell.today { border-color: @tafs_amber; }
 .tafs-amber-ink { color: @tafs_amber_ink; }
+/* A button's place in a row that wraps: no room of its own, so the row begins where the lines above it do. */
+flowboxchild.tafs-place { padding: 0; min-width: 0; min-height: 0; }
 button.tafs-plain { background: none; border: none; box-shadow: none; padding: 0; min-height: 0; min-width: 0; }
 /* A recipe on Coach's empty chat (`recipeRow`): a raised row, edged in the line. */
 button.tafs-recipe-row { background: @tafs_panel; background-image: none; border: 1px solid @tafs_line; border-radius: 14px; padding: 12px 14px; box-shadow: none; }
