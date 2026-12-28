@@ -442,10 +442,29 @@ pub fn when_in_sight<W: IsA<gtk::Widget>>(widget: &W, read: impl Fn() + 'static)
             }
         })
     };
-    // Each look waits for the layout that's under way: before it, everything stands at the top.
-    let soon = move || {
-        let look = look.clone();
-        gtk::glib::idle_add_local_once(move || look());
+    // Each look comes with a frame, and not when there's nothing else to do: on a slow computer the wheel that turns there leaves no
+    // such moment. The second frame, since the first is drawn before what changed is laid out.
+    let soon = {
+        let (at, waits) = (
+            widget.as_ref().downgrade(),
+            std::rc::Rc::new(std::cell::Cell::new(false)),
+        );
+        move || {
+            let Some(w) = at.upgrade().filter(|_| !waits.replace(true)) else {
+                return;
+            };
+            let (look, waits) = (look.clone(), waits.clone());
+            let frames = std::cell::Cell::new(0);
+            w.add_tick_callback(move |w, _| {
+                frames.set(frames.get() + 1);
+                if frames.get() < 2 || (w.is_mapped() && w.height() <= 0) {
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                waits.set(false);
+                look();
+                gtk::glib::ControlFlow::Break
+            });
+        }
     };
     widget.connect_unmap(move |_| let_go());
     widget.connect_map(move |w| {
@@ -458,15 +477,8 @@ pub fn when_in_sight<W: IsA<gtk::Widget>>(widget: &W, read: impl Fn() + 'static)
             ];
             *watch.borrow_mut() = Some((a, ids));
         }
-        // Laid out only once it's drawn: looked at then, though nothing scrolls or grows.
-        let soon = soon.clone();
-        w.add_tick_callback(move |w, _| {
-            if w.height() <= 0 {
-                return gtk::glib::ControlFlow::Continue;
-            }
-            soon();
-            gtk::glib::ControlFlow::Break
-        });
+        // And once as it stands, though nothing scrolls or grows.
+        soon();
     });
 }
 
