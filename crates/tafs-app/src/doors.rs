@@ -2074,7 +2074,7 @@ impl Ctx {
     /// today's requests against the limit and the last request in tafs cloud's words; then its
     /// keys (made, last used, last four: never a key), New key, the API instructions and Remove.
     /// Pausing goes from here, unsigned. Opening it again, a new key, revoking one and removing
-    /// the door are signed: this computer says it can't, with "Approve on your phone instead",
+    /// the door are signed: this computer says it can't, and where on the phone it's done,
     /// and sends nothing (`signed::Act::at_api_door`).
     fn api_panels(self: &Rc<Self>, door: &Door) {
         use doors::api;
@@ -2083,7 +2083,7 @@ impl Ctx {
         let manages = self.opens.manages;
         let busy = self.model.state.borrow().busy;
         // Signed: with this computer's security key where it has one (then the doors are read
-        // again), else "Approve on your phone instead"; nothing goes unsigned.
+        // again), else asked of the phone, or where it's done there; nothing goes unsigned.
         let refuse = {
             let (w, slot, model) = (w.clone(), self.slot.clone(), self.model.clone());
             Rc::new(move |act: Act, what: Option<String>| {

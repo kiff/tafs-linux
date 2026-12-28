@@ -5386,7 +5386,7 @@ fn shape_panel(into: &gtk::Box, l: &tafs_core::setup_shape::ShapeLines) {
             head.append(&text(&r.status, 12, 600, &[class]));
             row.append(&head);
             if let Some(a) = &r.actions {
-                row.append(&text(a, 12, 400, &["tafs-soft", "tafs-mono"]));
+                row.append(&text(a, 12, 400, &["tafs-soft"]));
             }
             if let Some(why) = &r.why {
                 row.append(&text(why, 12, 400, &["tafs-soft"]));
@@ -5583,7 +5583,23 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     if let Some(hint) = &folded.hint {
         line.update_property(&[gtk::accessible::Property::Description(hint)]);
     }
-    stack.add_named(&line, Some("line"));
+    let closed = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    closed.append(&line);
+    if let Some(again) = &a.ask_again {
+        // It opens and connects nothing itself: Coach is asked, in the person's own words, and a new card comes.
+        let b = outline(&again.button);
+        b.set_widget_name("approval.ask-again");
+        b.set_halign(gtk::Align::Start);
+        let (pg, ask) = (Rc::downgrade(page), again.ask.clone());
+        b.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            if let Some(pg) = pg.upgrade() {
+                pg.send_now(&ask);
+            }
+        });
+        closed.append(&b);
+    }
+    stack.add_named(&closed, Some("line"));
     stack.add_named(&p, Some("card"));
     stack.set_visible_child_name("line");
     {

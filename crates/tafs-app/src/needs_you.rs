@@ -644,7 +644,7 @@ type Hands = Rc<(
 /// A held send, or a send that couldn't be shown, as the held-send design draws it in Needs you,
 /// every word tafs cloud's: the taf, the title, the line and until when it waits. Open shows
 /// planque's view on the phone and the Mac: this computer has no web view to hold it, so it says
-/// this computer can't, with "Approve on your phone instead", as Sign in again does. Not now, and
+/// this computer can't, and where on the phone it's done, as Sign in again does. Not now, and
 /// OK on a notice, are planque's decline of this one hand, signed by this computer (`decline`).
 fn held_send_card(
     w: &Rc<WordBook>,
@@ -742,7 +742,7 @@ fn hand_card(
             .map(|source| (source, hands.clone(), grant.to_string(), hand.to_string()));
         let (card, row_) = (p.clone(), row.clone());
         b.connect_clicked(move |_| match &decline {
-            None => this_computer_cant(&w, &refused),
+            None => crate::approval::cant_here(&w, &refused, "needs_you.title"),
             Some((source, hands, grant, hand)) => {
                 row_.set_sensitive(false);
                 let (w2, refused, card, row_) =
@@ -751,7 +751,9 @@ fn hand_card(
                     row_.set_sensitive(true);
                     match d {
                         tafs_core::hands::Declined::Ended => card.set_visible(false),
-                        tafs_core::hands::Declined::OnPhone => this_computer_cant(&w2, &refused),
+                        tafs_core::hands::Declined::OnPhone => {
+                            crate::approval::cant_here(&w2, &refused, "needs_you.title")
+                        }
                         tafs_core::hands::Declined::Refused(why) => said(&refused, &why),
                     }
                 });
@@ -775,7 +777,7 @@ fn said(refused: &gtk::Box, why: &str) {
 
 /// Not now, or OK on a notice: planque's decline of this one hand (`hands::decline`), signed by this
 /// computer's device key and sent to planque alone, never with the session. Only a hand Home listed
-/// for this account is declined; anything else is said as "Approve on your phone instead", as is a
+/// for this account is declined; anything else is said as what the phone does, as is a
 /// computer without its key or its id in KIFF. `done` has what planque's answer means; Home is read
 /// again once the hand ended.
 fn decline_hand(
@@ -814,33 +816,12 @@ fn decline_hand(
     });
 }
 
-/// What this computer can't do here, said as Sign in again says it: not on this computer, and
-/// "Approve on your phone instead", which closes the note.
-fn this_computer_cant(w: &WordBook, refused: &gtk::Box) {
-    while let Some(c) = refused.first_child() {
-        refused.remove(&c);
-    }
-    if let Ok(n) = tafs_core::approval::not_ready(w, tafs_core::approval::THIS_COMPUTER, None) {
-        refused.append(&crate::approval::not_ready(&n));
-    }
-    if let Ok(label) = tafs_core::security_key::words::on_phone(w) {
-        let b = outline(&label);
-        b.set_hexpand(false);
-        b.set_halign(gtk::Align::Start);
-        b.set_widget_name("approval.on-phone");
-        let r = refused.clone();
-        b.connect_clicked(move |_| r.set_visible(false));
-        refused.append(&b);
-    }
-    refused.set_visible(true);
-}
-
 /// `SignInNeedCard`: a saved sign-in a taf needs the person for, every word tafs cloud's, on a panel
 /// with a red edge when it stopped and amber when it's soon; the eyebrow, the title and the line;
 /// Sign in again; Later (soon) or Skip this run (stopped); Why? when tafs cloud titles its answer
 /// (with no title, the answer shows as it is). Sign in again opens planque's live view on the phone
-/// and the Mac: this computer has no web view to hold it, so it says this computer can't, with
-/// "Approve on your phone instead". Later and Skip this run are tafs cloud's "not now", sent as the
+/// and the Mac: this computer has no web view to hold it, so it says this computer can't, and
+/// where on the phone it's done. Later and Skip this run are tafs cloud's "not now", sent as the
 /// session: the card goes once tafs cloud takes it, and Home is read again; else it says why.
 fn sign_in_card(
     w: &Rc<WordBook>,
@@ -873,24 +854,7 @@ fn sign_in_card(
     {
         let (w, refused) = (w.clone(), refused.clone());
         sign_in.connect_clicked(move |_| {
-            while let Some(c) = refused.first_child() {
-                refused.remove(&c);
-            }
-            if let Ok(n) =
-                tafs_core::approval::not_ready(&w, tafs_core::approval::THIS_COMPUTER, None)
-            {
-                refused.append(&crate::approval::not_ready(&n));
-            }
-            if let Ok(label) = tafs_core::security_key::words::on_phone(&w) {
-                let b = outline(&label);
-                b.set_hexpand(false);
-                b.set_halign(gtk::Align::Start);
-                b.set_widget_name("approval.on-phone");
-                let r = refused.clone();
-                b.connect_clicked(move |_| r.set_visible(false));
-                refused.append(&b);
-            }
-            refused.set_visible(true);
+            crate::approval::cant_here(&w, &refused, "needs_you.title");
         });
     }
     p.append(&sign_in);
@@ -1830,7 +1794,9 @@ mod tests {
         let card = &this[this.find("fn hand_card(").unwrap()..];
         let card = &card[..card.find("\n}\n").unwrap()];
         assert!(card.contains(r#"let decline = (*name != "open")"#));
-        assert!(card.contains("None => this_computer_cant(&w, &refused)"));
+        assert!(
+            card.contains("None => crate::approval::cant_here(&w, &refused, \"needs_you.title\")")
+        );
         // Each card passes its own hand, as Home listed it.
         assert!(this.contains("(&send.grant, &send.hand, hands, aside)"));
         assert!(this.contains("(&turn.grant, &turn.hand, hands, aside)"));

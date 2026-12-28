@@ -337,7 +337,7 @@ pub fn page(
     // Runs' own line, when it runs next: said anew at each read of Home.
     let next_run = gtk::glib::WeakRef::<gtk::Label>::new();
     // And its runs, read again as one begins, and while one is under way: "Working on it" stayed after it had ended.
-    type RunsAgain = Rc<RefCell<Option<Rc<dyn Fn(bool)>>>>;
+    type RunsAgain = Rc<RefCell<Option<Rc<dyn Fn(bool, Option<String>)>>>>;
     let runs_again: RunsAgain = Rc::default();
     body.set_margin_top(4);
     body.set_margin_bottom(12);
@@ -422,7 +422,7 @@ pub fn page(
                 id.clone(),
                 t.items.clone(),
             ));
-            body.append(&crate::work_panel::panel_for(
+            let (work, work_again) = crate::work_panel::panel_for(
                 w.clone(),
                 id.clone(),
                 t.work.clone(),
@@ -440,7 +440,8 @@ pub fn page(
                     may_use_coach: t.may_use_coach,
                     steps: t.steps.clone(),
                 }),
-            ));
+            );
+            body.append(&work);
             // Its runs: when it runs next and Run now, then the runs tafs cloud kept, read again
             // once Run now started one.
             let crate::runs_panel::Kept {
@@ -458,14 +459,21 @@ pub fn page(
             {
                 // Weakly: the list holds what reads it.
                 let (reload, shown) = (Rc::downgrade(&reload), kept.downgrade());
-                *runs_again.borrow_mut() = Some(Rc::new(move |moved: bool| {
-                    let on_screen = shown.upgrade().is_some_and(|k| k.is_mapped());
-                    if on_screen && (moved || under_way.get()) {
-                        if let Some(reload) = reload.upgrade() {
-                            reload();
+                let line = RefCell::new(t.runs_line.as_ref().map(|(line, _)| line.clone()));
+                *runs_again.borrow_mut() =
+                    Some(Rc::new(move |moved: bool, next: Option<String>| {
+                        // Its work says the next run too, from a read of its own: it went on naming the hour that had passed, over
+                        // Runs that said the next one.
+                        if line.replace(next.clone()) != next || moved {
+                            work_again();
                         }
-                    }
-                }));
+                        let on_screen = shown.upgrade().is_some_and(|k| k.is_mapped());
+                        if on_screen && (moved || under_way.get()) {
+                            if let Some(reload) = reload.upgrade() {
+                                reload();
+                            }
+                        }
+                    }));
             }
             if let Some(line) = &t.runs_line {
                 if !matches!(t.runs, crate::runs_panel::RunsSource::None) {
@@ -851,7 +859,7 @@ pub fn page(
             let moved = last_run.replace(ran) != ran;
             let runs = runs_again.borrow().clone();
             if let Some(runs) = runs {
-                runs(moved);
+                runs(moved, t.runs_line.as_ref().map(|(line, _)| line.clone()));
             }
             // A call that was answered anywhere leaves the page, and one that came stands on it. It stood here with its Approve
             // beside the taf's own word that it was done, since only the Cards were held against Home. As they were, the open

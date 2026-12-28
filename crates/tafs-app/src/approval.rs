@@ -34,6 +34,28 @@ pub fn not_ready(n: &NotReady) -> gtk::Box {
     b
 }
 
+/// What this computer can't do, and where on the phone it's done. A line, and no button: "Approve on your phone instead" stood here
+/// and only put the words away, while its person took it for a request that had gone to their phone.
+pub fn cant_here(w: &WordBook, refused: &gtk::Box, place: &str) {
+    while let Some(c) = refused.first_child() {
+        refused.remove(&c);
+    }
+    if let Ok(n) = approval::not_ready(w, approval::THIS_COMPUTER, None) {
+        refused.append(&not_ready(&n));
+    }
+    refused.append(&where_on_the_phone(tafs_core::asks::done_on_the_phone(
+        w, place,
+    )));
+    refused.set_visible(true);
+}
+
+fn where_on_the_phone(line: Option<String>) -> gtk::Label {
+    let l = text(line.as_deref().unwrap_or_default(), 13, 400, &["tafs-soft"]);
+    l.set_visible(line.is_some());
+    l.set_widget_name("approval.where-on-phone");
+    l
+}
+
 /// `ApprovalGate`: the button, or while this device can't approve, why in its place.
 pub fn gate(w: &WordBook, mode: Mode, button: &impl IsA<gtk::Widget>) -> gtk::Widget {
     match approval::gate(w, mode, approval::THIS_COMPUTER) {
@@ -181,24 +203,15 @@ pub fn refuse_then(
             slot.append(&not_ready(&n));
             // With the key on, signed in with KIFF: no key with this computer says what one is,
             // and wherever this computer can't approve (no key, or an act only the phone does),
-            // "Approve on your phone instead". Nothing is handed over: the act
-            // is done again on the phone, and the button puts this away.
+            // where on the phone it's done. Nothing is handed over: the act
+            // is done again there.
             if tafs_core::passkey::ENABLED && mode == Mode::Kiff {
                 let kept = crate::store::load(chrono::Utc::now().timestamp());
                 let has_key = kept.as_ref().is_some_and(|k| k.security_key.is_some());
                 if let (false, Ok(line)) = (has_key, words::none_paired(w)) {
                     slot.append(&text(&line, 12, 400, &["tafs-dim"]));
                 }
-                if let Ok(label) = words::on_phone(w) {
-                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-                    let on_phone = outline(&label);
-                    on_phone.set_hexpand(false);
-                    on_phone.set_widget_name("approval.on-phone");
-                    let s = slot.clone();
-                    on_phone.connect_clicked(move |_| s.set_visible(false));
-                    row.append(&on_phone);
-                    slot.append(&row);
-                }
+                slot.append(&where_on_the_phone(tafs_core::asks::on_the_phone(w, act)));
             }
             slot.set_visible(true);
             // Measured as it was added, a wrapped line can keep a one-line height: every part of
@@ -219,5 +232,41 @@ pub fn refuse_then(
             });
         }
         _ => slot.set_visible(false),
+    }
+}
+
+#[cfg(test)]
+mod on_the_phone {
+    /// Attack: a person presses "Approve on your phone instead" and waits for their phone, while the button only put its own words
+    /// away. In the sheet that asks for a key's PIN it's Cancel under another name, and that's what it does there.
+    #[test]
+    fn no_button_says_approve_on_your_phone_and_asks_nothing() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for file in std::fs::read_dir(src).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || name == "pin_sheet.rs" || name == "approval.rs" {
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).unwrap();
+            assert!(!code.contains("words::on_phone("), "{name}");
+        }
+        let own = include_str!("approval.rs");
+        let own = &own[..own.find("mod on_the_phone").unwrap()];
+        assert!(!own.contains("words::on_phone("));
+        assert!(own.contains("tafs_core::asks::on_the_phone(w, act)"));
+    }
+
+    /// Attack: this computer says that it can't, and leaves its person to look for the place, in some language.
+    #[test]
+    fn where_its_done_is_said_in_every_language() {
+        use tafs_core::words::{WordBook, SHIPPED};
+        for lang in SHIPPED {
+            let w = WordBook::load(&WordBook::default_root(), lang).unwrap();
+            for place in ["connect.apps.title", "needs_you.title"] {
+                let line = tafs_core::asks::done_on_the_phone(&w, place).unwrap();
+                assert!(line.contains(&w.line(place).unwrap()), "{lang}: {line}");
+            }
+        }
     }
 }

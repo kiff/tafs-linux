@@ -957,7 +957,7 @@ fn way_row(ctx: &Ctx, way: &tafs_core::browser_ways::Way) -> gtk::Box {
 /// who uses it in the health's tone, Why? when tafs cloud says why, and Sign in again when tafs cloud
 /// offers it. Sign in again opens planque's live view on the phone and the Mac; this computer has
 /// no web view to hold it, and the view lets the person sign in for a connection, so it says this
-/// computer can't, with "Approve on your phone instead", as Pair a Chrome does.
+/// computer can't, and where on the phone it's done, as Pair a Chrome does.
 fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSignIn) -> gtk::Box {
     use tafs_core::browser_ways::Tone;
     let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -1021,7 +1021,9 @@ fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSign
         watch.set_valign(gtk::Align::Center);
         watch.set_widget_name("connect.site.watch");
         let (w, refused) = (w.clone(), refused.clone());
-        watch.connect_clicked(move |_| this_computer_cant(&w, &refused));
+        watch.connect_clicked(move |_| {
+            crate::approval::cant_here(&w, &refused, "connect.apps.title")
+        });
         top.append(&watch);
     }
     if let Some(title) = &sign.sign_in {
@@ -1036,7 +1038,9 @@ fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSign
         again.set_valign(gtk::Align::Center);
         again.set_widget_name("connect.site.sign-in");
         let (w, refused) = (w.clone(), refused.clone());
-        again.connect_clicked(move |_| this_computer_cant(&w, &refused));
+        again.connect_clicked(move |_| {
+            crate::approval::cant_here(&w, &refused, "connect.apps.title")
+        });
         top.append(&again);
     }
     row.append(&top);
@@ -1045,28 +1049,6 @@ fn saved_sign_in_row(w: &Rc<WordBook>, sign: &tafs_core::browser_ways::SavedSign
     }
     row.append(&refused);
     row
-}
-
-/// A saved sign-in's Sign in again and Watch the run, here: this computer can't, with "Approve on
-/// your phone instead", as Pair a Chrome says. Both start at planque on a routine signature, which
-/// only the phone gives.
-fn this_computer_cant(w: &Rc<WordBook>, refused: &gtk::Box) {
-    while let Some(c) = refused.first_child() {
-        refused.remove(&c);
-    }
-    if let Ok(n) = tafs_core::approval::not_ready(w, tafs_core::approval::THIS_COMPUTER, None) {
-        refused.append(&crate::approval::not_ready(&n));
-    }
-    if let Ok(label) = tafs_core::security_key::words::on_phone(w) {
-        let b = outline(&label);
-        b.set_hexpand(false);
-        b.set_halign(gtk::Align::Start);
-        b.set_widget_name("approval.on-phone");
-        let r = refused.clone();
-        b.connect_clicked(move |_| r.set_visible(false));
-        refused.append(&b);
-    }
-    refused.set_visible(true);
 }
 
 /// The inset list's group: a white panel with corners of 18.
@@ -1400,8 +1382,8 @@ mod watch_tests {
     }
 
     /// Watch the run sits on each saved sign-in, beside Sign in again, and says what Sign in again
-    /// says: both reach planque only from the phone, so each click opens `this_computer_cant` and
-    /// nothing else.
+    /// says: both reach planque only from the phone, so each click says where on the phone it's
+    /// done, and nothing else.
     #[test]
     fn watch_says_what_sign_in_again_says() {
         let code = code(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/connect.rs"));
@@ -1415,7 +1397,7 @@ mod watch_tests {
         );
         assert!(row.contains("set_widget_name(\"connect.site.watch\")"));
         assert_eq!(
-            row.matches(".connect_clicked(move |_| this_computer_cant(&w, &refused));")
+            row.matches("crate::approval::cant_here(&w, &refused, \"connect.apps.title\")")
                 .count(),
             2,
             "Watch and Sign in again, each to the same words"

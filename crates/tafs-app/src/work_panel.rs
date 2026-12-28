@@ -358,17 +358,18 @@ impl Panel {
     }
 }
 
-/// The panel for the taf `id`, drawn once its work is read; nothing until then, as the iPad's.
+/// The panel for the taf `id`, drawn once its work is read; nothing until then, as the iPad's. With it, what reads its work again:
+/// drawn anew only where it says something else, so an open choice stays open.
 pub fn panel_for(
     w: Rc<WordBook>,
     id: String,
     source: WorkSource,
     home_health: Option<Health>,
     opens: Rc<Opens>,
-) -> gtk::Box {
+) -> (gtk::Box, Rc<dyn Fn()>) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     if matches!(source, WorkSource::None) {
-        return root;
+        return (root, Rc::new(|| {}));
     }
     let p = Rc::new(Panel {
         w,
@@ -381,6 +382,24 @@ pub fn panel_for(
         error: std::cell::RefCell::new(None),
         sending: std::cell::RefCell::new(Vec::new()),
     });
+    let again = {
+        let p = p.clone();
+        Rc::new(move || {
+            // Not read yet, or not on the screen: it's read as it's shown.
+            let shown = p.root.upgrade().is_some_and(|r| r.is_mapped());
+            if !shown || p.read.borrow().is_none() {
+                return;
+            }
+            let p = p.clone();
+            gtk::glib::spawn_future_local(async move {
+                let was = p.read.borrow().clone();
+                p.load().await;
+                if *p.read.borrow() != was {
+                    p.draw();
+                }
+            });
+        })
+    };
     crate::widgets::read_when_shown(&root, move || {
         let p = p.clone();
         gtk::glib::spawn_future_local(async move {
@@ -388,5 +407,84 @@ pub fn panel_for(
             p.draw();
         });
     });
-    root
+    (root, again)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words_in(w: &gtk::Widget, into: &mut Vec<String>) {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            into.push(l.text().to_string());
+        }
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            words_in(&x, into);
+            c = x.next_sibling();
+        }
+    }
+
+    /// Attack: a taf that works every quarter of an hour, its page left open. Runs says the next run, and Its work, over it, goes on
+    /// with the one that has passed. And a read that says the same draws the panel anew, under an open choice.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn its_work_says_the_next_run_once_its_read_again() {
+        let wait = |ms: u64| {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            while std::time::Instant::now() < until {
+                gtk::glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        let file = std::env::temp_dir().join(format!("tafs-work-{}.json", std::process::id()));
+        let contract = include_str!("../../../shared/contracts/taf-work.json");
+        let v: serde_json::Value = serde_json::from_str(contract).unwrap();
+        let mut answer = v.get("answer").cloned().unwrap_or(v);
+        let mut says = |line: &str| {
+            answer["summary"]["line"] = line.into();
+            std::fs::write(&file, answer.to_string()).unwrap();
+        };
+        says("Next run 18:15");
+        let (root, again) = panel_for(
+            Rc::new(WordBook::load(&WordBook::default_root(), "en").unwrap()),
+            "t".into(),
+            WorkSource::File(file.clone()),
+            None,
+            Rc::new(Opens {
+                usage: Rc::new(|| {}),
+                coach: Rc::new(|_| {}),
+                manages: true,
+                may_use_coach: true,
+                steps: vec![],
+            }),
+        );
+        let win = gtk::Window::new();
+        win.set_child(Some(&root));
+        win.present();
+        wait(900);
+        let shown = || {
+            let mut l = vec![];
+            words_in(root.upcast_ref(), &mut l);
+            l
+        };
+        assert!(
+            shown().iter().any(|l| l == "Next run 18:15"),
+            "{:?}",
+            shown()
+        );
+        // The same again: nothing is drawn anew.
+        let stood = root.first_child();
+        again();
+        wait(500);
+        assert_eq!(root.first_child(), stood);
+        says("Next run 18:30");
+        again();
+        wait(500);
+        let now = shown();
+        let _ = std::fs::remove_file(&file);
+        win.destroy();
+        assert!(now.iter().any(|l| l == "Next run 18:30"), "{now:?}");
+        assert!(!now.iter().any(|l| l == "Next run 18:15"), "{now:?}");
+    }
 }

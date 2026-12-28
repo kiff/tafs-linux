@@ -159,6 +159,9 @@ pub struct ApprovalLines {
     pub draft: Option<DraftShown>,
     /// What was approved, under the folded line: the signed Card's lines, as KIFF has them.
     pub signed_lines: Vec<String>,
+    /// Asking for it anew, beside the line of a request that ended with nothing after it: tafs cloud's button, and the words it sends
+    /// as the person's own.
+    pub ask_again: Option<crate::coach::AskAgain>,
     /// planque's grant connected, or signed in and reading what the vendor offers: its one line,
     /// in place of the request.
     pub connected: Option<String>,
@@ -1780,6 +1783,11 @@ fn approval_lines(
         request: request.clone(),
         draft: draft_shown,
         signed_lines,
+        // Only where it stands as ended: one that was approved, or asked again below, is asked nothing.
+        ask_again: match (&state, &c.ended) {
+            (CardState::Noted(_), Some(ended)) if !replaced => ended.again.clone(),
+            _ => None,
+        },
         fold: if folded.is_some() {
             Some(w.line("coach.plan.fold_short")?)
         } else {
@@ -5837,6 +5845,68 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    /// Attack: a sign-in's request ran out in the morning, and in the evening its card still says that it waits, or that it failed, and
+    /// there's no way on but to know what to write.
+    #[test]
+    fn a_request_that_ended_says_so_and_can_be_asked_anew() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let (read_drafts, errors) = (HashMap::new(), HashMap::new());
+        let failed = crate::connections::Grant::read_all(
+            br#"{"grants":[{"id":"g1","status":"failed","text":"t","digest":"d","events":[],"vendor":"Google Calendar",
+                "request":{"server":"s","agent":"a","tools":[]}}]}"#,
+        )
+        .unwrap();
+        let drafts = Drafts {
+            read: &read_drafts,
+            errors: &errors,
+            grants: Some(&failed),
+            grants_failed: false,
+            knobs: None,
+            versions: None,
+            key_approves: false,
+            approving: None,
+            kinds: None,
+        };
+        let shown = |ended: Value| {
+            let t = read(&json!({"messages": [], "components": [{
+                "at": "2026-12-28T09:00:00.000Z", "session": "s", "run": "r", "seq": 1, "key": "s#c",
+                "component": {"type": "approval", "id": "c", "grant": "g1", "waits": "owner", "ended": ended}}]}));
+            match card(&w, &t, &t.components[0], &[], Mode::Kiff, drafts, now()) {
+                Ok(Some(Card::Approval(a))) => *a,
+                _ => panic!("no approval"),
+            }
+        };
+        let again = json!({"words": {"button": "Ask again"}, "ask": "Ask me again to connect Google Calendar."});
+        let a = shown(
+            json!({"at": "2026-12-28T10:00:00Z", "words": "This request is no longer open.", "again": again}),
+        );
+        assert_eq!(a.failed, None);
+        assert_eq!(
+            a.folded.map(|f| (f.text, f.tone, f.mark)),
+            Some((
+                "This request is no longer open.".into(),
+                Tone::Dim,
+                Mark::Minus
+            ))
+        );
+        assert_eq!(
+            a.ask_again.map(|x| (x.button, x.ask)),
+            Some((
+                "Ask again".into(),
+                "Ask me again to connect Google Calendar.".into()
+            ))
+        );
+        // A newer one took its place: its line, and no button.
+        let past = shown(json!({"words": "This request is no longer open."}));
+        assert!(past.folded.is_some() && past.ask_again.is_none());
+        // Half a mark is no button: the line stands without it.
+        let half = shown(json!({"words": "No longer open.", "again": {"words": {}, "ask": "x"}}));
+        assert!(half.folded.is_some() && half.ask_again.is_none());
+        // With no mark it's what it was: a sign-in that failed, with nothing asked of it.
+        let unmarked = shown(Value::Null);
+        assert!(unmarked.ask_again.is_none() && unmarked.folded.is_none());
     }
 
     /// Attack: a read comes without a card's marks, the card shrinks, and Refuse stands where Approve was. The same card
