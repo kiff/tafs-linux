@@ -147,6 +147,34 @@ mod tests {
         assert!(read_list(&Value::Null).is_empty());
     }
 
+    /// The server's own sample: two tafs signed out of one app are two rows, and the one with no connection named is one too.
+    #[test]
+    fn the_servers_two_rows_are_both_read() {
+        let path = format!(
+            "{}/../../shared/contracts/home-reconnects.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let list = read_list(&file["answer"]["reconnects"]);
+        let places: Vec<_> = list
+            .iter()
+            .map(|r| {
+                (
+                    r.place.grant.as_deref(),
+                    r.place.entry.as_deref(),
+                    r.place.app.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [
+                (Some("grt_rae0000001"), Some("microsoft-outlook"), "Outlook"),
+                (None, Some("microsoft-outlook"), "Outlook"),
+            ]
+        );
+    }
+
     /// Attack: two tafs are signed out of Stripe. The app's row names the first one's connection, the button was for the second's, and
     /// the tap finds nothing. Met by hand on Android on 28 December.
     #[test]

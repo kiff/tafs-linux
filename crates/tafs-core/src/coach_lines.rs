@@ -609,6 +609,11 @@ pub enum Card {
     },
     Approval(Box<ApprovalLines>),
     SignIn(SignInLines),
+    /// A sign-in whose request ended: its line, and the server's button that asks for it anew, where there's one.
+    Ended {
+        line: Outcome,
+        again: Option<crate::coach::AskAgain>,
+    },
     Result(ResultLines),
     /// Coach asks to drive the app (`DriveCard`), never on this computer.
     Drive {
@@ -1897,6 +1902,21 @@ fn sign_in(
             more: false,
             hint: None,
         }),
+        // It ran out, or it's settled with the server's own line: it waits for nobody, as an approval.
+        CardState::Noted(Some(line)) => Card::Ended {
+            line: Outcome {
+                text: line,
+                tone: Tone::Dim,
+                mark: Mark::Minus,
+                more: false,
+                hint: None,
+            },
+            again: c
+                .ended
+                .as_ref()
+                .filter(|_| thread.answer_to(&c.id).is_none())
+                .and_then(|e| e.again.clone()),
+        },
         _ => {
             let failure = matches!(state, CardState::Failed(_) | CardState::Refused(_));
             // The phone draws a connection's ask while nobody has answered its request; one left half way or signed out
@@ -5907,6 +5927,66 @@ mod tests {
         // With no mark it's what it was: a sign-in that failed, with nothing asked of it.
         let unmarked = shown(Value::Null);
         assert!(unmarked.ask_again.is_none() && unmarked.folded.is_none());
+    }
+
+    /// Attack: a sign-in card that ran out goes on saying "Needs you", with Not now under it, since only an approval was drawn as ended.
+    /// By the server's own sample: an approval, a sign-in that can be asked anew, and one that its person turned down.
+    #[test]
+    fn a_sign_in_that_ended_waits_for_nobody() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let (read_drafts, errors) = (HashMap::new(), HashMap::new());
+        let path = format!(
+            "{}/../../shared/contracts/conversation-ended.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut served = file["answer"].clone();
+        served["messages"] = json!([]);
+        for mode in [Mode::Kiff, Mode::SignedOut] {
+            let drafts = Drafts {
+                read: &read_drafts,
+                errors: &errors,
+                grants: None,
+                grants_failed: false,
+                knobs: None,
+                versions: None,
+                key_approves: false,
+                approving: None,
+                kinds: None,
+            };
+            let drawn = |v: &Value| -> Vec<(String, Option<String>)> {
+                let t = read(v);
+                t.components
+                    .iter()
+                    .map(|c| match card(&w, &t, c, &[], mode, drafts, now()) {
+                        Ok(Some(Card::Approval(a))) => (
+                            a.folded.map(|f| f.text).unwrap_or_default(),
+                            a.ask_again.map(|x| x.ask),
+                        ),
+                        Ok(Some(Card::Ended { line, again })) => {
+                            assert_eq!((line.tone, line.mark), (Tone::Dim, Mark::Minus));
+                            (line.text, again.map(|x| x.ask))
+                        }
+                        Ok(Some(Card::SignIn(s))) => (s.eyebrow, None),
+                        _ => panic!("no card"),
+                    })
+                    .collect()
+            };
+            let said = "This request is no longer open, so there's nothing to approve here. If you still want it, tell Coach.";
+            assert_eq!(
+                drawn(&served),
+                [
+                    (said.into(), Some("I still want to connect Stripe.".into())),
+                    (said.into(), Some("I still want to connect Gmail.".into())),
+                    (said.into(), None),
+                ]
+            );
+            // With no mark it's what it was: it waits.
+            let mut open = served.clone();
+            open["components"][1]["component"]["ended"] = Value::Null;
+            let eyebrow = w.line("coach.sign_in.eyebrow").unwrap();
+            assert_eq!(drawn(&open)[1], (eyebrow, None));
+        }
     }
 
     /// Attack: a read comes without a card's marks, the card shrinks, and Refuse stands where Approve was. The same card

@@ -4756,6 +4756,14 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
         Card::Questions { .. } => questions_card(page, card_ref, card),
         Card::Approval(a) => approval(page, a),
         Card::SignIn(s) => sign_in(page, s),
+        Card::Ended { line, again } => {
+            let v = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            v.append(&outcome(line));
+            if let Some(again) = again {
+                v.append(&ask_again(page, again));
+            }
+            v.upcast()
+        }
         Card::Result(r) => result(page, r, open),
         Card::Drive {
             eyebrow: e,
@@ -5586,18 +5594,7 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     let closed = gtk::Box::new(gtk::Orientation::Vertical, 8);
     closed.append(&line);
     if let Some(again) = &a.ask_again {
-        // It opens and connects nothing itself: Coach is asked, in the person's own words, and a new card comes.
-        let b = outline(&again.button);
-        b.set_widget_name("approval.ask-again");
-        b.set_halign(gtk::Align::Start);
-        let (pg, ask) = (Rc::downgrade(page), again.ask.clone());
-        b.connect_clicked(move |b| {
-            b.set_sensitive(false);
-            if let Some(pg) = pg.upgrade() {
-                pg.send_now(&ask);
-            }
-        });
-        closed.append(&b);
+        closed.append(&ask_again(page, again));
     }
     stack.add_named(&closed, Some("line"));
     stack.add_named(&p, Some("card"));
@@ -5892,6 +5889,22 @@ fn app_page(
 /// Whether a card here says that its request is being read: from a session that may ask the phone.
 fn reads_here(page: &Page) -> bool {
     matches!(&page.source, CoachSource::Cloud { kept, .. } if crate::ask_phone::offers(Some(kept)))
+}
+
+/// The server's button under a request that ended. It opens and connects nothing itself: Coach is asked, in the person's own words, and
+/// a new card comes.
+fn ask_again(page: &Rc<Page>, again: &tafs_core::coach::AskAgain) -> gtk::Button {
+    let b = outline(&again.button);
+    b.set_widget_name("card.ask-again");
+    b.set_halign(gtk::Align::Start);
+    let (pg, ask) = (Rc::downgrade(page), again.ask.clone());
+    b.connect_clicked(move |b| {
+        b.set_sensitive(false);
+        if let Some(pg) = pg.upgrade() {
+            pg.send_now(&ask);
+        }
+    });
+    b
 }
 
 /// A vendor's sign-in: its words, the wider line, and, in its button's place, the ask of the phone, which approves the

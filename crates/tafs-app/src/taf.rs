@@ -845,7 +845,7 @@ pub fn page(
     {
         let (w, beside, card_tab) = (w.clone(), beside.downgrade(), card_tab.downgrade());
         let held_boxes = [held_here.downgrade(), held_beside.downgrade()];
-        let held = RefCell::new(records(&t.held));
+        let held = RefCell::new(drawn(&t.held));
         let last_run = Cell::new(t.held_reread.as_ref().and_then(|r| r.last_run));
         let again: Rc<dyn Fn(&TafPage)> = Rc::new(move |t| {
             let (Some(beside), Some(tab)) = (beside.upgrade(), card_tab.upgrade()) else {
@@ -864,7 +864,7 @@ pub fn page(
             // A call that was answered anywhere leaves the page, and one that came stands on it. It stood here with its Approve
             // beside the taf's own word that it was done, since only the Cards were held against Home. As they were, the open
             // Details stay open.
-            let calls = records(&t.held);
+            let calls = drawn(&t.held);
             if held.replace(calls.clone()) != calls {
                 for b in held_boxes.iter().filter_map(|b| b.upgrade()) {
                     fill_held(&b, &w, &t.held);
@@ -1432,9 +1432,9 @@ fn held_box(w: &Rc<WordBook>, held: &[tafs_core::needs_you::CardLines]) -> gtk::
     b
 }
 
-/// The calls that wait, by KIFF's record of each, in the order they're drawn.
-fn records(held: &[tafs_core::needs_you::CardLines]) -> Vec<String> {
-    held.iter().map(|h| h.record.clone()).collect()
+/// The calls that wait as they're drawn, in their order: one that stays and says something else is drawn anew too.
+fn drawn(held: &[tafs_core::needs_you::CardLines]) -> Vec<tafs_core::needs_you::CardLines> {
+    held.iter().map(|h| h.drawn()).collect()
 }
 
 /// `held_box`'s own rows, in place of those that stood there.

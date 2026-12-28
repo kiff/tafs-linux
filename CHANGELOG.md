@@ -11,6 +11,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **Where on the phone a thing is done, in place of "Approve on your phone instead".** That button asked nothing and only put its words away, on four pages.
 - **Its work says the next run once one is over,** as Runs does: it was read once, as the page opened. And a taf that never ran offers no list of its runs.
 - **What was done on the phone or on another computer is heard within a minute** while the window is seen: the server's mark that something changed (`GET /v1/home/changed`) is asked each minute, beside Home's own looks, which come slower the longer nothing moves.
+- **A sign-in in Coach's chat that ran out says so too,** with the server's button that asks for it anew. It went on saying "Needs you", with Not now under it.
 - **A request's buttons in Needs you are as wide as their words,** together at the start, as in Coach. They ran over the whole card.
 
 ## v1.2.50
