@@ -211,7 +211,7 @@ button.tafs-work { background: none; border: none; box-shadow: none; padding: 0;
 .tafs-typing { background-color: @tafs_dim; border-radius: 999px; min-width: 7px; min-height: 7px; }
 /* A choice picked: the coach colour, the words on it semibold (`QuestionsCard.choice`). */
 button.tafs-choice.on { background-color: @tafs_coach; border-color: @tafs_coach; color: @tafs_on_fill; }
-button.tafs-choice.on:focus-visible { outline: 2px solid @tafs_ink; outline-offset: 2px; }
+button.tafs-choice.on:focus-visible, button.tafs-send:focus-visible, button.tafs-stop:focus-visible { outline: 2px solid @tafs_ink; outline-offset: 2px; }
 button.tafs-choice .detail { opacity: 0.8; }
 button.tafs-coach-link.small { font-size: 13px; }
 button.tafs-coach-link:hover { opacity: 0.8; }

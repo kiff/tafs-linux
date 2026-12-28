@@ -35,8 +35,11 @@ owes an answer (the owner's message is the thread's last) or works, the thread i
 the owner wrote, then further apart while it doesn't change (5, 10, then 30 s; back to 2.5 s once it
 does), each wait a random ±20%, for two minutes after each message of the owner's. An answer that
 streams reads the thread itself, so nothing else is read meanwhile. Nothing is read while the window
-is minimised or suspended, and it's read at once when it's seen again. One read at a time, and none
-once the pane is gone.
+is minimised or suspended, and it's read at once when it's seen again, whatever it owed: from another
+tab of the page too. One read at a time, and none once the pane is gone.
+A taf also says things nobody asked for just then, a list at its hour or after Run now. So a chat that
+stands open is read again when Home's `last_run` of its taf has moved, and every five minutes, ±20%, though
+nothing is awaited (`follow::QUIET`, as Windows').
 What the chat holds (the thread, what was sent and not sent, the stop) is kept for each taf while the
 app runs, and signing out forgets it, with the box's words.
 

@@ -325,6 +325,8 @@ struct Page {
     /// When the thread was last read for a run's result still to come.
     /// The last read for a result still to come: none reads at once.
     results_read: Cell<Option<ResultsRead>>,
+    /// When it's read again though nothing is awaited (`follow::QUIET`): counted anew from each read.
+    quiet_due: Cell<Instant>,
     /// The newest run of its taf that Home told of.
     last_run: Cell<Option<chrono::DateTime<chrono::Utc>>>,
     root: gtk::Box,
@@ -1089,6 +1091,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         follow: Cell::new(true),
         results_read: Cell::new(None),
         last_run,
+        quiet_due: Cell::new(Instant::now()),
         on_drawn: RefCell::new(None),
         root: root.clone(),
         column,
@@ -1450,6 +1453,10 @@ impl Page {
         if self.reading.replace(true) {
             return;
         }
+        self.quiet_due.set(
+            Instant::now()
+                + tafs_core::follow::jitter(tafs_core::follow::QUIET, glib::random_double()),
+        );
         let path = if self.taf.trial {
             tafs_core::versions::trial_conversation_path(&self.taf.id)
         } else {
@@ -1536,6 +1543,8 @@ impl Page {
             if self.chat.borrow().live.is_some() {
                 continue;
             }
+            // Read seldom whatever it awaits: its taf may say something by itself at any hour.
+            let quiet = Instant::now() >= self.quiet_due.get();
             let owner = self.chat.borrow().to_follow();
             let Some(owner) = owner else {
                 // A run no chat started works or waits: its card is read again until it's done,
@@ -1547,7 +1556,7 @@ impl Page {
                     Some(ResultsRead { next, .. }) => next.is_some_and(|t| Instant::now() >= t),
                 };
                 // Back at it, it's read whatever it owed: its taf may have run at its hour meanwhile, or by Run now.
-                if back || (to_come && due) {
+                if back || quiet || (to_come && due) {
                     self.load().await;
                     let now = Instant::now();
                     let signature = self.chat.borrow().results_signature();
@@ -1575,7 +1584,7 @@ impl Page {
                 polls.lasts(lasts);
                 polls.tick(tafs_core::follow::TICK, Some(owner), glib::random_double())
             };
-            if due {
+            if due || quiet {
                 self.load().await;
                 let thread = self.chat.borrow().thread.clone();
                 self.polls.borrow_mut().read(&thread, glib::random_double());
@@ -3618,7 +3627,14 @@ mod tests {
         let at = |what: &str| follow.find(what).unwrap_or_else(|| panic!("{what}"));
         let owes_nothing = at("let Some(owner) = owner else {");
         assert!(at("let back = std::mem::take(&mut hidden);") < owes_nothing);
-        assert!(owes_nothing < at("if back || (to_come && due) {"));
+        assert!(owes_nothing < at("if back || quiet || (to_come && due) {"));
+        // And with nobody coming or going, every five minutes or so, counted from its last read, whatever read it.
+        assert!(at("let quiet = Instant::now() >= self.quiet_due.get();") < owes_nothing);
+        assert!(owes_nothing < at("if due || quiet {"));
+        let load = &chat[chat.find("    async fn load(").unwrap()..];
+        let load = &load[..load.find("\n    }\n").unwrap()];
+        let at = |what: &str| load.find(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("self.quiet_due.set(") < at("let read = gtk::gio::spawn_blocking("));
     }
 
     #[test]
