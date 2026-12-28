@@ -445,16 +445,24 @@ pub fn runs_panel(
     (p, next)
 }
 
+/// `retained_runs`' list, and what its page does with it.
+pub struct Kept {
+    pub list: gtk::Box,
+    /// Reads it again (after a Run now).
+    pub reload: Rc<dyn Fn()>,
+    /// Whether a run it shows was still at work as it was read.
+    pub under_way: Rc<Cell<bool>>,
+}
+
 /// `RetainedRuns` on the page: tafs cloud's heading, the first page's three runs and skipped
-/// firings, what went wrong and Try again, and its "more" line opening every run. `reload` reads
-/// the page again (after a Run now); the last says whether a run it shows was still under way.
+/// firings, what went wrong and Try again, and its "more" line opening every run.
 pub fn retained_runs(
     w: Rc<WordBook>,
     id: String,
     source: RunsSource,
     manages: bool,
     coach: Option<Rc<dyn Fn()>>,
-) -> (gtk::Box, Rc<dyn Fn()>, Rc<Cell<bool>>) {
+) -> Kept {
     let under_way = Rc::new(Cell::new(false));
     let opening = Opening {
         w: w.clone(),
@@ -553,7 +561,11 @@ pub fn retained_runs(
         let reload = reload.clone();
         crate::widgets::read_when_shown(&root, move || reload());
     }
-    (root, reload, under_way)
+    Kept {
+        list: root,
+        reload,
+        under_way,
+    }
 }
 
 /// Every run, in a sheet titled as the panel: 20 a page, the next read as the list reaches its

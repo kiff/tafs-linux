@@ -443,7 +443,11 @@ pub fn page(
             ));
             // Its runs: when it runs next and Run now, then the runs tafs cloud kept, read again
             // once Run now started one.
-            let (kept, reload, under_way) = crate::runs_panel::retained_runs(
+            let crate::runs_panel::Kept {
+                list: kept,
+                reload,
+                under_way,
+            } = crate::runs_panel::retained_runs(
                 w.clone(),
                 id.clone(),
                 t.runs.clone(),
@@ -1702,6 +1706,8 @@ fn cloud_activity(
         generation: u64,
         pages: Vec<ActivityPage>,
         error: Option<String>,
+        /// Whether that read was for the next page: Try again asks for the same.
+        error_more: bool,
         loading: bool,
     }
     let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
@@ -1711,6 +1717,7 @@ fn cloud_activity(
         generation: 0,
         pages: vec![],
         error: None,
+        error_more: false,
         loading: false,
     }));
     let draw: Rc<RefCell<Option<Redraw>>> = Rc::new(RefCell::new(None));
@@ -1796,7 +1803,7 @@ fn cloud_activity(
                             }
                             s.pages.push(page);
                         }
-                        Err(e) => s.error = Some(e),
+                        Err(e) => (s.error, s.error_more) = (Some(e), more),
                     }
                 }
                 redraw();
@@ -1854,7 +1861,14 @@ fn cloud_activity(
                 }
                 let (state, load, redraw) = (state.clone(), load.clone(), redraw.clone());
                 b.connect_clicked(move |_| {
-                    state.borrow_mut().filter = choice.id.clone();
+                    {
+                        let mut s = state.borrow_mut();
+                        s.filter = choice.id.clone();
+                        // A read under way is for the last filter: it's dropped, and this one read. It was kept, and stood under
+                        // this one's mark, with the last one's cursor for the page after it.
+                        s.generation += 1;
+                        s.loading = false;
+                    }
                     redraw();
                     load(false);
                 });
@@ -1881,7 +1895,7 @@ fn cloud_activity(
                     root.append(&text(&e, 15, 400, &["tafs-no"]));
                     let b =
                         crate::widgets::outline(&w.line("common.try_again").unwrap_or_default());
-                    let (load, more) = (load.clone(), !s.pages.is_empty());
+                    let (load, more) = (load.clone(), s.error_more);
                     b.connect_clicked(move |_| load(more));
                     root.append(&b);
                 }
@@ -1890,8 +1904,10 @@ fn cloud_activity(
                     let spinner = gtk::Spinner::new();
                     spinner.start();
                     let load = load.clone();
-                    crate::widgets::when_in_sight(&spinner, move || load(true));
-                    root.append(&spinner);
+                    let end = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                    end.append(&spinner);
+                    crate::widgets::when_in_sight(&end, move || load(true));
+                    root.append(&end);
                 }
                 _ if s.loading => {
                     let spinner = gtk::Spinner::new();
@@ -2089,6 +2105,19 @@ pub fn source_row(e: &tafs_core::activity::ActivityEntry) -> gtk::Box {
 mod tests {
     use super::*;
 
+    /// Attack: a filter pressed while the next page is read: the last filter's page came in under the new one's mark.
+    #[test]
+    fn a_filter_drops_the_read_that_was_for_the_last_one() {
+        let code = include_str!("taf.rs");
+        let press = &code[code.find("s.filter = choice.id.clone();").unwrap()..];
+        let press = &press[..press.find("filters.append(&b);").unwrap()];
+        let at = |what: &str| press.find(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("s.generation += 1;") < at("load(false);"));
+        assert!(at("s.loading = false;") < at("load(false);"));
+        // And Try again asks for what failed: with the last filter's pages still there, it asked for a page after them.
+        assert!(code.contains("let (load, more) = (load.clone(), s.error_more);"));
+    }
+
     /// Attack: a taf with more calls than a page of them. Its Activity asked for the next page as it was drawing the first, and the
     /// whole app closed; and with that alone mended it would have read every page there is, one after the other, unseen.
     #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
@@ -2159,19 +2188,38 @@ mod tests {
         }
         // Laid out first, which a slow computer does when it can: scrolled before that, its first look would find the end in sight.
         let end = || list.last_child().unwrap();
-        while !(end().is::<gtk::Spinner>() && end().height() > 0) {
+        let turns = |w: gtk::Widget| w.first_child().is_some_and(|c| c.is::<gtk::Spinner>());
+        while !(turns(end()) && end().height() > 0) {
             assert!(begun.elapsed().as_secs() < 40, "it was never laid out");
             wait(10);
         }
         // Its end is out of sight: one page, however long it stands there.
         wait(1_500);
         assert_eq!(pages(), 1);
-        // Scrolled to its end, the next one, and no more.
+        // Scrolled to its end, the next one, and no more: also where the scroll comes a frame after another, whose look is under way.
         let a = scroller.vadjustment();
-        a.set_value(a.upper());
+        a.set_value(10.0);
+        let (seen, to) = (Cell::new(0), a.clone());
+        scroller.add_tick_callback(move |_, _| {
+            seen.set(seen.get() + 1);
+            if seen.get() < 2 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            to.set_value(to.upper());
+            gtk::glib::ControlFlow::Break
+        });
         let begun = std::time::Instant::now();
         while pages() < 2 {
-            assert!(begun.elapsed().as_secs() < 20, "the next page never came");
+            assert!(
+                begun.elapsed().as_secs() < 20,
+                "the next page never came: at {} of {}, {} in view, its end {:?}",
+                a.value(),
+                a.upper(),
+                a.page_size(),
+                end()
+                    .compute_point(&scroller, &gtk::graphene::Point::new(0.0, 0.0))
+                    .map(|p| p.y())
+            );
             wait(10);
         }
         wait(1_500);

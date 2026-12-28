@@ -9,6 +9,7 @@ v1.2.49 was signed and not published: its lines are in this version's notes.
 
 - **The app no longer closes as Activity opens on a taf that did a lot.** With more calls than a page of them, the list asked for its next page while it was drawing the first; both hold the same state, and the app aborted, with no word. So in every version since the first with a taf's page.
 - **The next page of Activity is read once the list's end is in sight** (`widgets::when_in_sight`). It was to be read as the end was drawn, which is at once: a taf with a year of calls would have read them all.
+- **A filter pressed while Activity reads a page shows its own calls.** The page under way was the last filter's, and it came in under the new one's mark. And Try again asks for the page that failed.
 - **A chat behind another tab of the page isn't read, and it's read at once as it's come back to.** v1.2.49 said so and asked only whether the window was seen.
 - **"Working on it" under a taf's runs goes as the run ends,** at the next read of Home. It stayed until the page was left.
 - **The list of tafs stays where it was scrolled to.** Each read of Home, about once a minute, put it back at its top.
