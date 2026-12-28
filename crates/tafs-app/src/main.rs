@@ -1953,6 +1953,7 @@ impl App {
                     }
                     me.watch_holds(&cloud);
                     me.watch_home();
+                    me.watch_changes();
                 }
                 Read::SignedOut => me.signed_out_by_kiff(),
                 Read::Unreachable(why) => me.unreachable_now(why, kept, view_only, generation),
@@ -2638,6 +2639,50 @@ impl App {
                 looks.read(&home, glib::random_double());
                 let moved = me.cloud.borrow().as_ref().is_some_and(|c| c.home != home);
                 if moved {
+                    me.home_moved();
+                }
+            }
+        });
+    }
+
+    /// The mark that something changed, asked each minute while the window is seen: what was done on the phone, or on another computer,
+    /// stands here within it. Beside `watch_home`, whose looks come slower the longer nothing moves, and which alone hears of a run that
+    /// no phone is told of.
+    fn watch_changes(self: &Rc<Self>) {
+        let watch = self.held_watch.get();
+        let Some(token) = self.kept.borrow().as_ref().map(|k| k.token.clone()) else {
+            return;
+        };
+        let (me, languages) = (self.clone(), self.languages.clone());
+        glib::spawn_future_local(async move {
+            loop {
+                glib::timeout_future(tafs_core::follow::jitter(
+                    tafs_core::home::CHANGED_EVERY,
+                    glib::random_double(),
+                ))
+                .await;
+                if me.held_watch.get() != watch {
+                    return;
+                }
+                // A read under way brings it.
+                if !chat::seen(me.window.upcast_ref()) || me.home_reading.get() {
+                    continue;
+                }
+                let (token, languages) = (token.clone(), languages.clone());
+                let read = gio::spawn_blocking(move || kiff::home_changed(&token, &languages).ok())
+                    .await
+                    .ok()
+                    .flatten();
+                if me.held_watch.get() != watch {
+                    return;
+                }
+                let moved = read.is_some_and(|a| {
+                    me.cloud
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|c| tafs_core::home::moved_since(&c.home, a.status, &a.body))
+                });
+                if moved && !me.home_reading.get() {
                     me.home_moved();
                 }
             }

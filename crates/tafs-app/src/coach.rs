@@ -7310,7 +7310,7 @@ mod tests {
     fn every_row_of_answers_is_the_one_that_wraps() {
         for (page, name, rows, buttons) in [
             (include_str!("versions.rs"), "buttons", 3, 4),
-            (include_str!("needs_you.rs"), "row", 5, 8),
+            (include_str!("needs_you.rs"), "row", 4, 6),
             (include_str!("brief.rs"), "row", 1, 2),
         ] {
             let page = page.split("mod tests").next().unwrap();

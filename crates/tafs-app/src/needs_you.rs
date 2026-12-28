@@ -239,7 +239,7 @@ fn alerts_card(o: &tafs_core::alerts::Offer) -> gtk::Box {
             }
         }
     });
-    p.append(&b);
+    p.append(&crate::ask_phone::answers(Some(b), None));
     p
 }
 
@@ -322,13 +322,9 @@ pub(crate) fn step_card(
         ));
         p.append(&v);
     }
-    let row = crate::widgets::wrap_row(8);
-    row.set_homogeneous(true);
     let slot = crate::approval::refusal_slot();
     let done = crate::widgets::primary(&step.done);
-    crate::widgets::in_row(&row, &done);
     let skip = outline(&step.skip);
-    crate::widgets::in_row(&row, &skip);
     for b in [&done, &skip] {
         let (w, slot, handoff) = (w.clone(), slot.clone(), step.handoff.clone());
         b.connect_clicked(move |_| {
@@ -343,7 +339,7 @@ pub(crate) fn step_card(
             )
         });
     }
-    p.append(&row);
+    p.append(&crate::ask_phone::answers(Some(done), Some(skip)));
     p.append(&slot);
     p
 }
@@ -475,7 +471,7 @@ fn coach_card(
         let open = crate::widgets::primary(&waiting.open);
         let session = waiting.session.clone();
         open.connect_clicked(move |_| crate::coach_start::finish(&session));
-        p.append(&open);
+        p.append(&crate::ask_phone::answers(Some(open), None));
     }
     if !waiting.set_aside.is_empty() && !waiting.session.is_empty() {
         let why = text("", 13, 400, &["tafs-no"]);
@@ -502,7 +498,7 @@ fn coach_card(
                 }
             });
         });
-        p.append(&b);
+        p.append(&crate::ask_phone::answers(Some(b), None));
         p.append(&why);
     }
     p
@@ -532,7 +528,7 @@ fn refusal_card(needs_you: &str, refusal: &tafs_core::refusals::Refusal) -> gtk:
         // No name to give the conversation: a new one, with the message in its box.
         None => crate::coach_start::hand(&say),
     });
-    p.append(&add);
+    p.append(&crate::ask_phone::answers(Some(add), None));
     p
 }
 
@@ -558,7 +554,7 @@ fn question_card(
         }
         None => b.set_sensitive(false),
     }
-    p.append(&b);
+    p.append(&crate::ask_phone::answers(Some(b), None));
     p
 }
 
@@ -730,7 +726,6 @@ fn hand_card(
     let refused = gtk::Box::new(gtk::Orientation::Vertical, 8);
     refused.set_visible(false);
     let row = crate::widgets::wrap_row(10);
-    row.set_homogeneous(true);
     for (label, name) in buttons {
         let b = if *name == "open" {
             crate::widgets::primary(label)
@@ -738,6 +733,7 @@ fn hand_card(
             outline(label)
         };
         b.set_widget_name(&format!("{id}.{name}"));
+        b.set_hexpand(false);
         let (w, refused) = (w.clone(), refused.clone());
         // Open needs a web view this computer hasn't got; Not now and OK end this hand alone.
         let decline = (*name != "open")
@@ -838,7 +834,7 @@ fn sign_in_again_card(
         crate::connect::open_at(place.clone());
         open(tafs_core::sidebar::Selection::ConnectApps);
     });
-    p.append(&b);
+    p.append(&crate::ask_phone::answers(Some(b), None));
     p
 }
 
@@ -883,7 +879,7 @@ fn sign_in_card(
             crate::approval::cant_here(&w, &refused, "needs_you.title");
         });
     }
-    p.append(&sign_in);
+    p.append(&crate::ask_phone::answers(Some(sign_in), None));
     p.append(&refused);
     let row = crate::widgets::wrap_row(10);
     let other = outline(&words.other);
@@ -1360,7 +1356,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                         }),
                     );
                 });
-                p.append(&b);
+                p.append(&crate::ask_phone::answers(Some(b), None));
                 p.append(&slot);
             }
             let key_answers = (c.approvable_once && shown) || extra_shown;
@@ -1395,7 +1391,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                         }),
                     );
                 });
-                p.append(&b);
+                p.append(&crate::ask_phone::answers(Some(b), None));
                 p.append(&slot);
             }
             // This computer can't approve it, but its session asks the phone that paired it
@@ -1467,7 +1463,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                             done,
                         );
                     });
-                    p.append(&b);
+                    p.append(&crate::ask_phone::answers(Some(b), None));
                 }
             }
             // Read only in part: it says so, and Refuse (in KIFF) is its only answer.
@@ -1516,7 +1512,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                     );
                 }
             });
-            p.append(&b);
+            p.append(&crate::ask_phone::answers(Some(b), None));
         }
         Answers::Here {
             nothing_sent,
@@ -1530,17 +1526,19 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
             if let Some(approve) = approve {
                 let b = primary(approve);
                 b.set_sensitive(false);
-                p.append(&b);
+                p.append(&crate::ask_phone::answers(Some(b), None));
             }
             if let Some(line) = over_total {
                 p.append(&text(line, 13, 400, &["tafs-soft"]));
             }
             let row = crate::widgets::wrap_row(8);
-            row.set_homogeneous(true);
             for step in next_steps {
-                crate::widgets::in_row(&row, &outline(step));
+                let b = outline(step);
+                b.set_hexpand(false);
+                crate::widgets::in_row(&row, &b);
             }
             let r = outline(refuse);
+            r.set_hexpand(false);
             r.add_css_class("refuse");
             crate::widgets::in_row(&row, &r);
             row.set_sensitive(false);
@@ -1759,6 +1757,31 @@ mod tests {
 
     /// Attack: the row says that a reply waits, and opens the taf on its chat, where nothing of it stands; or "Set aside" sends it.
     /// Attack: a card offers "Approve once" on the phone, and says under it that a phone can't answer yet.
+    /// Attack: a request on a wide window, its buttons drawn over the whole card, or one at each end of it. On a computer they're as wide
+    /// as their words, at the start.
+    #[test]
+    fn a_requests_buttons_are_as_wide_as_their_words() {
+        let this = include_str!("needs_you.rs");
+        let this = &this[..this.find("\nmod tests").unwrap()];
+        for card in [
+            "alerts_card",
+            "step_card",
+            "coach_card",
+            "refusal_card",
+            "question_card",
+            "sign_in_again_card",
+            "sign_in_card",
+            "held_card",
+        ] {
+            let f = &this[this.find(&format!("fn {card}(")).expect(card)..];
+            let f = &f[..f.find("\n}\n").unwrap()];
+            assert!(f.contains("crate::ask_phone::answers("), "{card}");
+        }
+        assert!(!this.contains("set_homogeneous(true)"));
+        // A button put into a card by itself takes the card's width: only the link and the text box do.
+        assert_eq!(this.matches("    p.append(&b);").count(), 2);
+    }
+
     #[test]
     fn a_card_that_can_be_answered_doesnt_say_it_cant() {
         let this = include_str!("needs_you.rs");
