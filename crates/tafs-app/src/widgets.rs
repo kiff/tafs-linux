@@ -508,11 +508,11 @@ pub fn keeps_the_keyboard(b: &gtk::Button, name: &str) {
 const OWN_CARD: &str = "tafs-own-card";
 const KEEPS: &str = "tafs-keeps-the-keyboard";
 
-/// Where the keyboard was: on which card, and on which button of those it may come back to.
+/// Where the keyboard was: on which card, and the button's name.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Held {
     card: Option<String>,
-    button: Option<String>,
+    button: String,
 }
 
 /// Lets the keyboard go of what's about to be taken out of `inside`, and says where it was. GTK would hand it to the first
@@ -528,9 +528,7 @@ pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<Held> {
         .find(|w| w.has_css_class(OWN_CARD));
     let named = |w: &gtk::Widget| w.widget_name().to_string();
     let at = Held {
-        button: card
-            .as_ref()
-            .and(held.has_css_class(KEEPS).then(|| named(&held))),
+        button: named(&held),
         card: card.as_ref().map(named),
     };
     root.set_focus(None::<&gtk::Widget>);
@@ -558,7 +556,7 @@ pub fn back_to(inside: &impl IsA<gtk::Widget>, held: &Held) {
     else {
         return;
     };
-    let button = held.button.as_deref().and_then(|n| one(&card, KEEPS, n));
+    let button = one(&card, KEEPS, &held.button);
     if button.is_some_and(|b| b.is_sensitive() && b.grab_focus()) {
         return;
     }
