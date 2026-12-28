@@ -7051,6 +7051,24 @@ mod tests {
         assert!(!card.contains("row.append("));
     }
 
+    /// The other rows of answers, each by the one row that wraps: on a version, a version being tried, in Needs you and in the brief.
+    #[test]
+    fn every_row_of_answers_is_the_one_that_wraps() {
+        for (page, name, rows, buttons) in [
+            (include_str!("versions.rs"), "buttons", 3, 7),
+            (include_str!("needs_you.rs"), "row", 5, 8),
+            (include_str!("brief.rs"), "row", 1, 2),
+        ] {
+            let page = page.split("mod tests").next().unwrap();
+            let row = format!("let {name} = crate::widgets::wrap_row(");
+            assert_eq!(page.matches(&row).count(), rows, "{name}");
+            let put = format!("crate::widgets::in_row(&{name}, ");
+            assert_eq!(page.matches(&put).count(), buttons, "{name}");
+        }
+        let look = include_str!("style.rs");
+        assert!(look.contains("flowboxchild.tafs-place { padding: 0;"));
+    }
+
     fn src() -> &'static str {
         let s = include_str!("coach.rs");
         &s[..s.find("\n#[cfg(test)]\nmod tests").unwrap()]

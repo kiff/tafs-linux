@@ -784,6 +784,7 @@ pub fn in_row(row: &gtk::FlowBox, b: &impl IsA<gtk::Widget>) {
     row.insert(b, -1);
     if let Some(place) = b.parent() {
         place.set_focusable(false);
+        place.add_css_class("tafs-place");
     }
 }
 
