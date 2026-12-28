@@ -1023,7 +1023,9 @@ fn card_pane(
             // All of the front Card's limits: the face shows the main one.
             let shown = order.last().map(|(i, _)| &cards[*i]);
             if let Some(card) = shown {
-                if !card.rules.is_empty() {
+                if !card.extra.signed.is_empty() {
+                    lines_box.append(&signed_blocks(&card.extra.signed));
+                } else if !card.rules.is_empty() {
                     let panel = crate::widgets::panel(false);
                     for rule in &card.rules {
                         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -1225,6 +1227,21 @@ fn ask_revoke(
         });
     });
     ask.present(Some(button));
+}
+
+/// A Card's limits as its owner signed them, KIFF's words as sent (`card-signed-lines`): a block for each Card, apart, so a limit on
+/// each reads on each.
+fn signed_blocks(blocks: &[Vec<String>]) -> gtk::Box {
+    let all = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    all.set_widget_name("card-signed-lines");
+    for block in blocks {
+        let one = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        for line in block {
+            one.append(&text(line, 14, 400, &["tafs-ink"]));
+        }
+        all.append(&one);
+    }
+    all
 }
 
 /// The front Card's lines in tafs cloud's and KIFF's own words, under its limits (`card(_:)`):

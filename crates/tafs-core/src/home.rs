@@ -161,6 +161,53 @@ pub struct CardView {
     /// Its totals for each item apart, in tafs cloud's words.
     #[serde(default)]
     pub each_item: Option<Vec<String>>,
+    /// Its lines in KIFF's own words, as its owner signed them; for a view of several Cards, those Cards' ids and each one's
+    /// lines. As they came, since one of another shape is a Card with no lines and never a Home that isn't read (`signed_lines`).
+    #[serde(default)]
+    pub lines: Option<Value>,
+    #[serde(default)]
+    pub ids: Option<Value>,
+    #[serde(default)]
+    pub cards: Option<Value>,
+}
+
+/// A Card's lines in KIFF's own words, as its owner signed them and as its page draws them (`signedLines`): one block for each Card
+/// that stands in it, never merged. For several, only when every one of them has its own, or a Card's limits would be left out
+/// with nothing said. A list in which one entry isn't text is none. Empty where there's nothing of KIFF's to draw.
+pub fn signed_lines(c: &CardView) -> Vec<Vec<String>> {
+    let texts = |v: Option<&Value>| -> Vec<String> {
+        let all = v.and_then(Value::as_array);
+        let texts = all.and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
+        texts
+            .unwrap_or_default()
+            .into_iter()
+            .map(String::from)
+            .collect()
+    };
+    let keep = |v: Option<&Value>| -> Vec<String> {
+        let lines = texts(v).into_iter().map(|l| crate::held::visible(&l));
+        lines.filter(|l| !l.trim().is_empty()).collect()
+    };
+    if c.ids.is_none() && c.cards.is_none() {
+        return Some(keep(c.lines.as_ref()))
+            .filter(|l| !l.is_empty())
+            .into_iter()
+            .collect();
+    }
+    let ids = texts(c.ids.as_ref());
+    let each = c.cards.as_ref().and_then(Value::as_array);
+    let blocks: Vec<Vec<String>> = ids
+        .iter()
+        .map(|id| {
+            let mut mine = each.into_iter().flatten().rev();
+            let mine = mine.find(|k| k.get("id").and_then(Value::as_str) == Some(id));
+            keep(mine.and_then(|k| k.get("lines")))
+        })
+        .collect();
+    if blocks.iter().any(Vec::is_empty) {
+        return vec![];
+    }
+    blocks
 }
 
 /// One tool of a Card, and how KIFF counts it (`Counted`).
@@ -1155,6 +1202,7 @@ pub fn full_cards(
                 };
                 Ok(FullCard {
                     extra: crate::cards::CardExtra {
+                        signed: signed_lines(c),
                         each_item: c
                             .each_item
                             .iter()
@@ -1619,5 +1667,50 @@ mod lists_tests {
         let home = Home::read(&serde_json::to_vec(&a).unwrap()).unwrap();
         assert!(home.needs_you.is_none());
         assert_eq!(home.waits(), 2);
+    }
+
+    /// Attack: a taf's Card page says its rules in the app's words, and leaves out a line that its person signed. The iPad's cases.
+    #[test]
+    fn a_cards_page_has_kiffs_lines_whole_or_not_at_all() {
+        use serde_json::json;
+        let view = |more: serde_json::Value| {
+            let mut v = json!({"id": "c1", "title": "Mail", "environment": "live", "live": true, "active": true,
+                "expires": null, "rules": [], "total": null, "calls": null});
+            for (k, x) in more.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            super::signed_lines(&serde_json::from_value(v).unwrap())
+        };
+        let none: Vec<Vec<String>> = vec![];
+        // One Card: its lines as sent, a blank one left out, and nothing in one that draws another line or turns the text.
+        assert_eq!(
+            view(json!({"lines": ["Reads: goes ahead", " ", "Sends\u{202e}: asks\nyou"]})),
+            [["Reads: goes ahead", "Sends: asks you"]]
+        );
+        // An older tafs cloud, no lines, and lines that can't be read: the app's words for its rules, and the Card is still read.
+        for old in [
+            json!({}),
+            json!({"lines": []}),
+            json!({"lines": ["Reads", 3]}),
+            json!({"lines": "Reads"}),
+        ] {
+            assert_eq!(view(old), none);
+        }
+        // Several in one: a block for each, in their order.
+        let two =
+            json!([{"id": "b", "lines": ["B: asks"]}, {"id": "a", "lines": ["A: goes ahead"]}]);
+        assert_eq!(
+            view(json!({"ids": ["a", "b"], "cards": two})),
+            [["A: goes ahead"], ["B: asks"]]
+        );
+        // One of them has none, or the ids can't be read: none at all, and never the lines on top in the group's place.
+        for part in [
+            json!({"ids": ["a", "b", "c"], "cards": two, "lines": ["On top"]}),
+            json!({"ids": "a", "cards": two, "lines": ["On top"]}),
+            json!({"cards": two, "lines": ["On top"]}),
+            json!({"ids": ["a"], "cards": [3], "lines": ["On top"]}),
+        ] {
+            assert_eq!(view(part), none);
+        }
     }
 }
