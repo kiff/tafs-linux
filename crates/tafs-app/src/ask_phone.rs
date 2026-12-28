@@ -385,9 +385,11 @@ fn set(call: &str, ask: Option<HeldAsk>) {
 fn draw(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
     let held = crate::widgets::let_go(b).is_some();
     fill(b, w, act, languages);
-    // What stands there now takes the keyboard back: Cancel after Approve, say.
+    // The keyboard stays on the box, where Enter presses nothing and Tab goes on to what stands there now. On its first button a
+    // second Enter took back what the first one asked, or asked it again.
     if held {
-        b.child_focus(gtk::DirectionType::TabForward);
+        b.set_focusable(true);
+        b.grab_focus();
     }
     let here = (b.downgrade(), act.clone(), languages.to_vec());
     DRAWN.with(|d| d.borrow_mut().insert(call_of(act), here));

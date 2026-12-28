@@ -178,6 +178,9 @@ pub struct Counted {
 /// A Card's lines in tafs cloud's and KIFF's own words, under its limits (`TafCard`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CardExtra {
+    /// Its limits in KIFF's own words, as its owner signed them, a block for each Card that stands in it: drawn in place of the
+    /// app's words for its rules. None: those are drawn.
+    pub signed: Vec<Vec<String>>,
     /// Its totals for each item apart ("1 call in any 7 days for each invoice id"), none blank.
     pub each_item: Vec<String>,
     /// How this is counted: each tool's lines, as the owner approved them.

@@ -3,6 +3,21 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.48
+
+v1.2.47 was signed and not published: its two lines are in this version's notes.
+
+- **After a run that failed, Try again stands only where tafs cloud says that sending its message again is safe,** in a taf's chat and in Coach's. It stood there always: a taf that had sent or paid something and then broke off was given the whole job anew by one press. Both words are heard now, the stream's own (`retry` in its `end`) first and then the conversation's (`failed.retry`), for that very run. An approval that came after its run had ended keeps its Retry, since nothing ran.
+- **A chat that's read again says that its last run failed,** in tafs cloud's words. It said so only while the run was followed; a taf that broke off at its hour left a chat with no word of it.
+- **An open chat of a taf hears what was answered on another device.** It looked by itself for two minutes after its person wrote, and then no more: a mail approved on the phone eleven minutes later was sent, and the chat went on offering "Approve once", with the taf's answer missing, until it was opened again. Home's own read, which hears of a held call within a minute, tells it now: it reads its calls and its thread, and follows the taf anew.
+- **What a taf asked is followed until it's answered,** for as long as a card of Coach's is: its own question, and the card that asks whether to go on reading.
+- **Coming back to a chat reads it again, however long it was left.** Past those two minutes it read nothing, though the code said that it did.
+- **A taf's Card page draws KIFF's own lines, as its person signed them,** a block for each Card that stands in it, as on the iPad. Where one of several Cards has none, or a line can't be read, the app's words for its rules stand there as before, so no limit is left out unsaid.
+- **A second Enter never says yes to another thing.** A chat is drawn again after each press, and the keyboard was brought back by the pressed button's name: every card's Approve had the same one, and a button with none was looked for by its kind. So with two cards waiting it could land on the other one's yes. It comes back to its own card now, where Enter presses nothing and Tab goes on; to a button alone where that's an answer to a question, or what sends the answers. Found by reading; nobody is known to have met it.
+- **A choice made with Enter keeps the keyboard.** The next Tab went past the button that sends the answers. Met by hand on v1.2.47's signed file.
+- **With Coach open, the keyboard is in its panel alone.** The page behind the shade takes no click, but Tab went through all of it first, unseen. Closed, the keyboard is back where it was.
+- **A card that offers "Approve once" no longer says under it that a phone can't answer yet.** And one whose taf has no name here yet says that this is why it can't be approved.
+
 ## v1.2.47
 
 - **A row of answers goes on in a second row where it's wider than its card.** On a change's card in Coach's narrow panel the last button, Decline, was cut off in languages of long words, as Hungarian. The rows on the Versions page, on a version being tried, in Needs you and in the brief wrap by the same piece of code.

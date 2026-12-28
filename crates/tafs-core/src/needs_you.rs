@@ -411,7 +411,12 @@ pub fn lines(
         } else if let Some(id) = &call.kiff_id {
             Answers::InKiff {
                 nothing_sent,
-                line: w.line("needs_you.answer_in_kiff_until")?,
+                // Why there's no Approve, where the cause is that its taf has no name here.
+                line: w.line(if named {
+                    "needs_you.answer_in_kiff_until"
+                } else {
+                    "needs_you.held_unnamed"
+                })?,
                 button: w.line("needs_you.answer_in_kiff_button")?,
                 page: answer_page(id, w.language()),
             }
@@ -949,9 +954,16 @@ mod tests {
             let c = card(false, key, name);
             assert!(!c.approvable_once && !c.asks_phone() && !c.allow, "{key}");
             assert!(!card(true, key, name).extra_room, "{key}");
-            // Its no stays: KIFF's own page, where it's refused.
-            assert!(matches!(c.answers, Answers::InKiff { .. }), "{key}");
+            // Its no stays: KIFF's own page, where it's refused. And the card says why it has no Approve.
+            let why = w.line("needs_you.held_unnamed").unwrap();
+            assert!(
+                matches!(&c.answers, Answers::InKiff { line, .. } if *line == why),
+                "{key}"
+            );
         }
+        let until = w.line("needs_you.answer_in_kiff_until").unwrap();
+        let c = card(false, "taf-1", "Shop");
+        assert!(matches!(&c.answers, Answers::InKiff { line, .. } if *line == until));
         assert_eq!(card(false, "taf-2", "Another").holder, a_taf);
         let named = card(false, "taf-1", "Shop");
         assert_eq!(named.holder, "Shop");

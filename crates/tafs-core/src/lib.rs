@@ -95,6 +95,7 @@ pub mod removal;
 pub mod replies_waiting;
 pub mod report;
 pub mod rim;
+pub mod run_failed;
 pub mod runs;
 pub mod sample;
 pub mod sample_chat;

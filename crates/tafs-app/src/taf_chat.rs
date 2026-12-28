@@ -206,6 +206,49 @@ pub fn sample_paused(key: &str) -> Option<bool> {
     SAMPLE_PAUSED.with(|s| s.borrow().get(key).copied())
 }
 
+/// Home was read again, as it is once a held call came or was answered anywhere: a chat that stands open and shows other held calls
+/// than Home has reads them and its thread again, and follows the taf anew. Without it a yes given on the phone, after the two
+/// minutes a chat looks by itself, left it offering Approve for a call that was made, with the taf's answer missing.
+pub fn home_read(tafs: &[crate::taf::TafPage]) {
+    let open: Vec<_> = OPEN.with(|o| o.borrow().values().filter_map(|p| p.upgrade()).collect());
+    for page in open.into_iter().filter(|p| p.open()) {
+        let Some(key) = page.taf.reread.as_ref().map(|r| &r.key) else {
+            continue;
+        };
+        let Some(home) = tafs.iter().find(|t| &t.key == key) else {
+            continue;
+        };
+        let shown = page.held.borrow();
+        let same = same_calls(
+            shown.iter().map(|h| h.record.as_str()),
+            home.held.iter().map(|h| h.record.as_str()),
+        );
+        drop(shown);
+        if same {
+            continue;
+        }
+        glib::spawn_future_local(async move {
+            page.reread_held().await;
+            // A stream shows what the taf does, and reads the thread itself.
+            if page.chat.borrow().live.is_none() {
+                page.load_now().await;
+                page.polls.borrow_mut().seen_again();
+            }
+            if page.open() {
+                page.draw();
+            }
+        });
+    }
+}
+
+/// Whether two lists hold the same calls, in any order.
+fn same_calls<'a>(a: impl Iterator<Item = &'a str>, b: impl Iterator<Item = &'a str>) -> bool {
+    let (mut a, mut b): (Vec<_>, Vec<_>) = (a.collect(), b.collect());
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
+}
+
 /// How many messages wait for the internet in the tafs' chats, on screen or not.
 pub fn waiting() -> usize {
     CHATS.with(|c| {
@@ -2349,7 +2392,7 @@ impl Page {
     fn result_card(self: &Rc<Self>, r: &tafs_core::taf_result::ResultLines) -> gtk::Widget {
         use tafs_core::taf_result::CardBody;
         let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        v.set_widget_name(&format!("taf-chat.{}", r.id));
+        crate::widgets::own_card(&v, &format!("taf-chat.{}", r.id));
         v.append(&text(&r.from, 12, 400, &["tafs-dim"]));
         let p = panel(false);
         p.set_accessible_role(gtk::AccessibleRole::Group);
@@ -2514,7 +2557,7 @@ impl Page {
         taken: bool,
     ) -> gtk::Widget {
         let p = panel(false);
-        p.set_widget_name(&format!("taf-chat.loop.{id}"));
+        crate::widgets::own_card(&p, &format!("taf-chat.loop.{id}"));
         if !title.is_empty() {
             p.append(&text(title, 15, 600, &["tafs-ink"]));
         }
@@ -2560,7 +2603,7 @@ impl Page {
     ) -> gtk::Widget {
         let p = panel(false);
         p.add_css_class("amber-edge");
-        p.set_widget_name(&format!("taf-chat.question.{id}"));
+        crate::widgets::own_card(&p, &format!("taf-chat.question.{id}"));
         if !title.is_empty() {
             p.append(&text(title, 15, 600, &["tafs-ink"]));
         }
@@ -2931,10 +2974,15 @@ impl Page {
         let before = self.drawn.borrow().as_ref().map(|d| d.lines.len());
         self.jump.hold();
         self.jump.begin();
+        let held = crate::widgets::let_go(&self.column);
         while let Some(child) = self.column.first_child() {
             self.column.remove(&child);
         }
         self.draw_lines(&lines);
+        // The keyboard stays where it was, on what stands there now.
+        if let Some(held) = held {
+            crate::widgets::back_to(&self.column, &held);
+        }
         // The held call waiting for the owner (`chatWaiting`): the taf's latest, where the
         // thread shows it, and whether it's among its last few items.
         let waiting = self
@@ -3102,7 +3150,7 @@ impl Page {
                 Line::Held(key) => match self.held.borrow().iter().find(|h| &h.record == key) {
                     Some(card) => {
                         let c = crate::needs_you::held_card(&self.w, card, None);
-                        c.set_widget_name(&format!("held.{key}"));
+                        crate::widgets::own_card(&c, &format!("held.{key}"));
                         c.upcast()
                     }
                     None => {
@@ -3133,7 +3181,7 @@ impl Page {
                             false,
                             &self.column,
                         );
-                        card.set_widget_name(&format!("knock.{}", k.id));
+                        crate::widgets::own_card(&card, &format!("knock.{}", k.id));
                         card.upcast()
                     }
                     None => continue,
@@ -3225,12 +3273,15 @@ impl Page {
             let l = text(words, 14, 400, &["tafs-ink"]);
             l.set_hexpand(true);
             h.append(&l);
-            let b = gtk::Button::with_label(retry);
-            b.add_css_class("flat");
-            b.set_sensitive(!busy);
-            let p = self.clone();
-            b.connect_clicked(move |_| p.retry_run());
-            h.append(&b);
+            // Only where tafs cloud says that sending it again is safe.
+            if let Some(retry) = retry {
+                let b = gtk::Button::with_label(retry);
+                b.add_css_class("flat");
+                b.set_sensitive(!busy);
+                let p = self.clone();
+                b.connect_clicked(move |_| p.retry_run());
+                h.append(&b);
+            }
             column.append(&h);
         }
         // Stopped at its own cap, with no words: why.
@@ -3513,6 +3564,32 @@ fn door_stamp(words: &str, from_owner: bool, failed: bool) -> gtk::Label {
 mod tests {
     /// Attack: a message waits, its chat is opened again and left, and the internet comes back. The page from before took the new
     /// one's place, each saw the other in it, and the message stayed until somebody looked. Seen by hand on 25 December.
+    /// Attack: a mail was approved on the phone eleven minutes after its taf asked, and the open chat on the computer still offered
+    /// Approve two and a half minutes later, with the taf's answer missing, while the list beside it had heard. Seen by hand.
+    #[test]
+    fn an_open_chat_hears_that_a_held_call_was_answered_elsewhere() {
+        let same = |a: &[&str], b: &[&str]| super::same_calls(a.iter().copied(), b.iter().copied());
+        // Answered, come, and one for another: each is read. The same ones aren't, in another order either.
+        assert!(!same(&["r1"], &[]));
+        assert!(!same(&[], &["r1"]));
+        assert!(!same(&["r1"], &["r2"]));
+        assert!(same(&["r1", "r2"], &["r2", "r1"]));
+        assert!(same(&[], &[]));
+        // Told by the same read of Home as the list is.
+        let shell = include_str!("shell.rs");
+        let read = &shell[shell.find("    pub fn home_read(").unwrap()..];
+        let read = &read[..read.find("\n    }\n").unwrap()];
+        assert!(read.contains("crate::taf_chat::home_read(&tafs);"));
+        // The calls, then what the taf wrote since, and it's followed anew for what it writes yet.
+        let chat = include_str!("taf_chat.rs");
+        let heard = &chat[chat.find("\npub fn home_read(").unwrap()..];
+        let heard = &heard[..heard.find("\n}\n").unwrap()];
+        let at = |what: &str| heard.find(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("if same {") < at("page.reread_held().await;"));
+        assert!(at("page.reread_held().await;") < at("page.load_now().await;"));
+        assert!(at("page.load_now().await;") < at("page.polls.borrow_mut().seen_again();"));
+    }
+
     #[test]
     fn the_page_drawn_last_sees_to_what_waits_and_the_one_before_never_takes_its_place() {
         use super::{sees_to_it, HashMap, Rc};

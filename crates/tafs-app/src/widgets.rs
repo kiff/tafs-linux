@@ -492,16 +492,76 @@ pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
     f.write_all(bytes)
 }
 
-/// Lets the keyboard go of what's about to be taken out of `inside`, and gives its name. GTK would hand it to the first
+/// One card of a chat, by its own name: the keyboard comes back to it after the chat is drawn again ([`back_to`]).
+pub fn own_card(card: &impl IsA<gtk::Widget>, name: &str) {
+    card.set_widget_name(name);
+    card.add_css_class(OWN_CARD);
+}
+
+/// A button that the keyboard may come back to by itself, on its own card: an answer, or what sends the answers. Never one that says
+/// yes, buys or deletes: a second Enter would press it, and what it's for may be another by then.
+pub fn keeps_the_keyboard(b: &gtk::Button, name: &str) {
+    b.set_widget_name(name);
+    b.add_css_class(KEEPS);
+}
+
+const OWN_CARD: &str = "tafs-own-card";
+const KEEPS: &str = "tafs-keeps-the-keyboard";
+
+/// Where the keyboard was: on which card, and the button's name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Held {
+    card: Option<String>,
+    button: String,
+}
+
+/// Lets the keyboard go of what's about to be taken out of `inside`, and says where it was. GTK would hand it to the first
 /// thing it finds, and a scrolled page would follow it there: a press on a card's Approve sent the chat to its top.
-pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<String> {
+pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<Held> {
     let root = inside.as_ref().root()?;
     let held = root.focus()?;
     if !held.is_ancestor(inside) {
         return None;
     }
+    let card = std::iter::successors(Some(held.clone()), |w| w.parent())
+        .take_while(|w| w != inside.upcast_ref::<gtk::Widget>())
+        .find(|w| w.has_css_class(OWN_CARD));
+    let named = |w: &gtk::Widget| w.widget_name().to_string();
+    let at = Held {
+        button: named(&held),
+        card: card.as_ref().map(named),
+    };
     root.set_focus(None::<&gtk::Widget>);
-    Some(held.widget_name().to_string())
+    Some(at)
+}
+
+/// The keyboard back where it was, on what stands there now: on the very same button of the same card where that's one it may
+/// come back to, and else on the card, where Enter presses nothing and Tab goes on to its first button. A card that's gone
+/// leaves it nowhere, and never on another one's.
+pub fn back_to(inside: &impl IsA<gtk::Widget>, held: &Held) {
+    let one = |under: &gtk::Widget, class: &str, name: &str| {
+        let (mut stack, mut found) = (vec![under.clone()], vec![]);
+        while let Some(w) = stack.pop() {
+            if w.has_css_class(class) && w.widget_name() == name {
+                found.push(w.clone());
+            }
+            stack.extend(std::iter::successors(w.first_child(), |c| c.next_sibling()));
+        }
+        found.pop().filter(|_| found.is_empty())
+    };
+    let Some(card) = held
+        .card
+        .as_deref()
+        .and_then(|n| one(inside.upcast_ref(), OWN_CARD, n))
+    else {
+        return;
+    };
+    let button = one(&card, KEEPS, &held.button);
+    if button.is_some_and(|b| b.is_sensitive() && b.grab_focus()) {
+        return;
+    }
+    card.set_focusable(true);
+    card.grab_focus();
 }
 
 /// Where somebody reads in a page that scrolls: the first card in view, by its name, and how far its top is from the view's; and

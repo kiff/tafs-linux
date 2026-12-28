@@ -824,7 +824,16 @@ impl QuestionSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ended {
     Stopped,
-    Failed { retry: String },
+    Failed { retry: String, repeat: Repeat },
+}
+
+/// Whether the message of a run that stopped part way may be sent again ([`crate::run_failed::try_again`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    /// With no word from tafs cloud: an approval that came after its run had ended.
+    AsIs,
+    /// What its stream's end said; none leaves it to the thread.
+    Heard(Option<bool>),
 }
 
 /// Whether a kept message waits for the internet, to go by itself once it's back ([`crate::waiting`]).
@@ -916,6 +925,8 @@ pub struct Conversation {
     pub awaiting: Option<DateTime<Utc>>,
     pub sending: bool,
     pub ended: Option<Ended>,
+    /// The failed runs whose message was sent again from here.
+    tried: HashSet<String>,
     pub unsent: Vec<Unsent>,
     /// A Retry's id, for the send it starts.
     reuse_id: Option<String>,
@@ -1016,6 +1027,8 @@ pub enum Loaded {
 pub struct Following {
     pub ended: Option<String>,
     pub waits_on_you: bool,
+    /// Whether the run's message may be sent again, as its end said.
+    pub retry: Option<bool>,
 }
 
 impl Following {
@@ -1750,8 +1763,9 @@ impl Conversation {
             }
             Event::Component | Event::Said => Then::Load(Loaded::ClearText),
             Event::Part => Then::Load(Loaded::NewPart),
-            Event::End { status, .. } => {
+            Event::End { status, retry, .. } => {
                 f.ended = Some(status.clone());
+                f.retry = *retry;
                 if status == "PAUSED" {
                     f.waits_on_you = true;
                 }
@@ -1795,6 +1809,7 @@ impl Conversation {
             Some("ERROR") => {
                 self.ended = Some(Ended::Failed {
                     retry: text.to_string(),
+                    repeat: Repeat::Heard(f.retry),
                 })
             }
             Some("CANCELLED") => self.ended = Some(Ended::Stopped),
@@ -1826,13 +1841,21 @@ impl Conversation {
 
     /// `retrySetupRun`: the message the run that stopped part way started with, to send again.
     pub fn retry_run(&mut self) -> Option<String> {
-        match self.ended.take() {
-            Some(Ended::Failed { retry }) => Some(retry),
-            other => {
-                self.ended = other;
-                None
-            }
-        }
+        let again = self.try_again()?;
+        self.ended = None;
+        self.tried
+            .extend(self.thread.failed.as_ref().map(|f| f.run.clone()));
+        Some(again.text)
+    }
+
+    /// Try again under the line of a run that stopped part way, where sending its message again is safe.
+    pub fn try_again(&self) -> Option<crate::run_failed::TryAgain> {
+        crate::run_failed::try_again(
+            self.ended.as_ref(),
+            self.thread.failed.as_ref(),
+            &self.thread.messages,
+            &self.tried,
+        )
     }
 
     /// Refused for want of the consent, or because the tafs wait for credits (`why`): the
@@ -2725,6 +2748,7 @@ mod tests {
                 done: vec![],
                 code: None,
                 words: None,
+                retry: Some(true),
             },
         );
         assert!(f.waits_on_you && f.reads_home_at_end());
@@ -2732,15 +2756,83 @@ mod tests {
         c.live_gone();
         assert!(c.awaiting.is_none() && c.live.is_none());
         assert_eq!(
-            crate::coach_lines::ended(&w, c.ended.as_ref()).unwrap(),
+            crate::coach_lines::ended(&w, &c).unwrap(),
             Some(crate::coach_lines::EndedLines::Failed {
                 line: w.line("coach.stopped_part_way_before_finished").unwrap(),
-                retry: w.line("chat.retry").unwrap(),
+                retry: None,
+            })
+        );
+        // Its thread says that sending it again is safe, and in which words.
+        c.thread.failed = Some(crate::run_failed::RunFailed {
+            run: "r9".into(),
+            words: "Coach stopped.".into(),
+            retry: true,
+            label: Some("Try again".into()),
+        });
+        assert_eq!(
+            crate::coach_lines::ended(&w, &c).unwrap(),
+            Some(crate::coach_lines::EndedLines::Failed {
+                line: "Coach stopped.".into(),
+                retry: Some("Try again".into()),
             })
         );
         assert_eq!(c.retry_run().as_deref(), Some("More refunds"));
         assert_eq!(c.ended, None);
         assert!(!moved);
+    }
+
+    /// Attack: Coach's chat, opened again after its run broke off, has no word of it.
+    #[test]
+    fn coachs_chat_read_again_says_that_its_run_failed() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        // tafs cloud's own, read as Coach's thread: its words, and the message that began that run.
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../shared/contracts/conversation-failed.json"
+        );
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let body = serde_json::to_vec(&file["answer"]).unwrap();
+        let mut read = conversation();
+        read.thread = SetupThread::read(&body).unwrap();
+        let f = read.thread.failed.clone().expect("read");
+        assert_eq!(
+            crate::coach_lines::ended(&w, &read).unwrap(),
+            Some(crate::coach_lines::EndedLines::Failed {
+                line: f.words,
+                retry: f.label,
+            })
+        );
+        assert_eq!(read.retry_run().as_deref(), Some("Connect my Stripe"));
+        let mut c = conversation();
+        assert_eq!(crate::coach_lines::ended(&w, &c).unwrap(), None);
+        assert!(!c.thread.messages.is_empty());
+        let served = |retry| crate::run_failed::RunFailed {
+            run: "r-none".into(),
+            words: "Coach stopped part way.".into(),
+            retry,
+            label: None,
+        };
+        c.thread.failed = Some(served(true));
+        // No message of this chat began that run, so nothing is offered.
+        let line = Some(crate::coach_lines::EndedLines::Failed {
+            line: "Coach stopped part way.".into(),
+            retry: None,
+        });
+        assert_eq!(crate::coach_lines::ended(&w, &c).unwrap(), line);
+        // A message on its way, or a new chat: the old failure isn't its answer.
+        c.sending = true;
+        assert_eq!(crate::coach_lines::ended(&w, &c).unwrap(), None);
+        c.sending = false;
+        c.fresh = true;
+        assert_eq!(crate::coach_lines::ended(&w, &c).unwrap(), None);
+        c.fresh = false;
+        // Stopped by its person: that's what it says.
+        c.ended = Some(Ended::Stopped);
+        assert!(matches!(
+            crate::coach_lines::ended(&w, &c).unwrap(),
+            Some(crate::coach_lines::EndedLines::Stopped(_))
+        ));
     }
 
     #[test]

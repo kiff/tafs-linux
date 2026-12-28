@@ -56,6 +56,8 @@ pub struct CoachMode {
     morph: Cell<Option<(f64, f64)>>,
     /// The slide or ⤢ animation running, so a new one takes over from where it is.
     moving: RefCell<Option<adw::TimedAnimation>>,
+    /// What had the keyboard as the panel opened: it has it again once the panel closes.
+    before: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
 }
 
 /// The iPad's `.easeOut(duration: 0.22)` for the slide, the shade and ⤢.
@@ -121,7 +123,16 @@ impl CoachMode {
             slide: Cell::new(0.0),
             morph: Cell::new(None),
             moving: RefCell::new(None),
+            before: RefCell::new(None),
         });
+        {
+            let m = Rc::downgrade(&mode);
+            overlay.connect_map(move |_| {
+                if let Some(m) = m.upgrade().filter(|m| m.is_open() && !m.closing()) {
+                    m.leave_the_page();
+                }
+            });
+        }
         {
             // The panel at the window's right, its width as chosen; the shade over all of it.
             let m = Rc::downgrade(&mode);
@@ -251,7 +262,53 @@ impl CoachMode {
         self.closing_now(false);
         self.scrim.set_visible(true);
         self.panel.set_visible(true);
-        self.slide_to(0.0, |_| {});
+        // Opened before its window is there, as at a start on Coach's page, it's done once it is (`new`).
+        if self.overlay.root().is_some() {
+            self.leave_the_page();
+        }
+        self.slide_to(0.0, |m| m.keyboard_in());
+    }
+
+    /// In place, and laid out: the keyboard is in the panel, unless what opened it put it somewhere there already.
+    fn keyboard_in(&self) {
+        let there = self.overlay.root().is_some() && self.panel.is_mapped();
+        if there && self.is_open() && !self.closing() && !self.has_keyboard(&self.panel) {
+            self.panel.child_focus(gtk::DirectionType::TabForward);
+        }
+    }
+
+    /// Whether the keyboard is somewhere in `inside`.
+    fn has_keyboard(&self, inside: &impl IsA<gtk::Widget>) -> bool {
+        let at = self.overlay.root().and_then(|r| r.focus());
+        at.is_some_and(|f| f.is_ancestor(inside))
+    }
+
+    /// The page behind the shade takes no click, so the keyboard doesn't reach it either: Tab went through all of it first,
+    /// unseen, and Enter pressed what it stood on.
+    fn leave_the_page(&self) {
+        let Some(under) = self.overlay.child() else {
+            return;
+        };
+        if self.has_keyboard(&under) {
+            let root = self.overlay.root();
+            let at = root.as_ref().and_then(|r| r.focus());
+            *self.before.borrow_mut() = at.map(|f| f.downgrade());
+            if let Some(root) = root {
+                root.set_focus(None::<&gtk::Widget>);
+            }
+        }
+        under.set_can_focus(false);
+    }
+
+    /// The panel goes: the page has the keyboard again, where it had it.
+    fn back_to_the_page(&self) {
+        if let Some(under) = self.overlay.child() {
+            under.set_can_focus(true);
+        }
+        let before = self.before.borrow_mut().take();
+        if let Some(b) = before.and_then(|b| b.upgrade()).filter(|b| b.is_mapped()) {
+            b.grab_focus();
+        }
     }
 
     /// Slides the panel to `to` (0 in place, 1 out of sight) from where it is, the shade with
@@ -381,6 +438,7 @@ impl CoachMode {
             return;
         }
         self.closing_now(true);
+        self.back_to_the_page();
         self.slide_to(1.0, |m| {
             if !m.closing() {
                 return;
@@ -453,6 +511,65 @@ pub fn chrome_buttons(w: &WordBook, chrome: &Chrome) -> gtk::Box {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: with Coach open, Tab goes through the shaded page behind it, unseen, and Enter presses what it stands on there.
+    /// Seen by hand on v1.2.46.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn with_coach_open_the_keyboard_is_in_its_panel_alone() {
+        let w = WordBook::load(&WordBook::default_root(), "en").expect("words");
+        let named = |s: &str| {
+            let b = gtk::Button::with_label(s);
+            b.set_widget_name(s);
+            b
+        };
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let (first, second) = (named("page 1"), named("page 2"));
+        page.append(&first);
+        page.append(&second);
+        let mode = CoachMode::new(&w, &page);
+        mode.set_page(Rc::new(move |_| {
+            let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            for s in ["coach 1", "coach 2"] {
+                let c = gtk::Button::with_label(s);
+                c.set_widget_name(s);
+                b.append(&c);
+            }
+            b.upcast()
+        }));
+        let window = gtk::Window::new();
+        window.set_default_size(900, 600);
+        window.set_child(Some(&mode.widget()));
+        window.present();
+        let until = |what: &str, there: &dyn Fn() -> bool| {
+            let from = std::time::Instant::now();
+            while from.elapsed().as_secs() < 5 && !there() {
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(there(), "{what}");
+        };
+        let at = || {
+            let on = gtk::prelude::RootExt::focus(&window);
+            on.map(|b| b.widget_name().to_string()).unwrap_or_default()
+        };
+        until("laid out", &|| second.width() > 0);
+        assert!(second.grab_focus());
+        mode.open();
+        assert!(!at().starts_with("page"), "left at once: {}", at());
+        until("in the panel", &|| at().starts_with("coach"));
+        for _ in 0..6 {
+            window.child_focus(gtk::DirectionType::TabForward);
+            assert!(!at().starts_with("page"), "Tab went behind the panel");
+        }
+        // Closed, the keyboard is where it was, and goes through the page again.
+        mode.close();
+        assert_eq!(at(), "page 2");
+        until("closed", &|| !mode.is_open());
+        window.child_focus(gtk::DirectionType::TabBackward);
+        assert_eq!(at(), "page 1");
+        window.close();
+    }
 
     /// Attack: a first message is sent, and Coach put in the whole window three seconds later: the page was built anew for the
     /// button's sake, asked for the newest chat it knew, and an older one stood in the new one's place. Seen by hand on v1.2.38.

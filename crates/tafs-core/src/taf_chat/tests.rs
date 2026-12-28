@@ -1126,6 +1126,7 @@ fn a_streamed_answer_shows_as_written_its_steps_before_its_words() {
             }],
             code: None,
             words: None,
+            retry: Some(false),
         },
     );
     c.stream_over(&f, &d.text);
@@ -1138,9 +1139,10 @@ fn a_streamed_answer_shows_as_written_its_steps_before_its_words() {
         "{failed}"
     );
     assert!(failed.contains("on ch_42"), "{failed}");
-    assert_eq!(retry, w.line("chat.retry").unwrap());
-    assert_eq!(c.retry_run().as_deref(), Some("Refund order 42"));
-    assert!(c.ended.is_none());
+    // The refund went through, and tafs cloud says so: nothing sends the message again.
+    assert_eq!(retry, None);
+    assert_eq!(c.retry_run(), None);
+    assert!(matches!(c.ended, Some(Ended::Failed { .. })));
 }
 
 #[test]
@@ -1169,6 +1171,7 @@ fn a_run_stopped_at_its_cap_says_why_and_words_already_recorded_show_once() {
             done: vec![],
             code: None,
             words: None,
+            retry: None,
         },
     ] {
         c.stream_event(&w, &e, None, &mut f).unwrap();
@@ -2005,7 +2008,7 @@ fn an_approval_after_its_run_ended_says_nothing_ran_and_offers_retry() {
     let l = lines(&w, &c, &rae, &[], now).unwrap();
     let (failed, retry) = l.failed.unwrap();
     assert_eq!(failed, words);
-    assert_eq!(retry, w.line("chat.retry").unwrap());
+    assert_eq!(retry, w.line("chat.retry").ok());
     assert_eq!(c.retry_run().as_deref(), Some("Refund pi_1"));
 
     // No message of the owner's to send again: the words go above the box.
@@ -2591,6 +2594,7 @@ fn not_while_failed_is_served_the_taf_is_at_work_or_the_chat_is_busy() {
     let mut here = with_ended(e(), |_| {});
     here.ended = Some(Ended::Failed {
         retry: "Plan my week".into(),
+        repeat: crate::coach_send::Repeat::Heard(None),
     });
     assert_eq!(ended_shown(&here), None);
 }
@@ -2616,6 +2620,103 @@ fn the_chat_draws_how_a_silent_run_ended_in_the_dim_colour_last() {
     // The words can be copied, as docs/chat.md says, and the line is in the chat at all.
     assert!(block.contains("l.set_selectable(true);"), "{block}");
     assert!(block.contains("column.append(&l);"), "{block}");
+}
+
+/// contracts/conversation-failed.json's `failed`, changed by `edit`, on its conversation.
+fn with_failed(edit: impl FnOnce(&mut serde_json::Map<String, Value>)) -> TafChat {
+    let path = format!(
+        "{}/../../shared/contracts/conversation-failed.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    edit(file["answer"]["failed"].as_object_mut().unwrap());
+    chat_of(&file["answer"].to_string())
+}
+
+fn failed_shown(c: &TafChat) -> Option<(String, Option<String>)> {
+    let whose = Whose {
+        name: Some("Rae"),
+        ask_coach: false,
+    };
+    lines(&en(), c, &whose, &[], at("2026-11-16T10:00:00Z"))
+        .unwrap()
+        .failed
+}
+
+/// Attack: a scheduled taf breaks off half way, and whoever opens its chat later finds no word of it; or finds Try again under
+/// a run that had sent something, and one press does it twice.
+#[test]
+fn a_chat_read_again_says_that_a_run_failed_and_offers_only_what_is_safe() {
+    let w = en();
+    let c = with_failed(|_| {});
+    let served = c.thread.failed.clone().unwrap();
+    assert!(served.retry && !served.words.is_empty());
+    // tafs cloud's own words, its own word on the button, and the message that began that run.
+    assert_eq!(
+        failed_shown(&c),
+        Some((served.words.clone(), served.label.clone()))
+    );
+    let mut again = c.clone();
+    assert_eq!(again.retry_run().as_deref(), Some("Connect my Stripe"));
+    // Pressed, it isn't offered again for that run, though the thread still serves it.
+    assert_eq!(again.retry_run(), None);
+    assert_eq!(failed_shown(&again), Some((served.words.clone(), None)));
+    // Not safe, not said, or no text of a yes: the line alone.
+    for no in [Value::Bool(false), Value::Null, "true".into()] {
+        let c = with_failed(|f| {
+            f.insert("retry".into(), no.clone());
+        });
+        assert_eq!(failed_shown(&c), Some((served.words.clone(), None)), "{no}");
+        assert_eq!(c.clone().retry_run(), None);
+    }
+    // Another run's, such as one on its hour: no message of this chat began it.
+    let other = with_failed(|f| {
+        f.insert("run".into(), "run7".into());
+    });
+    assert_eq!(failed_shown(&other), Some((served.words.clone(), None)));
+    // No word for the button: the app's own.
+    let plain = with_failed(|f| {
+        f.remove("retry_label");
+    });
+    assert_eq!(failed_shown(&plain).unwrap().1, w.line("chat.retry").ok());
+    // With no words it's no line, and the thread still reads.
+    let none = with_failed(|f| {
+        f.insert("words".into(), " ".into());
+    });
+    assert!(none.loaded && none.thread.failed.is_none() && failed_shown(&none).is_none());
+    // Not while the taf is at work, or a message is on its way.
+    let mut busy = c.clone();
+    busy.sending = true;
+    assert_eq!(failed_shown(&busy), None);
+    let mut busy = c;
+    busy.awaiting = Some(at("2026-11-16T10:00:00Z"));
+    assert_eq!(failed_shown(&busy), None);
+}
+
+/// Attack: followed here to its end, a run that acted is offered again since an older read of the thread said that it's safe.
+#[test]
+fn a_run_followed_here_goes_by_its_own_end_first() {
+    use crate::coach_send::Repeat;
+    let ended = |repeat| {
+        let mut c = with_failed(|_| {});
+        c.ended = Some(Ended::Failed {
+            retry: "Pay it".into(),
+            repeat,
+        });
+        c
+    };
+    assert_eq!(ended(Repeat::Heard(Some(false))).retry_run(), None);
+    for yes in [Repeat::Heard(Some(true)), Repeat::Heard(None)] {
+        assert_eq!(ended(yes).retry_run().as_deref(), Some("Pay it"));
+        // The end alone isn't enough: the thread says it too, or nothing is offered.
+        let mut unread = ended(yes);
+        unread.thread.failed = None;
+        assert_eq!(unread.retry_run(), None);
+    }
+    // An approval that came after its run had ended: nothing ran, and Retry stands with no word of tafs cloud's.
+    let mut late = ended(Repeat::AsIs);
+    late.thread.failed = None;
+    assert_eq!(late.retry_run().as_deref(), Some("Pay it"));
 }
 
 /// `taf-chat.json`'s conversation, with `handling_count` set to `handling` (none: left out).

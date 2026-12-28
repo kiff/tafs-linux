@@ -4684,6 +4684,20 @@ mod tests {
         }
     }
 
+    /// Attack: the page a person opens to see what their taf may do says it in the app's words, and leaves a signed line out.
+    #[test]
+    fn a_tafs_card_page_draws_what_was_signed_before_its_own_words() {
+        let taf = include_str!("taf.rs");
+        let shown = &taf[taf.find("// All of the front Card's limits").unwrap()..];
+        let signed = shown.find("if !card.extra.signed.is_empty() {").unwrap();
+        let ours = shown.find("} else if !card.rules.is_empty() {").unwrap();
+        assert!(shown[signed..ours].contains("signed_blocks(&card.extra.signed)"));
+        // Each line of each block, whole.
+        let blocks = &taf[taf.find("fn signed_blocks(").unwrap()..];
+        let blocks = &blocks[..blocks.find("\n}\n").unwrap()];
+        assert!(blocks.contains("for block in blocks {") && blocks.contains("for line in block {"));
+    }
+
     /// Attack: a chat that goes on moving begins Home's read anew each time, and a taf just set up can't be opened for minutes.
     #[test]
     fn a_move_never_drops_the_read_under_way_and_an_act_always_does() {
