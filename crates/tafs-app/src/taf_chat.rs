@@ -3610,6 +3610,18 @@ mod tests {
         assert!(at("page.load_now().await;") < at("page.polls.borrow_mut().seen_again();"));
     }
 
+    /// Attack: after a run at its hour, Runs went on saying that very hour as the next one until the page was opened again. The line
+    /// is said anew at each read of Home, before a Card that's as it was ends the look.
+    #[test]
+    fn runs_says_the_next_run_at_each_read_of_home() {
+        let page = include_str!("taf.rs");
+        assert!(page.contains("next_run.set(Some(&next));"));
+        let again = &page[..page.find("CARDS_AGAIN.with(|c| *c.borrow_mut()").unwrap()];
+        let at = |what: &str| again.rfind(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("(next_run.upgrade(), &t.runs_line)") < at("next.set_text(line);"));
+        assert!(at("next.set_text(line);") < at("if *cards.borrow() == t.cards {"));
+    }
+
     /// Attack: a list that came at its hour, or by Run now, with its chat open: the chat ended with Saturday's until it was opened
     /// again, since it owed nothing and no held call had moved. Seen by hand.
     #[test]

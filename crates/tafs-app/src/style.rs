@@ -708,6 +708,21 @@ mod tests {
     }
 
     /// A shadow is dark in both appearances: in the text's colour it would glow round a box in the dark.
+    /// Attack: Tab went on to the arrow that sends, and nothing showed that it stood there.
+    #[test]
+    fn the_arrows_show_that_the_keyboard_is_on_them() {
+        for dark in [false, true] {
+            let css = super::css(dark);
+            for arrow in ["button.tafs-send", "button.tafs-stop"] {
+                let rule = css
+                    .lines()
+                    .find(|l| l.contains(&format!("{arrow}:focus-visible")))
+                    .unwrap_or_else(|| panic!("{arrow}"));
+                assert!(rule.contains("outline: 2px solid"), "{rule}");
+            }
+        }
+    }
+
     #[test]
     fn a_shadow_never_takes_the_texts_colour() {
         for dark in [false, true] {
