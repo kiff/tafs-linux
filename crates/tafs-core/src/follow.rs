@@ -44,6 +44,10 @@ pub const HOME: [Duration; 3] = [
 /// 4 s).
 pub const CHAT_WINDOW: Duration = Duration::from_secs(120);
 
+/// The wait for a taf's chat that's open and seen with nothing awaited in it, or past its window: twelve reads an hour. A taf says
+/// things by itself, a list at its hour, and nothing tells this computer. As Windows' `ChatFollow.Quiet`.
+pub const QUIET: Duration = Duration::from_secs(300);
+
 /// How long Coach's thread is followed after the owner last wrote (`setupPollBudget`'s 100 reads
 /// of 3 s).
 pub const COACH_WINDOW: Duration = Duration::from_secs(300);

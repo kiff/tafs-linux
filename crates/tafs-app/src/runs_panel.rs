@@ -367,12 +367,13 @@ pub fn runs_panel(
     source: RunsSource,
     line: (String, bool),
     after_run: Rc<dyn Fn()>,
-) -> gtk::Box {
+) -> (gtk::Box, gtk::Label) {
     let p = panel(false);
     p.append(&eyebrow(&w.line("taf.runs").unwrap_or_default(), false));
-    p.append(&text(&line.0, 15, 400, &["tafs-ink"]));
+    let next = text(&line.0, 15, 400, &["tafs-ink"]);
+    p.append(&next);
     if !line.1 {
-        return p;
+        return (p, next);
     }
     // `OutlineButtonStyle`: across the panel, as the iPad's.
     let run = outline(&w.line("taf.run_now").unwrap_or_default());
@@ -441,7 +442,7 @@ pub fn runs_panel(
             }
         });
     });
-    p
+    (p, next)
 }
 
 /// `RetainedRuns` on the page: tafs cloud's heading, the first page's three runs and skipped

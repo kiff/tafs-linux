@@ -211,7 +211,7 @@ button.tafs-work { background: none; border: none; box-shadow: none; padding: 0;
 .tafs-typing { background-color: @tafs_dim; border-radius: 999px; min-width: 7px; min-height: 7px; }
 /* A choice picked: the coach colour, the words on it semibold (`QuestionsCard.choice`). */
 button.tafs-choice.on { background-color: @tafs_coach; border-color: @tafs_coach; color: @tafs_on_fill; }
-button.tafs-choice.on:focus-visible { outline: 2px solid @tafs_ink; outline-offset: 2px; }
+button.tafs-choice.on:focus-visible, button.tafs-send:focus-visible, button.tafs-stop:focus-visible { outline: 2px solid @tafs_ink; outline-offset: 2px; }
 button.tafs-choice .detail { opacity: 0.8; }
 button.tafs-coach-link.small { font-size: 13px; }
 button.tafs-coach-link:hover { opacity: 0.8; }
@@ -708,6 +708,21 @@ mod tests {
     }
 
     /// A shadow is dark in both appearances: in the text's colour it would glow round a box in the dark.
+    /// Attack: Tab went on to the arrow that sends, and nothing showed that it stood there.
+    #[test]
+    fn the_arrows_show_that_the_keyboard_is_on_them() {
+        for dark in [false, true] {
+            let css = super::css(dark);
+            for arrow in ["button.tafs-send", "button.tafs-stop"] {
+                let rule = css
+                    .lines()
+                    .find(|l| l.contains(&format!("{arrow}:focus-visible")))
+                    .unwrap_or_else(|| panic!("{arrow}"));
+                assert!(rule.contains("outline: 2px solid"), "{rule}");
+            }
+        }
+    }
+
     #[test]
     fn a_shadow_never_takes_the_texts_colour() {
         for dark in [false, true] {

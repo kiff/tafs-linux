@@ -334,6 +334,8 @@ pub fn page(
     }
 
     let body = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    // Runs' own line, when it runs next: said anew at each read of Home.
+    let next_run = gtk::glib::WeakRef::<gtk::Label>::new();
     body.set_margin_top(4);
     body.set_margin_bottom(12);
     // Activity as the record: its Cases and Unknown senders sections, as tafs cloud serves them,
@@ -448,13 +450,15 @@ pub fn page(
             );
             if let Some(line) = &t.runs_line {
                 if !matches!(t.runs, crate::runs_panel::RunsSource::None) {
-                    body.append(&crate::runs_panel::runs_panel(
+                    let (panel, next) = crate::runs_panel::runs_panel(
                         w.clone(),
                         id.clone(),
                         t.runs.clone(),
                         line.clone(),
                         reload,
-                    ));
+                    );
+                    next_run.set(Some(&next));
+                    body.append(&panel);
                 }
             }
             body.append(&kept);
@@ -811,6 +815,10 @@ pub fn page(
             let (Some(scroller), Some(tab)) = (side_scroller.upgrade(), card_tab.upgrade()) else {
                 return;
             };
+            // When it runs next, under Runs: it stayed at the hour that had just passed until the page was opened again.
+            if let (Some(next), Some((line, _))) = (next_run.upgrade(), &t.runs_line) {
+                next.set_text(line);
+            }
             // As they were, nothing is drawn again: a Card somebody is reading doesn't move.
             if *cards.borrow() == t.cards {
                 return;

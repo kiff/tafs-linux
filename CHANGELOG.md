@@ -3,6 +3,14 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.49
+
+- **An open chat of a taf shows what its taf did by itself.** A list that came at its hour, or after Run now, stayed out of the chat that stood open until it was opened again: nothing was owed there and no held call had moved, so nothing read it. Home's own read, each minute or so, says when the taf's newest run began, and a chat reads its thread once that has moved.
+- **And it's read every five minutes, ±20%, though nothing is awaited** (`follow::QUIET`, as Windows'), counted from its last read, whatever made it, and only while the window is seen.
+- **Coming back to a chat reads it once, whatever it owed,** from another tab of the page too.
+- **Runs says when a taf runs next at each read of Home.** Its line was drawn once, as the page opened, and went on naming an hour that had passed.
+- **The arrow that sends, and the one that stops, show that the keyboard is on them,** in both chats.
+
 ## v1.2.48
 
 v1.2.47 was signed and not published: its two lines are in this version's notes.
