@@ -447,14 +447,15 @@ pub fn runs_panel(
 
 /// `RetainedRuns` on the page: tafs cloud's heading, the first page's three runs and skipped
 /// firings, what went wrong and Try again, and its "more" line opening every run. `reload` reads
-/// the page again (after a Run now).
+/// the page again (after a Run now); the last says whether a run it shows was still under way.
 pub fn retained_runs(
     w: Rc<WordBook>,
     id: String,
     source: RunsSource,
     manages: bool,
     coach: Option<Rc<dyn Fn()>>,
-) -> (gtk::Box, Rc<dyn Fn()>) {
+) -> (gtk::Box, Rc<dyn Fn()>, Rc<Cell<bool>>) {
+    let under_way = Rc::new(Cell::new(false));
     let opening = Opening {
         w: w.clone(),
         id: id.clone(),
@@ -474,7 +475,9 @@ pub fn retained_runs(
             opening.clone(),
         );
         let opened = Rc::new(Cell::new(false));
+        let under_way = under_way.clone();
         Rc::new(move || {
+            let under_way = under_way.clone();
             let (w, id, source, root, load, opening, opened) = (
                 w.clone(),
                 id.clone(),
@@ -493,6 +496,7 @@ pub fn retained_runs(
                 let l = |k: &str| w.line(k).unwrap_or_default();
                 match read {
                     Ok(page) => {
+                        under_way.set(page.under_way());
                         p.append(&eyebrow(&page.title, false));
                         for r in page.rows(true) {
                             p.append(&row(&r, &opening));
@@ -549,7 +553,7 @@ pub fn retained_runs(
         let reload = reload.clone();
         crate::widgets::read_when_shown(&root, move || reload());
     }
-    (root, reload)
+    (root, reload, under_way)
 }
 
 /// Every run, in a sheet titled as the panel: 20 a page, the next read as the list reaches its

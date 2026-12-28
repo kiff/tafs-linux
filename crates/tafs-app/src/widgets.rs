@@ -413,6 +413,68 @@ pub fn read_when_shown<W: IsA<gtk::Widget>>(widget: &W, read: impl Fn() + 'stati
     widget.connect_map(move |_| read());
 }
 
+/// Once `widget`, which stands at a list's end, comes into sight in what scrolls around it, `read`: the next page, and no page that
+/// nobody scrolled to. Never as it's mapped: a list maps its rows while it's drawn, holding what `read` asks for.
+pub fn when_in_sight<W: IsA<gtk::Widget>>(widget: &W, read: impl Fn() + 'static) {
+    type Watch = Option<(gtk::Adjustment, Vec<gtk::glib::SignalHandlerId>)>;
+    let watch: std::rc::Rc<std::cell::RefCell<Watch>> = Default::default();
+    let let_go = {
+        let watch = watch.clone();
+        move || {
+            let held = watch.borrow_mut().take();
+            if let Some((a, ids)) = held {
+                ids.into_iter().for_each(|id| a.disconnect(id));
+            }
+        }
+    };
+    let look: std::rc::Rc<dyn Fn()> = {
+        let (at, let_go) = (widget.as_ref().downgrade(), let_go.clone());
+        let done = std::cell::Cell::new(false);
+        std::rc::Rc::new(move || {
+            let Some(w) = at.upgrade().filter(|w| w.is_mapped() && w.height() > 0) else {
+                return;
+            };
+            let seen = scroller_of(&w)
+                .is_none_or(|s| top_in(&w, &s).is_some_and(|top| top < f64::from(s.height())));
+            if seen && !done.replace(true) {
+                let_go();
+                read();
+            }
+        })
+    };
+    // Each look waits for the layout that's under way: before it, everything stands at the top.
+    let soon = move || {
+        let look = look.clone();
+        gtk::glib::idle_add_local_once(move || look());
+    };
+    widget.connect_unmap(move |_| let_go());
+    widget.connect_map(move |w| {
+        if let Some(s) = scroller_of(w.as_ref()) {
+            let a = s.vadjustment();
+            let (moved, grown) = (soon.clone(), soon.clone());
+            let ids = vec![
+                a.connect_value_changed(move |_| moved()),
+                a.connect_changed(move |_| grown()),
+            ];
+            *watch.borrow_mut() = Some((a, ids));
+        }
+        // Laid out only once it's drawn: looked at then, though nothing scrolls or grows.
+        let soon = soon.clone();
+        w.add_tick_callback(move |w, _| {
+            if w.height() <= 0 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            soon();
+            gtk::glib::ControlFlow::Break
+        });
+    });
+}
+
+fn scroller_of(w: &gtk::Widget) -> Option<gtk::ScrolledWindow> {
+    w.ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast()
+}
+
 /// Each time the app's window comes back to the front while `widget` is on screen, `again`:
 /// a step taken in the browser shows once the person is back. Held only while `widget` is
 /// mapped, so `again` should hold `widget` weakly.
@@ -570,6 +632,13 @@ pub fn back_to(inside: &impl IsA<gtk::Widget>, held: &Held) {
 pub struct Reading {
     down: f64,
     card: Option<(String, f64)>,
+}
+
+impl Reading {
+    /// So far down, whatever stands there.
+    pub fn down(down: f64) -> Reading {
+        Reading { down, card: None }
+    }
 }
 
 /// Each widget under `root` that was given a name, the outer before the inner.

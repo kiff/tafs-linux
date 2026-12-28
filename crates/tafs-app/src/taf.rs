@@ -1,7 +1,7 @@
 //! A taf's page beside the sidebar (`TafDetailView`): its head, its tabs, its Card bar, and its
 //! Activity (the sample's, `activity(_:)`; a tafs cloud taf's own list comes with its read).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -336,6 +336,9 @@ pub fn page(
     let body = gtk::Box::new(gtk::Orientation::Vertical, 16);
     // Runs' own line, when it runs next: said anew at each read of Home.
     let next_run = gtk::glib::WeakRef::<gtk::Label>::new();
+    // And its runs, read again as one begins, and while one is under way: "Working on it" stayed after it had ended.
+    type RunsAgain = Rc<RefCell<Option<Rc<dyn Fn(bool)>>>>;
+    let runs_again: RunsAgain = Rc::default();
     body.set_margin_top(4);
     body.set_margin_bottom(12);
     // Activity as the record: its Cases and Unknown senders sections, as tafs cloud serves them,
@@ -440,7 +443,7 @@ pub fn page(
             ));
             // Its runs: when it runs next and Run now, then the runs tafs cloud kept, read again
             // once Run now started one.
-            let (kept, reload) = crate::runs_panel::retained_runs(
+            let (kept, reload, under_way) = crate::runs_panel::retained_runs(
                 w.clone(),
                 id.clone(),
                 t.runs.clone(),
@@ -448,6 +451,18 @@ pub fn page(
                 tafs_core::runs::offers_ask_coach(t.sample, t.may_use_coach, t.manages)
                     .then(|| open_coach.clone()),
             );
+            {
+                // Weakly: the list holds what reads it.
+                let (reload, shown) = (Rc::downgrade(&reload), kept.downgrade());
+                *runs_again.borrow_mut() = Some(Rc::new(move |moved: bool| {
+                    let on_screen = shown.upgrade().is_some_and(|k| k.is_mapped());
+                    if on_screen && (moved || under_way.get()) {
+                        if let Some(reload) = reload.upgrade() {
+                            reload();
+                        }
+                    }
+                }));
+            }
             if let Some(line) = &t.runs_line {
                 if !matches!(t.runs, crate::runs_panel::RunsSource::None) {
                     let (panel, next) = crate::runs_panel::runs_panel(
@@ -811,6 +826,7 @@ pub fn page(
     {
         let (w, side_scroller, card_tab) =
             (w.clone(), side_scroller.downgrade(), card_tab.downgrade());
+        let last_run = Cell::new(t.held_reread.as_ref().and_then(|r| r.last_run));
         let again: Rc<dyn Fn(&TafPage)> = Rc::new(move |t| {
             let (Some(scroller), Some(tab)) = (side_scroller.upgrade(), card_tab.upgrade()) else {
                 return;
@@ -818,6 +834,12 @@ pub fn page(
             // When it runs next, under Runs: it stayed at the hour that had just passed until the page was opened again.
             if let (Some(next), Some((line, _))) = (next_run.upgrade(), &t.runs_line) {
                 next.set_text(line);
+            }
+            let ran = t.held_reread.as_ref().and_then(|r| r.last_run);
+            let moved = last_run.replace(ran) != ran;
+            let runs = runs_again.borrow().clone();
+            if let Some(runs) = runs {
+                runs(moved);
             }
             // As they were, nothing is drawn again: a Card somebody is reading doesn't move.
             if *cards.borrow() == t.cards {
@@ -1864,11 +1886,11 @@ fn cloud_activity(
                     root.append(&b);
                 }
                 Foot::More(_) => {
-                    // The next page loads once the spinner comes into view.
+                    // The next page loads once the spinner comes into view, and never now, while `state` is held.
                     let spinner = gtk::Spinner::new();
                     spinner.start();
                     let load = load.clone();
-                    spinner.connect_map(move |_| load(true));
+                    crate::widgets::when_in_sight(&spinner, move || load(true));
                     root.append(&spinner);
                 }
                 _ if s.loading => {
@@ -2061,4 +2083,94 @@ pub fn source_row(e: &tafs_core::activity::ActivityEntry) -> gtk::Box {
         e.title, e.detail, e.time
     ))]);
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: a taf with more calls than a page of them. Its Activity asked for the next page as it was drawing the first, and the
+    /// whole app closed; and with that alone mended it would have read every page there is, one after the other, unseen.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_busy_tafs_activity_reads_its_next_page_as_its_end_is_seen() {
+        let wait = |ms: u64| {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            while std::time::Instant::now() < until {
+                gtk::glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        // The contract's own page, its call thirty times, with another page behind it, always.
+        let mut v: serde_json::Value =
+            serde_json::from_str(include_str!("../../../shared/contracts/taf-activity.json"))
+                .unwrap();
+        let entry = v["answer"]["entries"][0].clone();
+        let many: Vec<_> = (0..30).map(|_| entry.clone()).collect();
+        v["answer"]["entries"] = many.clone().into();
+        v["answer"]["groups"][0]["entries"] = many.into();
+        v["answer"]["next_cursor"] = "more".into();
+        let file = std::env::temp_dir().join(format!("tafs-busy-{}.json", std::process::id()));
+        std::fs::write(&file, v.to_string()).unwrap();
+        let w = Rc::new(WordBook::load(&WordBook::default_root(), "en").unwrap());
+        let rows = Rc::new(RowOpens {
+            taf: "t".into(),
+            name: "Busy".into(),
+            shows_halt: None,
+            reread: RefCell::new(None),
+            manages: true,
+            may_use_coach: true,
+            coach: Rc::new(|| {}),
+            connect: Rc::new(|| {}),
+            receipt: None,
+        });
+        let units = Units {
+            w: w.clone(),
+            home: vec![],
+            discuss: false,
+            into: gtk::Box::new(gtk::Orientation::Vertical, 0),
+        };
+        let (list, _) = cloud_activity(
+            w,
+            "t".into(),
+            ActivitySource::File(file.clone()),
+            units,
+            rows,
+        );
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_child(Some(&list));
+        let window = gtk::Window::new();
+        window.set_default_size(500, 400);
+        window.set_child(Some(&scroller));
+        window.present();
+        // Each page has its own heading: how many were read.
+        let pages = || {
+            let (mut n, mut c) = (0, list.first_child());
+            while let Some(child) = c {
+                n += i32::from(child.is::<gtk::Label>());
+                c = child.next_sibling();
+            }
+            n
+        };
+        let begun = std::time::Instant::now();
+        while pages() < 1 {
+            assert!(begun.elapsed().as_secs() < 20, "no page was drawn");
+            wait(10);
+        }
+        // Its end is out of sight: one page, however long it stands there.
+        wait(1_500);
+        assert_eq!(pages(), 1);
+        // Scrolled to its end, the next one, and no more.
+        let a = scroller.vadjustment();
+        a.set_value(a.upper());
+        let begun = std::time::Instant::now();
+        while pages() < 2 {
+            assert!(begun.elapsed().as_secs() < 20, "the next page never came");
+            wait(10);
+        }
+        wait(1_500);
+        assert_eq!(pages(), 2);
+        window.close();
+        let _ = std::fs::remove_file(file);
+    }
 }

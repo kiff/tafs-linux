@@ -1525,7 +1525,8 @@ impl Page {
             if !self.open() {
                 return;
             }
-            if !crate::chat::seen(self.root.upcast_ref()) {
+            // Neither its window nor its tab: a chat behind Activity isn't seen, and is read as it's come back to.
+            if !crate::chat::seen(self.root.upcast_ref()) || !self.root.is_mapped() {
                 hidden = true;
                 continue;
             }
@@ -3620,6 +3621,10 @@ mod tests {
         let at = |what: &str| again.rfind(what).unwrap_or_else(|| panic!("{what}"));
         assert!(at("(next_run.upgrade(), &t.runs_line)") < at("next.set_text(line);"));
         assert!(at("next.set_text(line);") < at("if *cards.borrow() == t.cards {"));
+        // And its runs are read again there, where one began or one shown was under way: "Working on it" stayed after its end.
+        assert!(at("runs(moved);") < at("if *cards.borrow() == t.cards {"));
+        assert!(page.contains("if on_screen && (moved || under_way.get()) {"));
+        assert!(include_str!("runs_panel.rs").contains("under_way.set(page.under_way());"));
     }
 
     /// Attack: a list that came at its hour, or by Run now, with its chat open: the chat ended with Saturday's until it was opened
@@ -3639,6 +3644,11 @@ mod tests {
         let at = |what: &str| follow.find(what).unwrap_or_else(|| panic!("{what}"));
         let owes_nothing = at("let Some(owner) = owner else {");
         assert!(at("let back = std::mem::take(&mut hidden);") < owes_nothing);
+        // Behind another tab of the page its window is still seen, and it isn't.
+        assert!(
+            at("if !crate::chat::seen(self.root.upcast_ref()) || !self.root.is_mapped() {")
+                < at("let back = std::mem::take(&mut hidden);")
+        );
         assert!(owes_nothing < at("if back || quiet || (to_come && due) {"));
         // And with nobody coming or going, every five minutes or so, counted from its last read, whatever read it.
         assert!(at("let quiet = Instant::now() >= self.quiet_due.get();") < owes_nothing);
