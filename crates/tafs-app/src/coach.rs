@@ -6062,6 +6062,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
     p.append(&h);
     let send_button = primary(send);
     send_button.set_hexpand(false);
+    send_button.set_widget_name(&format!("send.{card_ref}"));
     send_button.set_sensitive(!busy && selection.send(asked).is_some());
     // Typing in an own answer changes its count and Send at once, with no redraw.
     let typed: Rc<dyn Fn()> = {
@@ -6125,6 +6126,9 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
                 lines.push(l);
             }
             b.set_child(Some(&inner));
+            // The chat is drawn again at each choice: by its name the keyboard stays on it.
+            let what = value.as_deref().unwrap_or("own");
+            b.set_widget_name(&format!("choice.{card_ref}.{}.{what}", q.id));
             b.set_sensitive(!busy);
             b.set_halign(gtk::Align::Start);
             b.update_state(&[gtk::accessible::State::Pressed(if on {
@@ -6236,6 +6240,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
     crate::widgets::in_row(&row, &send_button);
     let chat = gtk::Button::new();
     chat.add_css_class("tafs-coach-link");
+    chat.set_widget_name(&format!("chat.{card_ref}"));
     let ch = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let bubble = symbol("tafs-bubble-symbolic", 15);
     bubble.set_accessible_role(gtk::AccessibleRole::Presentation);
@@ -7050,6 +7055,90 @@ mod tests {
         assert!(card.contains("let row = crate::widgets::wrap_row(8);"));
         assert_eq!(card.matches("in_row(&row, &").count(), 3);
         assert!(!card.contains("row.append("));
+    }
+
+    /// Attack: Enter on a question's choice draws the chat again, and the keyboard is somewhere else: past the button that sends the
+    /// answers, or on any other button with no name, where a second Enter presses it. Met by hand on v1.2.47.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_name_is_what_brings_the_keyboard_back_and_a_kind_isnt_one() {
+        use gtk::prelude::*;
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let (named, other) = (gtk::Button::new(), gtk::Button::new());
+        named.set_widget_name("choice.c1.q1.yes");
+        column.append(&named);
+        column.append(&other);
+        let window = gtk::Window::new();
+        window.set_child(Some(&column));
+        assert!(named.grab_focus());
+        let held = crate::widgets::let_go(&column);
+        assert_eq!(held.as_deref(), Some("choice.c1.q1.yes"));
+        assert!(gtk::prelude::RootExt::focus(&window).is_none());
+        // One with no name was held all the same, and has none to be found by.
+        assert!(other.grab_focus());
+        assert_eq!(crate::widgets::let_go(&column).as_deref(), Some(""));
+        assert_eq!(crate::widgets::let_go(&column), None);
+        // Every button of a question's card has its own.
+        let s = include_str!("coach.rs");
+        let card = &s[s.find("fn questions_card(").unwrap()..];
+        let card = &card[..card.find("\n}\n").unwrap()];
+        for name in [
+            "choice.{card_ref}.{}.{what}",
+            "send.{card_ref}",
+            "chat.{card_ref}",
+        ] {
+            assert!(
+                card.contains(&format!("set_widget_name(&format!(\"{name}\"")),
+                "{name}"
+            );
+        }
+        window.close();
+    }
+
+    /// Attack: Tab stops once at nothing before a row whose first button rests, as Send does until every question has its answer.
+    /// Met by hand on v1.2.47, between "Chat about this" and the choices.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn tab_stops_at_buttons_alone() {
+        use gtk::prelude::*;
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let choice = |s: &str| {
+            let b = gtk::Button::new();
+            let l = gtk::Label::new(Some(s));
+            b.set_child(Some(&l));
+            b.set_widget_name(s);
+            (b, vec![l])
+        };
+        for all in [
+            vec![choice("one"), choice("two"), choice("three")],
+            vec![choice(&"wide ".repeat(30)), choice("last")],
+        ] {
+            column.append(&super::choice_rows(all));
+        }
+        let row = crate::widgets::wrap_row(12);
+        let (send, chat) = (choice("send").0, choice("chat").0);
+        send.set_sensitive(false);
+        crate::widgets::in_row(&row, &send);
+        crate::widgets::in_row(&row, &chat);
+        column.append(&row);
+        let window = gtk::Window::new();
+        window.set_child(Some(&column));
+        window.present();
+        let from = std::time::Instant::now();
+        while from.elapsed().as_secs() < 5 && chat.width() == 0 {
+            gtk::glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(chat.grab_focus());
+        let mut walked = vec![];
+        for _ in 0..5 {
+            window.child_focus(gtk::DirectionType::TabBackward);
+            let on = gtk::prelude::RootExt::focus(&window);
+            walked.push(on.map_or("nothing".into(), |w| w.widget_name().trim().to_string()));
+        }
+        window.close();
+        let wide = "wide ".repeat(30);
+        assert_eq!(walked, ["last", wide.trim(), "three", "two", "one"]);
     }
 
     /// Attack: Tab passes a card's answers by, so nobody without a mouse can say yes or no; or it stands still for good before

@@ -2785,6 +2785,25 @@ mod tests {
     #[test]
     fn coachs_chat_read_again_says_that_its_run_failed() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        // tafs cloud's own, read as Coach's thread: its words, and the message that began that run.
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../shared/contracts/conversation-failed.json"
+        );
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let body = serde_json::to_vec(&file["answer"]).unwrap();
+        let mut read = conversation();
+        read.thread = SetupThread::read(&body).unwrap();
+        let f = read.thread.failed.clone().expect("read");
+        assert_eq!(
+            crate::coach_lines::ended(&w, &read).unwrap(),
+            Some(crate::coach_lines::EndedLines::Failed {
+                line: f.words,
+                retry: f.label,
+            })
+        );
+        assert_eq!(read.retry_run().as_deref(), Some("Connect my Stripe"));
         let mut c = conversation();
         assert_eq!(crate::coach_lines::ended(&w, &c).unwrap(), None);
         assert!(!c.thread.messages.is_empty());

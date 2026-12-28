@@ -492,7 +492,8 @@ pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
     f.write_all(bytes)
 }
 
-/// Lets the keyboard go of what's about to be taken out of `inside`, and gives its name. GTK would hand it to the first
+/// Lets the keyboard go of what's about to be taken out of `inside`, and gives its name: empty for one that was given none, whose
+/// kind GTK answers in its place, and by that the keyboard would land on any other button that has none. GTK would hand it to the first
 /// thing it finds, and a scrolled page would follow it there: a press on a card's Approve sent the chat to its top.
 pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<String> {
     let root = inside.as_ref().root()?;
@@ -501,7 +502,12 @@ pub fn let_go(inside: &impl IsA<gtk::Widget>) -> Option<String> {
         return None;
     }
     root.set_focus(None::<&gtk::Widget>);
-    Some(held.widget_name().to_string())
+    let name = held.widget_name();
+    Some(if name == held.type_().name() {
+        String::new()
+    } else {
+        name.to_string()
+    })
 }
 
 /// Where somebody reads in a page that scrolls: the first card in view, by its name, and how far its top is from the view's; and

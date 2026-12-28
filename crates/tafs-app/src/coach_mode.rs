@@ -126,6 +126,14 @@ impl CoachMode {
             before: RefCell::new(None),
         });
         {
+            let m = Rc::downgrade(&mode);
+            overlay.connect_map(move |_| {
+                if let Some(m) = m.upgrade().filter(|m| m.is_open() && !m.closing()) {
+                    m.leave_the_page();
+                }
+            });
+        }
+        {
             // The panel at the window's right, its width as chosen; the shade over all of it.
             let m = Rc::downgrade(&mode);
             overlay.connect_get_child_position(move |o, child| {
@@ -254,13 +262,19 @@ impl CoachMode {
         self.closing_now(false);
         self.scrim.set_visible(true);
         self.panel.set_visible(true);
-        self.leave_the_page();
-        self.slide_to(0.0, |m| {
-            // In place, and laid out: the keyboard is in the panel, unless what opened it put it somewhere there already.
-            if !m.closing() && !m.has_keyboard(&m.panel) {
-                m.panel.child_focus(gtk::DirectionType::TabForward);
-            }
-        });
+        // Opened before its window is there, as at a start on Coach's page, it's done once it is (`new`).
+        if self.overlay.root().is_some() {
+            self.leave_the_page();
+        }
+        self.slide_to(0.0, |m| m.keyboard_in());
+    }
+
+    /// In place, and laid out: the keyboard is in the panel, unless what opened it put it somewhere there already.
+    fn keyboard_in(&self) {
+        let there = self.overlay.root().is_some() && self.panel.is_mapped();
+        if there && self.is_open() && !self.closing() && !self.has_keyboard(&self.panel) {
+            self.panel.child_focus(gtk::DirectionType::TabForward);
+        }
     }
 
     /// Whether the keyboard is somewhere in `inside`.
