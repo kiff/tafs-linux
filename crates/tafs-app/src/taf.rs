@@ -2157,6 +2157,12 @@ mod tests {
             assert!(begun.elapsed().as_secs() < 20, "no page was drawn");
             wait(10);
         }
+        // Laid out first, which a slow computer does when it can: scrolled before that, its first look would find the end in sight.
+        let end = || list.last_child().unwrap();
+        while !(end().is::<gtk::Spinner>() && end().height() > 0) {
+            assert!(begun.elapsed().as_secs() < 40, "it was never laid out");
+            wait(10);
+        }
         // Its end is out of sight: one page, however long it stands there.
         wait(1_500);
         assert_eq!(pages(), 1);
