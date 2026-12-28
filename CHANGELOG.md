@@ -10,7 +10,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **Coming back to a chat reads it again, however long it was left.** Past those two minutes it read nothing, though the code said that it did.
 - **A taf's Card page draws KIFF's own lines, as its person signed them,** a block for each Card that stands in it, as on the iPad. Where one of several Cards has none, or a line can't be read, the app's words for its rules stand there as before, so no limit is left out unsaid.
 - **With Coach open, the keyboard is in its panel alone.** The page behind the shade takes no click, but Tab went through all of it first, unseen. Closed, the keyboard is back where it was.
-- **A card that offers "Approve once" no longer says under it that a phone can't answer yet.**
+- **A card that offers "Approve once" no longer says under it that a phone can't answer yet.** And one whose taf has no name here yet says that this is why it can't be approved.
 
 ## v1.2.47
 
