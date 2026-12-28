@@ -97,6 +97,8 @@ pub struct HeldReread {
     pub name: String,
     pub initial: String,
     pub color: i64,
+    /// When its newest run began, by the Home this was made from.
+    pub last_run: Option<chrono::DateTime<chrono::Utc>>,
     /// May answer held calls (`canAnswerHolds`).
     pub may_answer: tafs_core::needs_you::MayAnswer,
     /// Manages Cards (`canManageCards`): Extra room on a call over a total.
@@ -207,8 +209,9 @@ pub fn sample_paused(key: &str) -> Option<bool> {
 }
 
 /// Home was read again, as it is once a held call came or was answered anywhere: a chat that stands open and shows other held calls
-/// than Home has reads them and its thread again, and follows the taf anew. Without it a yes given on the phone, after the two
-/// minutes a chat looks by itself, left it offering Approve for a call that was made, with the taf's answer missing.
+/// than Home has, or whose taf began a run since, reads them and its thread again, and follows the taf anew. Without it a yes given
+/// on the phone, after the two minutes a chat looks by itself, left it offering Approve for a call that was made, with the taf's
+/// answer missing; and what a taf did at its hour came only once it was opened again.
 pub fn home_read(tafs: &[crate::taf::TafPage]) {
     let open: Vec<_> = OPEN.with(|o| o.borrow().values().filter_map(|p| p.upgrade()).collect());
     for page in open.into_iter().filter(|p| p.open()) {
@@ -224,7 +227,9 @@ pub fn home_read(tafs: &[crate::taf::TafPage]) {
             home.held.iter().map(|h| h.record.as_str()),
         );
         drop(shown);
-        if same {
+        let ran = home.held_reread.as_ref().and_then(|r| r.last_run);
+        let ran_since = page.last_run.replace(ran) != ran;
+        if same && !ran_since {
             continue;
         }
         glib::spawn_future_local(async move {
@@ -320,6 +325,8 @@ struct Page {
     /// When the thread was last read for a run's result still to come.
     /// The last read for a result still to come: none reads at once.
     results_read: Cell<Option<ResultsRead>>,
+    /// The newest run of its taf that Home told of.
+    last_run: Cell<Option<chrono::DateTime<chrono::Utc>>>,
     root: gtk::Box,
     column: gtk::Box,
     scroller: gtk::ScrolledWindow,
@@ -1065,6 +1072,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
     ]);
     let call_layer = gtk::Overlay::new();
     call_layer.set_child(Some(&root));
+    let last_run = Cell::new(taf.reread.as_ref().and_then(|r| r.last_run));
     let page = Rc::new(Page {
         running,
         live_shown: crate::chat::Shown::default(),
@@ -1080,6 +1088,7 @@ pub fn pane(w: Rc<WordBook>, taf: ChatTaf, source: ChatSource) -> gtk::Widget {
         polls: RefCell::new(taf_chat::polls()),
         follow: Cell::new(true),
         results_read: Cell::new(None),
+        last_run,
         on_drawn: RefCell::new(None),
         root: root.clone(),
         column,
@@ -1513,7 +1522,8 @@ impl Page {
                 hidden = true;
                 continue;
             }
-            if std::mem::take(&mut hidden) {
+            let back = std::mem::take(&mut hidden);
+            if back {
                 self.polls.borrow_mut().seen_again();
                 // Coming back to the chat reads its results again at once, and starts over.
                 self.results_read.set(None);
@@ -1536,7 +1546,8 @@ impl Page {
                     None => true,
                     Some(ResultsRead { next, .. }) => next.is_some_and(|t| Instant::now() >= t),
                 };
-                if to_come && due {
+                // Back at it, it's read whatever it owed: its taf may have run at its hour meanwhile, or by Run now.
+                if back || (to_come && due) {
                     self.load().await;
                     let now = Instant::now();
                     let signature = self.chat.borrow().results_signature();
@@ -3585,9 +3596,29 @@ mod tests {
         let heard = &chat[chat.find("\npub fn home_read(").unwrap()..];
         let heard = &heard[..heard.find("\n}\n").unwrap()];
         let at = |what: &str| heard.find(what).unwrap_or_else(|| panic!("{what}"));
-        assert!(at("if same {") < at("page.reread_held().await;"));
+        assert!(at("if same && !ran_since {") < at("page.reread_held().await;"));
         assert!(at("page.reread_held().await;") < at("page.load_now().await;"));
         assert!(at("page.load_now().await;") < at("page.polls.borrow_mut().seen_again();"));
+    }
+
+    /// Attack: a list that came at its hour, or by Run now, with its chat open: the chat ended with Saturday's until it was opened
+    /// again, since it owed nothing and no held call had moved. Seen by hand.
+    #[test]
+    fn an_open_chat_hears_that_its_taf_ran() {
+        let chat = include_str!("taf_chat.rs");
+        // Home tells when the newest run began, and it's taken from each read of Home, a held call moved or not.
+        assert!(include_str!("main.rs").contains("last_run: t.last_run,"));
+        let heard = &chat[chat.find("\npub fn home_read(").unwrap()..];
+        let heard = &heard[..heard.find("\n}\n").unwrap()];
+        let at = |what: &str| heard.find(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("page.last_run.replace(ran) != ran") < at("if same && !ran_since {"));
+        // Come back to, from Activity or another window, it's read once whatever it owed.
+        let follow = &chat[chat.find("    async fn follow_chat(").unwrap()..];
+        let follow = &follow[..follow.find("\n    }\n").unwrap()];
+        let at = |what: &str| follow.find(what).unwrap_or_else(|| panic!("{what}"));
+        let owes_nothing = at("let Some(owner) = owner else {");
+        assert!(at("let back = std::mem::take(&mut hidden);") < owes_nothing);
+        assert!(owes_nothing < at("if back || (to_come && due) {"));
     }
 
     #[test]

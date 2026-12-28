@@ -2374,6 +2374,7 @@ impl App {
                         held: held_of(&t.key),
                         // Read again from KIFF in its chat: a tafs cloud taf's, by its agent.
                         held_reread: t.cloud.then(|| crate::taf_chat::HeldReread {
+                            last_run: t.last_run,
                             agent: t.agent.clone(),
                             key: t.key.clone(),
                             name: t.name.clone(),
