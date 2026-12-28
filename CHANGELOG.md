@@ -3,6 +3,15 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.48
+
+- **An open chat of a taf hears what was answered on another device.** It looked by itself for two minutes after its person wrote, and then no more: a mail approved on the phone eleven minutes later was sent, and the chat went on offering "Approve once", with the taf's answer missing, until it was opened again. Home's own read, which hears of a held call within a minute, tells it now: it reads its calls and its thread, and follows the taf anew.
+- **What a taf asked is followed until it's answered,** for as long as a card of Coach's is: its own question, and the card that asks whether to go on reading.
+- **Coming back to a chat reads it again, however long it was left.** Past those two minutes it read nothing, though the code said that it did.
+- **A taf's Card page draws KIFF's own lines, as its person signed them,** a block for each Card that stands in it, as on the iPad. Where one of several Cards has none, or a line can't be read, the app's words for its rules stand there as before, so no limit is left out unsaid.
+- **With Coach open, the keyboard is in its panel alone.** The page behind the shade takes no click, but Tab went through all of it first, unseen. Closed, the keyboard is back where it was.
+- **A card that offers "Approve once" no longer says under it that a phone can't answer yet.**
+
 ## v1.2.47
 
 - **A row of answers goes on in a second row where it's wider than its card.** On a change's card in Coach's narrow panel the last button, Decline, was cut off in languages of long words, as Hungarian. The rows on the Versions page, on a version being tried, in Needs you and in the brief wrap by the same piece of code.
