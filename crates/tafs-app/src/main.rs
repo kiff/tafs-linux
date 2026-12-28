@@ -4677,10 +4677,7 @@ mod tests {
         let again = &again[..again.find("\n        });").unwrap()];
         // A Card that says what it said doesn't move under its reader; one that changed is drawn beside the chat and on its tab.
         let same = again.find("if *cards.borrow() == t.cards {").unwrap();
-        for drawn in [
-            "scroller.set_child(Some(&side(&w, t, &tab)));",
-            "cards_drawn();",
-        ] {
+        for drawn in ["beside.append(&side(&w, t, &tab));", "cards_drawn();"] {
             assert!(again[same..].contains(drawn), "{drawn}");
         }
     }
