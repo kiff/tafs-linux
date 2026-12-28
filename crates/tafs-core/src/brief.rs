@@ -122,6 +122,9 @@ pub struct Ref {
     pub id: String,
     /// tafs cloud's id for its taf.
     pub taf: String,
+    /// A connection that's signed out: where it starts from in Connect apps, and planque's id of it, when tafs cloud names them.
+    pub entry: Option<String>,
+    pub grant: Option<String>,
 }
 
 impl Ref {
@@ -133,6 +136,8 @@ impl Ref {
             kind: text(c, "kind").unwrap_or_default(),
             id: text(c, "id").unwrap_or_default(),
             taf: text(c, "taf").unwrap_or_default(),
+            entry: text(c, "entry").filter(|e| !e.is_empty()),
+            grant: text(c, "grant").filter(|g| !g.is_empty()),
         }
     }
 }
@@ -546,6 +551,8 @@ pub enum Destination {
     Step(String),
     /// A taf whose check keeps failing: its page, by tafs cloud's id ("Open the taf").
     Taf(String),
+    /// An app that signed a taf out: its connections in Connect apps.
+    Connection(crate::sign_in_again::Place),
     /// Needs you, for anything else.
     NeedsYou,
 }
@@ -564,6 +571,11 @@ impl Destination {
             return Destination::NeedsYou;
         }
         match r.kind.as_str() {
+            "connection" => Destination::Connection(crate::sign_in_again::Place {
+                grant: r.grant.clone(),
+                entry: r.entry.clone(),
+                app: r.id.clone(),
+            }),
             "hold" => Destination::Hold(r.id.clone()),
             "step" => Destination::Step(r.id.clone()),
             _ => Destination::NeedsYou,
@@ -1009,7 +1021,8 @@ mod tests {
             Ref {
                 kind: "hold".into(),
                 id: "h1".into(),
-                taf: "t1".into()
+                taf: "t1".into(),
+                ..Ref::default()
             }
         );
         let others: Vec<_> = d1.others().iter().map(|a| a.words.as_str()).collect();
@@ -1128,6 +1141,7 @@ mod tests {
                 kind: "step".into(),
                 id: "h1".into(),
                 taf: String::new(),
+                ..Ref::default()
             },
             ..Default::default()
         };
@@ -1150,6 +1164,7 @@ mod tests {
                 kind: kind.into(),
                 id: id.into(),
                 taf: String::new(),
+                ..Ref::default()
             },
             ..Default::default()
         };
@@ -1179,6 +1194,31 @@ mod tests {
         assert_eq!(needs_you_line(&w, &[], 0, &shown).unwrap(), None);
     }
 
+    /// Attack: an app signed a taf out, the brief says "Sign in again", and it opens a page with no such row: a tap with nothing after it.
+    #[test]
+    fn a_connection_thats_out_opens_itself() {
+        let decision = |r: serde_json::Value| Decision {
+            r#ref: Ref::read(Some(&r)),
+            ..Decision::default()
+        };
+        let d = decision(
+            serde_json::json!({"kind": "connection", "id": "Stripe", "taf": "t1", "entry": "stripe", "grant": "g2"}),
+        );
+        assert_eq!(
+            Destination::of(&d),
+            Destination::Connection(crate::sign_in_again::Place {
+                grant: Some("g2".into()),
+                entry: Some("stripe".into()),
+                app: "Stripe".into(),
+            })
+        );
+        assert!(!Destination::of(&d).signed(), "opening it signs nothing");
+        let d = decision(serde_json::json!({"kind": "connection", "id": "Stripe", "taf": "t1"}));
+        assert!(
+            matches!(Destination::of(&d), Destination::Connection(p) if p.grant.is_none() && p.app == "Stripe")
+        );
+    }
+
     /// An answer opens where its own answer is given, and only a held call's or a step's is
     /// signed; a check decision opens its taf ("Open the taf"), by tafs cloud's id.
     #[test]
@@ -1190,18 +1230,21 @@ mod tests {
             kind: "proposal".into(),
             id: "p1".into(),
             taf: String::new(),
+            ..Ref::default()
         };
         assert_eq!(Destination::of(&d), Destination::NeedsYou);
         d.r#ref = Ref {
             kind: "hold".into(),
             id: String::new(),
             taf: String::new(),
+            ..Ref::default()
         };
         assert_eq!(Destination::of(&d), Destination::NeedsYou);
         d.r#ref = Ref {
             kind: "check".into(),
             id: String::new(),
             taf: "depl_1".into(),
+            ..Ref::default()
         };
         assert_eq!(Destination::of(&d), Destination::Taf("depl_1".into()));
         assert!(!Destination::of(&d).signed(), "opening a taf signs nothing");
@@ -1209,6 +1252,7 @@ mod tests {
             kind: "check".into(),
             id: "c1".into(),
             taf: String::new(),
+            ..Ref::default()
         };
         assert_eq!(Destination::of(&d), Destination::NeedsYou);
         d.r#ref.kind = "step".into();

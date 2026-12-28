@@ -311,6 +311,8 @@ pub struct NeedsYouLines {
     pub opens_coach: bool,
     /// Saved sign-ins a taf needs the person for, after Coach's waits (`signInNeeds`).
     pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
+    /// Apps that signed a taf out, after the saved sign-ins (`reconnects`).
+    pub reconnects: Vec<crate::sign_in_again::SignInAgain>,
     /// Held sends and their notices, after the sign-ins (`held_sends`).
     pub held_sends: Vec<crate::hands::HeldSend>,
     /// "Your turn" steps in planque's hosted browser, after the held sends (`your_turns`).
@@ -521,6 +523,7 @@ pub fn lines(
         set_all_aside: None,
         opens_coach: false,
         sign_ins: vec![],
+        reconnects: vec![],
         held_sends: vec![],
         your_turns: vec![],
         refusals: vec![],
@@ -574,6 +577,7 @@ pub fn with_waits(
         .map(|ask| card_unit_lines(ask, may_use_coach && manages(&ask.taf)))
         .collect();
     lines.sign_ins = home.sign_ins.clone();
+    lines.reconnects = home.reconnects.clone();
     lines.held_sends = home.held_sends.clone();
     lines.your_turns = home.your_turns.clone();
     // Never a button that does nothing: its button opens Coach, so only for who may use it. The
@@ -615,6 +619,7 @@ pub fn with_waits(
         || !lines.coach.is_empty()
         || !lines.questions.is_empty()
         || !lines.sign_ins.is_empty()
+        || !lines.reconnects.is_empty()
         || !lines.held_sends.is_empty()
         || !lines.your_turns.is_empty()
         || !lines.refusals.is_empty()

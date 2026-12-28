@@ -20,6 +20,13 @@ use crate::words::{WordBook, WordsError};
 /// tafs cloud's API.
 pub const TAFS_CLOUD: &str = "https://cloud.tafs.kiff.dev";
 
+/// Home's `reconnects`, each read on its own, as its `sign_ins`.
+fn reconnects<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::sign_in_again::SignInAgain>, D::Error> {
+    Ok(crate::sign_in_again::read_list(&Value::deserialize(d)?))
+}
+
 /// Home's `sign_ins`, each read on its own: any shape, and one that doesn't read is left out,
 /// never Home.
 fn sign_ins<'de, D: Deserializer<'de>>(
@@ -756,6 +763,9 @@ pub struct Home {
     /// doesn't read is left out, never Home.
     #[serde(default, deserialize_with = "sign_ins")]
     pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
+    /// Apps that signed a taf out (`reconnects`), one for each taf and app.
+    #[serde(default, deserialize_with = "reconnects")]
+    pub reconnects: Vec<crate::sign_in_again::SignInAgain>,
     /// Steps a taf handed the person in planque's hosted browser (`your_turns`), in tafs cloud's order.
     #[serde(default, deserialize_with = "your_turns")]
     pub your_turns: Vec<crate::hands::YourTurn>,
@@ -799,6 +809,7 @@ impl Home {
             + self.your_steps.as_ref().map_or(0, Vec::len)
             + self.coach_waiting.as_ref().map_or(0, Vec::len)
             + self.sign_ins.len()
+            + self.reconnects.len()
             + self.your_turns.len()
             + self.held_sends.len()
             + self.refusals.len()

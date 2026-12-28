@@ -121,6 +121,16 @@ pub(crate) struct Ctx {
     pub reread: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
+thread_local! {
+    /// The connection to open once the page has read its apps and its connections: a Sign in again pressed elsewhere.
+    static WANTED: RefCell<Option<tafs_core::sign_in_again::Place>> = const { RefCell::new(None) };
+}
+
+/// The next time Connect apps opens, it opens on this app's connections.
+pub fn open_at(place: tafs_core::sign_in_again::Place) {
+    WANTED.with(|w| *w.borrow_mut() = Some(place));
+}
+
 impl Ctx {
     /// The connections read again once an act went, by the key here or on the phone, for as long as the page stands.
     pub(crate) fn again(self: &Rc<Self>) -> crate::approval::Then {
@@ -650,7 +660,9 @@ pub fn page(
             load(false);
         });
     }
+    let wanted = Rc::new(RefCell::new(WANTED.with(|w| w.borrow_mut().take())));
     *draw.borrow_mut() = Some(Rc::new({
+        let wanted = wanted.clone();
         let (w, ctx, list, state, load, open_coach, connect, open_app) = (
             w.clone(),
             ctx.clone(),
@@ -680,11 +692,40 @@ pub fn page(
                 }
                 return;
             };
+            // A Sign in again that was pressed elsewhere: the app's connections, taf by taf, once both are read. An app that isn't
+            // found leaves its person on this list, which says each app that's signed out.
+            if ctx.read.get() {
+                let app = wanted.borrow_mut().take().and_then(|place| {
+                    let grants = ctx.grants.borrow();
+                    tafs_core::sign_in_again::app_at(&apps.apps, &grants, &place).cloned()
+                });
+                if let Some(app) = app {
+                    let open_app = open_app.clone();
+                    gtk::glib::timeout_add_local_once(std::time::Duration::ZERO, move || {
+                        open_app(app)
+                    });
+                }
+            }
             let removed: std::collections::BTreeSet<String> =
                 apps.removed_tafs.iter().map(|t| t.agent.clone()).collect();
             let row_for = |app: &App| {
                 let used = ctx.used_here(app, &removed);
-                row(&ctx, app, &used, s.narrow, &connect, &open_app)
+                // Signed out, with a taf's own connection to sign in again, or not known yet.
+                let out = app.needs_reconnect()
+                    && (!ctx.read.get()
+                        || tafs_core::sign_in_again::signed_out(
+                            app,
+                            &ctx.grants.borrow(),
+                            &removed,
+                        ));
+                // Then its button opens its connections, as its row does.
+                let connect: Rc<dyn Fn(App, gtk::Widget)> = if out {
+                    let open_app = open_app.clone();
+                    Rc::new(move |app, _| open_app(app))
+                } else {
+                    connect.clone()
+                };
+                row(&ctx, app, &used, s.narrow, out, &connect, &open_app)
             };
             // Browsers, first (the Mac's Browsers, design/connect-apps-mockup): where the account's
             // tafs browse, the two ways in tafs cloud's words, and the sites a cloud browser
@@ -1177,6 +1218,7 @@ fn row(
     app: &App,
     used_here: &[String],
     narrow: bool,
+    out: bool,
     connect: &Rc<dyn Fn(App, gtk::Widget)>,
     open_app: &Rc<dyn Fn(App)>,
 ) -> gtk::Widget {
@@ -1217,7 +1259,7 @@ fn row(
         s.set_ellipsize(gtk::pango::EllipsizeMode::End);
         name.append(&s);
     }
-    let end = trailing(ctx, app, connect);
+    let end = trailing(ctx, app, out, connect);
     let chevron = opens.then(|| {
         let c = symbol("go-next-symbolic", 13);
         c.add_css_class("tafs-dim");
@@ -1334,7 +1376,12 @@ fn row(
 /// `trailing`: a ✓ for a connected app; else Connect (or Sign in again, or Ask Coach where no taf
 /// needs it) as wide as its words, off while no taf can have it;
 /// nothing for an app not set up yet.
-fn trailing(ctx: &Ctx, app: &App, connect: &Rc<dyn Fn(App, gtk::Widget)>) -> Option<gtk::Widget> {
+fn trailing(
+    ctx: &Ctx,
+    app: &App,
+    out: bool,
+    connect: &Rc<dyn Fn(App, gtk::Widget)>,
+) -> Option<gtk::Widget> {
     let w = &ctx.w;
     if app.needs_setup() {
         None
@@ -1348,7 +1395,7 @@ fn trailing(ctx: &Ctx, app: &App, connect: &Rc<dyn Fn(App, gtk::Widget)>) -> Opt
     } else {
         let route = route(ctx, app);
         let label = w
-            .line(if route == ConnectFor::AskCoach {
+            .line(if route == ConnectFor::AskCoach && !out {
                 "coach.ask"
             } else if app.needs_reconnect() {
                 "connect.sign_in_again"
@@ -1360,7 +1407,7 @@ fn trailing(ctx: &Ctx, app: &App, connect: &Rc<dyn Fn(App, gtk::Widget)>) -> Opt
         b.set_hexpand(false);
         b.add_css_class("compact");
         b.set_valign(gtk::Align::Center);
-        b.set_sensitive(route != ConnectFor::NoTaf);
+        b.set_sensitive(out || route != ConnectFor::NoTaf);
         let (connect, app) = (connect.clone(), app.clone());
         b.connect_clicked(move |b| connect(app.clone(), b.clone().upcast()));
         Some(b.upcast())
@@ -1379,6 +1426,30 @@ mod watch_tests {
             .next()
             .unwrap_or_default()
             .to_string()
+    }
+
+    /// Attack: "Sign in again", from the brief, from Needs you or from here, ends on a page with nothing on it, or starts a second
+    /// connection beside the one that's out.
+    #[test]
+    fn sign_in_again_ends_on_the_apps_own_connections() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (brief, needs) = (code(&src.join("brief.rs")), code(&src.join("needs_you.rs")));
+        for (file, code) in [("brief", &brief), ("needs you", &needs)] {
+            let at = code.find("crate::connect::open_at(").expect(file);
+            let next = code[at..].find("Selection::ConnectApps)").expect(file);
+            assert!(next < 120, "{file}: the place, then the page");
+        }
+        let page = code(&src.join("connect.rs"));
+        // Taken as the page opens, so it's never kept for another day; and used once both are read.
+        assert_eq!(
+            page.matches("WANTED.with(|w| w.borrow_mut().take())")
+                .count(),
+            1
+        );
+        let used = page.find("wanted.borrow_mut().take()").unwrap();
+        assert!(page[..used].ends_with("if ctx.read.get() {\n                let app = "));
+        assert!(page.contains("let connect: Rc<dyn Fn(App, gtk::Widget)> = if out {"));
+        assert!(tafs_core::ran_out::HOME_CAN.contains("reconnect"));
     }
 
     /// Watch the run sits on each saved sign-in, beside Sign in again, and says what Sign in again

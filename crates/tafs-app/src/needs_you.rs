@@ -78,6 +78,10 @@ pub fn page(
     for need in &n.sign_ins {
         column.append(&sign_in_card(&w, need, aside.clone()));
     }
+    // An app that signed a taf out: its button opens that very connection.
+    for out in &n.reconnects {
+        column.append(&sign_in_again_card(out, open.clone()));
+    }
     // What a taf handed the person in planque's hosted browser: held sends, then "Your turn" steps.
     let hands = Rc::new((n.your_turns.clone(), n.held_sends.clone()));
     for send in &n.held_sends {
@@ -814,6 +818,28 @@ fn decline_hand(
             (source.refresh)();
         }
     });
+}
+
+/// An app that signed a taf out, every word tafs cloud's: its title and line, and its button, which opens the app's connections in Connect
+/// apps, where that taf's own is signed in again.
+fn sign_in_again_card(
+    out: &tafs_core::sign_in_again::SignInAgain,
+    open: Rc<dyn Fn(tafs_core::sidebar::Selection)>,
+) -> gtk::Box {
+    let p = panel(false);
+    p.add_css_class("amber-edge");
+    p.set_widget_name(&format!("needs-you.sign-in-again.{}", out.id));
+    p.append(&text(&out.title, 15, 600, &["tafs-ink"]));
+    p.append(&text(&out.line, 14, 400, &["tafs-soft"]));
+    let b = crate::widgets::primary(&out.sign_in);
+    b.set_widget_name(&format!("needs-you.sign-in-again.open.{}", out.id));
+    let place = out.place.clone();
+    b.connect_clicked(move |_| {
+        crate::connect::open_at(place.clone());
+        open(tafs_core::sidebar::Selection::ConnectApps);
+    });
+    p.append(&b);
+    p
 }
 
 /// `SignInNeedCard`: a saved sign-in a taf needs the person for, every word tafs cloud's, on a panel
