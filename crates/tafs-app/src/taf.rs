@@ -2196,9 +2196,9 @@ mod tests {
         // Its end is out of sight: one page, however long it stands there.
         wait(1_500);
         assert_eq!(pages(), 1);
-        // Scrolled to its end, the next one, and no more: also where the scroll comes a frame after another, whose look is under way.
+        // Scrolled to its end, the next one, and no more: also where the scroll comes in the very frame that a look begun before it
+        // is made in, which sees the list as it was. So its frames are heard before that look's.
         let a = scroller.vadjustment();
-        a.set_value(10.0);
         let (seen, to) = (Cell::new(0), a.clone());
         scroller.add_tick_callback(move |_, _| {
             seen.set(seen.get() + 1);
@@ -2208,6 +2208,7 @@ mod tests {
             to.set_value(to.upper());
             gtk::glib::ControlFlow::Break
         });
+        a.set_value(10.0);
         let begun = std::time::Instant::now();
         while pages() < 2 {
             assert!(
