@@ -3,6 +3,14 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.51
+
+- **Sign in again goes to the connection that's out.** Home is asked for its `reconnects` and Needs you draws them; from there, from the brief and from Connect apps the button opens that app's connections, found by the connection's own id. The brief's opened a page with no such row, and Connect apps' asked for a new connection.
+- **A call that was answered on another device leaves the taf's page,** beside the chat and over the activity. The page was drawn again only as the taf's Cards changed.
+- **Coach's side panel goes by the server's own mark that a request ended:** it waits for nobody and isn't a failure, and where a newer one took its place it leaves the plan and the tools. An answered question is ticked, the taf's Card goes by its title, and a tool by its own, never by its name inside. Where nothing took its place, the server's own button asks for it anew.
+- **Where on the phone a thing is done, in place of "Approve on your phone instead".** That button asked nothing and only put its words away, on four pages.
+- **Its work says the next run once one is over,** as Runs does: it was read once, as the page opened. And a taf that never ran offers no list of its runs.
+
 ## v1.2.50
 
 v1.2.49 was signed and not published: its lines are in this version's notes.
