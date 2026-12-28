@@ -3,11 +3,22 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.50
+
+v1.2.49 was signed and not published: its lines are in this version's notes.
+
+- **The app no longer closes as Activity opens on a taf that did a lot.** With more calls than a page of them, the list asked for its next page while it was drawing the first; both hold the same state, and the app aborted, with no word. So in every version since the first with a taf's page.
+- **The next page of Activity is read once the list's end is in sight** (`widgets::when_in_sight`). It was to be read as the end was drawn, which is at once: a taf with a year of calls would have read them all.
+- **A filter pressed while Activity reads a page shows its own calls.** The page under way was the last filter's, and it came in under the new one's mark. And Try again asks for the page that failed.
+- **A chat behind another tab of the page isn't read, and it's read at once as it's come back to.** v1.2.49 said so and asked only whether the window was seen.
+- **"Working on it" under a taf's runs goes as the run ends,** at the next read of Home. It stayed until the page was left.
+- **The list of tafs stays where it was scrolled to.** Each read of Home, about once a minute, put it back at its top.
+
 ## v1.2.49
 
 - **An open chat of a taf shows what its taf did by itself.** A list that came at its hour, or after Run now, stayed out of the chat that stood open until it was opened again: nothing was owed there and no held call had moved, so nothing read it. Home's own read, each minute or so, says when the taf's newest run began, and a chat reads its thread once that has moved.
 - **And it's read every five minutes, ±20%, though nothing is awaited** (`follow::QUIET`, as Windows'), counted from its last read, whatever made it, and only while the window is seen.
-- **Coming back to a chat reads it once, whatever it owed,** from another tab of the page too.
+- **Coming back to a chat reads it once, whatever it owed,** as its window is seen again.
 - **Runs says when a taf runs next at each read of Home.** Its line was drawn once, as the page opened, and went on naming an hour that had passed.
 - **The arrow that sends, and the one that stops, show that the keyboard is on them,** in both chats.
 

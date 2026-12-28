@@ -1,7 +1,7 @@
 //! The window once signed in, or in the sample: the iPad's one sidebar for the whole app
 //! (`HomeSplitView` with `tab` set, an iPad's full width) and the chosen screen beside it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -856,6 +856,7 @@ pub fn build(
             crate::widgets::Reading,
         )>;
         let going_back: Rc<RefCell<GoingBack>> = Rc::default();
+        let side_down: Rc<Cell<Option<f64>>> = Rc::default();
         let (side, list_now, icon_now, unreachable, screens) = (
             side.clone(),
             list_now.clone(),
@@ -878,6 +879,11 @@ pub fn build(
             let focused = old_side.root().and_then(|r| r.focus()).is_some_and(|f| {
                 f.is_ancestor(&old_side) || &f == old_side.upcast_ref::<gtk::Widget>()
             });
+            // Where the list of tafs was scrolled to: it jumped to its top at each read of Home, under the person's hand.
+            // Drawn twice in a row, where it was at the first: the second one hasn't come to its place yet.
+            let down = side_down
+                .take()
+                .or_else(|| scroller_in(old_side.upcast_ref()).map(|s| s.vadjustment().value()));
             rows.borrow_mut().clear();
             finishes.borrow_mut().clear();
             let foot = self::sidebar(
@@ -890,6 +896,13 @@ pub fn build(
             );
             screens.remove(&*side.borrow());
             screens.prepend(&foot.pane);
+            if let (Some(s), Some(down)) = (scroller_in(foot.pane.upcast_ref()), down) {
+                side_down.set(Some(down));
+                let there = side_down.clone();
+                crate::widgets::read_on(&s, crate::widgets::Reading::down(down), move || {
+                    there.set(None)
+                });
+            }
             if let Some(line) = line {
                 line.unparent();
                 foot.unreachable.append(&line);

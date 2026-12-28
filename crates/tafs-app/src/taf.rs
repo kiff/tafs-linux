@@ -1,7 +1,7 @@
 //! A taf's page beside the sidebar (`TafDetailView`): its head, its tabs, its Card bar, and its
 //! Activity (the sample's, `activity(_:)`; a tafs cloud taf's own list comes with its read).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -336,6 +336,9 @@ pub fn page(
     let body = gtk::Box::new(gtk::Orientation::Vertical, 16);
     // Runs' own line, when it runs next: said anew at each read of Home.
     let next_run = gtk::glib::WeakRef::<gtk::Label>::new();
+    // And its runs, read again as one begins, and while one is under way: "Working on it" stayed after it had ended.
+    type RunsAgain = Rc<RefCell<Option<Rc<dyn Fn(bool)>>>>;
+    let runs_again: RunsAgain = Rc::default();
     body.set_margin_top(4);
     body.set_margin_bottom(12);
     // Activity as the record: its Cases and Unknown senders sections, as tafs cloud serves them,
@@ -440,7 +443,11 @@ pub fn page(
             ));
             // Its runs: when it runs next and Run now, then the runs tafs cloud kept, read again
             // once Run now started one.
-            let (kept, reload) = crate::runs_panel::retained_runs(
+            let crate::runs_panel::Kept {
+                list: kept,
+                reload,
+                under_way,
+            } = crate::runs_panel::retained_runs(
                 w.clone(),
                 id.clone(),
                 t.runs.clone(),
@@ -448,6 +455,18 @@ pub fn page(
                 tafs_core::runs::offers_ask_coach(t.sample, t.may_use_coach, t.manages)
                     .then(|| open_coach.clone()),
             );
+            {
+                // Weakly: the list holds what reads it.
+                let (reload, shown) = (Rc::downgrade(&reload), kept.downgrade());
+                *runs_again.borrow_mut() = Some(Rc::new(move |moved: bool| {
+                    let on_screen = shown.upgrade().is_some_and(|k| k.is_mapped());
+                    if on_screen && (moved || under_way.get()) {
+                        if let Some(reload) = reload.upgrade() {
+                            reload();
+                        }
+                    }
+                }));
+            }
             if let Some(line) = &t.runs_line {
                 if !matches!(t.runs, crate::runs_panel::RunsSource::None) {
                     let (panel, next) = crate::runs_panel::runs_panel(
@@ -811,6 +830,7 @@ pub fn page(
     {
         let (w, side_scroller, card_tab) =
             (w.clone(), side_scroller.downgrade(), card_tab.downgrade());
+        let last_run = Cell::new(t.held_reread.as_ref().and_then(|r| r.last_run));
         let again: Rc<dyn Fn(&TafPage)> = Rc::new(move |t| {
             let (Some(scroller), Some(tab)) = (side_scroller.upgrade(), card_tab.upgrade()) else {
                 return;
@@ -818,6 +838,12 @@ pub fn page(
             // When it runs next, under Runs: it stayed at the hour that had just passed until the page was opened again.
             if let (Some(next), Some((line, _))) = (next_run.upgrade(), &t.runs_line) {
                 next.set_text(line);
+            }
+            let ran = t.held_reread.as_ref().and_then(|r| r.last_run);
+            let moved = last_run.replace(ran) != ran;
+            let runs = runs_again.borrow().clone();
+            if let Some(runs) = runs {
+                runs(moved);
             }
             // As they were, nothing is drawn again: a Card somebody is reading doesn't move.
             if *cards.borrow() == t.cards {
@@ -1680,6 +1706,8 @@ fn cloud_activity(
         generation: u64,
         pages: Vec<ActivityPage>,
         error: Option<String>,
+        /// Whether that read was for the next page: Try again asks for the same.
+        error_more: bool,
         loading: bool,
     }
     let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
@@ -1689,6 +1717,7 @@ fn cloud_activity(
         generation: 0,
         pages: vec![],
         error: None,
+        error_more: false,
         loading: false,
     }));
     let draw: Rc<RefCell<Option<Redraw>>> = Rc::new(RefCell::new(None));
@@ -1774,7 +1803,7 @@ fn cloud_activity(
                             }
                             s.pages.push(page);
                         }
-                        Err(e) => s.error = Some(e),
+                        Err(e) => (s.error, s.error_more) = (Some(e), more),
                     }
                 }
                 redraw();
@@ -1832,7 +1861,14 @@ fn cloud_activity(
                 }
                 let (state, load, redraw) = (state.clone(), load.clone(), redraw.clone());
                 b.connect_clicked(move |_| {
-                    state.borrow_mut().filter = choice.id.clone();
+                    {
+                        let mut s = state.borrow_mut();
+                        s.filter = choice.id.clone();
+                        // A read under way is for the last filter: it's dropped, and this one read. It was kept, and stood under
+                        // this one's mark, with the last one's cursor for the page after it.
+                        s.generation += 1;
+                        s.loading = false;
+                    }
                     redraw();
                     load(false);
                 });
@@ -1859,17 +1895,19 @@ fn cloud_activity(
                     root.append(&text(&e, 15, 400, &["tafs-no"]));
                     let b =
                         crate::widgets::outline(&w.line("common.try_again").unwrap_or_default());
-                    let (load, more) = (load.clone(), !s.pages.is_empty());
+                    let (load, more) = (load.clone(), s.error_more);
                     b.connect_clicked(move |_| load(more));
                     root.append(&b);
                 }
                 Foot::More(_) => {
-                    // The next page loads once the spinner comes into view.
+                    // The next page loads once the spinner comes into view, and never now, while `state` is held.
                     let spinner = gtk::Spinner::new();
                     spinner.start();
                     let load = load.clone();
-                    spinner.connect_map(move |_| load(true));
-                    root.append(&spinner);
+                    let end = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                    end.append(&spinner);
+                    crate::widgets::when_in_sight(&end, move || load(true));
+                    root.append(&end);
                 }
                 _ if s.loading => {
                     let spinner = gtk::Spinner::new();
@@ -2061,4 +2099,133 @@ pub fn source_row(e: &tafs_core::activity::ActivityEntry) -> gtk::Box {
         e.title, e.detail, e.time
     ))]);
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: a filter pressed while the next page is read: the last filter's page came in under the new one's mark.
+    #[test]
+    fn a_filter_drops_the_read_that_was_for_the_last_one() {
+        let code = include_str!("taf.rs");
+        let press = &code[code.find("s.filter = choice.id.clone();").unwrap()..];
+        let press = &press[..press.find("filters.append(&b);").unwrap()];
+        let at = |what: &str| press.find(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("s.generation += 1;") < at("load(false);"));
+        assert!(at("s.loading = false;") < at("load(false);"));
+        // And Try again asks for what failed: with the last filter's pages still there, it asked for a page after them.
+        assert!(code.contains("let (load, more) = (load.clone(), s.error_more);"));
+    }
+
+    /// Attack: a taf with more calls than a page of them. Its Activity asked for the next page as it was drawing the first, and the
+    /// whole app closed; and with that alone mended it would have read every page there is, one after the other, unseen.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_busy_tafs_activity_reads_its_next_page_as_its_end_is_seen() {
+        let wait = |ms: u64| {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            while std::time::Instant::now() < until {
+                gtk::glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        // The contract's own page, its call thirty times, with another page behind it, always.
+        let mut v: serde_json::Value =
+            serde_json::from_str(include_str!("../../../shared/contracts/taf-activity.json"))
+                .unwrap();
+        let entry = v["answer"]["entries"][0].clone();
+        let many: Vec<_> = (0..30).map(|_| entry.clone()).collect();
+        v["answer"]["entries"] = many.clone().into();
+        v["answer"]["groups"][0]["entries"] = many.into();
+        v["answer"]["next_cursor"] = "more".into();
+        let file = std::env::temp_dir().join(format!("tafs-busy-{}.json", std::process::id()));
+        std::fs::write(&file, v.to_string()).unwrap();
+        let w = Rc::new(WordBook::load(&WordBook::default_root(), "en").unwrap());
+        let rows = Rc::new(RowOpens {
+            taf: "t".into(),
+            name: "Busy".into(),
+            shows_halt: None,
+            reread: RefCell::new(None),
+            manages: true,
+            may_use_coach: true,
+            coach: Rc::new(|| {}),
+            connect: Rc::new(|| {}),
+            receipt: None,
+        });
+        let units = Units {
+            w: w.clone(),
+            home: vec![],
+            discuss: false,
+            into: gtk::Box::new(gtk::Orientation::Vertical, 0),
+        };
+        let (list, _) = cloud_activity(
+            w,
+            "t".into(),
+            ActivitySource::File(file.clone()),
+            units,
+            rows,
+        );
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_child(Some(&list));
+        let window = gtk::Window::new();
+        window.set_default_size(500, 400);
+        window.set_child(Some(&scroller));
+        window.present();
+        // Each page has its own heading: how many were read.
+        let pages = || {
+            let (mut n, mut c) = (0, list.first_child());
+            while let Some(child) = c {
+                n += i32::from(child.is::<gtk::Label>());
+                c = child.next_sibling();
+            }
+            n
+        };
+        let begun = std::time::Instant::now();
+        while pages() < 1 {
+            assert!(begun.elapsed().as_secs() < 20, "no page was drawn");
+            wait(10);
+        }
+        // Laid out first, which a slow computer does when it can: scrolled before that, its first look would find the end in sight.
+        let end = || list.last_child().unwrap();
+        let turns = |w: gtk::Widget| w.first_child().is_some_and(|c| c.is::<gtk::Spinner>());
+        while !(turns(end()) && end().height() > 0) {
+            assert!(begun.elapsed().as_secs() < 40, "it was never laid out");
+            wait(10);
+        }
+        // Its end is out of sight: one page, however long it stands there.
+        wait(1_500);
+        assert_eq!(pages(), 1);
+        // Scrolled to its end, the next one, and no more: also where the scroll comes in the very frame that a look begun before it
+        // is made in, which sees the list as it was. So its frames are heard before that look's.
+        let a = scroller.vadjustment();
+        let (seen, to) = (Cell::new(0), a.clone());
+        scroller.add_tick_callback(move |_, _| {
+            seen.set(seen.get() + 1);
+            if seen.get() < 2 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            to.set_value(to.upper());
+            gtk::glib::ControlFlow::Break
+        });
+        a.set_value(10.0);
+        let begun = std::time::Instant::now();
+        while pages() < 2 {
+            assert!(
+                begun.elapsed().as_secs() < 20,
+                "the next page never came: at {} of {}, {} in view, its end {:?}",
+                a.value(),
+                a.upper(),
+                a.page_size(),
+                end()
+                    .compute_point(&scroller, &gtk::graphene::Point::new(0.0, 0.0))
+                    .map(|p| p.y())
+            );
+            wait(10);
+        }
+        wait(1_500);
+        assert_eq!(pages(), 2);
+        window.close();
+        let _ = std::fs::remove_file(file);
+    }
 }

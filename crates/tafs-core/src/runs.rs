@@ -137,6 +137,15 @@ pub struct RunsPage {
     pub skipped: Vec<Skipped>,
 }
 
+impl RunsPage {
+    /// Whether a run on it was still at work as it was read: its line changes by itself.
+    pub fn under_way(&self) -> bool {
+        self.requests
+            .iter()
+            .any(|r| matches!(r.state.as_str(), "working" | "retrying"))
+    }
+}
+
 pub fn read_page(body: &[u8]) -> Option<RunsPage> {
     let v: Value = serde_json::from_slice(body).ok()?;
     let o = v.as_object()?;
@@ -245,6 +254,32 @@ pub fn next_line(w: &WordBook, h: &HomeTaf) -> Result<(String, bool), WordsError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_says_whether_a_run_on_it_is_still_at_work() {
+        let page = |states: &[&str]| {
+            let requests: Vec<_> = states
+                .iter()
+                .enumerate()
+                .map(|(n, s)| {
+                    serde_json::json!({"id": format!("r{n}"), "at": "2026-12-28T12:09:47Z", "state": s, "line": "x"})
+                })
+                .collect();
+            let body =
+                serde_json::json!({"requests": requests, "title": "Its runs", "more_title": ""});
+            read_page(body.to_string().as_bytes()).unwrap()
+        };
+        assert!(page(&["working", "done"]).under_way());
+        assert!(page(&["done", "retrying"]).under_way());
+        // Over, or its person's turn: nothing moves by itself.
+        for over in [
+            &["done", "failed", "stopped"][..],
+            &["needs_you", "waiting"],
+            &[],
+        ] {
+            assert!(!page(over).under_way(), "{over:?}");
+        }
+    }
 
     #[test]
     fn a_runs_ask_coach_is_for_whoever_may_use_coach_and_manages_the_taf() {

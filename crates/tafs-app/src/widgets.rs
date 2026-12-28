@@ -413,6 +413,89 @@ pub fn read_when_shown<W: IsA<gtk::Widget>>(widget: &W, read: impl Fn() + 'stati
     widget.connect_map(move |_| read());
 }
 
+/// Once `widget`, which stands at a list's end, comes into sight in what scrolls around it, `read`: the next page, and no page that
+/// nobody scrolled to. Never as it's mapped: a list maps its rows while it's drawn, holding what `read` asks for.
+///
+/// `widget` stands still. A spinner's own corner turns with it, hundreds of pixels up and down where it's as wide as the list, so the
+/// end stood out of sight at the bottom of the list, and its wheel turned for good: it goes in a box, and the box is watched.
+pub fn when_in_sight<W: IsA<gtk::Widget>>(widget: &W, read: impl Fn() + 'static) {
+    debug_assert!(
+        !widget.is::<gtk::Spinner>(),
+        "a spinner turns: watch the box it's in"
+    );
+    type Watch = Option<(gtk::Adjustment, Vec<gtk::glib::SignalHandlerId>)>;
+    let watch: std::rc::Rc<std::cell::RefCell<Watch>> = Default::default();
+    let let_go = {
+        let watch = watch.clone();
+        move || {
+            let held = watch.borrow_mut().take();
+            if let Some((a, ids)) = held {
+                ids.into_iter().for_each(|id| a.disconnect(id));
+            }
+        }
+    };
+    let look: std::rc::Rc<dyn Fn()> = {
+        let (at, let_go) = (widget.as_ref().downgrade(), let_go.clone());
+        let done = std::cell::Cell::new(false);
+        std::rc::Rc::new(move || {
+            let Some(w) = at.upgrade().filter(|w| w.is_mapped() && w.height() > 0) else {
+                return;
+            };
+            let seen = scroller_of(&w)
+                .is_none_or(|s| top_in(&w, &s).is_some_and(|top| top < f64::from(s.height())));
+            if seen && !done.replace(true) {
+                let_go();
+                read();
+            }
+        })
+    };
+    // Each look comes with a frame, and not when there's nothing else to do: on a slow computer the wheel that turns there leaves no
+    // such moment. The second frame after the last change, since the first is drawn before what changed is laid out; a look that's
+    // under way already would see the list as it was before it.
+    let soon = {
+        let at = widget.as_ref().downgrade();
+        let (waits, frames) = (
+            std::rc::Rc::new(std::cell::Cell::new(false)),
+            std::rc::Rc::new(std::cell::Cell::new(0)),
+        );
+        move || {
+            frames.set(0);
+            let Some(w) = at.upgrade().filter(|_| !waits.replace(true)) else {
+                return;
+            };
+            let (look, waits, frames) = (look.clone(), waits.clone(), frames.clone());
+            w.add_tick_callback(move |w, _| {
+                frames.set(frames.get() + 1);
+                if frames.get() < 2 || (w.is_mapped() && w.height() <= 0) {
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                waits.set(false);
+                look();
+                gtk::glib::ControlFlow::Break
+            });
+        }
+    };
+    widget.connect_unmap(move |_| let_go());
+    widget.connect_map(move |w| {
+        if let Some(s) = scroller_of(w.as_ref()) {
+            let a = s.vadjustment();
+            let (moved, grown) = (soon.clone(), soon.clone());
+            let ids = vec![
+                a.connect_value_changed(move |_| moved()),
+                a.connect_changed(move |_| grown()),
+            ];
+            *watch.borrow_mut() = Some((a, ids));
+        }
+        // And once as it stands, though nothing scrolls or grows.
+        soon();
+    });
+}
+
+fn scroller_of(w: &gtk::Widget) -> Option<gtk::ScrolledWindow> {
+    w.ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast()
+}
+
 /// Each time the app's window comes back to the front while `widget` is on screen, `again`:
 /// a step taken in the browser shows once the person is back. Held only while `widget` is
 /// mapped, so `again` should hold `widget` weakly.
@@ -572,6 +655,13 @@ pub struct Reading {
     card: Option<(String, f64)>,
 }
 
+impl Reading {
+    /// So far down, whatever stands there.
+    pub fn down(down: f64) -> Reading {
+        Reading { down, card: None }
+    }
+}
+
 /// Each widget under `root` that was given a name, the outer before the inner.
 fn named_under(root: &gtk::Widget, each: &mut impl FnMut(&gtk::Widget) -> bool) -> bool {
     let mut child = root.first_child();
@@ -664,18 +754,22 @@ pub fn read_on(scroller: &gtk::ScrolledWindow, at: Reading, done: impl Fn() + 's
     }
     // Counted from its first layout, however long that took.
     let laid = std::cell::Cell::new(None::<std::time::Instant>);
+    // Or it's all in view now, and never has anything to scroll: told by the frames that show it so. A clock would run on while a
+    // slow computer hasn't drawn the page yet.
+    let flat = std::cell::Cell::new(0u32);
     let (put, still) = (std::cell::Cell::new(None::<f64>), std::cell::Cell::new(0));
     scroller.add_tick_callback(move |scroller, _| {
         let a = scroller.vadjustment();
         let since = laid.get().map(|at| at.elapsed()).unwrap_or_default();
         let settled = still.get() > 10 && since > SETTLES;
-        if theirs.get() || settled || since > HELD {
+        if theirs.get() || settled || since > HELD || flat.get() > FLAT {
             done();
             return gtk::glib::ControlFlow::Break;
         }
         // Not laid out yet: there's nothing to scroll.
         let room = a.upper() - a.page_size();
         if a.page_size() <= 0.0 || room <= 0.0 {
+            flat.set(flat.get() + u32::from(a.page_size() > 0.0));
             return gtk::glib::ControlFlow::Continue;
         }
         laid.set(laid.get().or_else(|| Some(std::time::Instant::now())));
@@ -704,6 +798,9 @@ pub fn read_on(scroller: &gtk::ScrolledWindow, at: Reading, done: impl Fn() + 's
 
 /// The longest it's held there, for a page that never comes to rest.
 const HELD: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The frames after which a page with nothing to scroll is taken as one that's all in view.
+const FLAT: u32 = 300;
 
 /// How long a page drawn anew is held at its reader's place at least: the shell takes the page before it away after 300 ms, and what
 /// stands above can come to its height a moment later.
@@ -1357,6 +1454,34 @@ mod window_bar_tests {
     }
 
     /// Attack: "Details" shuts by itself while somebody reads what they're about to sign, since the chat was read again.
+    /// Attack: the list was scrolled down, and is drawn again with so little in it that all of it's in view: its place was waited
+    /// for at every frame, for good.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn a_place_that_isnt_there_any_more_isnt_waited_for() {
+        use gtk::prelude::*;
+        let short = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        short.set_size_request(200, 100);
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_child(Some(&short));
+        let window = gtk::Window::new();
+        window.set_default_size(300, 400);
+        window.set_child(Some(&scroller));
+        window.present();
+        let done = std::rc::Rc::new(std::cell::Cell::new(false));
+        let there = done.clone();
+        super::read_on(&scroller, super::Reading::down(500.0), move || {
+            there.set(true)
+        });
+        let begun = std::time::Instant::now();
+        while !done.get() {
+            assert!(begun.elapsed().as_secs() < 30, "it never ended");
+            gtk::glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        window.close();
+    }
+
     #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
     #[gtk::test]
     fn a_fold_stands_as_it_was_left_when_its_card_is_drawn_again() {
