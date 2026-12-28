@@ -2392,7 +2392,7 @@ impl Page {
     fn result_card(self: &Rc<Self>, r: &tafs_core::taf_result::ResultLines) -> gtk::Widget {
         use tafs_core::taf_result::CardBody;
         let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        v.set_widget_name(&format!("taf-chat.{}", r.id));
+        crate::widgets::own_card(&v, &format!("taf-chat.{}", r.id));
         v.append(&text(&r.from, 12, 400, &["tafs-dim"]));
         let p = panel(false);
         p.set_accessible_role(gtk::AccessibleRole::Group);
@@ -2557,7 +2557,7 @@ impl Page {
         taken: bool,
     ) -> gtk::Widget {
         let p = panel(false);
-        p.set_widget_name(&format!("taf-chat.loop.{id}"));
+        crate::widgets::own_card(&p, &format!("taf-chat.loop.{id}"));
         if !title.is_empty() {
             p.append(&text(title, 15, 600, &["tafs-ink"]));
         }
@@ -2603,7 +2603,7 @@ impl Page {
     ) -> gtk::Widget {
         let p = panel(false);
         p.add_css_class("amber-edge");
-        p.set_widget_name(&format!("taf-chat.question.{id}"));
+        crate::widgets::own_card(&p, &format!("taf-chat.question.{id}"));
         if !title.is_empty() {
             p.append(&text(title, 15, 600, &["tafs-ink"]));
         }
@@ -2974,10 +2974,15 @@ impl Page {
         let before = self.drawn.borrow().as_ref().map(|d| d.lines.len());
         self.jump.hold();
         self.jump.begin();
+        let held = crate::widgets::let_go(&self.column);
         while let Some(child) = self.column.first_child() {
             self.column.remove(&child);
         }
         self.draw_lines(&lines);
+        // The keyboard stays where it was, on what stands there now.
+        if let Some(held) = held {
+            crate::widgets::back_to(&self.column, &held);
+        }
         // The held call waiting for the owner (`chatWaiting`): the taf's latest, where the
         // thread shows it, and whether it's among its last few items.
         let waiting = self
@@ -3145,7 +3150,7 @@ impl Page {
                 Line::Held(key) => match self.held.borrow().iter().find(|h| &h.record == key) {
                     Some(card) => {
                         let c = crate::needs_you::held_card(&self.w, card, None);
-                        c.set_widget_name(&format!("held.{key}"));
+                        crate::widgets::own_card(&c, &format!("held.{key}"));
                         c.upcast()
                     }
                     None => {
@@ -3176,7 +3181,7 @@ impl Page {
                             false,
                             &self.column,
                         );
-                        card.set_widget_name(&format!("knock.{}", k.id));
+                        crate::widgets::own_card(&card, &format!("knock.{}", k.id));
                         card.upcast()
                     }
                     None => continue,

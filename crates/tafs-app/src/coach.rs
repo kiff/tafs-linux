@@ -3609,11 +3609,8 @@ impl Page {
             (Some(b), Some(n)) if n > b
         );
         // The keyboard stays where it was, on what stands there now.
-        if let Some(again) = held
-            .filter(|n| !n.is_empty())
-            .and_then(|n| named(self.column.upcast_ref(), &n))
-        {
-            again.grab_focus();
+        if let Some(held) = held {
+            crate::widgets::back_to(&self.column, &held);
         }
         // What the pin can hold, in the thread's order (`pinNext`, `pinned`).
         let candidates = match &now.lines {
@@ -4152,7 +4149,7 @@ fn draw_thread(page: &Rc<Page>, lines: &CoachLines, drawn: &Drawn) {
             }
             Line::Card { card_ref, card } => {
                 let c = card_view(page, card_ref, card);
-                c.set_widget_name(&format!("card.{card_ref}"));
+                crate::widgets::own_card(&c, &format!("card.{card_ref}"));
                 c
             }
             Line::Drive {
@@ -6062,7 +6059,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
     p.append(&h);
     let send_button = primary(send);
     send_button.set_hexpand(false);
-    send_button.set_widget_name(&format!("send.{card_ref}"));
+    crate::widgets::keeps_the_keyboard(&send_button, "questions.send");
     send_button.set_sensitive(!busy && selection.send(asked).is_some());
     // Typing in an own answer changes its count and Send at once, with no redraw.
     let typed: Rc<dyn Fn()> = {
@@ -6128,7 +6125,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             b.set_child(Some(&inner));
             // The chat is drawn again at each choice: by its name the keyboard stays on it.
             let what = value.as_deref().unwrap_or("own");
-            b.set_widget_name(&format!("choice.{card_ref}.{}.{what}", q.id));
+            crate::widgets::keeps_the_keyboard(&b, &format!("choice.{}.{what}", q.id));
             b.set_sensitive(!busy);
             b.set_halign(gtk::Align::Start);
             b.update_state(&[gtk::accessible::State::Pressed(if on {
@@ -6240,7 +6237,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
     crate::widgets::in_row(&row, &send_button);
     let chat = gtk::Button::new();
     chat.add_css_class("tafs-coach-link");
-    chat.set_widget_name(&format!("chat.{card_ref}"));
+    crate::widgets::keeps_the_keyboard(&chat, "questions.chat-about");
     let ch = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let bubble = symbol("tafs-bubble-symbolic", 15);
     bubble.set_accessible_role(gtk::AccessibleRole::Presentation);
@@ -7057,42 +7054,114 @@ mod tests {
         assert!(!card.contains("row.append("));
     }
 
-    /// Attack: Enter on a question's choice draws the chat again, and the keyboard is somewhere else: past the button that sends the
-    /// answers, or on any other button with no name, where a second Enter presses it. Met by hand on v1.2.47.
+    /// Attack: Enter pressed twice. The first says yes on one card, the chat is drawn again, and the second says yes to another
+    /// thing: every card's Approve had one and the same name, and the keyboard was brought back by it. Or Enter on a question's
+    /// choice loses the keyboard, met by hand on v1.2.47.
     #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
     #[gtk::test]
-    fn a_name_is_what_brings_the_keyboard_back_and_a_kind_isnt_one() {
+    fn a_second_enter_never_presses_another_cards_yes_nor_the_same_one_again() {
+        use crate::widgets::{back_to, keeps_the_keyboard, let_go, own_card};
         use gtk::prelude::*;
         let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        let (named, other) = (gtk::Button::new(), gtk::Button::new());
-        named.set_widget_name("choice.c1.q1.yes");
-        column.append(&named);
-        column.append(&other);
         let window = gtk::Window::new();
         window.set_child(Some(&column));
-        assert!(named.grab_focus());
-        let held = crate::widgets::let_go(&column);
-        assert_eq!(held.as_deref(), Some("choice.c1.q1.yes"));
-        assert!(gtk::prelude::RootExt::focus(&window).is_none());
-        // One with no name was held all the same, and has none to be found by.
-        assert!(other.grab_focus());
-        assert_eq!(crate::widgets::let_go(&column).as_deref(), Some(""));
-        assert_eq!(crate::widgets::let_go(&column), None);
-        // Every button of a question's card has its own.
-        let s = include_str!("coach.rs");
-        let card = &s[s.find("fn questions_card(").unwrap()..];
-        let card = &card[..card.find("\n}\n").unwrap()];
-        for name in [
-            "choice.{card_ref}.{}.{what}",
-            "send.{card_ref}",
-            "chat.{card_ref}",
-        ] {
-            assert!(
-                card.contains(&format!("set_widget_name(&format!(\"{name}\"")),
-                "{name}"
-            );
+        window.present();
+        let button = |name: &str| {
+            let b = gtk::Button::with_label(name);
+            b.set_widget_name(name);
+            b
+        };
+        // Two cards that wait, each with its yes by the same name, a button with none, and a question's answers.
+        let draw = |cards: &[&str]| {
+            while let Some(c) = column.first_child() {
+                column.remove(&c);
+            }
+            for name in cards {
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                card.append(&button("approval.on-phone"));
+                card.append(&gtk::Button::with_label("nameless"));
+                let answer = gtk::Button::with_label("answer");
+                keeps_the_keyboard(&answer, "choice.q1.yes");
+                card.append(&answer);
+                own_card(&card, name);
+                column.append(&card);
+            }
+        };
+        let on = |card: usize, button: i32| {
+            let card = column.observe_children().item(card as u32).unwrap();
+            let card = card.downcast::<gtk::Widget>().unwrap();
+            card.observe_children()
+                .item(button as u32)
+                .and_downcast::<gtk::Button>()
+                .unwrap()
+        };
+        let at = || gtk::prelude::RootExt::focus(&window);
+        let name = || at().map(|w| w.widget_name().to_string());
+        for pressed in [0, 1] {
+            // Its yes, or a button with no name: the keyboard is on that card, and on no button.
+            draw(&["card.a", "card.b"]);
+            assert!(on(0, pressed).grab_focus());
+            let held = let_go(&column).unwrap();
+            assert!(at().is_none());
+            draw(&["card.a", "card.b"]);
+            back_to(&column, &held);
+            assert_eq!(name().as_deref(), Some("card.a"));
+            assert!(at().unwrap().downcast_ref::<gtk::Button>().is_none());
+            // Tab goes on to the card's own first button.
+            window.child_focus(gtk::DirectionType::TabForward);
+            assert!(at().unwrap().parent().unwrap().widget_name() == "card.a");
+            // The card is gone after its yes: nowhere, and never on the other one's.
+            assert!(on(0, pressed).grab_focus());
+            let held = let_go(&column).unwrap();
+            draw(&["card.b"]);
+            back_to(&column, &held);
+            assert_eq!(name(), None);
         }
+        // An answer keeps it, on its own card alone.
+        draw(&["card.a", "card.b"]);
+        assert!(on(1, 2).grab_focus());
+        let held = let_go(&column).unwrap();
+        draw(&["card.a", "card.b"]);
+        back_to(&column, &held);
+        assert_eq!(at(), Some(on(1, 2).upcast()));
         window.close();
+    }
+
+    /// The buttons that the keyboard may come back to, each by name, in the whole app: none says yes, buys or deletes. And each
+    /// chat brings it back in this one way.
+    #[test]
+    fn only_an_answers_buttons_keep_the_keyboard() {
+        let mut keep = vec![];
+        for (file, s) in [
+            ("coach", include_str!("coach.rs")),
+            ("taf_chat", include_str!("taf_chat.rs")),
+            ("needs_you", include_str!("needs_you.rs")),
+            ("ask_phone", include_str!("ask_phone.rs")),
+            ("knocks", include_str!("knocks.rs")),
+            ("versions", include_str!("versions.rs")),
+        ] {
+            let s = &s[..s.find("\nmod tests {").unwrap_or(s.len())];
+            let calls = s.split("keeps_the_keyboard(").skip(1);
+            keep.extend(calls.map(|c| {
+                let name = c.split('"').nth(1).unwrap();
+                format!("{file} {name}")
+            }));
+        }
+        assert_eq!(
+            keep,
+            [
+                "coach questions.send",
+                "coach choice.{}.{what}",
+                "coach questions.chat-about"
+            ]
+        );
+        for s in [include_str!("coach.rs"), include_str!("taf_chat.rs")] {
+            let s = &s[..s.find("\nmod tests {").unwrap()];
+            let let_go = s.find("let_go(&self.column)").unwrap();
+            let empties = s.find("column.remove(&child)").unwrap();
+            let back = s.find("back_to(&self.column, &held);").unwrap();
+            assert!(let_go < empties && empties < back);
+        }
     }
 
     /// Attack: Tab stops once at nothing before a row whose first button rests, as Send does until every question has its answer.
