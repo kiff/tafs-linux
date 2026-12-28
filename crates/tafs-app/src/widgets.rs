@@ -775,16 +775,21 @@ pub fn wrap_row(spacing: u32) -> gtk::FlowBox {
     // Filling the row: a row that shrinks to its children misreads its height once they wrap.
     f.set_halign(gtk::Align::Fill);
     f.set_valign(gtk::Align::Start);
-    f.set_can_focus(false);
     f
 }
 
-/// One button more in a row that wraps. The row's own place around it takes no focus, so Tab goes from button to button.
+/// One button more in a row that wraps. The row's own place around it takes no focus, so Tab goes from button to button. The place
+/// rests and hides with its button: GTK asks the place alone where Tab goes next, and would stand still before one that rests.
 pub fn in_row(row: &gtk::FlowBox, b: &impl IsA<gtk::Widget>) {
     row.insert(b, -1);
     if let Some(place) = b.parent() {
         place.set_focusable(false);
         place.add_css_class("tafs-place");
+        for follows in ["sensitive", "visible"] {
+            b.bind_property(follows, &place, follows)
+                .sync_create()
+                .build();
+        }
     }
 }
 

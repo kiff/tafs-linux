@@ -4636,7 +4636,7 @@ fn choice_rows(all: Vec<(gtk::Button, Vec<gtk::Label>)>) -> gtk::Widget {
     if !wide {
         let row = crate::widgets::wrap_row(8);
         for (b, _) in &all {
-            row.insert(b, -1);
+            crate::widgets::in_row(&row, b);
         }
         return row.upcast();
     }
@@ -6232,7 +6232,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             }
         });
     }
-    row.insert(&send_button, -1);
+    crate::widgets::in_row(&row, &send_button);
     let chat = gtk::Button::new();
     chat.add_css_class("tafs-coach-link");
     let ch = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -6251,7 +6251,7 @@ fn questions_card(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
             }
         });
     }
-    row.insert(&chat, -1);
+    crate::widgets::in_row(&row, &chat);
     p.append(&row);
     if let Some(n) = card_note(page, id) {
         p.append(&n);
@@ -7051,11 +7051,90 @@ mod tests {
         assert!(!card.contains("row.append("));
     }
 
+    /// Attack: Tab passes a card's answers by, so nobody without a mouse can say yes or no; or it stands still for good before
+    /// a button that rests.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn tab_goes_from_answer_to_answer_and_out_of_the_row() {
+        use gtk::prelude::*;
+        let button = |s: &str| gtk::Button::with_label(s);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let (before, after) = (button("before"), button("after"));
+        let row = crate::widgets::wrap_row(8);
+        let all = ["yes", "rests", "no", "hidden"].map(button);
+        for b in &all {
+            crate::widgets::in_row(&row, b);
+        }
+        all[1].set_sensitive(false);
+        all[3].set_visible(false);
+        column.append(&before);
+        column.append(&row);
+        column.append(&after);
+        let window = gtk::Window::new();
+        window.set_child(Some(&column));
+        window.present();
+        // Tab goes by where each stands, so the window has to have laid them out.
+        let turn = || {
+            let from = std::time::Instant::now();
+            let there = |b: &gtk::Button| b.width() > 0 || !b.get_visible();
+            while from.elapsed().as_secs() < 5 && !all.iter().all(there) {
+                gtk::glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(all.iter().all(there), "the window never laid them out");
+        };
+        turn();
+        let at = || {
+            let on = gtk::prelude::RootExt::focus(&window);
+            let on = on.and_downcast::<gtk::Button>();
+            on.and_then(|b| b.label()).unwrap_or_default().to_string()
+        };
+        let walk = |to: gtk::DirectionType, steps: usize| -> Vec<String> {
+            (0..steps)
+                .map(|_| {
+                    window.child_focus(to);
+                    at()
+                })
+                .collect()
+        };
+        assert!(before.grab_focus());
+        assert_eq!(
+            walk(gtk::DirectionType::TabForward, 3),
+            ["yes", "no", "after"]
+        );
+        assert_eq!(
+            walk(gtk::DirectionType::TabBackward, 3),
+            ["no", "yes", "before"]
+        );
+        // One that wakes up, or is shown, is met in its turn.
+        all[1].set_sensitive(true);
+        all[3].set_visible(true);
+        turn();
+        assert_eq!(
+            walk(gtk::DirectionType::TabForward, 5),
+            ["yes", "rests", "no", "hidden", "after"]
+        );
+        // A question's choices stand in the same row.
+        let choices = super::choice_rows(
+            ["Blue", "Green"]
+                .map(|s| {
+                    let l = gtk::Label::new(Some(s));
+                    let b = gtk::Button::new();
+                    b.set_child(Some(&l));
+                    (b, vec![l])
+                })
+                .to_vec(),
+        );
+        assert!(choices.can_focus());
+        assert!(choices.first_child().unwrap().has_css_class("tafs-place"));
+        window.destroy();
+    }
+
     /// The other rows of answers, each by the one row that wraps: on a version, a version being tried, in Needs you and in the brief.
     #[test]
     fn every_row_of_answers_is_the_one_that_wraps() {
         for (page, name, rows, buttons) in [
-            (include_str!("versions.rs"), "buttons", 3, 7),
+            (include_str!("versions.rs"), "buttons", 3, 4),
             (include_str!("needs_you.rs"), "row", 5, 8),
             (include_str!("brief.rs"), "row", 1, 2),
         ] {
@@ -7064,6 +7143,14 @@ mod tests {
             assert_eq!(page.matches(&row).count(), rows, "{name}");
             let put = format!("crate::widgets::in_row(&{name}, ");
             assert_eq!(page.matches(&put).count(), buttons, "{name}");
+        }
+        // None is put in past it, a question's choices among them: Tab would stop at the place, or stand still there.
+        for page in [
+            src(),
+            include_str!("versions.rs"),
+            include_str!("needs_you.rs"),
+        ] {
+            assert!(!page.contains("row.insert(") && !page.contains("buttons.insert("));
         }
         let look = include_str!("style.rs");
         assert!(look.contains("flowboxchild.tafs-place { padding: 0;"));

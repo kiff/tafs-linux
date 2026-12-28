@@ -5,7 +5,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.47
 
-- **A row of answers goes on in a second row where it's wider than its card.** On a change's card in Coach's narrow panel the last button, Decline, was cut off in languages of long words, as Hungarian. The rows on the Versions page, on a version being tried, in Needs you and in the brief wrap by the same piece of code; the row's own places take no focus, so Tab still goes from button to button.
+- **A row of answers goes on in a second row where it's wider than its card.** On a change's card in Coach's narrow panel the last button, Decline, was cut off in languages of long words, as Hungarian. The rows on the Versions page, on a version being tried, in Needs you and in the brief wrap by the same piece of code.
+- **Tab goes from button to button in such a row, past one that rests, and out of it.** The row shut the keyboard out of everything in it: since it was first drawn, a question's choices in Coach's chat, and the button that sends them, could be reached with the mouse alone. Each button's place in the row takes no focus, and rests and hides with its button.
 - **A Calendar that's answered with other days says that it couldn't be read, with Try again.** It stood at "Reading the calendar…" with no end. Nobody is known to have met it.
 - The notes of v1.2.46 say "on another device" of a version that was declined elsewhere, as its release does.
 
