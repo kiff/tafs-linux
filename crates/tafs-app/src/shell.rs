@@ -93,6 +93,7 @@ impl Shell {
         let tafs = screens.tafs.clone();
         (self.redraw)(model, screens);
         crate::taf::cards_read(&tafs);
+        crate::taf_chat::home_read(&tafs);
     }
 }
 

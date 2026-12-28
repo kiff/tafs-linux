@@ -138,10 +138,12 @@ impl<T: PartialEq + Clone> Follow<T> {
         self.window = window;
     }
 
-    /// The window was seen again after it wasn't: read at the next tick, from the first step.
+    /// The window was seen again after it wasn't, or what's followed moved somewhere else: read at the next tick, from the first
+    /// step, and followed as long as from a new message, however long ago the last one was.
     pub fn seen_again(&mut self) {
         self.quiet = 0;
-        self.due = self.since;
+        self.since = Duration::ZERO;
+        self.due = Duration::ZERO;
     }
 
     /// A read that failed says nothing of the thread: the next is a step further, so a server that's down isn't asked more.
@@ -283,6 +285,23 @@ mod tests {
         assert!(!f.tick(TICK, None, 0.5));
         f.seen_again();
         assert!(f.tick(TICK, None, 0.5));
+    }
+
+    /// Attack: a yes given on the phone eleven minutes after the taf asked. The chat had stopped looking after two, and coming back
+    /// to it, or hearing of the yes, read nothing: it went on offering Approve for a mail that was sent.
+    #[test]
+    fn seen_again_past_its_window_is_followed_anew() {
+        let mut f = Follow::new(&CHAT, CHAT_WINDOW);
+        f.tick(TICK, Some("m".into()), 0.5);
+        run(&mut f, "m", 660, 1);
+        assert!(run(&mut f, "m", 60, 1).is_empty(), "past its window");
+        f.seen_again();
+        assert!(f.tick(TICK, Some("m".into()), 0.5));
+        // From its first step, for as long as a new message is, and then no more.
+        assert_eq!(f.step_now(), CHAT[0]);
+        assert!(!run(&mut f, "m", 60, 1).is_empty());
+        run(&mut f, "m", 120, 1);
+        assert!(run(&mut f, "m", 60, 1).is_empty(), "it ends again");
     }
 
     #[test]
