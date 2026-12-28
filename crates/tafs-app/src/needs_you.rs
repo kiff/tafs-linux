@@ -78,6 +78,10 @@ pub fn page(
     for need in &n.sign_ins {
         column.append(&sign_in_card(&w, need, aside.clone()));
     }
+    // An app that signed a taf out: its button opens that very connection.
+    for out in &n.reconnects {
+        column.append(&sign_in_again_card(out, open.clone()));
+    }
     // What a taf handed the person in planque's hosted browser: held sends, then "Your turn" steps.
     let hands = Rc::new((n.your_turns.clone(), n.held_sends.clone()));
     for send in &n.held_sends {
@@ -235,7 +239,7 @@ fn alerts_card(o: &tafs_core::alerts::Offer) -> gtk::Box {
             }
         }
     });
-    p.append(&b);
+    p.append(&crate::ask_phone::answers(Some(b), None));
     p
 }
 
@@ -318,13 +322,9 @@ pub(crate) fn step_card(
         ));
         p.append(&v);
     }
-    let row = crate::widgets::wrap_row(8);
-    row.set_homogeneous(true);
     let slot = crate::approval::refusal_slot();
     let done = crate::widgets::primary(&step.done);
-    crate::widgets::in_row(&row, &done);
     let skip = outline(&step.skip);
-    crate::widgets::in_row(&row, &skip);
     for b in [&done, &skip] {
         let (w, slot, handoff) = (w.clone(), slot.clone(), step.handoff.clone());
         b.connect_clicked(move |_| {
@@ -339,7 +339,7 @@ pub(crate) fn step_card(
             )
         });
     }
-    p.append(&row);
+    p.append(&crate::ask_phone::answers(Some(done), Some(skip)));
     p.append(&slot);
     p
 }
@@ -471,7 +471,7 @@ fn coach_card(
         let open = crate::widgets::primary(&waiting.open);
         let session = waiting.session.clone();
         open.connect_clicked(move |_| crate::coach_start::finish(&session));
-        p.append(&open);
+        p.append(&crate::ask_phone::answers(Some(open), None));
     }
     if !waiting.set_aside.is_empty() && !waiting.session.is_empty() {
         let why = text("", 13, 400, &["tafs-no"]);
@@ -498,7 +498,7 @@ fn coach_card(
                 }
             });
         });
-        p.append(&b);
+        p.append(&crate::ask_phone::answers(Some(b), None));
         p.append(&why);
     }
     p
@@ -528,7 +528,7 @@ fn refusal_card(needs_you: &str, refusal: &tafs_core::refusals::Refusal) -> gtk:
         // No name to give the conversation: a new one, with the message in its box.
         None => crate::coach_start::hand(&say),
     });
-    p.append(&add);
+    p.append(&crate::ask_phone::answers(Some(add), None));
     p
 }
 
@@ -554,7 +554,7 @@ fn question_card(
         }
         None => b.set_sensitive(false),
     }
-    p.append(&b);
+    p.append(&crate::ask_phone::answers(Some(b), None));
     p
 }
 
@@ -644,7 +644,7 @@ type Hands = Rc<(
 /// A held send, or a send that couldn't be shown, as the held-send design draws it in Needs you,
 /// every word tafs cloud's: the taf, the title, the line and until when it waits. Open shows
 /// planque's view on the phone and the Mac: this computer has no web view to hold it, so it says
-/// this computer can't, with "Approve on your phone instead", as Sign in again does. Not now, and
+/// this computer can't, and where on the phone it's done, as Sign in again does. Not now, and
 /// OK on a notice, are planque's decline of this one hand, signed by this computer (`decline`).
 fn held_send_card(
     w: &Rc<WordBook>,
@@ -726,7 +726,6 @@ fn hand_card(
     let refused = gtk::Box::new(gtk::Orientation::Vertical, 8);
     refused.set_visible(false);
     let row = crate::widgets::wrap_row(10);
-    row.set_homogeneous(true);
     for (label, name) in buttons {
         let b = if *name == "open" {
             crate::widgets::primary(label)
@@ -734,6 +733,7 @@ fn hand_card(
             outline(label)
         };
         b.set_widget_name(&format!("{id}.{name}"));
+        b.set_hexpand(false);
         let (w, refused) = (w.clone(), refused.clone());
         // Open needs a web view this computer hasn't got; Not now and OK end this hand alone.
         let decline = (*name != "open")
@@ -742,7 +742,7 @@ fn hand_card(
             .map(|source| (source, hands.clone(), grant.to_string(), hand.to_string()));
         let (card, row_) = (p.clone(), row.clone());
         b.connect_clicked(move |_| match &decline {
-            None => this_computer_cant(&w, &refused),
+            None => crate::approval::cant_here(&w, &refused, "needs_you.title"),
             Some((source, hands, grant, hand)) => {
                 row_.set_sensitive(false);
                 let (w2, refused, card, row_) =
@@ -751,7 +751,9 @@ fn hand_card(
                     row_.set_sensitive(true);
                     match d {
                         tafs_core::hands::Declined::Ended => card.set_visible(false),
-                        tafs_core::hands::Declined::OnPhone => this_computer_cant(&w2, &refused),
+                        tafs_core::hands::Declined::OnPhone => {
+                            crate::approval::cant_here(&w2, &refused, "needs_you.title")
+                        }
                         tafs_core::hands::Declined::Refused(why) => said(&refused, &why),
                     }
                 });
@@ -775,7 +777,7 @@ fn said(refused: &gtk::Box, why: &str) {
 
 /// Not now, or OK on a notice: planque's decline of this one hand (`hands::decline`), signed by this
 /// computer's device key and sent to planque alone, never with the session. Only a hand Home listed
-/// for this account is declined; anything else is said as "Approve on your phone instead", as is a
+/// for this account is declined; anything else is said as what the phone does, as is a
 /// computer without its key or its id in KIFF. `done` has what planque's answer means; Home is read
 /// again once the hand ended.
 fn decline_hand(
@@ -814,33 +816,34 @@ fn decline_hand(
     });
 }
 
-/// What this computer can't do here, said as Sign in again says it: not on this computer, and
-/// "Approve on your phone instead", which closes the note.
-fn this_computer_cant(w: &WordBook, refused: &gtk::Box) {
-    while let Some(c) = refused.first_child() {
-        refused.remove(&c);
-    }
-    if let Ok(n) = tafs_core::approval::not_ready(w, tafs_core::approval::THIS_COMPUTER, None) {
-        refused.append(&crate::approval::not_ready(&n));
-    }
-    if let Ok(label) = tafs_core::security_key::words::on_phone(w) {
-        let b = outline(&label);
-        b.set_hexpand(false);
-        b.set_halign(gtk::Align::Start);
-        b.set_widget_name("approval.on-phone");
-        let r = refused.clone();
-        b.connect_clicked(move |_| r.set_visible(false));
-        refused.append(&b);
-    }
-    refused.set_visible(true);
+/// An app that signed a taf out, every word tafs cloud's: its title and line, and its button, which opens the app's connections in Connect
+/// apps, where that taf's own is signed in again.
+fn sign_in_again_card(
+    out: &tafs_core::sign_in_again::SignInAgain,
+    open: Rc<dyn Fn(tafs_core::sidebar::Selection)>,
+) -> gtk::Box {
+    let p = panel(false);
+    p.add_css_class("amber-edge");
+    p.set_widget_name(&format!("needs-you.sign-in-again.{}", out.id));
+    p.append(&text(&out.title, 15, 600, &["tafs-ink"]));
+    p.append(&text(&out.line, 14, 400, &["tafs-soft"]));
+    let b = crate::widgets::primary(&out.sign_in);
+    b.set_widget_name(&format!("needs-you.sign-in-again.open.{}", out.id));
+    let place = out.place.clone();
+    b.connect_clicked(move |_| {
+        crate::connect::open_at(place.clone());
+        open(tafs_core::sidebar::Selection::ConnectApps);
+    });
+    p.append(&crate::ask_phone::answers(Some(b), None));
+    p
 }
 
 /// `SignInNeedCard`: a saved sign-in a taf needs the person for, every word tafs cloud's, on a panel
 /// with a red edge when it stopped and amber when it's soon; the eyebrow, the title and the line;
 /// Sign in again; Later (soon) or Skip this run (stopped); Why? when tafs cloud titles its answer
 /// (with no title, the answer shows as it is). Sign in again opens planque's live view on the phone
-/// and the Mac: this computer has no web view to hold it, so it says this computer can't, with
-/// "Approve on your phone instead". Later and Skip this run are tafs cloud's "not now", sent as the
+/// and the Mac: this computer has no web view to hold it, so it says this computer can't, and
+/// where on the phone it's done. Later and Skip this run are tafs cloud's "not now", sent as the
 /// session: the card goes once tafs cloud takes it, and Home is read again; else it says why.
 fn sign_in_card(
     w: &Rc<WordBook>,
@@ -873,27 +876,10 @@ fn sign_in_card(
     {
         let (w, refused) = (w.clone(), refused.clone());
         sign_in.connect_clicked(move |_| {
-            while let Some(c) = refused.first_child() {
-                refused.remove(&c);
-            }
-            if let Ok(n) =
-                tafs_core::approval::not_ready(&w, tafs_core::approval::THIS_COMPUTER, None)
-            {
-                refused.append(&crate::approval::not_ready(&n));
-            }
-            if let Ok(label) = tafs_core::security_key::words::on_phone(&w) {
-                let b = outline(&label);
-                b.set_hexpand(false);
-                b.set_halign(gtk::Align::Start);
-                b.set_widget_name("approval.on-phone");
-                let r = refused.clone();
-                b.connect_clicked(move |_| r.set_visible(false));
-                refused.append(&b);
-            }
-            refused.set_visible(true);
+            crate::approval::cant_here(&w, &refused, "needs_you.title");
         });
     }
-    p.append(&sign_in);
+    p.append(&crate::ask_phone::answers(Some(sign_in), None));
     p.append(&refused);
     let row = crate::widgets::wrap_row(10);
     let other = outline(&words.other);
@@ -1370,7 +1356,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                         }),
                     );
                 });
-                p.append(&b);
+                p.append(&crate::ask_phone::answers(Some(b), None));
                 p.append(&slot);
             }
             let key_answers = (c.approvable_once && shown) || extra_shown;
@@ -1405,7 +1391,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                         }),
                     );
                 });
-                p.append(&b);
+                p.append(&crate::ask_phone::answers(Some(b), None));
                 p.append(&slot);
             }
             // This computer can't approve it, but its session asks the phone that paired it
@@ -1477,7 +1463,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                             done,
                         );
                     });
-                    p.append(&b);
+                    p.append(&crate::ask_phone::answers(Some(b), None));
                 }
             }
             // Read only in part: it says so, and Refuse (in KIFF) is its only answer.
@@ -1526,7 +1512,7 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
                     );
                 }
             });
-            p.append(&b);
+            p.append(&crate::ask_phone::answers(Some(b), None));
         }
         Answers::Here {
             nothing_sent,
@@ -1540,17 +1526,19 @@ pub fn held_card(w: &Rc<WordBook>, c: &CardLines, back: Option<Back>) -> gtk::Bo
             if let Some(approve) = approve {
                 let b = primary(approve);
                 b.set_sensitive(false);
-                p.append(&b);
+                p.append(&crate::ask_phone::answers(Some(b), None));
             }
             if let Some(line) = over_total {
                 p.append(&text(line, 13, 400, &["tafs-soft"]));
             }
             let row = crate::widgets::wrap_row(8);
-            row.set_homogeneous(true);
             for step in next_steps {
-                crate::widgets::in_row(&row, &outline(step));
+                let b = outline(step);
+                b.set_hexpand(false);
+                crate::widgets::in_row(&row, &b);
             }
             let r = outline(refuse);
+            r.set_hexpand(false);
             r.add_css_class("refuse");
             crate::widgets::in_row(&row, &r);
             row.set_sensitive(false);
@@ -1769,6 +1757,31 @@ mod tests {
 
     /// Attack: the row says that a reply waits, and opens the taf on its chat, where nothing of it stands; or "Set aside" sends it.
     /// Attack: a card offers "Approve once" on the phone, and says under it that a phone can't answer yet.
+    /// Attack: a request on a wide window, its buttons drawn over the whole card, or one at each end of it. On a computer they're as wide
+    /// as their words, at the start.
+    #[test]
+    fn a_requests_buttons_are_as_wide_as_their_words() {
+        let this = include_str!("needs_you.rs");
+        let this = &this[..this.find("\nmod tests").unwrap()];
+        for card in [
+            "alerts_card",
+            "step_card",
+            "coach_card",
+            "refusal_card",
+            "question_card",
+            "sign_in_again_card",
+            "sign_in_card",
+            "held_card",
+        ] {
+            let f = &this[this.find(&format!("fn {card}(")).expect(card)..];
+            let f = &f[..f.find("\n}\n").unwrap()];
+            assert!(f.contains("crate::ask_phone::answers("), "{card}");
+        }
+        assert!(!this.contains("set_homogeneous(true)"));
+        // A button put into a card by itself takes the card's width: only the link and the text box do.
+        assert_eq!(this.matches("    p.append(&b);").count(), 2);
+    }
+
     #[test]
     fn a_card_that_can_be_answered_doesnt_say_it_cant() {
         let this = include_str!("needs_you.rs");
@@ -1830,7 +1843,9 @@ mod tests {
         let card = &this[this.find("fn hand_card(").unwrap()..];
         let card = &card[..card.find("\n}\n").unwrap()];
         assert!(card.contains(r#"let decline = (*name != "open")"#));
-        assert!(card.contains("None => this_computer_cant(&w, &refused)"));
+        assert!(
+            card.contains("None => crate::approval::cant_here(&w, &refused, \"needs_you.title\")")
+        );
         // Each card passes its own hand, as Home listed it.
         assert!(this.contains("(&send.grant, &send.hand, hands, aside)"));
         assert!(this.contains("(&turn.grant, &turn.hand, hands, aside)"));

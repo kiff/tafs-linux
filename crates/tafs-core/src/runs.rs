@@ -179,6 +179,12 @@ pub fn read_page(body: &[u8]) -> Option<RunsPage> {
 }
 
 impl RunsPage {
+    /// Whether there's nothing to tell on the first page yet: no run, and no hour at which none began. The panel isn't drawn then:
+    /// "See all runs" under a title with nothing between opened a window with nothing in it.
+    pub fn nothing_yet(&self) -> bool {
+        self.requests.is_empty() && self.skipped.is_empty() && self.next_cursor.is_none()
+    }
+
     /// The page's rows, newest first: its runs and, on the first page, the firings that started
     /// no run, each in its place by time (a tie keeps the runs first).
     pub fn rows(&self, first: bool) -> Vec<Row> {
@@ -254,6 +260,30 @@ pub fn next_line(w: &WordBook, h: &HomeTaf) -> Result<(String, bool), WordsError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: a taf made a minute ago, "Its runs" with nothing under it but "See all runs", and that opens an empty window. One whose
+    /// hour came with no run begun has something to say, and so does a page that has more behind it.
+    #[test]
+    fn a_taf_that_never_ran_offers_no_list_of_its_runs() {
+        let page = |more: &str| {
+            read_page(
+                format!(
+                    r#"{{"title": "Its runs", "more_title": "See all runs", "requests": []{more}}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        assert!(page("").nothing_yet());
+        assert!(page(r#", "next_cursor": null"#).nothing_yet());
+        assert!(!page(r#", "next_cursor": "c/2""#).nothing_yet());
+        let whole = read_page(PAGE.as_bytes()).unwrap();
+        assert!(!whole.nothing_yet());
+        let mut only_skipped = whole.clone();
+        only_skipped.requests.clear();
+        only_skipped.next_cursor = None;
+        assert!(!only_skipped.nothing_yet());
+    }
 
     #[test]
     fn a_page_says_whether_a_run_on_it_is_still_at_work() {

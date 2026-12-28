@@ -4756,6 +4756,14 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
         Card::Questions { .. } => questions_card(page, card_ref, card),
         Card::Approval(a) => approval(page, a),
         Card::SignIn(s) => sign_in(page, s),
+        Card::Ended { line, again } => {
+            let v = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            v.append(&outcome(line));
+            if let Some(again) = again {
+                v.append(&ask_again(page, again));
+            }
+            v.upcast()
+        }
         Card::Result(r) => result(page, r, open),
         Card::Drive {
             eyebrow: e,
@@ -5386,7 +5394,7 @@ fn shape_panel(into: &gtk::Box, l: &tafs_core::setup_shape::ShapeLines) {
             head.append(&text(&r.status, 12, 600, &[class]));
             row.append(&head);
             if let Some(a) = &r.actions {
-                row.append(&text(a, 12, 400, &["tafs-soft", "tafs-mono"]));
+                row.append(&text(a, 12, 400, &["tafs-soft"]));
             }
             if let Some(why) = &r.why {
                 row.append(&text(why, 12, 400, &["tafs-soft"]));
@@ -5583,7 +5591,12 @@ fn approval(page: &Rc<Page>, a: &ApprovalLines) -> gtk::Widget {
     if let Some(hint) = &folded.hint {
         line.update_property(&[gtk::accessible::Property::Description(hint)]);
     }
-    stack.add_named(&line, Some("line"));
+    let closed = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    closed.append(&line);
+    if let Some(again) = &a.ask_again {
+        closed.append(&ask_again(page, again));
+    }
+    stack.add_named(&closed, Some("line"));
     stack.add_named(&p, Some("card"));
     stack.set_visible_child_name("line");
     {
@@ -5876,6 +5889,22 @@ fn app_page(
 /// Whether a card here says that its request is being read: from a session that may ask the phone.
 fn reads_here(page: &Page) -> bool {
     matches!(&page.source, CoachSource::Cloud { kept, .. } if crate::ask_phone::offers(Some(kept)))
+}
+
+/// The server's button under a request that ended. It opens and connects nothing itself: Coach is asked, in the person's own words, and
+/// a new card comes.
+fn ask_again(page: &Rc<Page>, again: &tafs_core::coach::AskAgain) -> gtk::Button {
+    let b = outline(&again.button);
+    b.set_widget_name("card.ask-again");
+    b.set_halign(gtk::Align::Start);
+    let (pg, ask) = (Rc::downgrade(page), again.ask.clone());
+    b.connect_clicked(move |b| {
+        b.set_sensitive(false);
+        if let Some(pg) = pg.upgrade() {
+            pg.send_now(&ask);
+        }
+    });
+    b
 }
 
 /// A vendor's sign-in: its words, the wider line, and, in its button's place, the ask of the phone, which approves the
@@ -7294,7 +7323,7 @@ mod tests {
     fn every_row_of_answers_is_the_one_that_wraps() {
         for (page, name, rows, buttons) in [
             (include_str!("versions.rs"), "buttons", 3, 4),
-            (include_str!("needs_you.rs"), "row", 5, 8),
+            (include_str!("needs_you.rs"), "row", 4, 6),
             (include_str!("brief.rs"), "row", 1, 2),
         ] {
             let page = page.split("mod tests").next().unwrap();

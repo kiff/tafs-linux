@@ -3,7 +3,7 @@
 //! `planque::Safe`); no session token goes. Account's row shows only once the list reads: planque answers 404 while it
 //! doesn't offer Chromes and 403 for someone who may only view, and then there's no row, as the iPad's while `chromes`
 //! is nil. Pairing binds a phone's approval key the extension trusts afterwards, so it stays on the phone: Pair a Chrome
-//! says this computer can't, with "Approve on your phone instead".
+//! says this computer can't, and where on the phone it's done.
 //!
 //! Built to the "Your Chrome" contract (kiff/tafs `docs/chrome.md`, tafs#1744): unpairing a Chrome ends its
 //! connections at planque (planque#364), so none is left pointing at a Chrome that's gone. Each Chrome's connections,
@@ -219,21 +219,7 @@ pub fn page(
                 refused.set_visible(true);
                 return;
             }
-            if let Ok(n) =
-                tafs_core::approval::not_ready(&w, tafs_core::approval::THIS_COMPUTER, None)
-            {
-                refused.append(&crate::approval::not_ready(&n));
-            }
-            if let Ok(label) = tafs_core::security_key::words::on_phone(&w) {
-                let b = outline(&label);
-                b.set_hexpand(false);
-                b.set_halign(gtk::Align::Start);
-                b.set_widget_name("approval.on-phone");
-                let r = refused.clone();
-                b.connect_clicked(move |_| r.set_visible(false));
-                refused.append(&b);
-            }
-            refused.set_visible(true);
+            crate::approval::cant_here(&w, &refused, "connect.apps.title");
         });
     }
     column.append(&text(&lines.profile_note, 12, 400, &["tafs-dim"]));

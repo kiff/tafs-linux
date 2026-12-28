@@ -159,6 +159,9 @@ pub struct ApprovalLines {
     pub draft: Option<DraftShown>,
     /// What was approved, under the folded line: the signed Card's lines, as KIFF has them.
     pub signed_lines: Vec<String>,
+    /// Asking for it anew, beside the line of a request that ended with nothing after it: tafs cloud's button, and the words it sends
+    /// as the person's own.
+    pub ask_again: Option<crate::coach::AskAgain>,
     /// planque's grant connected, or signed in and reading what the vendor offers: its one line,
     /// in place of the request.
     pub connected: Option<String>,
@@ -606,6 +609,11 @@ pub enum Card {
     },
     Approval(Box<ApprovalLines>),
     SignIn(SignInLines),
+    /// A sign-in whose request ended: its line, and the server's button that asks for it anew, where there's one.
+    Ended {
+        line: Outcome,
+        again: Option<crate::coach::AskAgain>,
+    },
     Result(ResultLines),
     /// Coach asks to drive the app (`DriveCard`), never on this computer.
     Drive {
@@ -977,6 +985,10 @@ pub fn card_state(
         && (answer.is_some() || grant.is_some_and(|g| g.connected() || g.listed()))
     {
         return CardState::Done;
+    }
+    // Its request ended unanswered: tafs cloud's line, and neither a failure nor something that waits.
+    if let Some(ended) = c.ended.as_ref().filter(|_| answer.is_none()) {
+        return CardState::Noted(Some(ended.words.clone()));
     }
     if broken {
         return CardState::Failed(grant.and_then(|g| nonblank(g.status_words.as_deref())));
@@ -1776,6 +1788,11 @@ fn approval_lines(
         request: request.clone(),
         draft: draft_shown,
         signed_lines,
+        // Only where it stands as ended: one that was approved, or asked again below, is asked nothing.
+        ask_again: match (&state, &c.ended) {
+            (CardState::Noted(_), Some(ended)) if !replaced => ended.again.clone(),
+            _ => None,
+        },
         fold: if folded.is_some() {
             Some(w.line("coach.plan.fold_short")?)
         } else {
@@ -1885,6 +1902,21 @@ fn sign_in(
             more: false,
             hint: None,
         }),
+        // It ran out, or it's settled with the server's own line: it waits for nobody, as an approval.
+        CardState::Noted(Some(line)) => Card::Ended {
+            line: Outcome {
+                text: line,
+                tone: Tone::Dim,
+                mark: Mark::Minus,
+                more: false,
+                hint: None,
+            },
+            again: c
+                .ended
+                .as_ref()
+                .filter(|_| thread.answer_to(&c.id).is_none())
+                .and_then(|e| e.again.clone()),
+        },
         _ => {
             let failure = matches!(state, CardState::Failed(_) | CardState::Refused(_));
             // The phone draws a connection's ask while nobody has answered its request; one left half way or signed out
@@ -5832,6 +5864,128 @@ mod tests {
                 ("Ran out 14:05", Tone::Dim, Mark::Minus),
                 "{kind}"
             );
+        }
+    }
+
+    /// Attack: a sign-in's request ran out in the morning, and in the evening its card still says that it waits, or that it failed, and
+    /// there's no way on but to know what to write.
+    #[test]
+    fn a_request_that_ended_says_so_and_can_be_asked_anew() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let (read_drafts, errors) = (HashMap::new(), HashMap::new());
+        let failed = crate::connections::Grant::read_all(
+            br#"{"grants":[{"id":"g1","status":"failed","text":"t","digest":"d","events":[],"vendor":"Google Calendar",
+                "request":{"server":"s","agent":"a","tools":[]}}]}"#,
+        )
+        .unwrap();
+        let drafts = Drafts {
+            read: &read_drafts,
+            errors: &errors,
+            grants: Some(&failed),
+            grants_failed: false,
+            knobs: None,
+            versions: None,
+            key_approves: false,
+            approving: None,
+            kinds: None,
+        };
+        let shown = |ended: Value| {
+            let t = read(&json!({"messages": [], "components": [{
+                "at": "2026-12-28T09:00:00.000Z", "session": "s", "run": "r", "seq": 1, "key": "s#c",
+                "component": {"type": "approval", "id": "c", "grant": "g1", "waits": "owner", "ended": ended}}]}));
+            match card(&w, &t, &t.components[0], &[], Mode::Kiff, drafts, now()) {
+                Ok(Some(Card::Approval(a))) => *a,
+                _ => panic!("no approval"),
+            }
+        };
+        let again = json!({"words": {"button": "Ask again"}, "ask": "Ask me again to connect Google Calendar."});
+        let a = shown(
+            json!({"at": "2026-12-28T10:00:00Z", "words": "This request is no longer open.", "again": again}),
+        );
+        assert_eq!(a.failed, None);
+        assert_eq!(
+            a.folded.map(|f| (f.text, f.tone, f.mark)),
+            Some((
+                "This request is no longer open.".into(),
+                Tone::Dim,
+                Mark::Minus
+            ))
+        );
+        assert_eq!(
+            a.ask_again.map(|x| (x.button, x.ask)),
+            Some((
+                "Ask again".into(),
+                "Ask me again to connect Google Calendar.".into()
+            ))
+        );
+        // A newer one took its place: its line, and no button.
+        let past = shown(json!({"words": "This request is no longer open."}));
+        assert!(past.folded.is_some() && past.ask_again.is_none());
+        // Half a mark is no button: the line stands without it.
+        let half = shown(json!({"words": "No longer open.", "again": {"words": {}, "ask": "x"}}));
+        assert!(half.folded.is_some() && half.ask_again.is_none());
+        // With no mark it's what it was: a sign-in that failed, with nothing asked of it.
+        let unmarked = shown(Value::Null);
+        assert!(unmarked.ask_again.is_none() && unmarked.folded.is_none());
+    }
+
+    /// Attack: a sign-in card that ran out goes on saying "Needs you", with Not now under it, since only an approval was drawn as ended.
+    /// By the server's own sample: an approval, a sign-in that can be asked anew, and one that its person turned down.
+    #[test]
+    fn a_sign_in_that_ended_waits_for_nobody() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let (read_drafts, errors) = (HashMap::new(), HashMap::new());
+        let path = format!(
+            "{}/../../shared/contracts/conversation-ended.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut served = file["answer"].clone();
+        served["messages"] = json!([]);
+        for mode in [Mode::Kiff, Mode::SignedOut] {
+            let drafts = Drafts {
+                read: &read_drafts,
+                errors: &errors,
+                grants: None,
+                grants_failed: false,
+                knobs: None,
+                versions: None,
+                key_approves: false,
+                approving: None,
+                kinds: None,
+            };
+            let drawn = |v: &Value| -> Vec<(String, Option<String>)> {
+                let t = read(v);
+                t.components
+                    .iter()
+                    .map(|c| match card(&w, &t, c, &[], mode, drafts, now()) {
+                        Ok(Some(Card::Approval(a))) => (
+                            a.folded.map(|f| f.text).unwrap_or_default(),
+                            a.ask_again.map(|x| x.ask),
+                        ),
+                        Ok(Some(Card::Ended { line, again })) => {
+                            assert_eq!((line.tone, line.mark), (Tone::Dim, Mark::Minus));
+                            (line.text, again.map(|x| x.ask))
+                        }
+                        Ok(Some(Card::SignIn(s))) => (s.eyebrow, None),
+                        _ => panic!("no card"),
+                    })
+                    .collect()
+            };
+            let said = "This request is no longer open, so there's nothing to approve here. If you still want it, tell Coach.";
+            assert_eq!(
+                drawn(&served),
+                [
+                    (said.into(), Some("I still want to connect Stripe.".into())),
+                    (said.into(), Some("I still want to connect Gmail.".into())),
+                    (said.into(), None),
+                ]
+            );
+            // With no mark it's what it was: it waits.
+            let mut open = served.clone();
+            open["components"][1]["component"]["ended"] = Value::Null;
+            let eyebrow = w.line("coach.sign_in.eyebrow").unwrap();
+            assert_eq!(drawn(&open)[1], (eyebrow, None));
         }
     }
 

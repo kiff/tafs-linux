@@ -10,7 +10,7 @@ use crate::browser_ways::shown;
 use crate::words::{WordBook, WordsError};
 
 /// What this app says it draws, on Home's address.
-pub const HOME_CAN: &str = "?can=ran_out";
+pub const HOME_CAN: &str = "?can=ran_out,reconnect";
 
 /// One that ran out, as tafs cloud serves it: facts and times, no words but KIFF's name for it and its amount, and the taf's own.
 #[derive(Debug, Clone, PartialEq, Eq)]

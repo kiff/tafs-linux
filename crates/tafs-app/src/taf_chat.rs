@@ -3622,7 +3622,9 @@ mod tests {
         assert!(at("(next_run.upgrade(), &t.runs_line)") < at("next.set_text(line);"));
         assert!(at("next.set_text(line);") < at("if *cards.borrow() == t.cards {"));
         // And its runs are read again there, where one began or one shown was under way: "Working on it" stayed after its end.
-        assert!(at("runs(moved);") < at("if *cards.borrow() == t.cards {"));
+        assert!(at("runs(moved, t.runs_line") < at("if *cards.borrow() == t.cards {"));
+        // Its work, over them, says the next run from a read of its own: read again as that line changes, on the same look.
+        assert!(page.contains("if line.replace(next.clone()) != next || moved {"));
         assert!(page.contains("if on_screen && (moved || under_way.get()) {"));
         assert!(include_str!("runs_panel.rs").contains("under_way.set(page.under_way());"));
     }

@@ -505,6 +505,9 @@ pub fn retained_runs(
                 match read {
                     Ok(page) => {
                         under_way.set(page.under_way());
+                        if page.nothing_yet() {
+                            return;
+                        }
                         p.append(&eyebrow(&page.title, false));
                         for r in page.rows(true) {
                             p.append(&row(&r, &opening));

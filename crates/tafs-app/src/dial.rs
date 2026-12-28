@@ -298,7 +298,7 @@ impl Dial {
             if let Some(call) = self.held.iter().find(|h| &h.id == id) {
                 if call.approvable_once && self.manages && !self.knobs.busy() {
                     // With this computer's security key, signed here, then the taf read again;
-                    // else "Approve on your phone instead".
+                    // else asked of the phone.
                     let knobs = self.knobs.clone();
                     // Then the run that paused on it goes on (`continueHeld`).
                     let (taf, held, w) = (

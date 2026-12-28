@@ -20,6 +20,13 @@ use crate::words::{WordBook, WordsError};
 /// tafs cloud's API.
 pub const TAFS_CLOUD: &str = "https://cloud.tafs.kiff.dev";
 
+/// Home's `reconnects`, each read on its own, as its `sign_ins`.
+fn reconnects<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::sign_in_again::SignInAgain>, D::Error> {
+    Ok(crate::sign_in_again::read_list(&Value::deserialize(d)?))
+}
+
 /// Home's `sign_ins`, each read on its own: any shape, and one that doesn't read is left out,
 /// never Home.
 fn sign_ins<'de, D: Deserializer<'de>>(
@@ -756,6 +763,12 @@ pub struct Home {
     /// doesn't read is left out, never Home.
     #[serde(default, deserialize_with = "sign_ins")]
     pub sign_ins: Vec<crate::sign_in_needs::SignInNeed>,
+    /// Apps that signed a taf out (`reconnects`), one for each taf and app.
+    #[serde(default, deserialize_with = "reconnects")]
+    pub reconnects: Vec<crate::sign_in_again::SignInAgain>,
+    /// tafs cloud's mark that something changed (`changed`), as it stood before this Home was read: compared, and never read.
+    #[serde(default)]
+    pub changed: Value,
     /// Steps a taf handed the person in planque's hosted browser (`your_turns`), in tafs cloud's order.
     #[serde(default, deserialize_with = "your_turns")]
     pub your_turns: Vec<crate::hands::YourTurn>,
@@ -785,6 +798,27 @@ pub struct Home {
     pub labels_words: Value,
 }
 
+/// Where the mark alone is asked: each minute while the window is seen, beside Home's own slower looks.
+pub const CHANGED: &str = "/v1/home/changed";
+
+/// How often the mark is asked.
+pub const CHANGED_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A mark, from Home's `changed` or from [`CHANGED`]'s answer: a text that says something, else none.
+pub fn mark(changed: &Value) -> Option<&str> {
+    changed.as_str().filter(|m| !m.trim().is_empty())
+}
+
+/// Whether [`CHANGED`]'s answer says that something changed since `held`, the Home that stands here. Never by an answer that couldn't be
+/// read, nor for a Home that came with no mark: then its own looks tell.
+pub fn moved_since(held: &Home, status: u16, body: &[u8]) -> bool {
+    let now: Option<Value> = (status == 200)
+        .then(|| serde_json::from_slice(body).ok())
+        .flatten();
+    let now = now.as_ref().and_then(|v| v.get("changed")).and_then(mark);
+    matches!((mark(&held.changed), now), (Some(was), Some(now)) if was != now)
+}
+
 impl Home {
     /// Home's answer, read as the iPad reads it; `None` when it can't be, and the screen stays
     /// as it was.
@@ -799,6 +833,7 @@ impl Home {
             + self.your_steps.as_ref().map_or(0, Vec::len)
             + self.coach_waiting.as_ref().map_or(0, Vec::len)
             + self.sign_ins.len()
+            + self.reconnects.len()
             + self.your_turns.len()
             + self.held_sends.len()
             + self.refusals.len()
@@ -1599,6 +1634,65 @@ mod lists_tests {
             l.shared.iter().map(String::as_str).collect::<Vec<_>>(),
             ["t-a"]
         );
+    }
+
+    /// Attack: a mark that couldn't be read, or a Home that came without one, taken for a change: Home read whole each minute, on every open
+    /// computer. Or a change on the phone that's heard only at Home's own slow look.
+    #[test]
+    fn only_two_marks_that_differ_say_that_something_changed() {
+        let held = |changed: Value| {
+            let mut h = home();
+            h.changed = changed;
+            h
+        };
+        let at = |held: &Home, status: u16, body: Value| {
+            moved_since(held, status, body.to_string().as_bytes())
+        };
+        let one = held("0000000000000001.none".into());
+        assert!(!at(
+            &one,
+            200,
+            serde_json::json!({"changed": "0000000000000001.none"})
+        ));
+        assert!(at(
+            &one,
+            200,
+            serde_json::json!({"changed": "0000000000000002.none"})
+        ));
+        assert!(!at(
+            &one,
+            503,
+            serde_json::json!({"error": "x", "code": "changed_unread"})
+        ));
+        assert!(!at(
+            &one,
+            503,
+            serde_json::json!({"changed": "0000000000000002.none"})
+        ));
+        for odd in [
+            serde_json::json!({}),
+            serde_json::json!({"changed": 2}),
+            serde_json::json!({"changed": " "}),
+            Value::Null,
+        ] {
+            assert!(!at(&one, 200, odd.clone()), "{odd}");
+        }
+        assert!(!moved_since(&one, 200, b"not json"));
+        // As tafs cloud serves it, from Home to the mark after a change and to the Home read on it.
+        let served = contract("shared/contracts/home-changed.json");
+        let holds = held(served["home"]["changed"].clone());
+        assert!(!at(&holds, 200, served["same"].clone()));
+        assert!(at(&holds, 200, served["moved"].clone()));
+        assert!(!at(&holds, 503, served["unread"].clone()));
+        let next = held(served["next"]["changed"].clone());
+        assert!(!at(&next, 200, served["moved"].clone()));
+        for none in [Value::Null, 7.into(), "".into()] {
+            assert!(!at(
+                &held(none),
+                200,
+                serde_json::json!({"changed": "0000000000000002.none"})
+            ));
+        }
     }
 
     /// Home at the pin with `sign_ins`: a run a stopped sign-in holds and a sign-in that needs

@@ -1022,7 +1022,12 @@ pub fn shown(w: &WordBook, ask: Option<&HeldAsk>, now: chrono::DateTime<chrono::
 
 /// Where on the phone `act` is done, for one this computer doesn't ask for.
 pub fn on_the_phone(w: &WordBook, act: &Act) -> Option<String> {
-    let place = w.line(act.place_key()).ok()?;
+    done_on_the_phone(w, act.place_key())
+}
+
+/// "This is done on your phone, in …", for the page there that `place` names.
+pub fn done_on_the_phone(w: &WordBook, place: &str) -> Option<String> {
+    let place = w.line(place).ok()?;
     GoOn::OnPhone.line(w, &place).ok().flatten()
 }
 

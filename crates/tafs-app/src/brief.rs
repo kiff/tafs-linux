@@ -520,6 +520,10 @@ impl Page {
                     None => p.open_needs_you(),
                 }
             }
+            Destination::Connection(place) => {
+                crate::connect::open_at(place);
+                (p.open)(Selection::ConnectApps);
+            }
             _ => p.open_needs_you(),
         });
     }

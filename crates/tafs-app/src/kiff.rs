@@ -89,6 +89,11 @@ pub fn this_computer() -> String {
     tafs_core::signin::this_computer(&given, &gtk::glib::host_name())
 }
 
+/// `GET /v1/home/changed` on tafs cloud as the session: its mark that something changed, and nothing else.
+pub fn home_changed(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
+    cloud(token, languages, tafs_core::home::CHANGED)
+}
+
 /// `GET /v1/home` on tafs cloud as the session, in the app's language (`TafsCloud.home`). The
 /// token goes only to tafs cloud's exact host.
 pub fn home(token: &str, languages: &[&str]) -> Result<Answer, KiffError> {
