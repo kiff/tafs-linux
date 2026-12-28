@@ -655,6 +655,39 @@ impl Signs {
     }
 }
 
+/// tafs cloud's word on a card whose request ended with nobody's answer (`ended`): it ran out, or a newer one took its place.
+/// Read leniently: one with no line to show is no mark, and the card stays as it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub words: String,
+    /// Asking for it anew, where nothing newer took its place.
+    pub again: Option<AskAgain>,
+}
+
+/// A button that sends `ask` to the same chat as its person's own words. It opens and connects nothing itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskAgain {
+    pub button: String,
+    pub ask: String,
+}
+
+impl Ended {
+    fn read(x: &Value) -> Option<Ended> {
+        let o = x.as_object()?;
+        let again = o.get("again").and_then(Value::as_object).and_then(|a| {
+            let words = a.get("words")?.as_object()?;
+            Some(AskAgain {
+                button: words_of(text_lenient(words, "button"))?,
+                ask: words_of(text_lenient(a, "ask"))?,
+            })
+        });
+        Some(Ended {
+            words: words_of(text_lenient(o, "words"))?,
+            again,
+        })
+    }
+}
+
 /// tafs cloud's mark that the app's sign-in can't be narrowed to the job (`Wider`), read
 /// leniently: a mark of another shape is no mark, never the card unread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -717,6 +750,8 @@ pub struct Component {
     pub waits: Option<String>,
     pub connection: Option<Connection>,
     pub signs: Option<Signs>,
+    /// The request this unanswered card is for has ended (`ended`): nothing can be approved over it any more.
+    pub ended: Option<Ended>,
     pub wider: Option<Wider>,
     /// A confirm's notice (`agrees`): the id of the rules notice its Agree agrees to.
     pub agrees: Option<String>,
@@ -866,6 +901,7 @@ impl Component {
             waits: text_if(c, "waits")?,
             connection,
             signs,
+            ended: field(c, "ended").and_then(Ended::read),
             wider,
             agrees: text_if(c, "agrees")?,
             agreeable: bool_if(c, "agreeable").ok().flatten(),

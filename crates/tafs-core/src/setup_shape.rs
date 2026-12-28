@@ -96,6 +96,11 @@ pub fn asks(thread: &SetupThread) -> Vec<&ShownComponent> {
         .collect()
 }
 
+/// Its request ended, and a newer one took its place: tafs cloud offers to ask anew only where none did.
+fn gave_way(card: &crate::coach::Component) -> bool {
+    card.ended.as_ref().is_some_and(|e| e.again.is_none())
+}
+
 /// `wroteSince`: the owner wrote after `at`.
 fn wrote_since(thread: &SetupThread, at: chrono::DateTime<chrono::Utc>) -> bool {
     thread
@@ -179,12 +184,13 @@ impl SetupShape {
     }
 
     /// The tools it connects (`tools`): the grants the conversation's cards name, in the order
-    /// they came, each once, by their state at planque.
+    /// they came, each once, by their state at planque. A request that another one took the place of isn't one of them.
     pub fn tools(c: &Conversation, grants: &[crate::connections::Grant]) -> Vec<ShapeTool> {
         let mut seen = std::collections::HashSet::new();
         c.thread
             .components
             .iter()
+            .filter(|s| !gave_way(&s.component))
             .filter_map(|s| {
                 let id = s.component.grant.as_ref()?;
                 let g = grants.iter().find(|g| &g.id == id)?;
@@ -214,7 +220,10 @@ impl SetupShape {
                         g.request
                             .tools
                             .iter()
-                            .map(|t| t.action().to_string())
+                            // By its title, or not at all: its name in KIFF is no word of anybody's.
+                            .filter_map(|t| t.title.as_deref().map(str::trim))
+                            .filter(|t| !t.is_empty())
+                            .map(str::to_string)
                             .collect()
                     } else {
                         Vec::new()
@@ -280,13 +289,25 @@ impl SetupShape {
                 .into_iter()
                 .filter(|ask| {
                     let card = &ask.component;
-                    !thread.replaced(&card.id) || card_state(thread, card, None) == CardState::Done
+                    let history = thread.replaced(&card.id) || gave_way(card);
+                    !history || card_state(thread, card, None) == CardState::Done
                 })
                 .map(|ask| {
                     let card = &ask.component;
                     // planque's vendor isn't read here: the card's service stands for it.
                     let vendor = card.service.clone();
+                    // The taf's own Card is named by its title: no connection is approved by it, or not by itself.
+                    let the_card = card
+                        .draft
+                        .as_ref()
+                        .filter(|_| card.kind == Kind::Approval)
+                        .and_then(|d| c.drafts.get(d))
+                        .filter(|d| d.holds_tools());
                     let label = match card.kind {
+                        Kind::Approval if the_card.is_some() => the_card
+                            .map(|d| d.card_title(w))
+                            .transpose()?
+                            .unwrap_or_default(),
                         Kind::Approval => {
                             let v = match &vendor {
                                 Some(v) => v.clone(),
@@ -309,13 +330,20 @@ impl SetupShape {
                             state: StepState::NeedsYou,
                         });
                     }
+                    let answered = thread.answer_to(&card.id).is_some()
+                        || c.answered.contains(&ask.card_ref());
                     let state = if card.kind == Kind::Confirm {
                         // Answered, or written past: the conversation went on without it.
-                        if thread.answer_to(&card.id).is_some() {
+                        if answered {
                             StepState::Done
                         } else {
                             StepState::Skipped
                         }
+                    } else if card.kind == Kind::Questions
+                        && (answered || wrote_since(thread, ask.first_at))
+                    {
+                        // Its answers, or the person's own words in their place.
+                        StepState::Done
                     } else {
                         match card_state(thread, card, None) {
                             CardState::Done => StepState::Done,
@@ -620,6 +648,84 @@ mod tests {
         }
     }
 
+    /// Attack: a parent's chat as it stood. The morning's sign-in ran out and a newer one took its place, the questions were answered,
+    /// and only the taf's Card waits: the panel said "0 of 3", "Approve the connection" twice, and Google Calendar as not connected
+    /// beside itself, connected. After the yes it still said that something waits.
+    #[test]
+    fn what_ran_out_or_was_answered_waits_for_nobody() {
+        let w = book();
+        let ran_out = |again: bool| {
+            let mut c = json!({"type": "approval", "id": "old", "grant": "g_old", "waits": "owner",
+                "ended": {"at": "2026-10-16T12:00:09Z", "words": "This request is no longer open."}});
+            if again {
+                c["ended"]["again"] = json!({"words": {"button": "Ask again"}, "ask": "Ask me again to connect Google Calendar."});
+            }
+            card("old", 2, c)
+        };
+        let mut asked = card(
+            "q",
+            1,
+            json!({"type": "questions", "id": "q", "text": "Which mails are the school's?", "questions": []}),
+        );
+        asked["answer"] = json!({"state": "answered", "words": "Those of the school", "answer": "{}", "at": "2026-10-16T12:00:01.500Z"});
+        let mut signed_in = card(
+            "new",
+            5,
+            json!({"type": "approval", "id": "new", "grant": "g_new", "service": "Google Calendar"}),
+        );
+        signed_in["answer"] = json!({"state": "answered", "words": "x", "answer": "approved", "at": "2026-10-16T12:00:06.000Z"});
+        let mut the_card = approval();
+        let grants = crate::connections::Grant::read_all(
+            br#"{"grants":[
+                {"id":"g_old","status":"failed","text":"t","digest":"d","events":[],"vendor":"Google Calendar","request":{"server":"s","agent":"a","tools":[]}},
+                {"id":"g_new","status":"connected","text":"t","digest":"d","events":[],"vendor":"Google Calendar","request":{"server":"s","agent":"a","tools":[]}}]}"#,
+        )
+        .unwrap();
+        let chat = |the_card: &serde_json::Value, again: bool| {
+            let mut c = conv(
+                json!([]),
+                json!([asked, ran_out(again), signed_in, the_card]),
+            );
+            let draft = json!({"id": "drf_1", "agent_id": "a", "status": "draft", "version": "1", "label": "School dates",
+                "cards": [{"lines": ["Add an event"]}]});
+            c.took_draft(
+                "drf_1",
+                Ok(crate::drafts::AgentDraft::read(draft.to_string().as_bytes()).unwrap()),
+            );
+            c
+        };
+        let c = chat(&the_card, false);
+        let shape = SetupShape::with_grants(&w, &c, &grants).unwrap();
+        let steps: Vec<_> = shape
+            .steps
+            .iter()
+            .map(|s| (s.label.as_str(), s.state))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("Which mails are the school's?", StepState::Done),
+                ("Approve Google Calendar", StepState::Done),
+                ("School dates' Card", StepState::NeedsYou),
+            ]
+        );
+        assert_eq!(shape.tools.len(), 1, "{:?}", shape.tools);
+        assert_eq!(shape.tools[0].state, ToolState::Connected);
+        assert_eq!(waiting(&c).unwrap().component.id, "card");
+        // Its yes given: nothing waits, and nothing says so.
+        the_card["answer"] = json!({"state": "answered", "words": "x", "answer": "approved", "at": "2026-10-16T12:01:00.000Z"});
+        let c = chat(&the_card, false);
+        assert!(waiting(&c).is_none());
+        let shape = SetupShape::with_grants(&w, &c, &grants).unwrap();
+        assert!(shape.steps.iter().all(|s| s.state == StepState::Done));
+        // One that ran out with nothing after it keeps its place, with no "Needs you": it's asked anew by its own button.
+        let c = chat(&the_card, true);
+        assert!(waiting(&c).is_none());
+        let shape = SetupShape::with_grants(&w, &c, &grants).unwrap();
+        assert_eq!(shape.steps[1].state, StepState::Skipped);
+        assert_eq!(shape.tools.len(), 2);
+    }
+
     /// Attack: a card stood for an hour, its person is back and presses here and there every five seconds, and each press
     /// puts the read off again: their phone's yes is never heard.
     #[test]
@@ -902,7 +1008,7 @@ mod tests {
         );
         let grants = crate::connections::Grant::read_all(
             br#"{"grants":[
-                {"id":"g1","status":"connected","text":"t","digest":"d","events":[],"vendor":"Stripe","request":{"server":"s","agent":"a","tools":[{"tool":"refund","name":"kiff__stripe_refund"}]}},
+                {"id":"g1","status":"connected","text":"t","digest":"d","events":[],"vendor":"Stripe","request":{"server":"s","agent":"a","tools":[{"tool":"refund","name":"kiff__stripe_refund","title":"Refund a payment"},{"tool":"look","name":"connector_5c73d9811"}]}},
                 {"id":"g2","status":"listed","text":"t","digest":"d","events":[],"vendor":"Gmail","request":{"server":"s","agent":"a","tools":[{"tool":"send"}]}},
                 {"id":"g3","status":"failed","text":"t","digest":"d","events":[],"status_words":"Shopify refused the sign-in","vendor":"Shopify","request":{"server":"s","agent":"a","tools":[]}}]}"#,
         )
@@ -925,7 +1031,7 @@ mod tests {
             ]
         );
         // Its tools only once connected; planque's why only when it failed.
-        assert_eq!(l.1[0].actions.as_deref(), Some("kiff__stripe_refund"));
+        assert_eq!(l.1[0].actions.as_deref(), Some("Refund a payment"));
         assert_eq!(l.1[1].actions, None);
         assert_eq!(l.1[2].why.as_deref(), Some("Shopify refused the sign-in"));
         // With no grants read, no tools, as before.

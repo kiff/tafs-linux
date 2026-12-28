@@ -978,6 +978,10 @@ pub fn card_state(
     {
         return CardState::Done;
     }
+    // Its request ended unanswered: tafs cloud's line, and neither a failure nor something that waits.
+    if let Some(ended) = c.ended.as_ref().filter(|_| answer.is_none()) {
+        return CardState::Noted(Some(ended.words.clone()));
+    }
     if broken {
         return CardState::Failed(grant.and_then(|g| nonblank(g.status_words.as_deref())));
     }
