@@ -194,49 +194,50 @@ pub fn page(
     let name = one_line(&t.name, 20, 700, &["tafs-ink"]);
     name.set_hexpand(true);
     head.append(&name);
-    if shows_chip(t.state, t.attention) {
-        let chip = gtk::Label::new(None);
-        chip.add_css_class("tafs-state-chip");
-        chip.set_valign(gtk::Align::Center);
-        let draw_chip = {
-            let w = w.clone();
-            move |chip: &gtk::Label, state: TafState| {
-                chip.set_label(&state.label(&w).unwrap_or_default());
-                for tone in ["ok", "amber", "no", "soft"] {
-                    chip.remove_css_class(tone);
-                }
-                chip.add_css_class(match state.tone() {
-                    ChipTone::Ok => "ok",
-                    ChipTone::Amber => "amber",
-                    ChipTone::No => "no",
-                    ChipTone::Soft => "soft",
-                });
+    let chip = gtk::Label::new(None);
+    let draw_chip = {
+        let w = w.clone();
+        // What went wrong is said on the page as it was opened: without that line here, the chip stays.
+        let said = t.attention;
+        move |chip: &gtk::Label, state: TafState, attention: bool| {
+            chip.set_visible(shows_chip(state, said && attention));
+            chip.set_label(&state.label(&w).unwrap_or_default());
+            for tone in ["ok", "amber", "no", "soft"] {
+                chip.remove_css_class(tone);
             }
-        };
-        draw_chip(&chip, t.state);
-        // A sample taf paused or set back to work (its chat, its Setup): the chip says so at once.
-        if t.sample {
-            let (weak, key) = (chip.downgrade(), t.key.clone());
-            let unpaused = if t.held.is_empty() {
-                TafState::Working
-            } else {
-                TafState::Waiting
-            };
-            crate::taf_chat::on_sample_pause_seen(move || {
-                let Some(chip) = weak.upgrade() else {
-                    return false;
-                };
-                let state = if crate::taf_chat::sample_paused_now(&key) {
-                    TafState::Paused
-                } else {
-                    unpaused
-                };
-                draw_chip(&chip, state);
-                true
+            chip.add_css_class(match state.tone() {
+                ChipTone::Ok => "ok",
+                ChipTone::Amber => "amber",
+                ChipTone::No => "no",
+                ChipTone::Soft => "soft",
             });
         }
-        head.append(&chip);
+    };
+    chip.add_css_class("tafs-state-chip");
+    chip.set_valign(gtk::Align::Center);
+    draw_chip(&chip, t.state, t.attention);
+    // A sample taf paused or set back to work (its chat, its Setup): the chip says so at once.
+    if t.sample {
+        let (weak, key, draw_chip) = (chip.downgrade(), t.key.clone(), draw_chip.clone());
+        let unpaused = if t.held.is_empty() {
+            TafState::Working
+        } else {
+            TafState::Waiting
+        };
+        crate::taf_chat::on_sample_pause_seen(move || {
+            let Some(chip) = weak.upgrade() else {
+                return false;
+            };
+            let state = if crate::taf_chat::sample_paused_now(&key) {
+                TafState::Paused
+            } else {
+                unpaused
+            };
+            draw_chip(&chip, state, false);
+            true
+        });
     }
+    head.append(&chip);
     outer.append(&head);
     // Its versions, and its trial while one is open, for the person who manages a tafs cloud taf;
     // first on that line, its Files (`TafFilesEntry`), for anyone, with none yet too.
@@ -847,10 +848,15 @@ pub fn page(
         let held_boxes = [held_here.downgrade(), held_beside.downgrade()];
         let held = RefCell::new(drawn(&t.held));
         let last_run = Cell::new(t.held_reread.as_ref().and_then(|r| r.last_run));
+        let chip = chip.downgrade();
         let again: Rc<dyn Fn(&TafPage)> = Rc::new(move |t| {
             let (Some(beside), Some(tab)) = (beside.upgrade(), card_tab.upgrade()) else {
                 return;
             };
+            // How it stands, at its top: it went on saying "Waiting" after the answer, beside a sidebar that knew better.
+            if let Some(chip) = chip.upgrade() {
+                draw_chip(&chip, t.state, t.attention);
+            }
             // When it runs next, under Runs: it stayed at the hour that had just passed until the page was opened again.
             if let (Some(next), Some((line, _))) = (next_run.upgrade(), &t.runs_line) {
                 next.set_text(line);
@@ -2163,6 +2169,8 @@ mod tests {
     fn an_answered_call_leaves_the_page_though_its_cards_are_as_they_were() {
         let code = include_str!("taf.rs");
         let again = &code[code.find("let again: Rc<dyn Fn(&TafPage)>").unwrap()..];
+        // How it stands is said at its top for as long as it's open, and not as it was when it was opened.
+        assert!(again[..1200].contains("draw_chip(&chip, t.state, t.attention);"));
         let again = &again[..again.find("CARDS_AGAIN.with(").unwrap()];
         let at = |what: &str| again.find(what).unwrap_or_else(|| panic!("{what}"));
         assert!(at("held.replace(calls.clone()) != calls") < at("if *cards.borrow() == t.cards"));

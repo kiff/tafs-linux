@@ -8,6 +8,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **Needs you holds only what an answer can still change.** What ran out (`ran_out`) stands in its taf's own chat for its week, with Do it now and Leave it, and no longer in Needs you; where that part can't be read, what stood in the chat stands. KIFF's held calls are looked at again as the next one ends, by KIFF's own word and never by this computer's clock.
 - **A card for a taf that isn't on the list yet reads the list, once for each.** A change to a taf made since on another device had no name over it and no button.
 - **A dial that couldn't be read says so, with Try again.** It went on reading for good. And a dial from before a card no longer calls that card replaced.
+- **A taf's page says at its top how it stands now.** Its state was drawn once, as the page was opened, so "Waiting" stood there after the answer, beside a sidebar that knew better.
 - **An app's page draws the connections that no taf keeps** (`others`), each with Remove access. From a server that doesn't send them yet, and for whatever it leaves out, this computer's own list stands there: a listed taf's connection that the server didn't name was drawn nowhere.
 
 ## v1.2.52
