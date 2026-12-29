@@ -479,9 +479,13 @@ mod tests {
             cloud
                 .sites
                 .iter()
-                .map(|s| s.health.as_ref().unwrap().line.as_str())
+                .map(|s| s.health.as_ref().map(|h| h.line.as_str()))
                 .collect::<Vec<_>>(),
-            ["Needs you by Mon 30 Nov", "Stopped working at 06:55"]
+            [
+                Some("Needs you by Mon 30 Nov"),
+                Some("Stopped working at 06:55"),
+                None
+            ]
         );
         assert!(view.connections[1]
             .browser

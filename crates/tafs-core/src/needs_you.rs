@@ -1247,4 +1247,29 @@ mod tests {
         );
         assert_eq!(page.order, order);
     }
+
+    /// The server's own answer: each line of its order finds the card it names, by the id the page gives it.
+    #[test]
+    fn each_sign_in_is_found_by_the_name_the_servers_order_has_for_it() {
+        let path = format!(
+            "{}/../../shared/contracts/home-sign-ins.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let home = crate::home::Home::read(file["answer"].to_string().as_bytes()).unwrap();
+        assert_eq!(home.sign_ins.len(), 2, "with a why and without one");
+        let order = order(&file["answer"]["needs_you_order"]);
+        assert_eq!(order.len(), 2);
+        // Drawn the other way round, so that only the order can put them right.
+        let parts: Vec<(&str, &str)> = home
+            .sign_ins
+            .iter()
+            .rev()
+            .map(|s| ("sign_ins", s.place.as_deref().expect("its id")))
+            .collect();
+        let drawn: Vec<&str> = placed(&parts, &order).iter().map(|&i| parts[i].1).collect();
+        let said: Vec<&str> = order.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(drawn, said);
+    }
 }
