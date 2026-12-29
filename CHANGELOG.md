@@ -3,6 +3,11 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.54
+
+- **Needs you stands in the server's one order, newest first** (`needs_you_order`). This computer drew its lists by kind, so the request just made could stand far down. It sorts nothing itself; without that order, the lists stand by kind as before.
+- **Your brief is never drawn over a list somebody reads.** A brief that couldn't be read was taken for none, so the list stood there and the next read laid the brief over it; and the other way round. One that couldn't be read leaves what stood, and a page that opened on the list stays on it until its tab is picked again.
+
 ## v1.2.53
 
 - **Needs you holds only what an answer can still change.** What ran out (`ran_out`) stands in its taf's own chat for its week, with Do it now and Leave it, and no longer in Needs you; where that part can't be read, what stood in the chat stands. KIFF's held calls are looked at again as the next one ends, by KIFF's own word and never by this computer's clock.

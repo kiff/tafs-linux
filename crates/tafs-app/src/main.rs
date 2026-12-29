@@ -151,6 +151,8 @@ struct Cloud {
     /// "Your brief" (`GET /v1/brief`), read with the list: none (a 404, an error, nothing in
     /// it) keeps Needs you as today.
     brief: Option<tafs_core::brief::Brief>,
+    /// It couldn't be read this time: the one that stood stands (`brief::kept`).
+    brief_unread: bool,
     /// Coach's id at tafs cloud (`setupTaf?.id`, `GET /v1/setup`), read with Home when a row's
     /// setup stopped partway: only Coach's own chat can be finished there.
     coach_setup: Option<String>,
@@ -1179,6 +1181,7 @@ fn activate(app: &adw::Application, o: &Options) {
                         std::process::exit(2);
                     })
             }),
+            brief_unread: false,
             brief: o.brief.as_deref().map(|path| {
                 std::fs::read(path)
                     .ok()
@@ -1951,7 +1954,9 @@ impl App {
                     // Read: nothing to say, and no try waiting. What was open stays open.
                     me.unreachable.set(None);
                     let view_only = view_only_as_read(&cloud, view_only);
-                    let cloud = Rc::new(*cloud);
+                    let mut cloud = *cloud;
+                    me.keep_brief(&mut cloud);
+                    let cloud = Rc::new(cloud);
                     me.account_was_read(view_only, Some(cloud.clone()));
                     // `loadAIConsent`: not given, its screen, unless Not now was answered.
                     if let Some(kept) = me.kept.borrow().as_ref() {
@@ -3041,6 +3046,7 @@ impl App {
                 Read::Cloud(mut cloud) => {
                     me.home_missed.set(false);
                     needs_you::still_held(&mut cloud.held, asked);
+                    me.keep_brief(&mut cloud);
                     let view_only = view_only_as_read(&cloud, kept.approval_mode.is_view_only());
                     me.home_was_read(Some(Rc::new(*cloud)), view_only);
                 }
@@ -3057,6 +3063,12 @@ impl App {
                 me.home_moved();
             }
         });
+    }
+
+    /// A brief that couldn't be read this time leaves the one that stood (`brief::kept`).
+    fn keep_brief(&self, cloud: &mut Cloud) {
+        let stood = self.cloud.borrow().as_ref().and_then(|c| c.brief.clone());
+        cloud.brief = brief::kept(cloud.brief.take(), cloud.brief_unread, stood.as_ref());
     }
 
     /// Home read again, handed to the open window whole.
@@ -4014,8 +4026,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         // it on (a 404, an error or a brief with nothing in it keeps Needs you as today).
         let brief = on.spawn(|| {
             let path = tafs_core::brief::Brief::path(None);
-            good(kiff::cloud(token, languages, &path))
-                .and_then(|a| brief::read_answer(&a.body, words))
+            brief::read_or_not(kiff::cloud(token, languages, &path), words)
         });
         // The account's connections (`refreshConnections`), read with this computer's device key on
         // planque's safe route: a taf whose connection its vendor signed out waits on the owner. One
@@ -4043,12 +4054,12 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
             (
                 jobs.join().unwrap_or_default(),
                 account.join().unwrap_or_default(),
-                brief.join().unwrap_or_default(),
+                brief.join().unwrap_or((None, true)),
                 grants.join().unwrap_or_default(),
             ),
         )
     });
-    let ((recipes, gallery), (account_halt, balance), brief, grants) = rest;
+    let ((recipes, gallery), (account_halt, balance), (brief, brief_unread), grants) = rest;
     // What a failed read of Home says (`refreshWords`): the network, or an error.
     let home_failed = match &home {
         Err(tafs_core::signin::KiffError::Offline) => {
@@ -4158,6 +4169,7 @@ fn read_cloud(kept: &KeptSession, languages: &[&'static str], words: &WordBook) 
         grants,
         coach_setup,
         brief,
+        brief_unread,
         balance,
         home,
         held,
