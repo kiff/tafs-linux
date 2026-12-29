@@ -3,6 +3,17 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.52
+
+- **Connect apps as drawn (28 December): a list with a page beside it.** Apps, Browsers and All. An app's page goes by taf, from the server's own `connections`, `needs` and `unfinished`: signed out first, each with Sign in again and Remove access, and what nobody finished at the end with Go on and Remove. In a narrow window the page covers the list, with a way back.
+- **Browsers.** The cloud browser's page lists each site once with its tafs (`cloud_sites`), and Sign in again under the taf that needs it. A paired Chrome stands by its computer's name: its tafs with Remove access, Unpair, and Pair another. A browser that's nobody's yet stands under Add, and its button says where on the phone, or opens Coach.
+- **Connecting an app is a page, in place of "Which taf is this for?".** The taf first, with none picked beforehand, then the way that leads, then the others (`routes`), each with who keeps the sign-in or key.
+- **The Card tab begins with what asks its person,** from KIFF's lines for the Cards in force (`card-lines?include=use`): what asks first, what's left of each limit, what goes ahead, and the foot. That nothing asks, or that it only reads, is said only where KIFF says it. From a KIFF that doesn't yet, the tab is as it was.
+- **A request that ran out goes on to another phone by its person's pick** (`other_phones`, `other_phone`): by name and day, a new one marked, the very same request, and nothing sent before the tap. Where KIFF says that no phone was told, that's what stands there, and not "Sent to".
+- **Coach's side panel calls a signed Card confirmed once its key was claimed.** It read `confirmed` alone, and went back to "A draft until you approve it".
+- **The keyboard stays with the row it pressed in Connect apps,** though the list is drawn anew, and comes back to it from a page that covered it.
+- **The AppImage's build asks again for a tool's download that failed.**
+
 ## v1.2.51
 
 - **Sign in again goes to the connection that's out.** Home is asked for its `reconnects` and Needs you draws them; from there, from the brief and from Connect apps the button opens that app's connections, found by the connection's own id. The brief's opened a page with no such row, and Connect apps' asked for a new connection.

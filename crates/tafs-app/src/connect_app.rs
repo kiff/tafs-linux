@@ -10,9 +10,12 @@ use tafs_core::connect::{called, App, Connectable, Route};
 use crate::connect::{group, section_header, separator, Ctx};
 use crate::widgets::{outline, primary, text};
 
+/// One way (its entry), for one taf, and the box where what came of it is said.
+type Connect = Rc<dyn Fn(String, String, &gtk::Box)>;
+
 /// What the page does: connect one way for one taf (what came of it is said in the box), and a new taf with Coach.
 pub(crate) struct Does {
-    pub connect: Rc<dyn Fn(String, String, &gtk::Box)>,
+    pub connect: Connect,
     pub new_taf: Rc<dyn Fn()>,
 }
 
