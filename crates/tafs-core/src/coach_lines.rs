@@ -414,6 +414,8 @@ pub struct MayDoLineShown {
     pub words: String,
     /// KIFF's category id, for the line's name in the accessibility tree.
     pub category: String,
+    /// What it says in sight, each part on a line of its own: its terms but the folded, or the line whole.
+    pub parts: Vec<String>,
 }
 
 /// The categories whose name says more than their line does, each in the shared words (`card.category.<id>`). "Unclear"
@@ -434,7 +436,8 @@ pub fn may_do_shown(
     // Were every line folded, the card would say nothing before a yes: then none is.
     let fold = lines.iter().any(|l| !l.folded);
     let mut groups = vec![];
-    let (mut folded, mut names): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let (mut folded, mut terms, mut names): (Vec<String>, Vec<String>, Vec<String>) =
+        (vec![], vec![], vec![]);
     for g in MayDoGroup::ORDER {
         let mut shown = vec![];
         for l in lines.iter().filter(|l| l.group == g) {
@@ -442,9 +445,22 @@ pub fn may_do_shown(
                 folded.push(l.words.clone());
                 continue;
             }
+            // A line's terms under Details: those KIFF folds, unless that's all of them, as with a card's lines.
+            let all_folded = l.terms.iter().all(|t| t.folded);
+            let parts = if all_folded {
+                vec![l.words.clone()]
+            } else {
+                terms.extend(l.terms.iter().filter(|t| t.folded).map(|t| t.words.clone()));
+                l.terms
+                    .iter()
+                    .filter(|t| !t.folded)
+                    .map(|t| t.words.clone())
+                    .collect()
+            };
             shown.push(MayDoLineShown {
                 words: l.words.clone(),
                 category: l.category.clone(),
+                parts,
             });
             // A name alone would read as something it may do: none from what it can't.
             if g != MayDoGroup::Cant && MAY_DO_CATEGORIES.contains(&l.category.as_str()) {
@@ -466,6 +482,7 @@ pub fn may_do_shown(
         heading: w.line("may_do.heading")?,
         groups,
         details: {
+            folded.append(&mut terms);
             folded.append(&mut names);
             if folded.is_empty() {
                 None
@@ -7264,5 +7281,115 @@ mod tests {
         let (options, unseen) = confirm_of(json!([notice("Read messages\nRead folders"), unsaid]));
         assert_eq!(options, [("Change them".to_string(), "change".to_string())]);
         assert!(unseen.is_some());
+    }
+
+    /// A Card that buys, its terms listed beside its line. Attack: an app cuts the line at the dot an address holds; a figure
+    /// stands under Details; terms that say less than the line that's signed are drawn in its place.
+    #[test]
+    fn a_buying_lines_terms_are_drawn_one_by_one_and_only_as_the_line_says_them() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let (buys, fills, week, to) = (
+            "Buys by itself up to €30.00 each",
+            "to buy, it fills in and clicks on the shop's pages by itself",
+            "at most €100.00 in any 7 days",
+            "delivers only to Test Buyer · 2nd floor, 1 Rue de Test, 75001 Paris, FR",
+        );
+        let line = [buys, fills, week, to].join(" · ");
+        let term = |words: &str, folded: Option<serde_json::Value>, kind: Option<&str>| {
+            let mut t = serde_json::json!({"kind": kind.unwrap_or(if words == fills { "fills_in" } else { "buys" }), "words": words});
+            if let Some(f) = folded {
+                t["folded"] = f;
+            }
+            t
+        };
+        let drawn = |terms: Option<serde_json::Value>| {
+            let mut l =
+                serde_json::json!({"group": "goes_ahead", "category": "money", "words": line});
+            if let Some(t) = terms {
+                l["terms"] = t;
+            }
+            let lines = crate::drafts::may_do_lines(Some(&serde_json::json!([l])));
+            may_do_shown(&w, &lines).unwrap().unwrap()
+        };
+        let parts = |m: &MayDoShown| m.groups[0].lines[0].parts.clone();
+        let details = |m: &MayDoShown| m.details.clone().map(|(_, d)| d).unwrap_or_default();
+        let yes = Some(serde_json::json!(true));
+        let money = w.line("card.category.money").unwrap();
+
+        let m = drawn(Some(serde_json::json!([
+            term(buys, None, None),
+            term(fills, yes.clone(), None),
+            term(week, None, None),
+            term(to, None, None)
+        ])));
+        assert_eq!(parts(&m), [buys, week, to]);
+        assert_eq!(details(&m), [fills.to_string(), money.clone()]);
+        assert_eq!(m.groups[0].lines[0].words, line);
+
+        // One left out, changed, out of order, or that doesn't read; no list: the line whole, and nothing of it folded.
+        for terms in [
+            None,
+            Some(serde_json::json!([])),
+            Some(serde_json::json!("no")),
+            Some(serde_json::json!([
+                term(buys, None, None),
+                term(fills, yes.clone(), None),
+                term(to, None, None)
+            ])),
+            Some(serde_json::json!([
+                term(buys, None, None),
+                term(fills, yes.clone(), None),
+                term("at most €900.00 in any 7 days", None, None),
+                term(to, None, None)
+            ])),
+            Some(serde_json::json!([
+                term(fills, yes.clone(), None),
+                term(buys, None, None),
+                term(week, None, None),
+                term(to, None, None)
+            ])),
+            Some(serde_json::json!([
+                term(buys, None, None),
+                term(fills, yes.clone(), None),
+                7,
+                term(to, None, None)
+            ])),
+        ] {
+            let m = drawn(terms);
+            assert_eq!(parts(&m), [line.clone()]);
+            assert_eq!(details(&m), [money.clone()]);
+        }
+        // Whatever is marked, only how it buys folds: every other kind, and one this app doesn't know, stays in sight.
+        for kind in [
+            "buys",
+            "ways",
+            "limit",
+            "asks",
+            "refused",
+            "shops",
+            "delivers",
+            "order_for",
+            "new_kind",
+        ] {
+            let m = drawn(Some(serde_json::json!([
+                term(buys, yes.clone(), Some(kind)),
+                term(fills, yes.clone(), None),
+                term(week, yes.clone(), Some(kind)),
+                term(to, yes.clone(), Some(kind))
+            ])));
+            assert_eq!(parts(&m), [buys, week, to]);
+            assert_eq!(details(&m), [fills.to_string(), money.clone()]);
+        }
+        // Only KIFF's own true folds a term.
+        let m = drawn(Some(serde_json::json!([
+            term(buys, None, None),
+            term(fills, Some(serde_json::json!("true")), None),
+            term(week, None, None),
+            term(to, None, None)
+        ])));
+        assert_eq!(parts(&m), [buys, fills, week, to]);
+        // The app draws each part, never the line again.
+        let app = include_str!("../../tafs-app/src/coach.rs");
+        assert!(app.contains("for part in &line.parts {\n                row.append(&text(part, 14, 400, &[\"tafs-ink\"]));"));
     }
 }
