@@ -7356,8 +7356,8 @@ mod tests {
             ])),
         ] {
             let m = drawn(terms);
-            assert_eq!(parts(&m), [line.clone()]);
-            assert_eq!(details(&m), [money.clone()]);
+            assert_eq!(parts(&m), vec![line.clone()]);
+            assert_eq!(details(&m), vec![money.clone()]);
         }
         // Whatever is marked, only how it buys folds: every other kind, and one this app doesn't know, stays in sight.
         for kind in [
