@@ -25,6 +25,8 @@ pub struct Chrome {
     pub sites: Vec<String>,
     /// The tafs whose connections it runs, by planque's name, each with its connection: what Remove access ends.
     pub tafs: Vec<ChromeTaf>,
+    /// Every connection it runs lists its sites. One that lists none may be limited by its Card alone, and opens more than any list.
+    pub keeps_to_sites: bool,
     /// Whether the person who paired it chose to keep pictures of its steps (`keep_pictures`).
     pub keep_pictures: bool,
     /// Whether the signed-in person paired it (`yours`): planque works it out as the pairer's subject
@@ -94,6 +96,12 @@ pub fn listed(status: u16, body: &[u8]) -> Option<Listed> {
                 list.chromes
                     .into_iter()
                     .map(|r| Chrome {
+                        keeps_to_sites: r.connections.as_deref().is_some_and(|all| {
+                            !all.is_empty()
+                                && all
+                                    .iter()
+                                    .all(|c| c.sites.iter().flatten().any(|s| !s.trim().is_empty()))
+                        }),
                         tafs: r
                             .connections
                             .iter()
@@ -371,6 +379,7 @@ mod tests {
     fn mine(yours: bool, keep: bool) -> Chrome {
         Chrome {
             tafs: vec![],
+            keeps_to_sites: false,
             id: "chr_1".into(),
             name: "Work".into(),
             browser: None,
@@ -575,5 +584,29 @@ mod tests {
             .collect();
         assert_eq!(tafs, [("g1", "Rae")]);
         assert!(all[1].tafs.is_empty());
+    }
+
+    /// Attack: "Each taf opens only the sites its connection lists" is said of a Chrome where one of them lists none.
+    #[test]
+    fn it_keeps_to_sites_only_where_every_connection_lists_them() {
+        let keeps = |connections: &str| {
+            let body = format!(
+                r#"{{"chromes":[{{"chrome_id":"c","name":"n","connections":{connections}}}]}}"#
+            );
+            let Some(Listed::Chromes(all, _)) = listed(200, body.as_bytes()) else {
+                panic!("not read")
+            };
+            all[0].keeps_to_sites
+        };
+        let one = r#"{"grant":"g1","name":"Rae","sites":["a.example"]}"#;
+        assert!(keeps(&format!("[{one}]")));
+        for other in [
+            r#"{"grant":"g2","name":"Bo"}"#,
+            r#"{"grant":"g2","name":"Bo","sites":[]}"#,
+            r#"{"grant":"g2","sites":[" "]}"#,
+        ] {
+            assert!(!keeps(&format!("[{one},{other}]")), "{other}");
+        }
+        assert!(!keeps("[]"));
     }
 }

@@ -102,12 +102,15 @@ pub(crate) fn page(
         }
         page.append(&rows);
         page.append(&under);
-        page.append(&text(
-            &l("connect.v2.chrome_card_line"),
-            14,
-            400,
-            &["tafs-soft"],
-        ));
+        // True only where each of them lists its sites. A Chrome that its tafs' Cards limit has no line yet.
+        if c.keeps_to_sites {
+            page.append(&text(
+                &l("connect.v2.chrome_card_line"),
+                14,
+                400,
+                &["tafs-soft"],
+            ));
+        }
     }
     let acts = crate::widgets::wrap_row(10);
     let end = button(&l("connect.v2.unpair_chrome"), true);
@@ -132,6 +135,10 @@ mod tests {
         assert!(this.contains("grant.filter(|_| ctx.manages())"));
         assert_eq!(this.matches("crate::connections::remove(").count(), 1);
         assert!(!this.contains("Safe::"));
+        let line = this.find("connect.v2.chrome_card_line").unwrap();
+        assert!(this[..line].trim_end().ends_with(
+            "if c.keeps_to_sites {\n            page.append(&text(\n                &l(\""
+        ));
         let chrome = include_str!("chrome.rs");
         let asks = chrome.find("pub(crate) fn ask_unpair(").unwrap();
         let ends = chrome.find("unpair(&source, &id)).await").unwrap();
