@@ -4868,7 +4868,9 @@ mod tests {
         assert!(main.contains("tafs_core::needs_you::with_none_read(n, words, why)"));
         assert!(main.contains("unproven_failed = list_failed(&answer,"));
         let page = include_str!("needs_you.rs");
-        assert!(page.contains("if let Some(unread) = &n.held_unread {"));
+        // Above every part, whatever their order: nobody knows what they ask.
+        let said = page.find("if let Some(unread) = &n.held_unread {").unwrap();
+        assert!(said < page.find("needs_you::placed(&names, &n.order)").unwrap());
     }
 
     /// Attack: "Nothing is waiting." and "Nothing yet." as the app opens, or with KIFF out of reach, where nobody asked or

@@ -62,7 +62,7 @@ pub fn page(
     }
     // "Set all aside" above them, then each chat: what's set aside goes once tafs cloud says so.
     let rows: Rc<RefCell<Vec<(String, gtk::Box)>>> = Rc::default();
-    let clear = n.set_all_aside.as_ref().map(|clear| {
+    let mut clear = n.set_all_aside.as_ref().map(|clear| {
         let b = outline(&clear.button);
         b.add_css_class("tafs-amber-text");
         b.set_widget_name("needs-you.coach-waiting.set-all-aside");
@@ -135,17 +135,12 @@ pub fn page(
         p.append(&text(hint, 14, 400, &["tafs-soft"]));
         column.append(&p);
     }
-    // KIFF's held calls this app couldn't read: how many, above those it could, never silent.
-    let mut unread = n.held_unread.as_ref().map(|unread| {
+    // KIFF's held calls this app couldn't read: how many, above all that it could, never silent.
+    if let Some(unread) = &n.held_unread {
         let p = panel(true);
         p.set_widget_name("needs-you.held-unread");
         p.append(&text(unread, 14, 600, &["tafs-ink"]));
-        p
-    });
-    if n.cards.is_empty() {
-        if let Some(p) = unread.take() {
-            parts.push(("", String::new(), p.upcast()));
-        }
+        column.append(&p);
     }
     for card in &n.cards {
         let c = held_card(&w, card, Some(back.clone()));
@@ -161,20 +156,14 @@ pub fn page(
             row.upcast(),
         ));
     }
-    // As tafs cloud orders them, newest first (`placed`). What stands over a kind stands over its first.
-    let mut over = [
-        ("coach_waiting", clear.map(|b| b.upcast())),
-        ("kiff_held", unread.map(|p| p.upcast::<gtk::Widget>())),
-    ];
+    // As tafs cloud orders them, newest first (`placed`). "Set all aside" stands over the first of Coach's chats.
     let names: Vec<(&str, &str)> = parts.iter().map(|(l, id, _)| (*l, id.as_str())).collect();
     for i in tafs_core::needs_you::placed(&names, &n.order) {
         let (list, _, card) = &parts[i];
-        if let Some(first) = over
-            .iter_mut()
-            .find(|(l, _)| l == list)
-            .and_then(|(_, o)| o.take())
-        {
-            column.append(&first);
+        if *list == "coach_waiting" {
+            if let Some(clear) = clear.take() {
+                column.append(&clear);
+            }
         }
         column.append(card);
     }
