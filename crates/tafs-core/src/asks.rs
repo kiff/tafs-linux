@@ -1212,16 +1212,15 @@ pub fn shown_for(
             }
             let status = stands(asked, now);
             if !status.is_over() && status != Status::Finishing {
-                // Nobody was told: said as it is, and never as waiting for an answer.
+                // No phone took its alert: the request stands there all the same, so it says where to answer it, and until when.
                 let told = asked.told != Some(false);
                 return Shown {
                     line: if told {
                         phone_line(w, "approval.sent_to_device", phone)
                     } else {
-                        w.line("approval.no_phone_told").ok()
+                        w.line("approval.no_alert_open_there").ok()
                     },
                     wait: left(asked, now)
-                        .filter(|_| told)
                         .and_then(|t| w.get("approval.ask_wait_left", &[("time", &t)]).ok()),
                     cancel: true,
                     in_place: true,

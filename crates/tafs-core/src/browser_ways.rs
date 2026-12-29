@@ -856,7 +856,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 ("portal.example", Some(("needs_you_soon", Tone::Soon))),
-                ("shop.example", Some(("stopped", Tone::Stopped)))
+                ("shop.example", Some(("stopped", Tone::Stopped))),
+                ("news.example", None)
             ]
         );
         for (site, r) in cloud
@@ -864,10 +865,14 @@ mod tests {
             .iter()
             .zip(cloud_raw["sites"].as_array().unwrap())
         {
-            let h = site.health.as_ref().unwrap();
+            // Said nothing of, it has no health; and one that stopped has its line, and no why.
+            let Some(h) = site.health.as_ref() else {
+                assert!(r["health"].is_null(), "{}", site.site);
+                continue;
+            };
             assert_eq!(Some(h.line.clone()), sent(&r["health"]["words"], "line"));
             assert_eq!(h.why, sent(&r["health"]["words"], "why"));
-            assert!(h.why.is_some());
+            assert_eq!(h.why.is_some(), h.tone() == Tone::Soon);
         }
         assert_eq!(cloud.unused, None);
         let sign_in = cloud
@@ -890,7 +895,11 @@ mod tests {
                 .iter()
                 .map(|s| (s.site.as_str(), s.health.clone()))
                 .collect::<Vec<_>>(),
-            [("portal.example", None), ("shop.example", None)]
+            [
+                ("portal.example", None),
+                ("shop.example", None),
+                ("news.example", None)
+            ]
         );
         let sent_sign_in = chrome_raw.get("site_sign_in").filter(|a| a.is_object());
         assert_eq!(
@@ -908,7 +917,7 @@ mod tests {
             (b.way.as_str(), b.title.as_str()),
             ("cloud", "Cloud browser")
         );
-        assert_eq!(b.sites, ["portal.example", "shop.example"]);
+        assert_eq!(b.sites, ["portal.example", "shop.example", "news.example"]);
         assert_eq!(b.refused, None);
         let switch = b.switch.expect("no refusal, so the switch");
         assert_eq!(switch.button, "Use your Chrome instead");

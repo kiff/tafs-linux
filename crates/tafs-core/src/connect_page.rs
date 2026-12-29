@@ -397,7 +397,8 @@ mod tests {
         assert_eq!(cloud_sites(&json!({"cloud_sites": []})), Some(vec![]));
     }
 
-    /// The server's own sample: two sites, one ending soon and one that stopped, each with its taf's own sign-in.
+    /// The server's own sample: three sites, one ending soon, one that stopped, each with its taf's own sign-in, and one with
+    /// nothing to say of its health, which asks for nothing.
     #[test]
     fn the_servers_sites_are_read_each_once() {
         let path = format!(
@@ -438,6 +439,7 @@ mod tests {
                     needs,
                     vec![("Rae", "Stopped working at 06:55")]
                 ),
+                ("news.example", None, vec![]),
             ]
         );
         // Somebody else manages that taf: its health is there, and this person is asked nothing.

@@ -347,6 +347,56 @@ pub struct NeedsYouLines {
     pub empty: Option<(String, String)>,
     /// The account isn't read yet: nobody knows whether anything waits.
     pub reading: bool,
+    /// Where each part stands, newest first, as tafs cloud says it (`needs_you_order`); empty, and they stand by kind.
+    pub order: Vec<Place>,
+}
+
+/// A part's name in tafs cloud's order: Home's field it stands in, `kiff_held` for KIFF's calls, `doors` for a door's reply, and its id there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub list: String,
+    pub id: String,
+}
+
+/// KIFF's calls that may have happened: tafs cloud's order can't name them, and they're drawn first, as the newest.
+pub const HAPPENED: &str = "happened";
+
+/// Home's order: a line that doesn't read is left out, never Home.
+pub fn order(sent: &serde_json::Value) -> Vec<Place> {
+    let said = |v: &serde_json::Value, key: &str| {
+        let s = v.get(key)?.as_str()?;
+        (!s.trim().is_empty()).then(|| s.to_string())
+    };
+    sent.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            Some(Place {
+                list: said(v, "list")?,
+                id: said(v, "id")?,
+            })
+        })
+        .collect()
+}
+
+/// The parts, by their index, as they're drawn: in tafs cloud's order, which nothing here sorts. What it doesn't name stands
+/// after it, by kind as before; with no order, all of it does.
+pub fn placed(parts: &[(&str, &str)], order: &[Place]) -> Vec<usize> {
+    let mut all: Vec<usize> = (0..parts.len()).collect();
+    if order.is_empty() {
+        return all;
+    }
+    all.sort_by_key(|&i| {
+        let (list, id) = parts[i];
+        if list == HAPPENED {
+            return (0, 0);
+        }
+        match order.iter().position(|p| p.list == list && p.id == id) {
+            Some(at) => (1, at),
+            None => (2, 0),
+        }
+    });
+    all
 }
 
 /// A taf as the cards name it: its key, name, initial and colour.
@@ -526,6 +576,7 @@ pub fn lines(
         });
     }
     Ok(NeedsYouLines {
+        order: vec![],
         title: w.line("needs_you.title")?,
         steps: Vec::new(),
         coach: Vec::new(),
@@ -566,6 +617,7 @@ pub fn with_waits(
     manages: &dyn Fn(&str) -> bool,
 ) -> NeedsYouLines {
     lines.opens_coach = may_use_coach;
+    lines.order = order(&home.needs_you_order);
     lines.steps = home.your_steps.clone().unwrap_or_default();
     lines.coach = home
         .coach_waiting
@@ -1150,5 +1202,74 @@ mod tests {
         // A purchase keeps its band: no purchase body here says why KIFF held it.
         let purchase = card(json!({"purchase": {"case_id": "pc_1", "version": 2}}));
         assert!(purchase.purchase && purchase.asks_in_band());
+    }
+
+    /// Attack, the owner's own: the request they had just made stood far down, under older ones of another kind.
+    #[test]
+    fn what_waits_is_drawn_as_tafs_cloud_orders_it() {
+        let sent = serde_json::json!([
+            {"list": "coach_waiting", "id": "s2"}, {"list": "kiff_held", "id": "exc_1"}, {"list": "kiff_held"}, 7,
+            {"list": "gone", "id": "x"}, {"list": "your_steps", "id": "h1"}, {"list": "coach_waiting", "id": "s1"}
+        ]);
+        let order = order(&sent);
+        assert_eq!(order.len(), 5, "what doesn't read is left out");
+        let parts = [
+            ("your_steps", "h1"),
+            ("your_steps", "h9"),
+            ("coach_waiting", "s1"),
+            ("coach_waiting", "s2"),
+            // The same id in another list is another part.
+            ("sign_ins", "s1"),
+            (HAPPENED, "c1"),
+            ("kiff_held", "exc_1"),
+        ];
+        assert_eq!(placed(&parts, &order), [5, 3, 6, 0, 2, 1, 4]);
+        // Each once, whatever the order says; and with none, by kind as before.
+        assert_eq!(placed(&parts, &[]), [0, 1, 2, 3, 4, 5, 6]);
+        for none in [
+            serde_json::json!(null),
+            serde_json::json!([]),
+            serde_json::json!({"list": "x"}),
+        ] {
+            assert!(super::order(&none).is_empty());
+        }
+        let mut v: serde_json::Value =
+            serde_json::json!({"tafs": [], "others": [], "removing": []});
+        v["needs_you_order"] = sent;
+        let home = crate::home::Home::read(v.to_string().as_bytes()).unwrap();
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let now = chrono::Local::now();
+        let page = with_waits(
+            lines(&w, &[], &[], &MayAnswer::Yes, true, false, now).unwrap(),
+            &home,
+            true,
+            &|_| true,
+        );
+        assert_eq!(page.order, order);
+    }
+
+    /// The server's own answer: each line of its order finds the card it names, by the id the page gives it.
+    #[test]
+    fn each_sign_in_is_found_by_the_name_the_servers_order_has_for_it() {
+        let path = format!(
+            "{}/../../shared/contracts/home-sign-ins.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let home = crate::home::Home::read(file["answer"].to_string().as_bytes()).unwrap();
+        assert_eq!(home.sign_ins.len(), 2, "with a why and without one");
+        let order = order(&file["answer"]["needs_you_order"]);
+        assert_eq!(order.len(), 2);
+        // Drawn the other way round, so that only the order can put them right.
+        let parts: Vec<(&str, &str)> = home
+            .sign_ins
+            .iter()
+            .rev()
+            .map(|s| ("sign_ins", s.place.as_deref().expect("its id")))
+            .collect();
+        let drawn: Vec<&str> = placed(&parts, &order).iter().map(|&i| parts[i].1).collect();
+        let said: Vec<&str> = order.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(drawn, said);
     }
 }

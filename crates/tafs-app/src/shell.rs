@@ -439,7 +439,12 @@ pub fn build(
                         Some(pane) => {
                             crate::brief::page(w.clone(), pane.clone(), open.clone(), list)
                         }
-                        None => list(),
+                        None => {
+                            if !needs_you.reading && needs_you.held_unread.is_none() {
+                                crate::brief::list_shown();
+                            }
+                            list()
+                        }
                     }
                 }
                 Selection::Record => {
@@ -941,7 +946,9 @@ pub fn build(
                         .map_or_else(|| crate::widgets::reading_at(&s), |(_, place)| place)
                 });
                 selection.borrow_mut().take();
-                crate::brief::stay();
+                if open == Selection::NeedsYou {
+                    crate::brief::stay();
+                }
                 select(open.clone());
                 if let (Some(s), Some(place)) = (scroller(), place) {
                     going_back.replace(Some((s.downgrade(), place.clone())));

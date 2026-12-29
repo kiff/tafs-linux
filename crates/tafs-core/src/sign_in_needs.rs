@@ -31,6 +31,8 @@ pub struct SignInNeed {
     pub taf_id: String,
     pub taf_name: String,
     pub words: SignInNeedWords,
+    /// Its id at tafs cloud, by which Needs you's order names it; none from one that sends none.
+    pub place: Option<String>,
 }
 
 impl SignInNeed {
@@ -104,6 +106,7 @@ fn item(i: &Value) -> Option<SignInNeed> {
     let stopped = kind == "sign_in_stopped";
     let why = text(w, "why");
     Some(SignInNeed {
+        place: text(i, "id"),
         kind: kind.to_string(),
         grant,
         site,

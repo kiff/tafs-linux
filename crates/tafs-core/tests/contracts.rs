@@ -583,6 +583,7 @@ fn home_with_steps_and_coachs_waits() {
     answer["coach_waiting_clear"] = serde_json::json!({"words": {"button": "Set all aside", "title": "Set 2 aside?", "yes": "Set aside"}});
     let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
     let empty = NeedsYouLines {
+        order: vec![],
         title: String::new(),
         cards: vec![],
         steps: vec![],
@@ -639,6 +640,7 @@ fn home_with_hand_overs_in_planques_hosted_browser() {
     );
     assert_eq!(home.your_turns.len(), 1);
     let empty = NeedsYouLines {
+        order: vec![],
         title: String::new(),
         cards: vec![],
         steps: vec![],
@@ -693,6 +695,7 @@ fn did_this_happen_beside_the_rest() {
     use tafs_core::unproven::read_unproven;
     let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
     let empty = || NeedsYouLines {
+        order: vec![],
         title: String::new(),
         cards: vec![],
         steps: vec![],
@@ -738,6 +741,7 @@ fn card_unit_requests_from_home() {
     answer["card_unit_exceptions"] = serde_json::json!([ask]);
     let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
     let empty = || NeedsYouLines {
+        order: vec![],
         title: String::new(),
         cards: vec![],
         steps: vec![],
@@ -837,6 +841,7 @@ fn a_reply_that_waits_has_its_row_and_a_knock_has_none() {
     );
 
     let empty = || NeedsYouLines {
+        order: vec![],
         title: String::new(),
         cards: vec![],
         steps: vec![],
@@ -2106,6 +2111,7 @@ fn needs_you_draws_refusals_for_someone_who_may_use_coach() {
     let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
     assert_eq!(home.refusals.len(), 1);
     let empty = || NeedsYouLines {
+        order: vec![],
         title: String::new(),
         cards: vec![],
         steps: vec![],
@@ -2403,6 +2409,7 @@ fn a_taf_s_question_waits_in_needs_you_with_its_taf_s_row() {
     let home = Home::read(&serde_json::to_vec(&answer).unwrap()).expect("Home reads");
     assert_eq!(home.replies_waiting.len(), 2);
     let empty = NeedsYouLines {
+        order: vec![],
         title: "Needs you".into(),
         cards: vec![],
         steps: vec![],

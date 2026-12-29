@@ -106,6 +106,12 @@ pub fn stay() {
     LIST.with(|l| l.set((l.get().0, l.get().0)));
 }
 
+/// The list of all that waits stands there itself, with no brief to stand over: a brief that comes by itself doesn't take its
+/// place under whoever reads it (`stay`).
+pub fn list_shown() {
+    LIST.with(|l| l.set((true, false)));
+}
+
 /// Whether a page made now opens on its list; what `stay` said is for that one page.
 fn list_open_first() -> bool {
     let (_, stays) = LIST.with(Cell::get);
@@ -856,6 +862,24 @@ pub fn read_answer(body: &[u8], w: &WordBook) -> Option<Brief> {
     Brief::read(&answer, w).ok().flatten()?.shown()
 }
 
+/// `GET /v1/brief` as it was answered: the brief, or none; and whether it couldn't be read, which isn't the same as none.
+/// Only tafs cloud's own word says that there's none: a 404, or a brief with nothing in it.
+pub fn read_or_not(
+    answer: Result<tafs_core::signin::Answer, tafs_core::signin::KiffError>,
+    w: &WordBook,
+) -> (Option<Brief>, bool) {
+    match answer {
+        Ok(a) if a.status == 200 => (read_answer(&a.body, w), false),
+        Ok(a) if a.status == 404 => (None, false),
+        _ => (None, true),
+    }
+}
+
+/// The brief to draw after a read: one that couldn't be read leaves the one that stood.
+pub fn kept(now: Option<Brief>, unread: bool, stood: Option<&Brief>) -> Option<Brief> {
+    now.or_else(|| stood.filter(|_| unread).cloned())
+}
+
 /// `LogRow`: an edge in its kind's colour (the line's once its taf is removed), who, "removed",
 /// its kind as a coloured word, the time; its words; its evidence and value. A removed taf's entry
 /// is at half strength.
@@ -1051,10 +1075,54 @@ mod tests {
         opened_by_hand(false);
         stay();
         assert!(!list_open_first(), "closed with Back");
-        // The shell says so right before it draws the open page again, and nowhere else.
+        // The shell says so right before it draws this very page again, and nowhere else.
         let shell = include_str!("shell.rs");
         assert_eq!(shell.matches("brief::stay();").count(), 1);
-        assert!(shell.contains("crate::brief::stay();\n                select(open.clone());"));
+        assert!(shell.contains(
+            "if open == Selection::NeedsYou {\n                    crate::brief::stay();\n                }\n                select(open.clone());"
+        ));
+    }
+
+    /// Attack, the owner's own on their phone: the list came first, and seconds later the brief was drawn over it with nobody
+    /// touching it. Here it takes a brief that couldn't be read once.
+    #[test]
+    fn a_brief_that_comes_late_is_never_drawn_over_the_list() {
+        use tafs_core::signin::{Answer, KiffError};
+        list_shown();
+        for _ in 0..2 {
+            stay();
+            assert!(list_open_first(), "drawn again by itself, it's the list");
+        }
+        assert!(
+            !list_open_first(),
+            "the tab picked by hand opens on the brief"
+        );
+        LIST.with(|l| l.set((false, false)));
+        // Only a list that was read counts: "reading" and "couldn't be read" give way to whatever comes.
+        assert!(include_str!("shell.rs").contains(
+            "if !needs_you.reading && needs_you.held_unread.is_none() {\n                                crate::brief::list_shown();"
+        ));
+
+        let w = en();
+        let answer = |status: u16, body: Vec<u8>| Ok(Answer { status, body });
+        let there = read_or_not(answer(200, fixture("brief.json")), &w);
+        let (Some(brief), false) = there else {
+            panic!("it's there")
+        };
+        assert_eq!(read_or_not(answer(404, vec![]), &w), (None, false));
+        assert_eq!(read_or_not(answer(503, vec![]), &w), (None, true));
+        assert_eq!(read_or_not(Err(KiffError::Offline), &w), (None, true));
+        assert_eq!(
+            kept(None, true, Some(&brief)).as_ref(),
+            Some(&brief),
+            "one failed read takes nothing away"
+        );
+        assert_eq!(
+            kept(None, false, Some(&brief)),
+            None,
+            "tafs cloud says there's none"
+        );
+        assert_eq!(kept(None, true, None), None);
     }
 
     fn en() -> WordBook {
