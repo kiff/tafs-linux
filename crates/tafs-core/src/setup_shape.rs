@@ -138,6 +138,25 @@ pub fn sooner(left: std::time::Duration) -> bool {
     left > waits_again(0)
 }
 
+/// The taf's Card, with its yes: what its chat asked for before it is settled.
+fn signed_card(t: &SetupThread, card: &crate::coach::Component) -> bool {
+    card.kind == Kind::Approval
+        && card.draft.is_some()
+        && card_state(t, card, None) == CardState::Done
+}
+
+/// A connection asked for before the taf's Card had its yes waits for nobody after it: a request that failed can stay without
+/// an answer for good, and its card with it.
+fn settled_since(t: &SetupThread, asked: &ShownComponent) -> bool {
+    asked.component.grant.is_some()
+        && asked.component.draft.is_none()
+        && t.components
+            .iter()
+            .skip_while(|s| s.card_ref() != asked.card_ref())
+            .skip(1)
+            .any(|s| signed_card(t, &s.component))
+}
+
 /// `setupWaiting`: the card waiting for the owner, if any: the latest approval not answered, or a
 /// question or sign-in not answered or written past. One answered here isn't, nor one that Coach drew again since.
 pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {
@@ -149,7 +168,9 @@ pub fn waiting(c: &Conversation) -> Option<&ShownComponent> {
         }
         match card.kind {
             Kind::Approval => {
-                card_state(t, card, None) == CardState::NeedsYou && !t.replaced(&card.id)
+                card_state(t, card, None) == CardState::NeedsYou
+                    && !t.replaced(&card.id)
+                    && !settled_since(t, shown)
             }
             Kind::SignIn => {
                 card_state(t, card, None) == CardState::NeedsYou && !wrote_since(t, shown.first_at)
@@ -189,9 +210,7 @@ fn settles(
                 .iter()
                 .any(|x| x.id == *id && x.vendor() == g.vendor())
     });
-    let its_card = later.kind == Kind::Approval
-        && later.draft.is_some()
-        && card_state(&c.thread, later, None) == CardState::Done;
+    let its_card = signed_card(&c.thread, later);
     anew || its_card
 }
 
@@ -1143,6 +1162,30 @@ mod tests {
         assert_eq!(
             ids(vec![ask("a1", 1, "g1"), its_card(Some("declined"))], "g2"),
             ["g1"]
+        );
+        // And what waits: three hours after the yes to the Card, "Needs you" still stood over the request that had failed.
+        let waits = |cards: Vec<serde_json::Value>| {
+            let c = conv(json!([]), json!(cards));
+            waiting(&c).map(|s| s.component.id.clone())
+        };
+        assert_eq!(waits(vec![ask("a1", 1, "g1")]).as_deref(), Some("a1"));
+        assert_eq!(
+            waits(vec![ask("a1", 1, "g1"), its_card(None)]).as_deref(),
+            Some("a2")
+        );
+        assert_eq!(
+            waits(vec![ask("a1", 1, "g1"), its_card(Some("approved"))]),
+            None
+        );
+        // One asked for after that yes is new, and waits.
+        assert_eq!(
+            waits(vec![
+                ask("a1", 1, "g1"),
+                its_card(Some("approved")),
+                ask("a3", 3, "g3")
+            ])
+            .as_deref(),
+            Some("a3")
         );
     }
 }
