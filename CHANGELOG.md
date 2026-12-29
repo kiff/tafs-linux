@@ -10,6 +10,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **Connecting an app is a page, in place of "Which taf is this for?".** The taf first, with none picked beforehand, then the way that leads, then the others (`routes`), each with who keeps the sign-in or key.
 - **The Card tab begins with what asks its person,** from KIFF's lines for the Cards in force (`card-lines?include=use`): what asks first, what's left of each limit, what goes ahead, and the foot. That nothing asks, or that it only reads, is said only where KIFF says it. From a KIFF that doesn't yet, the tab is as it was.
 - **A request that ran out goes on to another phone by its person's pick** (`other_phones`, `other_phone`): by name and day, a new one marked, the very same request, and nothing sent before the tap. Where KIFF says that no phone was told, that's what stands there, and not "Sent to".
+  No phone app says yet that it tells its person who asks, so KIFF lists none and nothing is offered: it comes with the phones' next versions.
 - **Coach's side panel calls a signed Card confirmed once its key was claimed.** It read `confirmed` alone, and went back to "A draft until you approve it".
 - **The keyboard stays with the row it pressed in Connect apps,** though the list is drawn anew, and comes back to it from a page that covered it.
 - **The AppImage's build asks again for a tool's download that failed.**
