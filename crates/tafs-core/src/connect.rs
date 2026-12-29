@@ -48,20 +48,33 @@ pub struct App {
     /// Every route to the app, the chosen one first (`routes`), each with its grant when it has
     /// one. Empty from a tafs cloud before it.
     pub routes: Vec<Route>,
+    /// What its own page holds, by taf, as tafs cloud sends it ([`crate::connect_page`]).
+    pub page: crate::connect_page::AppPage,
 }
 
 /// One route to an app (`routes[]`, the iPhone's `ConnectApps.Route`): our own registered app
 /// (`own`) or the managed sign-in (`managed`), with where it stands and its grant.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Route {
     pub entry: String,
     /// `own` or `managed`; empty when unsaid.
     pub kind: String,
     pub state: String,
     pub grant: Option<String>,
+    /// oauth or key; empty from a tafs cloud that doesn't say.
+    pub how: String,
+    /// What this way connects, as its own row would read.
+    pub name: Option<String>,
+    /// Who keeps its sign-in or key, in tafs cloud's words; none where it names nobody.
+    pub holder_words: Option<String>,
 }
 
 impl Route {
+    /// A key of the app's own, typed on the phone, and no sign-in.
+    pub fn takes_key(&self) -> bool {
+        self.how == "key"
+    }
+
     /// Read on its own, as the iPhone's `LenientItem<Route>`: none without its entry; a field of
     /// another shape is unsaid.
     fn read(v: &Value) -> Option<Route> {
@@ -82,6 +95,13 @@ impl Route {
                 .and_then(Value::as_str)
                 .filter(|g| !g.is_empty())
                 .map(str::to_string),
+            how: v
+                .get("how")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            name: words(v, "name"),
+            holder_words: words(v, "holder_words"),
         })
     }
 }
@@ -277,6 +297,7 @@ impl App {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Route::read).collect())
                 .unwrap_or_default(),
+            page: crate::connect_page::AppPage::read(v),
         })
     }
 
@@ -320,6 +341,8 @@ impl App {
                 kind: String::new(),
                 state: self.state.clone(),
                 grant: self.grant.clone(),
+                how: self.how.clone(),
+                ..Route::default()
             }]
         } else {
             self.routes.clone()
@@ -333,6 +356,15 @@ impl App {
     pub fn connected(&self) -> bool {
         self.state == "connected" || self.connected_flag
     }
+    /// The ways to connect it, the leading one first, as tafs cloud orders them: those that can be connected today. A tafs cloud that
+    /// lists no routes has the row's own entry.
+    pub fn ways(&self) -> Vec<Route> {
+        self.routes_or_own()
+            .into_iter()
+            .filter(|r| r.state != "needs_setup")
+            .collect()
+    }
+
     /// Connects with a key, by `method` where tafs cloud sends it, else `how`.
     pub fn takes_key(&self) -> bool {
         self.method.as_deref().unwrap_or(&self.how) == "key"
@@ -365,6 +397,8 @@ pub struct ConnectApps {
     pub ways: Vec<crate::browser_ways::Way>,
     /// Each saved sign-in on a `cloud` connection, with its health (`saved_sign_ins`).
     pub saved_sign_ins: Vec<crate::browser_ways::SavedSignIn>,
+    /// The cloud browser's sites, each once with its tafs (`cloud_sites`); none where tafs cloud sent no list.
+    pub cloud_sites: Option<Vec<crate::connect_page::CloudSite>>,
 }
 
 impl ConnectApps {
@@ -399,6 +433,7 @@ impl ConnectApps {
             next_cursor: strict_text(&v, "next_cursor").ok()?,
             ways: crate::browser_ways::ways(&v),
             saved_sign_ins: crate::browser_ways::saved_sign_ins(&v),
+            cloud_sites: crate::connect_page::cloud_sites(&v),
         })
     }
 
@@ -486,25 +521,20 @@ impl Row {
         })
     }
 
-    /// The narrow window's second line: an app to set up says tafs cloud's words; else tafs
-    /// cloud's line; else how, whose, where it stands and who uses it.
-    pub fn second(&self) -> String {
-        if let Some(s) = &self.setup {
-            return s.clone();
+    /// The one line under an app's name in the list, as it's drawn: its person is needed, in tafs cloud's words, which alone stands in
+    /// red (`true`); else what an app to set up says; else who uses it; else how it connects.
+    pub fn under_name(&self, app: &App) -> (String, bool) {
+        if let Some(needs) = &app.page.needs {
+            return (needs.clone(), true);
         }
-        if let Some(l) = &self.line {
-            return l.clone();
-        }
-        [
-            Some(self.how.clone()),
-            self.whose.clone(),
-            self.status.clone(),
-            self.used_by.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
+        let line = self
+            .setup
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.used_by.clone())
+            .or_else(|| app.yours().then(|| self.status.clone()).flatten())
+            .unwrap_or_else(|| self.how.clone());
+        (line, false)
     }
 }
 
@@ -553,6 +583,7 @@ pub fn merged(shown: Vec<App>, page: Vec<App>) -> Vec<App> {
         for (grant, words) in other.holders {
             row.holders.entry(grant).or_insert(words);
         }
+        row.page.take_in(other.page);
         rows[at] = row;
     }
     rows
@@ -692,6 +723,8 @@ pub struct Connectable {
     /// tafs cloud's id.
     pub id: String,
     pub name: String,
+    /// Its colour in every list, as Home says it.
+    pub color: i64,
 }
 
 /// `connectableTafs(for:)`: of the tafs an app can be connected for, the ones tafs cloud says need
@@ -768,35 +801,6 @@ impl ConnectStart {
 
 /// tafs cloud's code for a taf that doesn't use the app: its words send the person to Coach.
 pub const NOT_NEEDED: &str = "not_needed";
-
-/// `ConnectColumns`: the table's four widths in `total`: App, How it connects, Whose, Status.
-/// The App column has its room first; the other three give way together, each in proportion to
-/// what it can give, down to their least, so App keeps its own least.
-pub const SPACING: f64 = 12.0;
-pub const APP_LEAST: f64 = 200.0;
-pub const WIDE: [f64; 3] = [150.0, 130.0, 230.0];
-pub const LEAST: [f64; 3] = [96.0, 84.0, 180.0];
-
-pub fn widths(total: f64) -> [f64; 4] {
-    let room = (total - SPACING * 3.0).max(0.0);
-    let wide_sum: f64 = WIDE.iter().sum();
-    if room - wide_sum >= APP_LEAST {
-        return [room - wide_sum, WIDE[0], WIDE[1], WIDE[2]];
-    }
-    let least_sum: f64 = LEAST.iter().sum();
-    let give = wide_sum - least_sum;
-    let need = give.min(APP_LEAST - (room - wide_sum));
-    let mut others = [0.0; 3];
-    for i in 0..3 {
-        others[i] = if give > 0.0 {
-            WIDE[i] - (WIDE[i] - LEAST[i]) * need / give
-        } else {
-            WIDE[i]
-        };
-    }
-    let app = (room - others.iter().sum::<f64>()).max(0.0);
-    [app, others[0], others[1], others[2]]
-}
 
 #[cfg(test)]
 mod tests {
@@ -958,6 +962,7 @@ mod tests {
             next_cursor: Some("c".into()),
             ways: vec![],
             saved_sign_ins: vec![],
+            cloud_sites: None,
         };
         shown.add(ConnectApps {
             removed_tafs: vec![],
@@ -967,6 +972,7 @@ mod tests {
             next_cursor: None,
             ways: vec![],
             saved_sign_ins: vec![],
+            cloud_sites: None,
         });
         assert_eq!(shown.apps.len(), 2);
         assert!(shown.by_key);
@@ -1042,10 +1048,12 @@ mod tests {
         );
         let tafs = vec![
             Connectable {
+                color: 0,
                 id: "t1".into(),
                 name: "Refunds".into(),
             },
             Connectable {
+                color: 0,
                 id: "t2".into(),
                 name: "Bills".into(),
             },
@@ -1110,19 +1118,6 @@ mod tests {
             path(" google sheets ", Some("composio"), Some("a+b/c")),
             "/v1/connect/apps?q=google%20sheets&provider=composio&cursor=a%2Bb%2Fc"
         );
-    }
-
-    #[test]
-    fn columns_give_way_as_the_ipads() {
-        assert_eq!(widths(1000.0), [1000.0 - 36.0 - 510.0, 150.0, 130.0, 230.0]);
-        // Too narrow for App's least at the wide widths: the three give way in proportion.
-        let w = widths(600.0);
-        assert!((w[0] - 200.0).abs() < 1e-9);
-        assert!(w[1] < 150.0 && w[1] >= 96.0);
-        // Narrower still: the three at their least, App takes what's left.
-        let w = widths(400.0);
-        assert_eq!([w[1], w[2], w[3]], LEAST);
-        assert!((w[0] - (400.0 - 36.0 - 360.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -1429,18 +1424,81 @@ mod one_row_tests {
                     entry: "gmail@1".into(),
                     kind: "own".into(),
                     state: "connected".into(),
-                    grant: Some("g1".into())
+                    grant: Some("g1".into()),
+                    ..Route::default()
                 },
                 Route {
                     entry: "connector:p:gmail".into(),
                     kind: String::new(),
                     state: "available".into(),
-                    grant: None
+                    ..Route::default()
                 },
             ]
         );
         assert!(app(json!({"entry": "a", "routes": "none"}))
             .routes
             .is_empty());
+    }
+
+    /// Attack: an app that signed a taf out says only who uses it, and its person looks for the fault among those that work.
+    #[test]
+    fn a_row_says_first_who_needs_its_person() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let line = |more: Value| {
+            let mut v = json!({"entry": "gmail", "vendor": "gmail", "title": "Gmail", "how": "oauth", "state": "connected",
+                "connected": true, "used_by": [{"taf": "t1", "name": "Rae"}]});
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let a = App::read(&v).unwrap();
+            Row::new(&w, &a, &[]).unwrap().under_name(&a)
+        };
+        assert_eq!(line(json!({})), ("Used by Rae".into(), false));
+        assert_eq!(
+            line(json!({"needs": {"n": 2, "words": "2 tafs need you to sign in"}})),
+            ("2 tafs need you to sign in".into(), true)
+        );
+        let how = w.line("connect.how.sign_in").unwrap();
+        assert_eq!(
+            line(json!({"state": "available", "connected": false, "used_by": []})),
+            (how, false)
+        );
+        assert_eq!(
+            line(
+                json!({"state": "needs_setup", "connected": false, "used_by": [], "words": "Ask tafs to enable it."})
+            ),
+            ("Ask tafs to enable it.".into(), false)
+        );
+    }
+
+    /// Attack: a way that can't be connected here is offered, a key is taken for a sign-in, or somebody is named as its keeper on a guess.
+    #[test]
+    fn an_apps_ways_are_those_that_can_be_connected() {
+        let ways = App::read(&serde_json::json!({"entry": "c:github", "how": "oauth", "routes": [
+            {"entry": "c:github", "kind": "managed", "how": "oauth", "state": "available", "holder_words": "Composio holds it"},
+            {"entry": "github@1", "kind": "own", "how": "oauth", "state": "needs_setup"},
+            {"entry": "github-key@1", "kind": "own", "how": "key", "state": "available"}
+        ]}))
+        .unwrap()
+        .ways();
+        let read: Vec<_> = ways
+            .iter()
+            .map(|r| (r.entry.as_str(), r.takes_key(), r.holder_words.as_deref()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("c:github", false, Some("Composio holds it")),
+                ("github-key@1", true, None)
+            ]
+        );
+        // From a tafs cloud that lists no routes: the row's own.
+        let own = App::read(&serde_json::json!({"entry": "k@1", "how": "key"}))
+            .unwrap()
+            .ways();
+        assert_eq!(
+            (own.len(), own[0].entry.as_str(), own[0].takes_key()),
+            (1, "k@1", true)
+        );
     }
 }

@@ -32,12 +32,15 @@ thread_local! {
     /// Where each ask is drawn now. A page draws its cards again while an ask waits, and the ask's own box is then
     /// another: what becomes of the ask is drawn in the one that's there.
     static DRAWN: RefCell<HashMap<String, Place>> = RefCell::default();
+    /// What each ask was sent for. A Card's place is drawn anew without its act, and going on to another phone is that very act.
+    static SENT: RefCell<HashMap<String, What>> = RefCell::default();
 }
 
 /// The last account's asks, and why KIFF refused one, aren't the next one's: a computer paired since can ask.
 pub fn forget() {
     ASKS.with(|a| a.borrow_mut().clear());
     DRAWN.with(|d| d.borrow_mut().clear());
+    SENT.with(|s| s.borrow_mut().clear());
 }
 
 /// How often an open ask is read again: the phone's answer shows within this.
@@ -210,7 +213,7 @@ pub fn ask_card(
         act: Some(act),
         done,
     };
-    ask(glib::WeakRef::new(), w.clone(), what, languages);
+    ask(glib::WeakRef::new(), w.clone(), what, languages, None);
 }
 
 /// What this computer asks its phone for: a held call's Approve once, Coach's tools batch
@@ -516,10 +519,90 @@ fn fill(b: &gtk::Box, w: &Rc<WordBook>, act: &What, languages: &[String]) {
         panel.append(&a);
     }
     b.append(&panel);
+    if let Some(HeldAsk::Asked(asked)) = &ask {
+        if !shown.others.is_empty() {
+            b.append(&others(b, w, act, languages, &asked.id, &shown.others));
+        }
+    }
     // Ended and not done: a person who doesn't want it can still say so, under the panel.
     if let Some(decline) = act.decline().filter(|_| shown.decline) {
         b.append(&answers(None, Some(decline)));
     }
+}
+
+/// "Ask another phone", under a request that ran out: the tap lists the person's own phones, each with the day it was added and a
+/// new one marked, and only the tap on one sends. In KIFF's order, and none is said to be likely.
+fn others(
+    b: &gtk::Box,
+    w: &Rc<WordBook>,
+    act: &What,
+    languages: &[String],
+    ran_out: &str,
+    phones: &[asks::OtherPhone],
+) -> gtk::Box {
+    let l = |k: &str| w.line(k).unwrap_or_default();
+    let all = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    list.set_visible(false);
+    let open = gtk::Button::with_label(&l("approval.ask_another_phone"));
+    open.add_css_class("tafs-coach-link");
+    open.set_halign(gtk::Align::Start);
+    open.set_widget_name(&act.name("held.ask-another", "coach-tools.ask-another"));
+    {
+        let list = list.clone();
+        open.connect_clicked(move |_| list.set_visible(!list.is_visible()));
+    }
+    for p in phones {
+        let h = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        h.append(&crate::widgets::symbol("tafs-phone-symbolic", 20));
+        let v = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        v.set_hexpand(true);
+        let name = if p.name.is_empty() {
+            l("settings.devices.unnamed")
+        } else {
+            p.name.clone()
+        };
+        v.append(&crate::widgets::text(&name, 15, 500, &["tafs-ink"]));
+        let added = p.added_at.and_then(|at| {
+            let day = at.with_timezone(&chrono::Local).date_naive();
+            let date = tafs_core::locale::short_date(w.language(), day);
+            w.get("approval.phone_added", &[("date", &date)]).ok()
+        });
+        if let Some(added) = added {
+            v.append(&crate::widgets::text(&added, 13, 400, &["tafs-soft"]));
+        }
+        h.append(&v);
+        if p.new {
+            let mark = crate::widgets::text(&l("knob.mark_new"), 13, 600, &["tafs-no"]);
+            mark.set_valign(gtk::Align::Center);
+            h.append(&mark);
+        }
+        let row = crate::widgets::outline("");
+        row.set_child(Some(&h));
+        row.set_widget_name(&act.name("held.ask-other-phone", "coach-tools.ask-other-phone"));
+        let (weak, w, act, languages) = (b.downgrade(), w.clone(), act.clone(), languages.to_vec());
+        let on = asks::OnTo {
+            ask: ran_out.to_string(),
+            phone: p.id.clone(),
+        };
+        row.connect_clicked(move |_| {
+            // The very request that ran out, and none made anew.
+            let sent = SENT.with(|s| s.borrow().get(&call_of(&act)).cloned());
+            if let Some(sent) = sent {
+                ask(
+                    weak.clone(),
+                    w.clone(),
+                    sent,
+                    languages.clone(),
+                    Some(on.clone()),
+                );
+            }
+        });
+        list.append(&row);
+    }
+    all.append(&open);
+    all.append(&list);
+    all
 }
 
 /// `button` does `does` for this ask, in the box it's drawn in. Cancel and Check again are pressed once.
@@ -741,7 +824,7 @@ fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<S
         &langs,
         Signer::Phone,
         || {},
-        move || ask(b, w, act, languages),
+        move || ask(b, w, act, languages, None),
     );
 }
 
@@ -816,7 +899,7 @@ async fn goes_on(w: Rc<WordBook>, call: String, told: crate::guide::Told) {
     if matches!(act, What::Card { .. } | What::Act { .. }) {
         return;
     }
-    ask(at, w.clone(), act, languages);
+    ask(at, w.clone(), act, languages, None);
     for _ in 0..80 {
         match now_of(&call) {
             Some(HeldAsk::Sending) => glib::timeout_future(LOOK).await,
@@ -832,8 +915,14 @@ async fn goes_on(w: Rc<WordBook>, call: String, told: crate::guide::Told) {
     }
 }
 
-/// The act sent to KIFF as an ask, then waited on.
-fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<String>) {
+/// The act sent to KIFF as an ask, then waited on. `on`: another phone of the person's, by their tap, for the one that ran out.
+fn ask(
+    b: glib::WeakRef<gtk::Box>,
+    w: Rc<WordBook>,
+    act: What,
+    languages: Vec<String>,
+    on: Option<asks::OnTo>,
+) {
     let call = call_of(&act);
     if matches!(now_of(&call), Some(HeldAsk::Sending)) {
         return;
@@ -842,6 +931,7 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
         return;
     };
     set(&call, Some(HeldAsk::Sending));
+    SENT.with(|s| s.borrow_mut().insert(call.clone(), act.clone()));
     redraw(&b, &w, &act, &languages);
     let (words, langs) = ((*w).clone(), languages.clone());
     // The ask's request, owned for the blocking call: a held call's act, the tools batch, or a
@@ -871,22 +961,22 @@ fn ask(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, languages: Vec<St
                 w: &words,
             };
             if let Some(act) = pressed {
-                return asks::press(&words, &kept, &act, &mut calls);
+                return asks::press(&words, &kept, &act, on.as_ref(), &mut calls);
             }
             if let Some(card) = card {
-                return asks::ask(&words, &kept, &card, &mut calls);
+                return asks::ask(&words, &kept, &card, on.as_ref(), &mut calls);
             }
             match (act2, batch, grant) {
-                (Some(act2), _, _) => asks::ask(&words, &kept, act2.act(), &mut calls),
+                (Some(act2), _, _) => asks::ask(&words, &kept, act2.act(), on.as_ref(), &mut calls),
                 (None, Some(batch), _) => {
-                    asks::ask_batch(&words, &kept, batch.as_bytes(), &mut calls)
+                    asks::ask_batch(&words, &kept, batch.as_bytes(), on.as_ref(), &mut calls)
                 }
                 (None, None, Some(grant)) => {
                     let path = asks::grant_approve_path(
                         kept.tenant.as_deref().unwrap_or(""),
                         &grant.grant,
                     );
-                    asks::ask_grant(&words, &kept, &path, &grant.body, &mut calls)
+                    asks::ask_grant(&words, &kept, &path, &grant.body, on.as_ref(), &mut calls)
                 }
                 (None, None, None) => Sent::NotAsked,
             }
@@ -1320,7 +1410,7 @@ mod tools_key_tests {
             send.find("move || ask(").unwrap(),
         );
         assert!(tap < page && page < asks);
-        assert_eq!(code.matches("ask(b, w, act, languages)").count(), 1);
+        assert_eq!(code.matches("ask(b, w, act, languages, None)").count(), 1);
     }
 
     /// Attack: nobody answers on the phone, and the card has Ask again alone: whoever doesn't want it any more has no way to
@@ -1366,6 +1456,8 @@ mod tools_key_tests {
             status: Status::Done,
             expires_at: "2026-12-26T02:00:00Z".into(),
             phone_name: "Pixel".into(),
+            told: None,
+            others: vec![],
         };
         let call = call_of(&card);
         set(&call, Some(HeldAsk::Asked(yes("ask_1"))));
@@ -1402,6 +1494,8 @@ mod tools_key_tests {
                 status,
                 expires_at: "2026-12-26T02:00:00Z".into(),
                 phone_name: "Pixel".into(),
+                told: None,
+                others: vec![],
             }))
         };
         set(&call, asked(Status::Done));
@@ -1436,6 +1530,8 @@ mod tools_key_tests {
                 status,
                 expires_at: "2026-12-26T10:00:00Z".into(),
                 phone_name: "Pixel".into(),
+                told: None,
+                others: vec![],
             }))
         };
         set(&call, asked(Status::Done));
@@ -1706,5 +1802,21 @@ mod tools_key_tests {
             what.name("held.ask-line", "coach-tools.ask-line"),
             "approval.phone-ask-line"
         );
+    }
+
+    /// Attack: a request goes to another phone with no tap on one, or to one that this computer says is likely, or as a new request.
+    #[test]
+    fn another_phone_is_only_ever_its_persons_tap() {
+        let code = include_str!("ask_phone.rs");
+        let code = &code[..code.find("#[cfg(test)]").unwrap()];
+        let list =
+            &code[code.find("fn others(").unwrap()..code.find("/// `button` does `does`").unwrap()];
+        // The one place that sends on is a phone's own row, with what was sent before.
+        assert_eq!(code.matches("Some(on.clone())").count(), 1);
+        let sends = list.find("weak.clone(),").unwrap();
+        assert_eq!(list.matches("weak.clone(),").count(), 1);
+        assert!(list.find("row.connect_clicked").unwrap() < sends);
+        assert!(list.contains("list.set_visible(false);"));
+        assert!(!list.contains("sort"), "KIFF's order");
     }
 }

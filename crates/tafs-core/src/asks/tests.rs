@@ -528,7 +528,7 @@ fn an_ask_sends_the_acts_request_signed_and_waits_on_kiffs_id() {
     let key = DeviceKey::generate();
     let kept = session(ApprovalMode::Phone, Some("t_acme"), &key.to_kept());
     let mut kiff = Fake::answering(vec![Ok((201, open()))]);
-    let sent = ask(&w, &kept, &confirm(), &mut kiff);
+    let sent = ask(&w, &kept, &confirm(), None, &mut kiff);
     assert_eq!(
         sent,
         Sent::Asked(Asked {
@@ -536,6 +536,8 @@ fn an_ask_sends_the_acts_request_signed_and_waits_on_kiffs_id() {
             status: Status::Open,
             expires_at: "2026-12-15T01:10:00Z".into(),
             phone_name: String::new(),
+            told: None,
+            others: vec![],
         })
     );
     let expected = Ask::of_act(&confirm())
@@ -557,7 +559,7 @@ fn nothing_is_sent_for_a_session_that_may_not_ask_or_an_act_no_phone_is_asked_fo
         session(ApprovalMode::Phone, Some("t_acme"), ""),
     ] {
         let mut kiff = Fake::answering(vec![]);
-        assert_eq!(ask(&w, &kept, &confirm(), &mut kiff), Sent::NotAsked);
+        assert_eq!(ask(&w, &kept, &confirm(), None, &mut kiff), Sent::NotAsked);
         assert!(kiff.sent.is_empty());
     }
     let kept = session(ApprovalMode::Phone, Some("t_acme"), &key);
@@ -569,7 +571,7 @@ fn nothing_is_sent_for_a_session_that_may_not_ask_or_an_act_no_phone_is_asked_fo
         coach: None,
     };
     let mut kiff = Fake::answering(vec![]);
-    assert_eq!(ask(&w, &kept, &off_list, &mut kiff), Sent::NotAsked);
+    assert_eq!(ask(&w, &kept, &off_list, None, &mut kiff), Sent::NotAsked);
     assert!(kiff.sent.is_empty());
 }
 
@@ -600,7 +602,7 @@ fn kiffs_refusals_end_the_ask_and_an_unreadable_taking_is_no_ask() {
     ];
     for (answer, expected) in cases {
         let mut kiff = Fake::answering(vec![answer]);
-        assert_eq!(ask(&w, &kept, &confirm(), &mut kiff), expected);
+        assert_eq!(ask(&w, &kept, &confirm(), None, &mut kiff), expected);
     }
     let unexpected = w.line("kiff.kiff_did_not_answer_expected").unwrap();
     // Each with an end, so only its id fails it: no id, an empty one, or one with no path of its own.
@@ -613,7 +615,7 @@ fn kiffs_refusals_end_the_ask_and_an_unreadable_taking_is_no_ask() {
     ] {
         let mut kiff = Fake::answering(vec![Ok((201, body.clone()))]);
         assert_eq!(
-            ask(&w, &kept, &confirm(), &mut kiff),
+            ask(&w, &kept, &confirm(), None, &mut kiff),
             Sent::Failed(unexpected.clone()),
             "{body}"
         );
@@ -901,6 +903,8 @@ fn held(status: Status, phone: &str) -> HeldAsk {
         status,
         expires_at: "2026-12-15T17:04:12Z".into(),
         phone_name: phone.into(),
+        told: None,
+        others: vec![],
     })
 }
 
@@ -1201,7 +1205,7 @@ fn a_pause_carries_the_phone_kiff_names_drawn_as_an_asks() {
         json!({"error": "asks_paused", "phone_name": "Pixel\u{200B} 9", "detail": "x"}),
     ))]);
     assert_eq!(
-        ask(&w, &kept, &confirm(), &mut kiff),
+        ask(&w, &kept, &confirm(), None, &mut kiff),
         Sent::Refused(Refused::Paused, "Pixel 9".into())
     );
     let body = |v: serde_json::Value| serde_json::to_vec(&v).unwrap();
@@ -1466,13 +1470,13 @@ fn a_grants_approve_is_asked_only_for_the_sessions_own_account() {
     let mut other = Fake::answering(vec![]);
     let path = "/v1/accounts/t2/grants/grt_AbCd-_0123456789/approve";
     assert_eq!(
-        ask_grant(&w, &kept, path, &body, &mut other),
+        ask_grant(&w, &kept, path, &body, None, &mut other),
         Sent::NotAsked
     );
     assert!(other.sent.is_empty());
     let mut kiff = Fake::answering(vec![Ok((201, open()))]);
     assert!(matches!(
-        ask_grant(&w, &kept, GRANT, &body, &mut kiff),
+        ask_grant(&w, &kept, GRANT, &body, None, &mut kiff),
         Sent::Asked(_)
     ));
     assert_eq!(kiff.sent.len(), 1);
@@ -1491,7 +1495,7 @@ fn five_stale_asks_this_hour_are_kiffs_own_refusal() {
         json!({"error": "asks_stale", "detail": "x"}),
     ))]);
     assert_eq!(
-        ask_grant(&w, &kept, GRANT, &body, &mut kiff),
+        ask_grant(&w, &kept, GRANT, &body, None, &mut kiff),
         Sent::Refused(Refused::StaleCapped, String::new())
     );
 }
@@ -1523,12 +1527,12 @@ fn every_ask_holds_a_grants_approve_to_the_sessions_own_account() {
     let body = grant_approve_body(DIGEST, None).unwrap();
     let mut kiff = Fake::answering(vec![]);
     assert_eq!(
-        ask_grant(&w, &kept, "/v1/connections/batch", &body, &mut kiff),
+        ask_grant(&w, &kept, "/v1/connections/batch", &body, None, &mut kiff),
         Sent::NotAsked
     );
     let other = session(ApprovalMode::Phone, Some("t2"), &key.to_kept());
     assert_eq!(
-        ask_grant(&w, &other, GRANT, &body, &mut kiff),
+        ask_grant(&w, &other, GRANT, &body, None, &mut kiff),
         Sent::NotAsked
     );
     assert!(kiff.sent.is_empty());
@@ -1605,7 +1609,7 @@ fn an_act_is_signed_here_only_on_kiffs_own_sign_and_once() {
     let (method, path, body) = request_of(&act).unwrap();
 
     let mut kiff = Fake::answering(vec![sign(), Ok((201, json!({"id": "grp_1"})))]);
-    assert_eq!(press(&w, &kept, &act, &mut kiff), Sent::DoneHere);
+    assert_eq!(press(&w, &kept, &act, None, &mut kiff), Sent::DoneHere);
     assert_eq!(kiff.sent.len(), 1, "asked first");
     let [(m, p, b, header)] = &kiff.here[..] else {
         panic!("sent {} times", kiff.here.len());
@@ -1642,7 +1646,7 @@ fn an_act_is_signed_here_only_on_kiffs_own_sign_and_once() {
         (503, json!({"go_on": "sign"})),
     ] {
         let mut kiff = Fake::answering(vec![Ok((status, body.clone()))]);
-        press(&w, &kept, &act, &mut kiff);
+        press(&w, &kept, &act, None, &mut kiff);
         assert!(kiff.here.is_empty(), "{status} {body}");
     }
     // tafs cloud takes no device key for its own acts, whatever was said.
@@ -1651,7 +1655,7 @@ fn an_act_is_signed_here_only_on_kiffs_own_sign_and_once() {
         taf: "taf_1".into(),
     };
     assert!(at_cloud.at_cloud());
-    press(&w, &kept, &at_cloud, &mut kiff);
+    press(&w, &kept, &at_cloud, None, &mut kiff);
     assert!(kiff.here.is_empty());
 }
 
@@ -1679,14 +1683,14 @@ fn a_signature_kiff_does_not_take_says_why_and_is_not_sent_again() {
             Ok((400, json!({"error": "not_askable", "go_on": "sign"}))),
             answer,
         ]);
-        assert_eq!(press(&w, &kept, &plain_act(), &mut kiff), want);
+        assert_eq!(press(&w, &kept, &plain_act(), None, &mut kiff), want);
         assert_eq!(kiff.here.len(), 1);
     }
     let mut kiff = Fake::answering(vec![
         Ok((400, json!({"error": "not_askable", "go_on": "sign"}))),
         Ok((403, json!({"error": "signature_required", "go_on": "sign"}))),
     ]);
-    let Sent::Failed(why) = press(&w, &kept, &plain_act(), &mut kiff) else {
+    let Sent::Failed(why) = press(&w, &kept, &plain_act(), None, &mut kiff) else {
         panic!("said as done");
     };
     assert!(!why.is_empty());
@@ -1773,4 +1777,110 @@ fn a_card_in_the_chat_can_still_be_answered_there() {
         shown_card(&w, None, end, None),
         shown_for(&w, None, end, None)
     );
+}
+
+fn at(time: &str) -> chrono::DateTime<chrono::Utc> {
+    time.parse().unwrap()
+}
+
+/// Attack: a request that ran out goes to the next phone changed, so that a yes there signs something else.
+#[test]
+fn it_goes_on_to_another_phone_as_the_very_same_request() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Key, Some("t_acme"), &key.to_kept());
+    let on = OnTo {
+        ask: "ask_1".into(),
+        phone: "dev_2".into(),
+    };
+    let act = confirm();
+    let mut kiff = Fake::answering(vec![Ok((201, open())), Ok((201, open()))]);
+    ask(&w, &kept, &act, None, &mut kiff);
+    ask(&w, &kept, &act, Some(&on), &mut kiff);
+    let read =
+        |n: usize| -> serde_json::Value { serde_json::from_slice(kiff.sent[n].body()).unwrap() };
+    let (first, mut then) = (read(0), read(1));
+    assert_eq!(first.get("other_phone"), None);
+    assert_eq!(
+        then.as_object_mut().unwrap().remove("other_phone").unwrap(),
+        json!({"ask": "ask_1", "phone": "dev_2"})
+    );
+    assert_eq!(first, then);
+    // Signed over what goes, the phone in it: nobody on the way picks another.
+    assert_ne!(kiff.sent[0].header(), kiff.sent[1].header());
+}
+
+/// Attack: phones are listed for a request that still waits or got a No, one is left unmarked that KIFF calls new, or a phone with no id
+/// can be tapped.
+#[test]
+fn the_other_phones_are_kiffs_and_only_once_it_ran_out() {
+    let w = words();
+    let now = at("2026-12-15T01:20:00Z");
+    let asked = |status: &str| {
+        Asked::read(
+            &serde_json::to_vec(&json!({"id": "ask_1", "status": status, "expires_at": "2026-12-15T01:10:00Z", "phone_name": "Old",
+                "other_phones": [{"id": "d2", "name": "Work", "added_at": "2026-12-14T09:00:00Z", "new": true},
+                    {"id": "d1", "name": "Home", "added_at": "2026-10-01T09:00:00Z"}, {"name": "No id"}]}))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let listed = |status| {
+        shown(&w, Some(&HeldAsk::Asked(asked(status))), now)
+            .others
+            .iter()
+            .map(|p| (p.id.clone(), p.new))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed("expired"),
+        [("d2".to_string(), true), ("d1".to_string(), false)]
+    );
+    for status in ["declined", "done", "cancelled", "ended"] {
+        assert!(listed(status).is_empty(), "{status}");
+    }
+    // A KIFF that lists none: no such button.
+    let none = Asked::read(br#"{"id":"a","status":"expired","expires_at":"2026-12-15T01:10:00Z"}"#)
+        .unwrap();
+    assert!(shown(&w, Some(&HeldAsk::Asked(none)), now)
+        .others
+        .is_empty());
+}
+
+/// Attack: it says "Sent to" a phone, with the time left, where no phone was told; or says so where nobody knows.
+#[test]
+fn no_phone_told_is_said_as_it_is() {
+    let w = words();
+    let read = |status: &str, told: serde_json::Value| {
+        let mut v = json!({"id": "ask_1", "status": status, "expires_at": "2026-12-15T01:10:00Z", "phone_name": "Pixel"});
+        if !told.is_null() {
+            v["told"] = told;
+        }
+        HeldAsk::Asked(Asked::read(&serde_json::to_vec(&v).unwrap()).unwrap())
+    };
+    let nobody = w.line("approval.no_phone_told").unwrap();
+    let (before, after) = (at("2026-12-15T01:08:00Z"), at("2026-12-15T01:20:00Z"));
+    let open = shown(&w, Some(&read("open", json!(false))), before);
+    assert_eq!(
+        (open.line.as_ref(), &open.wait, open.cancel),
+        (Some(&nobody), &None, true)
+    );
+    for card in [shown, |w: &WordBook, a: Option<&HeldAsk>, n| {
+        shown_card(w, a, n, None)
+    }] {
+        assert_eq!(
+            card(&w, Some(&read("expired", json!(false))), after)
+                .line
+                .as_ref(),
+            Some(&nobody)
+        );
+        for told in [json!(true), json!(null), json!("no")] {
+            assert_ne!(
+                card(&w, Some(&read("expired", told)), after).line.as_ref(),
+                Some(&nobody)
+            );
+        }
+    }
+    let unknown = shown(&w, Some(&read("open", json!(null))), before);
+    assert!(unknown.line.unwrap().contains("Pixel") && unknown.wait.is_some());
 }

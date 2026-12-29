@@ -1,0 +1,30 @@
+{
+ "about": "Synthetic answer for KIFF's GET /v1/me/agents/{agent}/card-lines?include=use (--card-lines): nothing asks, and it only reads.",
+ "answer": {
+  "agent": "rae",
+  "cards": 1,
+  "category_lines": [
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Lists the emails you got yesterday"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Reads who sent each one"
+   },
+   {
+    "group": "cant",
+    "group_words": "Can't",
+    "category": "c",
+    "words": "It can't send, change or share anything."
+   }
+  ],
+  "asks_none": "Nothing asks you first.",
+  "only_reads": "In its apps it only reads: it sends, changes and pays nothing there.",
+  "limits": []
+ }
+}

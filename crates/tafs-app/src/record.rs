@@ -295,7 +295,7 @@ fn clear(b: &gtk::Box) {
 }
 
 /// A chip; the chosen one inverts: ink fill, the background's colour for its words.
-fn chip(title: &str, dot: Option<i64>, selected: bool) -> gtk::Button {
+pub(crate) fn chip(title: &str, dot: Option<i64>, selected: bool) -> gtk::Button {
     let b = gtk::Button::new();
     let inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     if let Some(color) = dot {

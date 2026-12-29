@@ -64,7 +64,7 @@ pub struct SetupTaf {
     pub open_activity: Rc<dyn Fn(String)>,
 }
 
-fn file_answer(path: &std::path::Path) -> Option<Vec<u8>> {
+pub(crate) fn file_answer(path: &std::path::Path) -> Option<Vec<u8>> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     serde_json::to_vec(v.get("answer").unwrap_or(&v)).ok()
 }
@@ -121,6 +121,18 @@ pub async fn versions_of(
     id: &str,
 ) -> Option<tafs_core::setup::Versions> {
     read_setup(w, source, id).await.ok().map(|s| s.versions)
+}
+
+/// The names of the apps it's connected to, as Setup's read says them; none when it can't be read.
+pub(crate) async fn apps_of(w: &WordBook, source: &SetupSource, id: &str) -> Option<Vec<String>> {
+    let setup = read_setup(w, source, id).await.ok()?;
+    let mut names: Vec<String> = vec![];
+    for c in setup.connections {
+        if !c.name.is_empty() && !names.contains(&c.name) {
+            names.push(c.name);
+        }
+    }
+    Some(names)
 }
 
 trait OkOrDefault<T> {

@@ -7,6 +7,7 @@ mod alerts;
 mod align_check;
 mod allow_sheet;
 mod app_build;
+mod app_by_taf;
 mod app_event_sheet;
 mod app_page;
 mod app_sign_in;
@@ -17,14 +18,17 @@ mod brief;
 mod buying;
 mod calendar;
 mod call_lock;
+mod card_band;
 mod chat;
 mod chrome;
 mod chrome_shots;
+mod cloud_sites;
 mod coach;
 mod coach_mode;
 mod coach_start;
 mod code_sign_in;
 mod connect;
+mod connect_app;
 mod connected;
 mod connections;
 mod data_export;
@@ -49,6 +53,7 @@ mod mascot;
 mod needs_you;
 mod onboarding;
 mod overview;
+mod paired_chrome;
 mod pairing;
 mod payment_report_sheet;
 mod people;
@@ -314,7 +319,7 @@ struct Options {
 }
 
 const USAGE: &str = "tafs [dev.kiff.tafs:/oauth?…] [--lang <a language tafs speaks: en, de, fr, ar, ja, zh-Hant, pt-BR…>] [--theme light|dark] [--sample] [--signed-in] [--view-only [--paired]] [--no-internet seconds]
-     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|welcome-ticked|welcome-waiting|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-first-card|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|first:<page>|mascot[:<state>]] [--screenshot out.png]";
+     [--home contract.json] [--usage answers.json] [--people answers.json] [--files files-list.json] [--chromes answer.json] [--card-lines answer.json] [--connect answers.json] [--knob answer.json] [--setup answer.json] [--taf-activity answer.json] [--unproven answers.json] [--recipes answers.json] [--gallery answers.json] [--halt answer.json] [--data-export answer.json] [--record-search answers.json] [--access answer.json] [--receipts answer.json] [--activity answer.json] [--calls answer.json] [--receipt answer.json] [--work answer.json] [--items items-fixtures.json] [--doors answer.json] [--account-reads answers.json] [--me answer.json] [--attach files.json] [--held answers.json] [--versions answer.json [--trial answer.json]] [--memory answer.json] [--runs answer.json] [--request answer.json] [--balance answer.json] [--coach answer.json] [--coach-chats answer.json] [--watch-days answers.json] [--chrome-shots answers.json] [--coach-drafts answers.json] [--chat answer.json [--report] [--chat-stream events.txt [--pin-check]] [--voice voice-call.json[:<case>] [--voice-call voice-call-socket.json[:<n>] [--call-small[=muted]|--call-muted]]]] [--brief answer.json] [--mission-log answer.json] [--coach-setup answer.json] [--coach-stream events.txt] [--unreachable network|error] [--new-version vX.Y.Z] [--app-event item.json] [--size WxH] [--calendar-on YYYY-MM-DD [--strip-check] [--title-check]] [--align-check rtl-lines.json] [--page welcome|welcome-ticked|welcome-waiting|pair|recipe:<id>|gallery|new-taf|halt-all[:<button>]|halt:<id>|halt-resume:<id>|record-search:<q>|record-export|receipt:<proposal id>|run:<taf id>|pin-sheet|share:<key>|share-step2:<key>|coach|coach-tools|coach-full|coach-read-back|coach-first-card|coach-delete|coach-hand:<id>|coach-improve:<key>|overview|overview-label:<id>|needs-you|needs-you-alerts|needs-you-key|needs-you-key-room|account-sign-in|discard-setup|needs-you-set-all-aside|needs-you-dismiss|needs-you-hold:<id>|versions:<key>|trial:<key>|brief-answer:<decision id>|mission-log:<mission id>|record|calendar|calendar-week|usage|usage-ask|usage-decline|connect-apps|connect-app|connect-connection|connect-remove|connect-which-taf|connect-approve|account|kiff-account|time-zone|time-zone-use|alerts|devices|devices-sign-out|people|people-rename|people-add|taf|taf-card|taf-sample-chat|taf-setup|taf-setup:<id>|starts:<id>[:<button>]|results:<id>|doors:<id>[:<door>]|taf-receipt:<key>:<entry>|taf-receipt-shot:<key>:<entry>|taf-folded:<id>|taf-item:<id>:<item>|taf-talk:<id>|files|files-file|files-taf:<id>|chrome|chrome-unpair|taf-report:<key>:<entry>|consent|first:<page>|mascot[:<state>]] [--screenshot out.png]";
 
 fn options() -> Result<Options, String> {
     let mut o = Options::default();
@@ -334,6 +339,10 @@ fn options() -> Result<Options, String> {
             "--people" => o.people = Some(value()?),
             "--files" => o.files = Some(value()?),
             "--chromes" => o.chromes = Some(value()?),
+            "--card-lines" => {
+                let file = value()?;
+                card_band::FILE.with(|f| *f.borrow_mut() = Some(file.into()));
+            }
             "--connect" => o.connect = Some(value()?),
             "--unproven" => o.unproven = Some(value()?),
             "--recipes" => o.recipes = Some(value()?),
@@ -556,7 +565,9 @@ fn selection_of(page: Option<&str>) -> Selection {
         | Some("connect-connection")
         | Some("connect-remove")
         | Some("connect-which-taf")
-        | Some("connect-approve") => Selection::ConnectApps,
+        | Some("connect-approve")
+        | Some("connect-sites")
+        | Some("connect-chrome") => Selection::ConnectApps,
         Some("account") => Selection::Account,
         // Account with Sign-in's setting brought into view, for its screenshot.
         Some("account-sign-in") => {
@@ -1049,13 +1060,15 @@ fn activate(app: &adw::Application, o: &Options) {
         Some("people-rename") => people::OPEN.with(|p| p.set(Some("rename"))),
         Some(
             open @ ("connect-app" | "connect-connection" | "connect-remove" | "connect-which-taf"
-            | "connect-approve"),
+            | "connect-approve" | "connect-sites" | "connect-chrome"),
         ) => {
             let open: &'static str = match open {
                 "connect-app" => "connect-app",
                 "connect-connection" => "connect-connection",
                 "connect-remove" => "connect-remove",
                 "connect-which-taf" => "connect-which-taf",
+                "connect-sites" => "connect-sites",
+                "connect-chrome" => "connect-chrome",
                 _ => "connect-approve",
             };
             connect::OPEN.with(|c| c.set(Some(open)));
@@ -3699,6 +3712,7 @@ impl App {
                         Some(tafs_core::connect::Connectable {
                             id: t.cloud_id.clone()?,
                             name: t.name.clone(),
+                            color: t.color,
                         })
                     })
                     .collect();

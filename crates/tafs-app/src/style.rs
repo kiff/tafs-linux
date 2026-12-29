@@ -310,6 +310,13 @@ button.tafs-row-button.amber-text { color: @tafs_amber_text; }
 button.tafs-row-button.no { color: @tafs_no; }
 button.tafs-row-button:disabled { opacity: 0.4; }
 /* The system's segmented control: a capsule track in the system grey, the chosen segment a capsule on it. */
+/* A row of Connect apps' list: the whole of it is pressed, and the one whose page stands beside the list keeps a tint. */
+button.tafs-list-row { background: none; box-shadow: none; border: none; outline-offset: -2px; border-radius: 12px; margin: 2px -10px; padding: 10px; min-height: 40px; font-weight: normal; }
+button.tafs-list-row:hover { background-color: alpha(@tafs_ink, 0.04); }
+button.tafs-list-row.chosen { background-color: alpha(#4F6BFF, 0.10); }
+/* The one press that a row asks for, in ink. */
+button.tafs-ink-fill { background-color: @tafs_ink; background-image: none; color: @tafs_on_fill; border-color: @tafs_ink; }
+button.tafs-ink-fill:hover { background-color: alpha(@tafs_ink, 0.88); }
 .tafs-segmented { background-color: alpha(#767680, 0.12); border-radius: 17px; padding: 2px; }
 .tafs-segmented button.segment { background: none; background-image: none; box-shadow: none; border: none; border-radius: 15px; min-height: 28px; font-size: 13px; font-weight: 500; color: @tafs_ink; }
 .tafs-segmented button.segment:checked { background-color: @tafs_panel; box-shadow: 0 1px 3px alpha(black, 0.12); }
@@ -332,6 +339,14 @@ entry.tafs-record-search { background-color: @tafs_panel; border: 1px solid @taf
 .tafs-kind-dot.ok { background-color: @tafs_ok; }
 .tafs-kind-dot.amber { background-color: @tafs_amber; }
 .tafs-kind-dot.no { background-color: @tafs_no; }
+/* The Card tab's band: warm where something asks, calm where nothing does. */
+.tafs-band { background-color: alpha(@tafs_amber, 0.12); border: 1.5px solid alpha(@tafs_amber, 0.5); border-radius: 18px; padding: 16px; }
+.tafs-band.calm { background-color: @tafs_panel; border-color: @tafs_line; }
+.tafs-band-meter { background-color: @tafs_panel; border-radius: 12px; padding: 12px; }
+.tafs-band.calm .tafs-band-meter { background-color: alpha(@tafs_ink, 0.05); }
+progressbar.tafs-meter trough { min-height: 8px; border-radius: 4px; background-color: @tafs_line; background-image: none; border: none; }
+progressbar.tafs-meter progress { min-height: 8px; border-radius: 4px; background-color: @tafs_ok; background-image: none; border: none; }
+.tafs-foot-label { font-size: 13px; font-weight: 700; color: @tafs_soft; }
 /* The Card's lines by category (design/card-lines-apple-mockup): a 7-point dot in the group's
    tone, each line on the panel, its category's name a chip on the raised. */
 .tafs-may-do-dot { border-radius: 4px; min-width: 7px; min-height: 7px; }

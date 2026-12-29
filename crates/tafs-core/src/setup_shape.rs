@@ -367,7 +367,8 @@ impl SetupShape {
             Some(d) => Some(ShapeCard {
                 title: d.card_title(w)?,
                 lines: d.lines(w)?,
-                confirmed: d.confirmed(),
+                // Signed is signed: once the taf took its key, KIFF calls the draft claimed and no longer confirmed.
+                confirmed: d.signed(),
                 open: self::waiting(c).is_some_and(|s| {
                     s.component.kind == Kind::Approval
                         && s.component.draft.as_deref() == Some(d.id.as_str())
@@ -973,6 +974,16 @@ mod tests {
             .card
             .unwrap();
         assert_eq!(card.eyebrow, "Card · confirmed by KIFF");
+        // Attack: the taf took its key and has done its job, and beside it stands "A draft until you approve it".
+        c.took_draft("drf_1", Ok(draft("claimed")));
+        let lines_of = |c: &Conversation| {
+            lines(&w, &SetupShape::new(&w, c).unwrap())
+                .unwrap()
+                .card
+                .unwrap()
+        };
+        let card = lines_of(&c);
+        assert!(card.confirmed && card.until.is_none());
         assert_eq!(card.until, None);
     }
 

@@ -82,6 +82,51 @@ fn reload() {
     }
 }
 
+/// The Chromes paired to the account, as planque lists them: an empty list where it isn't offered, and none where it couldn't be read,
+/// so nothing that stands is taken away for a read that failed.
+pub(crate) fn paired(w: &WordBook, source: &ChromeSource) -> Option<Vec<Chrome>> {
+    match read(w, source) {
+        Ok(Listed::Chromes(all, _)) => Some(all),
+        Ok(Listed::Hidden) => Some(vec![]),
+        Err(_) => None,
+    }
+}
+
+/// Unpair's question, with what it ends, on every page that offers it; planque is told only from its own answer. `then` reads again
+/// either way: the list says what planque keeps now.
+pub(crate) fn ask_unpair(
+    w: &Rc<WordBook>,
+    source: &ChromeSource,
+    c: &Chrome,
+    over: &gtk::Widget,
+    then: Rc<dyn Fn()>,
+) {
+    let l = |k: &str| w.line(k).unwrap_or_default();
+    // What unpairing ends ("Your Chrome" 3): the connections that use it.
+    let ends = chrome::unpair_ends(w, c).ok().flatten();
+    let ask = adw::AlertDialog::new(
+        Some(&chrome::remove_question(w, c).unwrap_or_default()),
+        ends.as_deref(),
+    );
+    ask.add_response("cancel", &l("common.cancel"));
+    ask.add_response("remove", &l("chrome.remove"));
+    ask.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+    ask.set_default_response(Some("cancel"));
+    ask.set_close_response("cancel");
+    let (source, id) = (source.clone(), c.id.clone());
+    ask.connect_response(None, move |_, answer| {
+        if answer != "remove" {
+            return;
+        }
+        let (source, id, then) = (source.clone(), id.clone(), then.clone());
+        glib::spawn_future_local(async move {
+            let _ = gio::spawn_blocking(move || unpair(&source, &id)).await;
+            then();
+        });
+    });
+    ask.present(Some(over));
+}
+
 /// Unpair (`removeChrome`): true once planque took it away.
 fn unpair(source: &ChromeSource, id: &str) -> bool {
     let ChromeSource::Cloud { kept, languages } = source else {
@@ -451,31 +496,7 @@ fn chrome_row(
     {
         let over = over.clone();
         remove.connect_clicked(move |_| {
-            let l = |k: &str| w.line(k).unwrap_or_default();
-            // What unpairing ends ("Your Chrome" 3): the connections that use it.
-            let ends = chrome::unpair_ends(&w, &c).ok().flatten();
-            let ask = adw::AlertDialog::new(
-                Some(&chrome::remove_question(&w, &c).unwrap_or_default()),
-                ends.as_deref(),
-            );
-            ask.add_response("cancel", &l("common.cancel"));
-            ask.add_response("remove", &l("chrome.remove"));
-            ask.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
-            ask.set_default_response(Some("cancel"));
-            ask.set_close_response("cancel");
-            let (source, id) = (source.clone(), c.id.clone());
-            ask.connect_response(None, move |_, answer| {
-                if answer != "remove" {
-                    return;
-                }
-                let (source, id) = (source.clone(), id.clone());
-                glib::spawn_future_local(async move {
-                    let _ = gio::spawn_blocking(move || unpair(&source, &id)).await;
-                    // Read again either way: the list says what planque keeps now.
-                    reload();
-                });
-            });
-            ask.present(Some(&over));
+            ask_unpair(&w, &source, &c, over.upcast_ref(), Rc::new(reload))
         });
     }
     r.append(&remove);
