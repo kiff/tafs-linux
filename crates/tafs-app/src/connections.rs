@@ -97,6 +97,28 @@ fn destructive(words: &str) -> gtk::Button {
     b
 }
 
+/// The cloud browser's page, beside the list or over it.
+pub(crate) fn sites_page(
+    ctx: &Rc<Ctx>,
+    screens: &Rc<Screens>,
+    sites: &[tafs_core::connect_page::CloudSite],
+) -> gtk::Widget {
+    let l = |k: &str| ctx.w.line(k).unwrap_or_default();
+    let back = {
+        let screens = screens.clone();
+        Rc::new(move || screens.back("apps"))
+    };
+    let head = head(
+        &l("connect.apps.title"),
+        &l("connect.v2.cloud_browser"),
+        back,
+    );
+    screens.only_over_the_list(&head);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    column.append(&crate::cloud_sites::page(&ctx.w, sites));
+    screen(&head, &column, crate::widgets::PageColumn::List)
+}
+
 /// A question over the screen (`confirmationDialog`), its act in red, then Cancel (or `keep`).
 fn ask(
     over: &gtk::Widget,
@@ -137,6 +159,7 @@ pub(crate) fn app_page(
         Rc::new(move || screens.back("apps"))
     };
     let head = head(&l("connect.apps.title"), &title, back);
+    screens.only_over_the_list(&head);
     let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let grants = ctx.grants.borrow();
     let conns = connections_of(&app, &grants);

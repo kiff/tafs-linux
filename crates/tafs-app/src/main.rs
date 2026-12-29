@@ -21,6 +21,7 @@ mod call_lock;
 mod chat;
 mod chrome;
 mod chrome_shots;
+mod cloud_sites;
 mod coach;
 mod coach_mode;
 mod coach_start;
@@ -557,7 +558,8 @@ fn selection_of(page: Option<&str>) -> Selection {
         | Some("connect-connection")
         | Some("connect-remove")
         | Some("connect-which-taf")
-        | Some("connect-approve") => Selection::ConnectApps,
+        | Some("connect-approve")
+        | Some("connect-sites") => Selection::ConnectApps,
         Some("account") => Selection::Account,
         // Account with Sign-in's setting brought into view, for its screenshot.
         Some("account-sign-in") => {
@@ -1050,13 +1052,14 @@ fn activate(app: &adw::Application, o: &Options) {
         Some("people-rename") => people::OPEN.with(|p| p.set(Some("rename"))),
         Some(
             open @ ("connect-app" | "connect-connection" | "connect-remove" | "connect-which-taf"
-            | "connect-approve"),
+            | "connect-approve" | "connect-sites"),
         ) => {
             let open: &'static str = match open {
                 "connect-app" => "connect-app",
                 "connect-connection" => "connect-connection",
                 "connect-remove" => "connect-remove",
                 "connect-which-taf" => "connect-which-taf",
+                "connect-sites" => "connect-sites",
                 _ => "connect-approve",
             };
             connect::OPEN.with(|c| c.set(Some(open)));

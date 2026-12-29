@@ -77,7 +77,7 @@ fn connection(ctx: &Rc<Ctx>, c: &Connection, slot: &gtk::Box) -> gtk::Box {
     let mut buttons = vec![];
     if let Some(g) = grant.filter(|_| ctx.manages()) {
         if c.needs_you {
-            let b = button(&l("connect.sign_in_again"), None);
+            let b = button(&l("connect.sign_in_again"), Some("tafs-ink-fill"));
             b.set_widget_name("connect.sign-in-again");
             let (ctx, g, slot) = (ctx.clone(), g.clone(), slot.clone());
             b.connect_clicked(move |b| crate::connections::sign_in_again(&ctx, &g, b, &slot));
@@ -135,11 +135,7 @@ fn unfinished(ctx: &Rc<Ctx>, u: &Unfinished, slot: &gtk::Box) -> gtk::Box {
 /// The app's logo and name, and under it what its row says too: who needs its person, or who uses it.
 fn title(ctx: &Rc<Ctx>, app: &App) -> gtk::Box {
     let h = gtk::Box::new(gtk::Orientation::Horizontal, 14);
-    if let Some(url) = tafs_core::recipes::logo_url(app.logo.as_deref()) {
-        let logo = crate::recipes::logo(url, 48);
-        logo.set_valign(gtk::Align::Center);
-        h.append(&logo);
-    }
+    h.append(&crate::cloud_sites::app_mark(app, 48));
     let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
     v.set_hexpand(true);
     v.set_valign(gtk::Align::Center);

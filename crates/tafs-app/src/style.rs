@@ -310,6 +310,13 @@ button.tafs-row-button.amber-text { color: @tafs_amber_text; }
 button.tafs-row-button.no { color: @tafs_no; }
 button.tafs-row-button:disabled { opacity: 0.4; }
 /* The system's segmented control: a capsule track in the system grey, the chosen segment a capsule on it. */
+/* A row of Connect apps' list: the whole of it is pressed, and the one whose page stands beside the list keeps a tint. */
+button.tafs-list-row { background: none; box-shadow: none; border: none; outline-offset: -2px; border-radius: 12px; margin: 2px -10px; padding: 10px; min-height: 40px; font-weight: normal; }
+button.tafs-list-row:hover { background-color: alpha(@tafs_ink, 0.04); }
+button.tafs-list-row.chosen { background-color: alpha(#4F6BFF, 0.10); }
+/* The one press that a row asks for, in ink. */
+button.tafs-ink-fill { background-color: @tafs_ink; background-image: none; color: @tafs_on_fill; border-color: @tafs_ink; }
+button.tafs-ink-fill:hover { background-color: alpha(@tafs_ink, 0.88); }
 .tafs-segmented { background-color: alpha(#767680, 0.12); border-radius: 17px; padding: 2px; }
 .tafs-segmented button.segment { background: none; background-image: none; box-shadow: none; border: none; border-radius: 15px; min-height: 28px; font-size: 13px; font-weight: 500; color: @tafs_ink; }
 .tafs-segmented button.segment:checked { background-color: @tafs_panel; box-shadow: 0 1px 3px alpha(black, 0.12); }
