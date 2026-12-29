@@ -507,27 +507,6 @@ impl Row {
             .unwrap_or_else(|| self.how.clone());
         (line, false)
     }
-
-    /// The narrow window's second line: an app to set up says tafs cloud's words; else tafs
-    /// cloud's line; else how, whose, where it stands and who uses it.
-    pub fn second(&self) -> String {
-        if let Some(s) = &self.setup {
-            return s.clone();
-        }
-        if let Some(l) = &self.line {
-            return l.clone();
-        }
-        [
-            Some(self.how.clone()),
-            self.whose.clone(),
-            self.status.clone(),
-            self.used_by.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
-    }
 }
 
 /// `ConnectRow.split`: the person's own first, then the rest, each in tafs cloud's order. An app
@@ -793,35 +772,6 @@ impl ConnectStart {
 
 /// tafs cloud's code for a taf that doesn't use the app: its words send the person to Coach.
 pub const NOT_NEEDED: &str = "not_needed";
-
-/// `ConnectColumns`: the table's four widths in `total`: App, How it connects, Whose, Status.
-/// The App column has its room first; the other three give way together, each in proportion to
-/// what it can give, down to their least, so App keeps its own least.
-pub const SPACING: f64 = 12.0;
-pub const APP_LEAST: f64 = 200.0;
-pub const WIDE: [f64; 3] = [150.0, 130.0, 230.0];
-pub const LEAST: [f64; 3] = [96.0, 84.0, 180.0];
-
-pub fn widths(total: f64) -> [f64; 4] {
-    let room = (total - SPACING * 3.0).max(0.0);
-    let wide_sum: f64 = WIDE.iter().sum();
-    if room - wide_sum >= APP_LEAST {
-        return [room - wide_sum, WIDE[0], WIDE[1], WIDE[2]];
-    }
-    let least_sum: f64 = LEAST.iter().sum();
-    let give = wide_sum - least_sum;
-    let need = give.min(APP_LEAST - (room - wide_sum));
-    let mut others = [0.0; 3];
-    for i in 0..3 {
-        others[i] = if give > 0.0 {
-            WIDE[i] - (WIDE[i] - LEAST[i]) * need / give
-        } else {
-            WIDE[i]
-        };
-    }
-    let app = (room - others.iter().sum::<f64>()).max(0.0);
-    [app, others[0], others[1], others[2]]
-}
 
 #[cfg(test)]
 mod tests {
@@ -1139,19 +1089,6 @@ mod tests {
             path(" google sheets ", Some("composio"), Some("a+b/c")),
             "/v1/connect/apps?q=google%20sheets&provider=composio&cursor=a%2Bb%2Fc"
         );
-    }
-
-    #[test]
-    fn columns_give_way_as_the_ipads() {
-        assert_eq!(widths(1000.0), [1000.0 - 36.0 - 510.0, 150.0, 130.0, 230.0]);
-        // Too narrow for App's least at the wide widths: the three give way in proportion.
-        let w = widths(600.0);
-        assert!((w[0] - 200.0).abs() < 1e-9);
-        assert!(w[1] < 150.0 && w[1] >= 96.0);
-        // Narrower still: the three at their least, App takes what's left.
-        let w = widths(400.0);
-        assert_eq!([w[1], w[2], w[3]], LEAST);
-        assert!((w[0] - (400.0 - 36.0 - 360.0)).abs() < 1e-9);
     }
 
     #[test]

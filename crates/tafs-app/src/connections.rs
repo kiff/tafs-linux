@@ -97,6 +97,40 @@ fn destructive(words: &str) -> gtk::Button {
     b
 }
 
+/// A paired Chrome's page, beside the list or over it. Unpaired, its page goes and the list is read again.
+pub(crate) fn chrome_page(
+    ctx: &Rc<Ctx>,
+    screens: &Rc<Screens>,
+    c: &tafs_core::chrome::Chrome,
+    read_again: &Rc<dyn Fn()>,
+) -> gtk::Widget {
+    let l = |k: &str| ctx.w.line(k).unwrap_or_default();
+    let back: Rc<dyn Fn()> = {
+        let screens = screens.clone();
+        Rc::new(move || screens.back("apps"))
+    };
+    let head = head(&l("connect.apps.title"), &c.name, back.clone());
+    screens.only_over_the_list(&head);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    if let Some((source, pair)) = ctx.pair_chrome.clone() {
+        let unpair = {
+            let (w, c, read_again) = (ctx.w.clone(), c.clone(), read_again.clone());
+            move |b: &gtk::Button| {
+                let then: Rc<dyn Fn()> = {
+                    let (back, read_again) = (back.clone(), read_again.clone());
+                    Rc::new(move || {
+                        back();
+                        read_again();
+                    })
+                };
+                crate::chrome::ask_unpair(&w, &source, &c, b.upcast_ref(), then)
+            }
+        };
+        column.append(&crate::paired_chrome::page(ctx, c, unpair, pair));
+    }
+    screen(&head, &column, crate::widgets::PageColumn::List)
+}
+
 /// The cloud browser's page, beside the list or over it.
 pub(crate) fn sites_page(
     ctx: &Rc<Ctx>,

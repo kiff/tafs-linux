@@ -159,6 +159,18 @@ impl Ctx {
             .map(|(_, name)| name.clone())
     }
 
+    /// A taf's letter and colour where only its name is known.
+    pub(crate) fn face_named(&self, name: &str) -> (String, i64) {
+        let id = self
+            .source
+            .connectable()
+            .iter()
+            .find(|t| t.name == name)
+            .map(|t| t.id.clone())
+            .unwrap_or_default();
+        self.face_of(&id, name)
+    }
+
     /// Each connection this computer read, and where it stands.
     fn standing(&self) -> Vec<(String, String)> {
         self.grants
@@ -219,6 +231,8 @@ struct State {
     /// Each read's number: only the newest search may replace the page.
     request: u64,
     tab: Tab,
+    /// The Chromes paired to the account, once planque said them.
+    chromes: Vec<tafs_core::chrome::Chrome>,
     /// What the app's page beside the list was drawn from: drawn anew only where that changed.
     drawn: Option<(App, Vec<(String, String)>)>,
 }
@@ -828,9 +842,29 @@ pub fn page(
             load(false);
         });
     }
+    // The paired Chromes, read as Account's page reads them, and again once one is unpaired.
+    let read_chromes: Rc<dyn Fn()> = {
+        let (w, ctx, state, redraw) = (w.clone(), ctx.clone(), state.clone(), redraw.clone());
+        Rc::new(move || {
+            let Some((source, _)) = ctx.pair_chrome.clone() else {
+                return;
+            };
+            let words = (*w).clone();
+            let (state, redraw) = (state.clone(), redraw.clone());
+            gtk::glib::spawn_future_local(async move {
+                let read =
+                    gtk::gio::spawn_blocking(move || crate::chrome::paired(&words, &source)).await;
+                if let Ok(all) = read {
+                    state.borrow_mut().chromes = all;
+                    redraw();
+                }
+            });
+        })
+    };
     let wanted = Rc::new(RefCell::new(WANTED.with(|w| w.borrow_mut().take())));
     *draw.borrow_mut() = Some(Rc::new({
         let wanted = wanted.clone();
+        let read_chromes = read_chromes.clone();
         let (discover_head, search, rest, screens) = (
             discover.clone(),
             search.clone(),
@@ -909,7 +943,9 @@ pub fn page(
                 } else {
                     connect.clone()
                 };
-                let chosen = screens.shown().is_some_and(|n| n != "sites")
+                let chosen = screens
+                    .shown()
+                    .is_some_and(|n| n == "app" || n == "connection")
                     && s.drawn.as_ref().is_some_and(|(a, _)| a.key() == app.key());
                 row(&ctx, app, &used, chosen, &connect, &open_app)
             };
@@ -930,7 +966,22 @@ pub fn page(
             let ways: Vec<gtk::Widget> = if browsers {
                 apps.ways
                     .iter()
-                    .map(|way| browser_row(&ctx, way, apps.cloud_sites.as_deref(), &screens))
+                    .flat_map(|way| {
+                        // Each paired Chrome by its own name; until planque said them, the one line that tafs cloud has.
+                        if way.way == "chrome" && !s.chromes.is_empty() {
+                            return s
+                                .chromes
+                                .iter()
+                                .map(|c| chrome_line(&ctx, c, &screens, &read_chromes))
+                                .collect();
+                        }
+                        vec![browser_row(
+                            &ctx,
+                            way,
+                            apps.cloud_sites.as_deref(),
+                            &screens,
+                        )]
+                    })
                     .collect()
             } else {
                 vec![]
@@ -1017,6 +1068,7 @@ pub fn page(
     redraw();
     load(false);
     read_connections(&ctx, &device, redraw.clone());
+    read_chromes();
     *ctx.reread.borrow_mut() = {
         let (weak, device, redraw) = (Rc::downgrade(&ctx), device.clone(), redraw.clone());
         Some(Rc::new(move || {
@@ -1055,6 +1107,24 @@ pub fn page(
                         screens.show("sites", &page);
                         redraw();
                     }
+                }
+                // `connect-chrome`: Browsers, with the first paired Chrome's page beside it.
+                "connect-chrome" => {
+                    if let Some(b) = &*browsers_tab.borrow() {
+                        b.set_active(true);
+                    }
+                    let chromes = ctx
+                        .pair_chrome
+                        .as_ref()
+                        .map(|(source, _)| crate::chrome::paired(&w, source))
+                        .unwrap_or_default();
+                    if let Some(c) = chromes.first() {
+                        let page =
+                            crate::connections::chrome_page(&ctx, &screens, c, &read_chromes);
+                        screens.show(&format!("chrome:{}", c.id), &page);
+                    }
+                    state.borrow_mut().chromes = chromes;
+                    redraw();
                 }
                 "connect-which-taf" | "connect-approve" => {
                     let asks = apps
@@ -1246,6 +1316,31 @@ fn row(
         } else {
             connect(app.clone(), b.clone().upcast());
         }
+    });
+    b.upcast()
+}
+
+/// A paired Chrome by its computer's name: its page has its tafs, Unpair, and the way to pair another.
+fn chrome_line(
+    ctx: &Rc<Ctx>,
+    c: &tafs_core::chrome::Chrome,
+    screens: &Rc<Screens>,
+    read_again: &Rc<dyn Fn()>,
+) -> gtk::Widget {
+    let letter = tafs_core::sidebar::initial(&c.name);
+    let page_name = format!("chrome:{}", c.id);
+    let b = pressed_row(
+        Some(crate::cloud_sites::tile(&letter, 32).upcast()),
+        &c.name,
+        &crate::paired_chrome::line(ctx, c),
+        false,
+        screens.shown().as_deref() == Some(page_name.as_str()),
+    );
+    let (ctx, c, screens, read_again) =
+        (ctx.clone(), c.clone(), screens.clone(), read_again.clone());
+    b.connect_clicked(move |_| {
+        let page = crate::connections::chrome_page(&ctx, &screens, &c, &read_again);
+        screens.show(&page_name, &page);
     });
     b.upcast()
 }

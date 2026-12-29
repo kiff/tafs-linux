@@ -443,6 +443,70 @@
    "used_by": [
     "Support replies"
    ]
+  },
+  {
+   "id": "grt_01",
+   "status": "active",
+   "text": "Open pages",
+   "digest": "sample",
+   "events": [
+    {
+     "at": "2026-11-24T09:10:00Z",
+     "what": "Connected from tafs on iPhone"
+    }
+   ],
+   "title": "Your Chrome",
+   "vendor": "Your Chrome",
+   "request": {
+    "server": "https://browser.example",
+    "agent": "a_grt_01",
+    "connector": {
+     "provider": "browser",
+     "toolkit": "chrome"
+    },
+    "tools": [
+     {
+      "tool": "open_page",
+      "title": "Open pages",
+      "read_only": true
+     }
+    ]
+   },
+   "used_by": [
+    "Rae"
+   ]
+  },
+  {
+   "id": "grt_02",
+   "status": "active",
+   "text": "Open pages",
+   "digest": "sample",
+   "events": [
+    {
+     "at": "2026-11-24T09:10:00Z",
+     "what": "Connected from tafs on iPhone"
+    }
+   ],
+   "title": "Your Chrome",
+   "vendor": "Your Chrome",
+   "request": {
+    "server": "https://browser.example",
+    "agent": "a_grt_02",
+    "connector": {
+     "provider": "browser",
+     "toolkit": "chrome"
+    },
+    "tools": [
+     {
+      "tool": "open_page",
+      "title": "Open pages",
+      "read_only": true
+     }
+    ]
+   },
+   "used_by": [
+    "Bo"
+   ]
   }
  ]
 }

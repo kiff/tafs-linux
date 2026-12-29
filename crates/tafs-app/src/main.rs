@@ -51,6 +51,7 @@ mod mascot;
 mod needs_you;
 mod onboarding;
 mod overview;
+mod paired_chrome;
 mod pairing;
 mod payment_report_sheet;
 mod people;
@@ -559,7 +560,8 @@ fn selection_of(page: Option<&str>) -> Selection {
         | Some("connect-remove")
         | Some("connect-which-taf")
         | Some("connect-approve")
-        | Some("connect-sites") => Selection::ConnectApps,
+        | Some("connect-sites")
+        | Some("connect-chrome") => Selection::ConnectApps,
         Some("account") => Selection::Account,
         // Account with Sign-in's setting brought into view, for its screenshot.
         Some("account-sign-in") => {
@@ -1052,7 +1054,7 @@ fn activate(app: &adw::Application, o: &Options) {
         Some("people-rename") => people::OPEN.with(|p| p.set(Some("rename"))),
         Some(
             open @ ("connect-app" | "connect-connection" | "connect-remove" | "connect-which-taf"
-            | "connect-approve" | "connect-sites"),
+            | "connect-approve" | "connect-sites" | "connect-chrome"),
         ) => {
             let open: &'static str = match open {
                 "connect-app" => "connect-app",
@@ -1060,6 +1062,7 @@ fn activate(app: &adw::Application, o: &Options) {
                 "connect-remove" => "connect-remove",
                 "connect-which-taf" => "connect-which-taf",
                 "connect-sites" => "connect-sites",
+                "connect-chrome" => "connect-chrome",
                 _ => "connect-approve",
             };
             connect::OPEN.with(|c| c.set(Some(open)));
