@@ -192,6 +192,23 @@ fn ask(
     d.present(Some(over));
 }
 
+/// The connections that stand under "Other connections": those of no taf listed here, and, where tafs cloud's list draws the tafs, each one
+/// that it doesn't name, whoever it's for. A connection that's drawn nowhere is an access that nobody can end.
+fn beside<'a>(
+    grouped: &tafs_core::connections::Groups<'a>,
+    by_taf: bool,
+    named: &dyn Fn(&str) -> bool,
+) -> Vec<&'a Grant> {
+    let tafs = grouped.tafs.iter().flat_map(|t| t.grants.iter());
+    grouped
+        .others
+        .iter()
+        .chain(tafs.filter(|_| by_taf))
+        .copied()
+        .filter(|g| !(by_taf && named(&g.id)))
+        .collect()
+}
+
 /// `AppConnectionsView`: the app's connections grouped by the taf each was set up for, those of
 /// removed tafs with Clear, the rest last; Disconnect's footer; why removing didn't go.
 pub(crate) fn app_page(
@@ -338,13 +355,8 @@ pub(crate) fn app_page(
         }
         sections.append(&g_box);
     }
-    // What tafs cloud's own list already names stands there: only what it left out comes here.
-    let others: Vec<&Grant> = grouped
-        .others
-        .iter()
-        .copied()
-        .filter(|g| !(by_taf && app.page.names(&g.id)))
-        .collect();
+    // What tafs cloud's own list already names stands there: whatever it left out comes here, a listed taf's too.
+    let others = beside(&grouped, by_taf, &|g| app.page.names(g));
     if !others.is_empty() {
         sections.append(&section_header(&l("connect.other_connections")));
         sections.append(&entries(&others));
@@ -955,6 +967,36 @@ pub(crate) fn profile_words_panel(
 mod tests {
     /// Both of a connection's rows say who keeps it, under its name and before its health or
     /// status, as the iPad's `holderLine`.
+    /// Attack: a connection that works stands nowhere, since its taf is listed and tafs cloud's own list left it out: nobody can end it.
+    #[test]
+    fn a_connection_that_the_page_doesnt_name_still_stands() {
+        use tafs_core::connections::{Grant, Group, Groups};
+        let one = |id: &str| {
+            serde_json::json!({"id": id, "status": "connected", "text": "t", "digest": "d",
+                "events": [], "request": {"server": "s", "agent": "a", "tools": [{"tool": "fetch"}]}})
+        };
+        let served = serde_json::json!({"grants": [one("g1"), one("g2"), one("g3"), one("g4")]});
+        let all = Grant::read_all(served.to_string().as_bytes()).unwrap();
+        assert_eq!(all.len(), 4);
+        let grouped = Groups {
+            tafs: vec![Group {
+                agent: "a".into(),
+                taf: "Refunds".into(),
+                grants: vec![&all[0], &all[1]],
+            }],
+            removed: vec![&all[3]],
+            others: vec![&all[2]],
+        };
+        let ids = |gs: Vec<&Grant>| gs.iter().map(|g| g.id.clone()).collect::<Vec<_>>();
+        // The page names g1 alone: g2 is the taf's too, and stands with the others.
+        assert_eq!(
+            ids(super::beside(&grouped, true, &|g| g == "g1")),
+            ["g3", "g2"]
+        );
+        // With no list of tafs cloud's, each taf's stand under it.
+        assert_eq!(ids(super::beside(&grouped, false, &|_| false)), ["g3"]);
+    }
+
     #[test]
     fn both_rows_draw_who_keeps_it() {
         let src = include_str!("connections.rs");

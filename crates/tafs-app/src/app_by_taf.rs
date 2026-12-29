@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use tafs_core::connect::App;
-use tafs_core::connect_page::{Connection, Unfinished};
+use tafs_core::connect_page::{Connection, Other, Unfinished};
 use tafs_core::connections::Grant;
 
 use crate::connect::{group, section_header, separator, Ctx};
@@ -32,7 +32,16 @@ pub(crate) fn stands(w: &tafs_core::words::WordBook, c: &Connection) -> String {
             .flatten()
     });
     // How long it has worked says nothing of one that's signed out: its words have their own day.
-    let since = c.since.filter(|_| !c.needs_you).and_then(|d| {
+    stood(w, health, c.since.filter(|_| !c.needs_you))
+}
+
+/// Where it stands, and since when, in one line.
+fn stood(
+    w: &tafs_core::words::WordBook,
+    health: Option<String>,
+    since: Option<chrono::NaiveDate>,
+) -> String {
+    let since = since.and_then(|d| {
         let date = tafs_core::locale::short_date(w.language(), d);
         w.get("connect.v2.since", &[("date", &date)]).ok()
     });
@@ -132,6 +141,32 @@ fn unfinished(ctx: &Rc<Ctx>, u: &Unfinished, slot: &gtk::Box) -> gtk::Box {
     )
 }
 
+/// A connection that no taf keeps: who asked for it where that's known, where it stands, and Remove access.
+fn other(ctx: &Rc<Ctx>, o: &Other, slot: &gtk::Box) -> gtk::Box {
+    let w = &ctx.w;
+    let grant = ctx
+        .grants
+        .borrow()
+        .iter()
+        .find(|g| g.id == o.grant)
+        .cloned();
+    let mut buttons = vec![];
+    if let Some(g) = grant.filter(|_| ctx.manages()) {
+        let words = w.line("connect.disconnect_button").unwrap_or_default();
+        let b = button(&words, Some("tafs-no"));
+        b.set_widget_name("connect.remove-other");
+        let (ctx, slot) = (ctx.clone(), slot.clone());
+        b.connect_clicked(move |b| crate::connections::remove(&ctx, &g, b, &slot));
+        buttons.push(b);
+    }
+    row(
+        o.used_by.as_deref().unwrap_or_default(),
+        &stood(w, o.health.clone(), o.since),
+        "tafs-soft",
+        &buttons,
+    )
+}
+
 /// The app's logo and name, and under it what its row says too: who needs its person, or who uses it.
 fn title(ctx: &Rc<Ctx>, app: &App) -> gtk::Box {
     let h = gtk::Box::new(gtk::Orientation::Horizontal, 14);
@@ -208,6 +243,19 @@ pub(crate) fn sections(
         b.connect_clicked(another);
         page.append(&b);
     }
+    if !held.others.is_empty() {
+        page.append(&section_header(
+            &w.line("connect.other_connections").unwrap_or_default(),
+        ));
+        let rows = group();
+        for (i, o) in held.others.iter().enumerate() {
+            if i > 0 {
+                rows.append(&separator());
+            }
+            rows.append(&other(ctx, o, slot));
+        }
+        page.append(&rows);
+    }
     Some(page)
 }
 
@@ -248,8 +296,8 @@ mod tests {
     fn a_button_stands_only_on_a_request_this_computer_read() {
         let this = include_str!("app_by_taf.rs");
         let this = &this[..this.find("mod tests").unwrap()];
-        assert_eq!(this.matches("grant.filter(|_| ctx.manages())").count(), 2);
-        assert_eq!(this.matches("crate::connections::remove(").count(), 2);
+        assert_eq!(this.matches("grant.filter(|_| ctx.manages())").count(), 3);
+        assert_eq!(this.matches("crate::connections::remove(").count(), 3);
         assert!(!this.contains("Act::"));
     }
 }

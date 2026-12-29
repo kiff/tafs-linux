@@ -14,6 +14,22 @@ use crate::words::{WordBook, WordsError};
 /// How often the held calls are read while tafs runs.
 pub const PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// When they're looked at next: at `wait`, or just after the next one ends, so one that nobody can answer any more leaves the screen at its
+/// end. KIFF's list says that it ended, and never this computer's clock: one that KIFF goes on listing past that time stands, and is
+/// looked at each minute as before.
+pub fn next_look(
+    wait: std::time::Duration,
+    held: &[CardException],
+    now: chrono::DateTime<chrono::Utc>,
+) -> std::time::Duration {
+    const AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+    held.iter()
+        .filter_map(|h| (h.ends_at() - now).to_std().ok())
+        .filter(|left| !left.is_zero())
+        .map(|left| left + AFTER)
+        .fold(wait, std::time::Duration::min)
+}
+
 /// A hold's notification: its two lines, and the hold it opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lines {
@@ -104,16 +120,9 @@ pub fn fresh<'a>(
         None => vec![],
         Some(seen) => holds
             .iter()
-            .filter(|h| !seen.contains(&h.id) && ends(h) > now)
+            .filter(|h| !seen.contains(&h.id) && h.ends_at() > now)
             .collect(),
     }
-}
-
-/// When a hold's time to answer ends: its `expires_at`, else its hold time plus 10 minutes, as
-/// Needs you draws it (`held::calls`).
-fn ends(h: &CardException) -> chrono::DateTime<chrono::Utc> {
-    h.expires_at
-        .unwrap_or(h.created_at + chrono::Duration::minutes(10))
 }
 
 /// The holds whose notifications go (`removeAlerts(forHold:)`): seen before and no longer held,
@@ -155,6 +164,21 @@ mod tests {
             "taf_about":"Order 1042","taf_reason":"Box arrived crushed","can_approve_once":true}"#;
         let two = one.replace("exc_alert_1", "exc_alert_2");
         held::read_held(format!(r#"{{"exceptions":[{one},{two}]}}"#).as_bytes()).unwrap()
+    }
+
+    /// Attack: a request stands for a minute after its end, as if a tap could still answer it; or one that KIFF lists past the end, by a
+    /// clock of ours that runs fast, is asked for again and again.
+    #[test]
+    fn the_next_look_comes_as_one_ends_and_never_in_a_loop() {
+        use std::time::Duration;
+        let h = holds();
+        let end = h[0].ends_at();
+        let at = |before: i64| next_look(PERIOD, &h, end - chrono::Duration::seconds(before));
+        assert_eq!(at(20), Duration::from_secs(22));
+        assert_eq!(at(300), PERIOD);
+        assert_eq!(at(0), PERIOD);
+        assert_eq!(at(-30), PERIOD);
+        assert_eq!(next_look(PERIOD, &[], end), PERIOD);
     }
 
     #[test]

@@ -138,6 +138,14 @@ pub struct CardException {
     pub moves: Value,
 }
 
+impl CardException {
+    /// When nobody can answer it any more: KIFF's own time, or ten minutes after it was held, where KIFF sent none.
+    pub fn ends_at(&self) -> DateTime<Utc> {
+        self.expires_at
+            .unwrap_or(self.created_at + Duration::minutes(10))
+    }
+}
+
 /// KIFF's held calls as read (`heldRead`): those that read, and how many didn't.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HeldRead {
@@ -450,10 +458,7 @@ pub fn held(w: &WordBook, e: &CardException, taf: &str) -> Result<HeldCall, Word
         reason,
         reason_lines,
         held_at: e.created_at.with_timezone(&Local),
-        expires_at: e
-            .expires_at
-            .unwrap_or(e.created_at + Duration::minutes(10))
-            .with_timezone(&Local),
+        expires_at: e.ends_at().with_timezone(&Local),
         kiff_id: Some(e.id.clone()),
         proposal_id: e.proposal_id.clone(),
         approvable_once: e.can_approve_once.unwrap_or(true) && !partly_read,

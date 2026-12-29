@@ -137,17 +137,6 @@ pub fn page(
     for reply in &n.replies {
         column.append(&reply_row(&w, reply, open.clone(), aside.clone()));
     }
-    // What nobody answered in time comes last: nothing waits on it.
-    for ran_out in &n.ran_out {
-        // "Do it now" goes on in its taf's chat.
-        let (back, key) = (back.clone(), ran_out.key.clone());
-        let ended = Rc::new(move |press| {
-            if let (tafs_core::ran_out::Press::Now, Some(key)) = (press, key.clone()) {
-                back(tafs_core::sidebar::Selection::Taf(key));
-            }
-        });
-        column.append(&ran_out_card(&w, ran_out, false, ended, aside.clone()));
-    }
     // The reading column (`PageColumn::Reading`): at most 720, centred, 16 from each edge.
     column.set_valign(gtk::Align::Start);
     let scroller = gtk::ScrolledWindow::new();
@@ -174,8 +163,18 @@ thread_local! {
 }
 
 /// Home was read: what ran out now.
-pub fn set_ran_out(rows: Vec<tafs_core::ran_out::RanOutLines>, source: Option<Rc<SetAsideSource>>) {
-    RAN_OUT.with(|r| *r.borrow_mut() = (rows, source));
+/// None where that part couldn't be read: what stood stands.
+pub fn set_ran_out(
+    rows: Option<Vec<tafs_core::ran_out::RanOutLines>>,
+    source: Option<Rc<SetAsideSource>>,
+) {
+    RAN_OUT.with(|r| {
+        let mut r = r.borrow_mut();
+        if let Some(rows) = rows {
+            r.0 = rows;
+        }
+        r.1 = source;
+    });
 }
 
 /// One's card in its taf's chat, or none once it's over.
@@ -189,7 +188,7 @@ pub(crate) fn ran_out_in_chat(
         let row = r.0.iter().find(|l| l.from.id == id).cloned()?;
         Some((row, r.1.clone()))
     })?;
-    Some(ran_out_card(w, &row, true, ended, source))
+    Some(ran_out_card(w, &row, ended, source))
 }
 
 /// One taf's, by its id at tafs cloud.
@@ -562,11 +561,10 @@ fn question_card(
 /// when it was asked and when it ran out, on a panel with no amber edge, since nothing waits. "Do it now" starts its taf again
 /// and opens its chat; "Leave it" takes it away. Neither is an approval, and nothing is signed.
 ///
-/// `on_taf`: in its taf's own chat, which doesn't name it. `ended`: it's over, by the press named.
+/// It stands in its taf's own chat, which doesn't name it. `ended`: it's over, by the press named.
 fn ran_out_card(
     w: &Rc<WordBook>,
     r: &tafs_core::ran_out::RanOutLines,
-    on_taf: bool,
     ended: Rc<dyn Fn(tafs_core::ran_out::Press)>,
     aside: Option<Rc<SetAsideSource>>,
 ) -> gtk::Box {
@@ -577,9 +575,6 @@ fn ran_out_card(
     label.add_css_class("tafs-amber-text");
     p.append(&label);
     p.append(&text(&r.title, 16, 600, &["tafs-ink"]));
-    if !on_taf && !r.from.taf_name.is_empty() {
-        p.append(&text(&r.from.taf_name, 14, 600, &["tafs-ink"]));
-    }
     if let Some(about) = &r.about {
         p.append(&text(about, 14, 400, &["tafs-soft"]));
     }

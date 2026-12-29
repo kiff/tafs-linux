@@ -2728,11 +2728,12 @@ impl App {
         glib::spawn_future_local(async move {
             loop {
                 // A random ±20%, so computers don't read KIFF in step (docs/scale.md).
-                glib::timeout_future(tafs_core::follow::jitter(
-                    hold_alert::PERIOD,
-                    glib::random_double(),
-                ))
-                .await;
+                let wait = tafs_core::follow::jitter(hold_alert::PERIOD, glib::random_double());
+                let wait = match me.cloud.borrow().as_ref() {
+                    Some(c) => hold_alert::next_look(wait, &c.held, chrono::Utc::now()),
+                    None => wait,
+                };
+                glib::timeout_future(wait).await;
                 if me.held_watch.get() != watch {
                     return;
                 }
@@ -3282,8 +3283,6 @@ impl App {
                     let why = c.held_failed.as_deref().or(unproven);
                     tafs_core::needs_you::with_none_read(n, words, why)
                 })
-                // Last, since nothing waits on them: what nobody answered in time.
-                .and_then(|n| tafs_core::needs_you::with_ran_out(n, words, &c.home, at))
                 .unwrap_or_else(|e| fail(e)),
             None => match self.unread(mode, None) {
                 Some(Unread::Yet) => tafs_core::needs_you::not_read_yet(needs_you),
@@ -3365,7 +3364,10 @@ impl App {
             })),
             _ => None,
         };
-        needs_you::set_ran_out(needs_you.ran_out.clone(), set_aside.clone());
+        let ran_out = cloud.as_ref().map_or(Some(vec![]), |c| {
+            tafs_core::needs_you::ran_out(words, &c.home, at).unwrap_or_else(|e| fail(e))
+        });
+        needs_you::set_ran_out(ran_out, set_aside.clone());
         let tafs = Rc::new(self.taf_pages(
             mode,
             &model,
