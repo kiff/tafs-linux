@@ -351,7 +351,7 @@ pub struct NeedsYouLines {
     pub order: Vec<Place>,
 }
 
-/// A part's name in tafs cloud's order: Home's field it stands in, or `kiff_held` and `held_replies`, and its id there.
+/// A part's name in tafs cloud's order: Home's field it stands in, `kiff_held` for KIFF's calls, `doors` for a door's reply, and its id there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub list: String,

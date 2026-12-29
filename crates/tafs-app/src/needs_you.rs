@@ -80,7 +80,11 @@ pub fn page(
     // A saved sign-in a taf needs the person for, after Coach's chats.
     for need in &n.sign_ins {
         let card = sign_in_card(&w, need, aside.clone());
-        parts.push(("sign_ins", need.grant.clone(), card.upcast()));
+        parts.push((
+            "sign_ins",
+            need.place.clone().unwrap_or_default(),
+            card.upcast(),
+        ));
     }
     // An app that signed a taf out: its button opens that very connection.
     for out in &n.reconnects {
@@ -151,7 +155,11 @@ pub fn page(
     // A reply its taf wrote that waits for its person to send it.
     for reply in &n.replies {
         let row = reply_row(&w, reply, open.clone(), aside.clone());
-        parts.push(("held_replies", reply.key.clone(), row.upcast()));
+        parts.push((
+            "doors",
+            reply.reply.run.clone().unwrap_or_default(),
+            row.upcast(),
+        ));
     }
     // As tafs cloud orders them, newest first (`placed`). What stands over a kind stands over its first.
     let mut over = [

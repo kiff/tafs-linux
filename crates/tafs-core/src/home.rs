@@ -496,6 +496,7 @@ impl Home {
                     HeldReply {
                         line,
                         case: door.reply_case.clone(),
+                        run: door.reply_run.clone(),
                         // Only where its taf is tafs cloud's, whose id the route takes.
                         aside: aside.filter(|_| t.id.is_some()),
                     },
@@ -692,6 +693,8 @@ pub struct DoorLight {
 pub struct HeldReply {
     pub line: String,
     pub case: Option<String>,
+    /// Its run: how Needs you's order names it (`doors`).
+    pub run: Option<String>,
     /// Its run and the button's words, only with both served.
     pub aside: Option<(String, String)>,
 }
