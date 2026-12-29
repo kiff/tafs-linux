@@ -151,6 +151,14 @@ impl Ctx {
         self.source.manages()
     }
 
+    /// This computer's own read says that a connection is over.
+    pub(crate) fn is_over(&self, grant: &str) -> bool {
+        self.grants
+            .borrow()
+            .iter()
+            .any(|g| g.id == grant && tafs_core::connections::over(g))
+    }
+
     /// `tafOf`: the taf a connection was made for, by its name.
     pub(crate) fn taf_of(&self, g: &Grant) -> Option<String> {
         self.holders
@@ -232,9 +240,26 @@ struct State {
     request: u64,
     tab: Tab,
     /// The Chromes paired to the account, once planque said them.
-    chromes: Vec<tafs_core::chrome::Chrome>,
-    /// What the app's page beside the list was drawn from: drawn anew only where that changed.
-    drawn: Option<(App, Vec<(String, String)>)>,
+    chromes: Option<Vec<tafs_core::chrome::Chrome>>,
+    /// What the page beside the list was drawn from: drawn anew only where that changed.
+    drawn: Option<(Open, Vec<(String, String)>)>,
+}
+
+impl State {
+    fn has_chromes(&self) -> bool {
+        self.chromes.as_ref().is_some_and(|c| !c.is_empty())
+    }
+}
+
+/// What's read of the apps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// The first page for what was typed: the last one's rows go at once.
+    Search,
+    /// The next page of the same list.
+    More,
+    /// The same list once more, after an act that went: its rows stay until the answer is there, and where none comes.
+    Again,
 }
 
 /// What the list shows: it opens on Apps.
@@ -310,6 +335,12 @@ pub(crate) fn read_connections(
     device: &Arc<Mutex<Option<String>>>,
     redraw: Rc<dyn Fn()>,
 ) {
+    if let ConnectSource::File { path, .. } = &ctx.source {
+        if let Some(grants) = file_part(path, "grants").and_then(|b| Grant::read_list(&b)) {
+            *ctx.grants.borrow_mut() = grants;
+        }
+        return redraw();
+    }
     let ConnectSource::Cloud {
         kept, languages, ..
     } = &ctx.source
@@ -456,6 +487,9 @@ fn hold_row(inside: &gtk::Widget, name: &str) -> bool {
     }
     false
 }
+
+/// The name of a paired Chrome's page: one for them all, since one is open.
+const CHROME: &str = "chrome";
 
 /// The list's width beside a chosen page, as drawn.
 const LIST: i32 = 392;
@@ -699,7 +733,7 @@ pub fn page(
                 another.borrow().clone(),
             );
             screens.show("app", &page);
-            state.borrow_mut().drawn = Some((shown, ctx.standing()));
+            state.borrow_mut().drawn = Some((Open::App(shown), ctx.standing()));
             redraw_rows();
         })
     };
@@ -734,7 +768,7 @@ pub fn page(
             };
             let page = crate::connections::connect_page(&ctx, &screens, &app, &tafs, does, picked);
             screens.show("connect", &page);
-            state.borrow_mut().drawn = Some((app, ctx.standing()));
+            state.borrow_mut().drawn = Some((Open::Connecting(app), ctx.standing()));
             redraw();
         })
     };
@@ -749,7 +783,7 @@ pub fn page(
     };
     *another.borrow_mut() = Some(connect.clone());
     // Reads the first page for what was typed, or the next page for the same search.
-    let load: Rc<dyn Fn(bool)> = {
+    let load: Rc<dyn Fn(Read)> = {
         let (w, ctx, state, redraw, device) = (
             w.clone(),
             ctx.clone(),
@@ -757,7 +791,8 @@ pub fn page(
             redraw.clone(),
             device.clone(),
         );
-        Rc::new(move |more: bool| {
+        Rc::new(move |what: Read| {
+            let more = what == Read::More;
             let (kept, languages) = match &ctx.source {
                 ConnectSource::Cloud {
                     kept, languages, ..
@@ -804,8 +839,10 @@ pub fn page(
                 } else {
                     s.request += 1;
                     // A new search drops the last one's pages at once.
-                    s.apps = None;
-                    s.error = None;
+                    if what == Read::Search {
+                        s.apps = None;
+                        s.error = None;
+                    }
                     (s.request, path(&s.query, None, None))
                 }
             };
@@ -831,6 +868,8 @@ pub fn page(
                             (Some(shown), true) => shown.add(page),
                             _ => s.apps = Some(page),
                         },
+                        // The rows that stand still stand: nothing is said over them of a look that nobody asked for.
+                        Err(_) if what == Read::Again && s.apps.is_some() => {}
                         Err(e) => s.error = Some(e),
                     }
                 }
@@ -868,7 +907,7 @@ pub fn page(
         let (state, load) = (state.clone(), load.clone());
         search.connect_search_changed(move |e| {
             state.borrow_mut().query = e.text().to_string();
-            load(false);
+            load(Read::Search);
         });
     }
     // The paired Chromes, read as Account's page reads them, and again once one is unpaired.
@@ -883,17 +922,39 @@ pub fn page(
             gtk::glib::spawn_future_local(async move {
                 let read =
                     gtk::gio::spawn_blocking(move || crate::chrome::paired(&words, &source)).await;
-                if let Ok(all) = read {
-                    state.borrow_mut().chromes = all;
+                if let Ok(Some(all)) = read {
+                    state.borrow_mut().chromes = Some(all);
                     redraw();
                 }
             });
         })
     };
+    // The cloud browser's sites, and a paired Chrome: beside the list, as an app's page is.
+    let open_sites: Rc<dyn Fn(Vec<CloudSite>)> = {
+        let (ctx, screens, state, redraw) =
+            (ctx.clone(), screens.clone(), state.clone(), redraw.clone());
+        Rc::new(move |sites: Vec<CloudSite>| {
+            let page = crate::connections::sites_page(&ctx, &screens, &sites);
+            screens.show("sites", &page);
+            state.borrow_mut().drawn = Some((Open::Sites(sites), ctx.standing()));
+            redraw();
+        })
+    };
+    let open_chrome: Rc<dyn Fn(Chrome)> = {
+        let (ctx, screens, state, redraw) =
+            (ctx.clone(), screens.clone(), state.clone(), redraw.clone());
+        let read_chromes = read_chromes.clone();
+        Rc::new(move |c: Chrome| {
+            let page = crate::connections::chrome_page(&ctx, &screens, &c, &read_chromes);
+            screens.show(CHROME, &page);
+            state.borrow_mut().drawn = Some((Open::Chrome(c), ctx.standing()));
+            redraw();
+        })
+    };
     let wanted = Rc::new(RefCell::new(WANTED.with(|w| w.borrow_mut().take())));
     *draw.borrow_mut() = Some(Rc::new({
         let wanted = wanted.clone();
-        let read_chromes = read_chromes.clone();
+        let (open_sites, open_chrome) = (open_sites.clone(), open_chrome.clone());
         let (discover_head, search, rest, screens) = (
             discover.clone(),
             search.clone(),
@@ -975,37 +1036,71 @@ pub fn page(
                 let chosen = screens
                     .shown()
                     .is_some_and(|n| n == "app" || n == "connection" || n == "connect")
-                    && s.drawn.as_ref().is_some_and(|(a, _)| a.key() == app.key());
+                    && s.drawn
+                        .as_ref()
+                        .and_then(|(o, _)| o.app())
+                        .is_some_and(|a| a.key() == app.key());
                 row(&ctx, app, &used, chosen, &connect, &open_app)
             };
-            // The page beside the list says what was read last: drawn anew where its app or a connection changed, and only then.
-            if screens.shown().as_deref() == Some("app") {
-                if let Some((was, stood)) = &s.drawn {
-                    let now = apps.apps.iter().find(|a| a.key() == was.key());
-                    if let Some(now) = now.filter(|a| *a != was || ctx.standing() != *stood) {
-                        let (open_app, now) = (open_app.clone(), now.clone());
-                        gtk::glib::timeout_add_local_once(std::time::Duration::ZERO, move || {
-                            open_app(now)
-                        });
-                    }
-                }
+            // The page beside the list says what was read last, whichever page it is: drawn anew where that changed, and only then.
+            let shown = screens.shown();
+            let page = s.drawn.as_ref().filter(|(open, _)| {
+                shown.as_deref()
+                    == Some(match open {
+                        Open::App(_) => "app",
+                        Open::Connecting(_) => "connect",
+                        Open::Sites(_) => "sites",
+                        Open::Chrome(_) => CHROME,
+                    })
+            });
+            if let Some((open, stood)) = page {
+                let last = Last {
+                    apps,
+                    searched: !s.query.is_empty(),
+                    chromes: s.chromes.as_deref(),
+                    moved: ctx.standing() != *stood,
+                };
+                let now = tafs_core::connect_open::then(open, &last);
+                let (open_app, open_sites, open_chrome, screens) = (
+                    open_app.clone(),
+                    open_sites.clone(),
+                    open_chrome.clone(),
+                    screens.clone(),
+                );
+                let turn = move || match now {
+                    Then::Stays => {}
+                    Then::Goes => screens.back("apps"),
+                    Then::Anew(page) => match *page {
+                        Open::App(a) => open_app(a),
+                        Open::Sites(sites) => open_sites(sites),
+                        Open::Chrome(c) => open_chrome(c),
+                        Open::Connecting(_) => {}
+                    },
+                };
+                gtk::glib::timeout_add_local_once(std::time::Duration::ZERO, turn);
             }
             let (yours, discover) = split(&apps.apps);
             let browsers = s.tab != Tab::Apps;
             let ways: Vec<gtk::Widget> = if browsers {
                 apps.ways
                     .iter()
-                    .filter(|way| theirs(way, apps.cloud_sites.is_some(), !s.chromes.is_empty()))
+                    .filter(|way| theirs(way, apps.cloud_sites.is_some(), s.has_chromes()))
                     .flat_map(|way| {
                         // Each paired Chrome by its own name; until planque said them, the one line that tafs cloud has.
-                        if way.way == "chrome" && !s.chromes.is_empty() {
+                        if way.way == "chrome" && s.has_chromes() {
+                            let shown = screens.shown().as_deref() == Some(CHROME);
                             return s
                                 .chromes
                                 .iter()
-                                .map(|c| chrome_line(&ctx, c, &screens, &read_chromes))
+                                .flatten()
+                                .map(|c| {
+                                    let chosen = shown
+                                        && matches!(&s.drawn, Some((Open::Chrome(o), _)) if o.id == c.id);
+                                    chrome_line(&ctx, c, chosen, &open_chrome)
+                                })
                                 .collect::<Vec<_>>();
                         }
-                        browser_row(&ctx, way, apps.cloud_sites.as_deref(), &screens)
+                        browser_row(&ctx, way, apps.cloud_sites.as_deref(), &screens, &open_sites)
                             .into_iter()
                             .collect()
                     })
@@ -1031,7 +1126,7 @@ pub fn page(
                     .ways
                     .iter()
                     .filter_map(|way| {
-                        let has = theirs(way, apps.cloud_sites.is_some(), !s.chromes.is_empty());
+                        let has = theirs(way, apps.cloud_sites.is_some(), s.has_chromes());
                         add_row(&ctx, way, has, &open_coach)
                     })
                     .collect();
@@ -1097,7 +1192,7 @@ pub fn page(
                 }
                 more.set_sensitive(!s.loading_more);
                 let load = load.clone();
-                more.connect_clicked(move |_| load(true));
+                more.connect_clicked(move |_| load(Read::More));
                 list.append(&more);
             }
             if apps.by_key {
@@ -1114,14 +1209,22 @@ pub fn page(
         }
     }));
     redraw();
-    load(false);
+    load(Read::Search);
     read_connections(&ctx, &device, redraw.clone());
     read_chromes();
     *ctx.reread.borrow_mut() = {
         let (weak, device, redraw) = (Rc::downgrade(&ctx), device.clone(), redraw.clone());
+        let (list, chromes) = (Rc::downgrade(&load), Rc::downgrade(&read_chromes));
         Some(Rc::new(move || {
+            // All that an open page is drawn from: an act that went shows on it, whichever page it is.
             if let Some(ctx) = weak.upgrade() {
                 read_connections(&ctx, &device, redraw.clone());
+            }
+            if let Some(load) = list.upgrade() {
+                load(Read::Again);
+            }
+            if let Some(read_chromes) = chromes.upgrade() {
+                read_chromes();
             }
         }))
     };
@@ -1150,10 +1253,8 @@ pub fn page(
                     if let Some(b) = &*browsers_tab.borrow() {
                         b.set_active(true);
                     }
-                    if let Some(sites) = &apps.cloud_sites {
-                        let page = crate::connections::sites_page(&ctx, &screens, sites);
-                        screens.show("sites", &page);
-                        redraw();
+                    if let Some(sites) = apps.cloud_sites {
+                        open_sites(sites);
                     }
                 }
                 // `connect-chrome`: Browsers, with the first paired Chrome's page beside it.
@@ -1164,15 +1265,12 @@ pub fn page(
                     let chromes = ctx
                         .pair_chrome
                         .as_ref()
-                        .map(|(source, _)| crate::chrome::paired(&w, source))
+                        .and_then(|(source, _)| crate::chrome::paired(&w, source))
                         .unwrap_or_default();
-                    if let Some(c) = chromes.first() {
-                        let page =
-                            crate::connections::chrome_page(&ctx, &screens, c, &read_chromes);
-                        screens.show(&format!("chrome:{}", c.id), &page);
+                    state.borrow_mut().chromes = Some(chromes.clone());
+                    if let Some(c) = chromes.into_iter().next() {
+                        open_chrome(c);
                     }
-                    state.borrow_mut().chromes = chromes;
-                    redraw();
                 }
                 "connect-which-taf" | "connect-approve" => {
                     let asks = apps
@@ -1390,28 +1488,18 @@ fn row(
 }
 
 /// A paired Chrome by its computer's name: its page has its tafs, Unpair, and the way to pair another.
-fn chrome_line(
-    ctx: &Rc<Ctx>,
-    c: &tafs_core::chrome::Chrome,
-    screens: &Rc<Screens>,
-    read_again: &Rc<dyn Fn()>,
-) -> gtk::Widget {
+fn chrome_line(ctx: &Rc<Ctx>, c: &Chrome, chosen: bool, open: &Rc<dyn Fn(Chrome)>) -> gtk::Widget {
     let letter = tafs_core::sidebar::initial(&c.name);
-    let page_name = format!("chrome:{}", c.id);
     let b = pressed_row(
         Some(crate::cloud_sites::tile(&letter, 32).upcast()),
         &c.name,
         &crate::paired_chrome::line(ctx, c),
         false,
-        screens.shown().as_deref() == Some(page_name.as_str()),
+        chosen,
     );
-    b.set_widget_name(&row_name(&page_name));
-    let (ctx, c, screens, read_again) =
-        (ctx.clone(), c.clone(), screens.clone(), read_again.clone());
-    b.connect_clicked(move |_| {
-        let page = crate::connections::chrome_page(&ctx, &screens, &c, &read_again);
-        screens.show(&page_name, &page);
-    });
+    b.set_widget_name(&row_name(&format!("chrome:{}", c.id)));
+    let (c, open) = (c.clone(), open.clone());
+    b.connect_clicked(move |_| open(c.clone()));
     b.upcast()
 }
 
@@ -1420,8 +1508,9 @@ fn chrome_line(
 fn browser_row(
     ctx: &Rc<Ctx>,
     way: &tafs_core::browser_ways::Way,
-    sites: Option<&[tafs_core::connect_page::CloudSite]>,
+    sites: Option<&[CloudSite]>,
     screens: &Rc<Screens>,
+    open: &Rc<dyn Fn(Vec<CloudSite>)>,
 ) -> Option<gtk::Widget> {
     let w = &ctx.w;
     let tile = |s: &str| Some(crate::cloud_sites::tile(s, 32).upcast::<gtk::Widget>());
@@ -1440,11 +1529,8 @@ fn browser_row(
             chosen,
         );
         b.set_widget_name(&row_name("sites"));
-        let (ctx, screens, sites) = (ctx.clone(), screens.clone(), sites.to_vec());
-        b.connect_clicked(move |_| {
-            let page = crate::connections::sites_page(&ctx, &screens, &sites);
-            screens.show("sites", &page);
-        });
+        let (sites, open) = (sites.to_vec(), open.clone());
+        b.connect_clicked(move |_| open(sites.clone()));
         return Some(b.upcast());
     }
     if let (true, Some((_, open))) = (way.paired == Some(true), &ctx.pair_chrome) {

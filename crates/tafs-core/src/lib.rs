@@ -36,6 +36,7 @@ pub mod coach_send;
 pub mod coach_tools;
 pub mod code_sign_in;
 pub mod connect;
+pub mod connect_open;
 pub mod connect_page;
 pub mod connections;
 pub mod data_export;

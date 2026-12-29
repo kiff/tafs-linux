@@ -98,6 +98,16 @@ pub struct AppPage {
 }
 
 impl AppPage {
+    /// Without what this computer knows is over: a list read before the act, or one that couldn't be read since, names it still.
+    pub fn without(&self, over: &dyn Fn(&str) -> bool) -> AppPage {
+        let mut left = self.clone();
+        if let Some(all) = &mut left.connections {
+            all.retain(|c| !over(&c.grant));
+        }
+        left.unfinished.retain(|u| !over(&u.grant));
+        left
+    }
+
     pub fn read(app: &Value) -> AppPage {
         AppPage {
             needs: needs(app),

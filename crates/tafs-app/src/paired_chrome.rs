@@ -69,10 +69,11 @@ pub(crate) fn page(
     page.append(&h);
     // What a press can't do here is said under the rows.
     let under = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    if !c.tafs.is_empty() {
+    let tafs: Vec<_> = c.tafs.iter().filter(|t| !ctx.is_over(&t.grant)).collect();
+    if !tafs.is_empty() {
         page.append(&section_header(&l("connect.v2.its_tafs")));
         let rows = group();
-        for (i, t) in c.tafs.iter().enumerate() {
+        for (i, t) in tafs.iter().enumerate() {
             if i > 0 {
                 rows.append(&separator());
             }

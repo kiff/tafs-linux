@@ -82,11 +82,13 @@ fn reload() {
     }
 }
 
-/// The Chromes paired to the account, as planque lists them; none where it couldn't be read or isn't offered.
-pub(crate) fn paired(w: &WordBook, source: &ChromeSource) -> Vec<Chrome> {
+/// The Chromes paired to the account, as planque lists them: an empty list where it isn't offered, and none where it couldn't be read,
+/// so nothing that stands is taken away for a read that failed.
+pub(crate) fn paired(w: &WordBook, source: &ChromeSource) -> Option<Vec<Chrome>> {
     match read(w, source) {
-        Ok(Listed::Chromes(all, _)) => all,
-        _ => vec![],
+        Ok(Listed::Chromes(all, _)) => Some(all),
+        Ok(Listed::Hidden) => Some(vec![]),
+        Err(_) => None,
     }
 }
 

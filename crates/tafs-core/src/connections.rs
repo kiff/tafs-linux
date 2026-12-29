@@ -524,6 +524,11 @@ impl Grant {
     }
 }
 
+/// A connection that's over: disconnected, or a request that failed.
+pub fn over(g: &Grant) -> bool {
+    ["disconnected", "failed"].contains(&g.status.as_str())
+}
+
 /// `AppModel.connections(of:)`: the account's live connections to an app: by the entry planque
 /// names for each, or the grant tafs cloud named for it, never one disconnected or failed. Every
 /// route of the app's one row counts (its `routes`), so a connection made through the route not
@@ -536,7 +541,7 @@ pub fn connections_of<'a>(app: &App, grants: &'a [Grant]) -> Vec<&'a Grant> {
         .filter(|g| {
             (g.entry.as_deref().is_some_and(|e| entries.contains(&e))
                 || ids.contains(&g.id.as_str()))
-                && !["disconnected", "failed"].contains(&g.status.as_str())
+                && !over(g)
         })
         .collect()
 }

@@ -159,9 +159,10 @@ pub(crate) fn sections(
 ) -> Option<gtk::Box> {
     let w = &ctx.w;
     app.page.connections.as_ref()?;
+    let held = app.page.without(&|g| ctx.is_over(g));
     let page = gtk::Box::new(gtk::Orientation::Vertical, 10);
     page.append(&title(ctx, app));
-    for (taf, its) in app.page.by_taf() {
+    for (taf, its) in held.by_taf() {
         let who = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         who.set_margin_top(8);
         let (initial, color) = ctx.face_of(&taf.id, &taf.name);
@@ -177,12 +178,12 @@ pub(crate) fn sections(
         }
         page.append(&rows);
     }
-    if !app.page.unfinished.is_empty() {
+    if !held.unfinished.is_empty() {
         page.append(&section_header(
             &w.line("connect.v2.not_finished").unwrap_or_default(),
         ));
         let rows = group();
-        for (i, u) in app.page.unfinished.iter().enumerate() {
+        for (i, u) in held.unfinished.iter().enumerate() {
             if i > 0 {
                 rows.append(&separator());
             }
@@ -190,8 +191,8 @@ pub(crate) fn sections(
         }
         page.append(&rows);
     }
-    for held in app.page.holders() {
-        page.append(&text(held, 13, 400, &["tafs-soft"]));
+    for who in held.holders() {
+        page.append(&text(who, 13, 400, &["tafs-soft"]));
     }
     if ctx.manages() {
         let b = button(
