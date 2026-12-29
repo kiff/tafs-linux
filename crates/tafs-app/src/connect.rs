@@ -11,10 +11,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use adw::prelude::*;
+use tafs_core::chrome::Chrome;
 use tafs_core::connect::{
     ask_coach_first_message, connect_for, connectable_for, path, says_make_a_taf,
     says_why_through_coach, split, App, ConnectApps, ConnectFor, Connectable, Row,
 };
+use tafs_core::connect_open::{Last, Open, Then};
+use tafs_core::connect_page::CloudSite;
 use tafs_core::connections::{connections_of, opens_connections, Grant};
 use tafs_core::session::KeptSession;
 use tafs_core::sidebar::Mode;
@@ -151,12 +154,13 @@ impl Ctx {
         self.source.manages()
     }
 
-    /// This computer's own read says that a connection is over.
+    /// This computer's own read says that a connection was ended. One that only failed may still wait for its person's sign-in: what
+    /// becomes of it is the server's to say.
     pub(crate) fn is_over(&self, grant: &str) -> bool {
         self.grants
             .borrow()
             .iter()
-            .any(|g| g.id == grant && tafs_core::connections::over(g))
+            .any(|g| g.id == grant && g.status == "disconnected")
     }
 
     /// `tafOf`: the taf a connection was made for, by its name.
@@ -1061,6 +1065,7 @@ pub fn page(
                     moved: ctx.standing() != *stood,
                 };
                 let now = tafs_core::connect_open::then(open, &last);
+                let stays = now == Then::Stays;
                 let (open_app, open_sites, open_chrome, screens) = (
                     open_app.clone(),
                     open_sites.clone(),
@@ -1077,7 +1082,9 @@ pub fn page(
                         Open::Connecting(_) => {}
                     },
                 };
-                gtk::glib::timeout_add_local_once(std::time::Duration::ZERO, turn);
+                if !stays {
+                    gtk::glib::timeout_add_local_once(std::time::Duration::ZERO, turn);
+                }
             }
             let (yours, discover) = split(&apps.apps);
             let browsers = s.tab != Tab::Apps;
@@ -1228,6 +1235,8 @@ pub fn page(
             }
         }))
     };
+    #[cfg(test)]
+    watch_tests::AGAIN.with(|a| *a.borrow_mut() = Some(ctx.again()));
     // A screenshot's page, once the list is read.
     if let Some(open) = OPEN.with(|o| o.take()) {
         let apps = state.borrow().apps.clone();
@@ -1645,16 +1654,179 @@ mod watch_tests {
         );
     }
 
-    /// Attack: a page stands beside the list from before its taf was signed in again, and goes on asking.
+    thread_local! {
+        /// What an act that went calls, of the page made last.
+        pub(super) static AGAIN: std::cell::RefCell<Option<crate::approval::Then>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// How many widgets under `w` have that name.
+    fn named(w: &gtk::Widget, name: &str) -> usize {
+        use gtk::prelude::*;
+        let mut n = usize::from(w.widget_name() == name);
+        let mut c = w.first_child();
+        while let Some(child) = c {
+            n += named(&child, name);
+            c = child.next_sibling();
+        }
+        n
+    }
+
+    /// Runs the main loop until it's so, for ten seconds at most.
+    fn until(so: impl Fn() -> bool) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !so() && std::time::Instant::now() < end {
+            gtk::glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        so()
+    }
+
+    /// Attack: Remove access went, and the page has the connection again, "Working", from the list that was read before; one that's signed
+    /// in again goes on asking; a taf stays on a paired Chrome's page. In a window, on files that change as the servers would.
+    #[ignore = "takes GTK's main loop: cargo test -p tafs -- --ignored"]
+    #[gtk::test]
+    fn what_an_act_ended_is_gone_from_the_open_page() {
+        use gtk::prelude::*;
+        use serde_json::{json, Value};
+        use std::rc::Rc;
+        adw::init().unwrap();
+        let fixture =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/connect-by-taf.json");
+        let mut said: Value = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+        // Its Gmail alone, so the page that opens is known.
+        let gmail = said["answer"]["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "Gmail")
+            .unwrap()
+            .clone();
+        said["answer"]["apps"] = json!([gmail]);
+        let dir = tempdir();
+        let (list, chromes) = (dir.join("list.json"), dir.join("chromes.json"));
+        let write = |to: &std::path::Path, v: &Value| std::fs::write(to, v.to_string()).unwrap();
+        write(&list, &said);
+        let one = |g: &str| json!({"grant": g, "name": g, "sites": ["a.example"]});
+        let paired = |all: Value| json!({"answer": {"chromes": [{"chrome_id": "c1", "name": "Work", "connections": all}]}});
+        write(&chromes, &paired(json!([one("grt_01"), one("grt_02")])));
+        let page = |open: &'static str| {
+            super::OPEN.with(|o| o.set(Some(open)));
+            let w = Rc::new(
+                tafs_core::words::WordBook::load(&tafs_core::words::WordBook::default_root(), "en")
+                    .unwrap(),
+            );
+            let source = super::ConnectSource::File {
+                path: list.clone(),
+                connectable: vec![],
+                manages: true,
+            };
+            let pair: (crate::chrome::ChromeSource, Rc<dyn Fn()>) = (
+                crate::chrome::ChromeSource::File(chromes.clone()),
+                Rc::new(|| {}),
+            );
+            let page = super::page(w, source, Rc::new(|| {}), Some(pair));
+            let window = gtk::Window::new();
+            window.set_default_size(1100, 700);
+            window.set_child(Some(&page));
+            window.present();
+            (window, page)
+        };
+        let again = || AGAIN.with(|a| a.borrow().clone()).unwrap()();
+
+        let (window, app) = page("connect-app");
+        let (remove, sign_in) = ("connect.remove-access", "connect.sign-in-again");
+        let held = said["answer"]["apps"][0]["connections"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let asking = held.iter().filter(|c| c["needs_you"] == true).count();
+        assert!(held.len() > 1 && asking > 0);
+        assert!(until(
+            || named(&app, remove) == held.len() && named(&app, sign_in) == asking
+        ));
+        // Signed in again: the server says so, and the button goes.
+        for c in said["answer"]["apps"][0]["connections"]
+            .as_array_mut()
+            .unwrap()
+        {
+            c["needs_you"] = json!(false);
+        }
+        write(&list, &said);
+        again();
+        assert!(until(|| named(&app, sign_in) == 0), "it goes on asking");
+        assert_eq!(named(&app, remove), held.len());
+        // Removed, and the server's list still names it: this computer's own read is enough.
+        let gone = held[0]["grant"].clone();
+        for g in said["grants"].as_array_mut().unwrap() {
+            if g["id"] == gone {
+                g["status"] = json!("disconnected");
+            }
+        }
+        write(&list, &said);
+        again();
+        assert!(
+            until(|| named(&app, remove) == held.len() - 1),
+            "it's there again"
+        );
+        // And where only the server's list says it.
+        said["answer"]["apps"][0]["connections"] = json!([]);
+        write(&list, &said);
+        again();
+        assert!(until(|| named(&app, remove) == 0));
+        window.destroy();
+
+        let (window, chrome) = page("connect-chrome");
+        let remove = "connect.chrome.remove-access";
+        assert!(until(|| named(&chrome, remove) == 2));
+        write(&chromes, &paired(json!([one("grt_02")])));
+        again();
+        assert!(until(|| named(&chrome, remove) == 1), "its taf stays");
+        write(&chromes, &json!({"answer": {"chromes": []}}));
+        again();
+        assert!(
+            until(|| named(&chrome, "connect.chrome.unpair") == 0
+                || !shows(&chrome, "connect.chrome.unpair")),
+            "its page stays"
+        );
+        window.destroy();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn shows(w: &gtk::Widget, name: &str) -> bool {
+        use gtk::prelude::*;
+        if w.widget_name() == name {
+            return w.is_mapped();
+        }
+        let mut c = w.first_child();
+        while let Some(child) = c {
+            if shows(&child, name) {
+                return true;
+            }
+            c = child.next_sibling();
+        }
+        false
+    }
+
+    fn tempdir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tafs-connect-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Attack: an act that went reads this computer's connections alone, and the page is drawn anew from the old list.
     #[test]
-    fn the_page_beside_the_list_is_drawn_from_the_last_read() {
+    fn an_act_that_went_reads_all_that_a_page_is_drawn_from() {
         let code = code(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/connect.rs"));
-        let at = code
-            .find("if screens.shown().as_deref() == Some(\"app\") {")
-            .unwrap();
-        let then = &code[at..at + 700];
-        assert!(then.contains("*a != was || ctx.standing() != *stood"));
-        assert!(then.contains("open_app(now)"));
+        let at = code.find("*ctx.reread.borrow_mut() = {").unwrap();
+        let reread = &code[at..at + code[at..].find("\n    };\n").unwrap()];
+        for read in ["read_connections(", "load(Read::Again)", "read_chromes()"] {
+            assert_eq!(reread.matches(read).count(), 1, "{read}");
+        }
+        // Every page that opens says what it was drawn from.
+        assert_eq!(
+            code.matches("screens.show(").count(),
+            code.matches(".drawn = Some((Open::").count()
+        );
     }
 
     /// Attack: Sign in again under the site itself, for a taf whose sign-in works; or a press that says nothing where it can't be done.
