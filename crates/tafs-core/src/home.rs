@@ -789,6 +789,9 @@ pub struct Home {
     /// They couldn't be read (`ran_out_unread`): never the same as none.
     #[serde(default)]
     pub ran_out_unread: Value,
+    /// Needs you's one order (`needs_you_order`), newest first, made at tafs cloud for every app: absent while a part of it is unread.
+    #[serde(default)]
+    pub needs_you_order: Value,
     /// The account's labels, in the order to show them (docs/labels.md); absent with no labelled
     /// taf, and no chips are drawn. Read leniently (`LabelList`): never fails Home.
     #[serde(default)]

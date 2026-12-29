@@ -53,54 +53,64 @@ pub fn page(
             column.append(&alerts_card(&o));
         }
     }
-    // In the iPad's order: the steps the tafs handed the person, then Coach's chats waiting on them.
+    // Each part with its name in tafs cloud's order, by kind: the steps the tafs handed the person, then Coach's chats waiting
+    // on them, as the iPad has them where no order came.
+    let mut parts: Vec<(&str, String, gtk::Widget)> = Vec::new();
     for step in &n.steps {
-        column.append(&step_card(&w, step, false));
+        let card = step_card(&w, step, false);
+        parts.push(("your_steps", step.handoff.clone(), card.upcast()));
     }
     // "Set all aside" above them, then each chat: what's set aside goes once tafs cloud says so.
     let rows: Rc<RefCell<Vec<(String, gtk::Box)>>> = Rc::default();
-    if let Some(clear) = &n.set_all_aside {
+    let clear = n.set_all_aside.as_ref().map(|clear| {
         let b = outline(&clear.button);
         b.add_css_class("tafs-amber-text");
         b.set_widget_name("needs-you.coach-waiting.set-all-aside");
         let (w, clear, aside, rows) = (w.clone(), clear.clone(), aside.clone(), rows.clone());
         b.connect_clicked(move |b| ask_set_all_aside(&w, &clear, aside.clone(), rows.clone(), b));
-        column.append(&b);
         tap_for_screenshot("set-all-aside", &b);
-    }
+        b
+    });
     for waiting in &n.coach {
         let card = coach_card(&w, waiting, n.opens_coach, aside.clone());
         rows.borrow_mut()
             .push((waiting.session.clone(), card.clone()));
-        column.append(&card);
+        parts.push(("coach_waiting", waiting.session.clone(), card.upcast()));
     }
     // A saved sign-in a taf needs the person for, after Coach's chats.
     for need in &n.sign_ins {
-        column.append(&sign_in_card(&w, need, aside.clone()));
+        let card = sign_in_card(&w, need, aside.clone());
+        parts.push(("sign_ins", need.grant.clone(), card.upcast()));
     }
     // An app that signed a taf out: its button opens that very connection.
     for out in &n.reconnects {
-        column.append(&sign_in_again_card(out, open.clone()));
+        let card = sign_in_again_card(out, open.clone());
+        parts.push(("reconnects", out.id.clone(), card.upcast()));
     }
     // What a taf handed the person in planque's hosted browser: held sends, then "Your turn" steps.
     let hands = Rc::new((n.your_turns.clone(), n.held_sends.clone()));
     for send in &n.held_sends {
-        column.append(&held_send_card(&w, send, &hands, aside.clone()));
+        let card = held_send_card(&w, send, &hands, aside.clone());
+        parts.push(("held_sends", send.hand.clone(), card.upcast()));
     }
     for turn in &n.your_turns {
-        column.append(&your_turn_card(&w, turn, &hands, aside.clone()));
+        let card = your_turn_card(&w, turn, &hands, aside.clone());
+        parts.push(("your_turns", turn.hand.clone(), card.upcast()));
     }
     // A fill and click refused because it's closed on its Card, after the sign-ins, as the phones'.
     for refusal in &n.refusals {
-        column.append(&refusal_card(&n.title, refusal));
+        let card = refusal_card(&n.title, refusal);
+        parts.push(("refusals", refusal.id.clone(), card.upcast()));
     }
     // A run waiting on its taf's question, after the refusals, as Android's `ReplyWaitingPanel`.
     for question in &n.questions {
-        column.append(&question_card(&n.title, question, open.clone()));
+        let card = question_card(&n.title, question, open.clone());
+        parts.push(("replies_waiting", question.run.clone(), card.upcast()));
     }
     // Money calls KIFF can't prove: the person says on the phone whether they happened.
     for happened in &n.happened {
-        column.append(&happened_card(happened));
+        let card = happened_card(happened);
+        parts.push((tafs_core::needs_you::HAPPENED, String::new(), card.upcast()));
     }
     // A hold opened from its notification is brought into view (`requestedHold`): its card, or
     // its Card unit request.
@@ -108,7 +118,7 @@ pub fn page(
     for ask in &n.card_units {
         let panel = card_unit_panel(&w, ask);
         by_id.push((ask.id.clone(), panel.clone().upcast()));
-        column.append(&panel);
+        parts.push(("card_unit_exceptions", ask.id.clone(), panel.upcast()));
     }
     if n.reading {
         column.append(&crate::widgets::reading());
@@ -122,20 +132,43 @@ pub fn page(
         column.append(&p);
     }
     // KIFF's held calls this app couldn't read: how many, above those it could, never silent.
-    if let Some(unread) = &n.held_unread {
+    let mut unread = n.held_unread.as_ref().map(|unread| {
         let p = panel(true);
         p.set_widget_name("needs-you.held-unread");
         p.append(&text(unread, 14, 600, &["tafs-ink"]));
-        column.append(&p);
+        p
+    });
+    if n.cards.is_empty() {
+        if let Some(p) = unread.take() {
+            parts.push(("", String::new(), p.upcast()));
+        }
     }
     for card in &n.cards {
         let c = held_card(&w, card, Some(back.clone()));
         by_id.push((card.id.clone(), c.clone().upcast()));
-        column.append(&c);
+        parts.push(("kiff_held", card.id.clone(), c.upcast()));
     }
     // A reply its taf wrote that waits for its person to send it.
     for reply in &n.replies {
-        column.append(&reply_row(&w, reply, open.clone(), aside.clone()));
+        let row = reply_row(&w, reply, open.clone(), aside.clone());
+        parts.push(("held_replies", reply.key.clone(), row.upcast()));
+    }
+    // As tafs cloud orders them, newest first (`placed`). What stands over a kind stands over its first.
+    let mut over = [
+        ("coach_waiting", clear.map(|b| b.upcast())),
+        ("kiff_held", unread.map(|p| p.upcast::<gtk::Widget>())),
+    ];
+    let names: Vec<(&str, &str)> = parts.iter().map(|(l, id, _)| (*l, id.as_str())).collect();
+    for i in tafs_core::needs_you::placed(&names, &n.order) {
+        let (list, _, card) = &parts[i];
+        if let Some(first) = over
+            .iter_mut()
+            .find(|(l, _)| l == list)
+            .and_then(|(_, o)| o.take())
+        {
+            column.append(&first);
+        }
+        column.append(card);
     }
     // The reading column (`PageColumn::Reading`): at most 720, centred, 16 from each edge.
     column.set_valign(gtk::Align::Start);
