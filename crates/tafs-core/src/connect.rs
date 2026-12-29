@@ -48,6 +48,8 @@ pub struct App {
     /// Every route to the app, the chosen one first (`routes`), each with its grant when it has
     /// one. Empty from a tafs cloud before it.
     pub routes: Vec<Route>,
+    /// What its own page holds, by taf, as tafs cloud sends it ([`crate::connect_page`]).
+    pub page: crate::connect_page::AppPage,
 }
 
 /// One route to an app (`routes[]`, the iPhone's `ConnectApps.Route`): our own registered app
@@ -277,6 +279,7 @@ impl App {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Route::read).collect())
                 .unwrap_or_default(),
+            page: crate::connect_page::AppPage::read(v),
         })
     }
 
@@ -365,6 +368,8 @@ pub struct ConnectApps {
     pub ways: Vec<crate::browser_ways::Way>,
     /// Each saved sign-in on a `cloud` connection, with its health (`saved_sign_ins`).
     pub saved_sign_ins: Vec<crate::browser_ways::SavedSignIn>,
+    /// The cloud browser's sites, each once with its tafs (`cloud_sites`); none where tafs cloud sent no list.
+    pub cloud_sites: Option<Vec<crate::connect_page::CloudSite>>,
 }
 
 impl ConnectApps {
@@ -399,6 +404,7 @@ impl ConnectApps {
             next_cursor: strict_text(&v, "next_cursor").ok()?,
             ways: crate::browser_ways::ways(&v),
             saved_sign_ins: crate::browser_ways::saved_sign_ins(&v),
+            cloud_sites: crate::connect_page::cloud_sites(&v),
         })
     }
 
@@ -486,6 +492,22 @@ impl Row {
         })
     }
 
+    /// The one line under an app's name in the list, as it's drawn: its person is needed, in tafs cloud's words, which alone stands in
+    /// red (`true`); else what an app to set up says; else who uses it; else how it connects.
+    pub fn under_name(&self, app: &App) -> (String, bool) {
+        if let Some(needs) = &app.page.needs {
+            return (needs.clone(), true);
+        }
+        let line = self
+            .setup
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.used_by.clone())
+            .or_else(|| app.yours().then(|| self.status.clone()).flatten())
+            .unwrap_or_else(|| self.how.clone());
+        (line, false)
+    }
+
     /// The narrow window's second line: an app to set up says tafs cloud's words; else tafs
     /// cloud's line; else how, whose, where it stands and who uses it.
     pub fn second(&self) -> String {
@@ -553,6 +575,7 @@ pub fn merged(shown: Vec<App>, page: Vec<App>) -> Vec<App> {
         for (grant, words) in other.holders {
             row.holders.entry(grant).or_insert(words);
         }
+        row.page.take_in(other.page);
         rows[at] = row;
     }
     rows
@@ -958,6 +981,7 @@ mod tests {
             next_cursor: Some("c".into()),
             ways: vec![],
             saved_sign_ins: vec![],
+            cloud_sites: None,
         };
         shown.add(ConnectApps {
             removed_tafs: vec![],
@@ -967,6 +991,7 @@ mod tests {
             next_cursor: None,
             ways: vec![],
             saved_sign_ins: vec![],
+            cloud_sites: None,
         });
         assert_eq!(shown.apps.len(), 2);
         assert!(shown.by_key);
@@ -1442,5 +1467,36 @@ mod one_row_tests {
         assert!(app(json!({"entry": "a", "routes": "none"}))
             .routes
             .is_empty());
+    }
+
+    /// Attack: an app that signed a taf out says only who uses it, and its person looks for the fault among those that work.
+    #[test]
+    fn a_row_says_first_who_needs_its_person() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let line = |more: Value| {
+            let mut v = json!({"entry": "gmail", "vendor": "gmail", "title": "Gmail", "how": "oauth", "state": "connected",
+                "connected": true, "used_by": [{"taf": "t1", "name": "Rae"}]});
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let a = App::read(&v).unwrap();
+            Row::new(&w, &a, &[]).unwrap().under_name(&a)
+        };
+        assert_eq!(line(json!({})), ("Used by Rae".into(), false));
+        assert_eq!(
+            line(json!({"needs": {"n": 2, "words": "2 tafs need you to sign in"}})),
+            ("2 tafs need you to sign in".into(), true)
+        );
+        let how = w.line("connect.how.sign_in").unwrap();
+        assert_eq!(
+            line(json!({"state": "available", "connected": false, "used_by": []})),
+            (how, false)
+        );
+        assert_eq!(
+            line(
+                json!({"state": "needs_setup", "connected": false, "used_by": [], "words": "Ask tafs to enable it."})
+            ),
+            ("Ask tafs to enable it.".into(), false)
+        );
     }
 }

@@ -109,11 +109,30 @@ impl AppPage {
         }
     }
 
+    /// The same app read on a further page: what this one doesn't name yet comes after its own, and its line stands.
+    pub fn take_in(&mut self, other: AppPage) {
+        self.needs = self.needs.take().or(other.needs);
+        if let Some(more) = other.connections {
+            let its = self.connections.get_or_insert_default();
+            for c in more {
+                if !its.iter().any(|x| x.grant == c.grant) {
+                    its.push(c);
+                }
+            }
+        }
+        for u in other.unfinished {
+            if !self.unfinished.iter().any(|x| x.grant == u.grant) {
+                self.unfinished.push(u);
+            }
+        }
+    }
+
     /// The connections under their tafs, in the order they came: a taf stands where its first one does, so one that needs its person
-    /// stays on top with all of its own.
+    /// stays on top with all of its own. One that nobody finished comes in both lists, and stands under "Not finished" alone.
     pub fn by_taf(&self) -> Vec<(&Taf, Vec<&Connection>)> {
         let mut out: Vec<(&Taf, Vec<&Connection>)> = Vec::new();
-        for c in self.connections.iter().flatten() {
+        let done = |c: &&Connection| !self.unfinished.iter().any(|u| u.grant == c.grant);
+        for c in self.connections.iter().flatten().filter(done) {
             match out.iter_mut().find(|(t, _)| t.id == c.taf.id) {
                 Some((_, its)) => its.push(c),
                 None => out.push((&c.taf, vec![c])),
@@ -233,6 +252,41 @@ mod tests {
         assert_eq!(c[0].since.unwrap().to_string(), "2026-12-02");
         assert_eq!(p.needs.as_deref(), Some("ZED needs you to sign in"));
         assert_eq!(p.holders(), ["Composio holds it"]);
+    }
+
+    /// Attack: a sign-in that was approved and never finished stands among those that work, and once more under "Not finished".
+    #[test]
+    fn what_nobody_finished_stands_once() {
+        let p = AppPage::read(&json!({
+            "connections": [connection("g1", "amy", json!({})), connection("g2", "bo", json!({}))],
+            "unfinished": [{"grant": "g2", "taf": {"id": "bo", "name": "BO"}, "words": "Approved, not signed in"}]}));
+        let names: Vec<&str> = p.by_taf().iter().map(|(t, _)| t.name.as_str()).collect();
+        assert_eq!(names, ["AMY"]);
+        assert_eq!(p.unfinished[0].taf.name, "BO");
+    }
+
+    /// Attack: a search's second page names the app once more, and its connections stand twice, or the first page's go.
+    #[test]
+    fn a_further_page_adds_only_what_it_names_anew() {
+        let read = |c: Vec<Value>| AppPage::read(&json!({"connections": c}));
+        let mut p = read(vec![connection("g1", "amy", json!({}))]);
+        p.take_in(read(vec![
+            connection("g1", "amy", json!({})),
+            connection("g2", "bo", json!({})),
+        ]));
+        let grants = |p: &AppPage| -> Vec<String> {
+            p.connections
+                .iter()
+                .flatten()
+                .map(|c| c.grant.clone())
+                .collect()
+        };
+        assert_eq!(grants(&p), ["g1", "g2"]);
+        p.take_in(AppPage::default());
+        assert_eq!(grants(&p), ["g1", "g2"]);
+        let mut none = AppPage::default();
+        none.take_in(AppPage::default());
+        assert_eq!(none.connections, None);
     }
 
     /// Attack: a list that wasn't sent reads as "no taf uses it", or one row of another shape takes the page away.
