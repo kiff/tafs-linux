@@ -9,6 +9,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **A card for a taf that isn't on the list yet reads the list, once for each.** A change to a taf made since on another device had no name over it and no button.
 - **A dial that couldn't be read says so, with Try again.** It went on reading for good. And a dial from before a card no longer calls that card replaced.
 - **A taf's page says at its top how it stands now.** Its state was drawn once, as the page was opened, so "Waiting" stood there after the answer, beside a sidebar that knew better.
+- **"Taking shape" leaves out a connection whose yes failed** once a later request for the same app stands, or once the taf's Card has its yes. The server marks such a request as over only while nobody answered it, so "Not connected" stood beside a calendar that worked.
 - **An app's page draws the connections that no taf keeps** (`others`), each with Remove access. From a server that doesn't send them yet, and for whatever it leaves out, this computer's own list stands there: a listed taf's connection that the server didn't name was drawn nowhere.
 
 ## v1.2.52
