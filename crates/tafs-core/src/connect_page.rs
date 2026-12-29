@@ -88,6 +88,27 @@ impl Unfinished {
     }
 }
 
+/// A connection of the app that no taf of the account keeps (`others[]`): Coach's for a taf never made, or one whose taf is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Other {
+    pub grant: String,
+    /// Who asked for it, by planque's name, where it says one.
+    pub used_by: Option<String>,
+    pub health: Option<String>,
+    pub since: Option<chrono::NaiveDate>,
+}
+
+impl Other {
+    fn read(v: &Value) -> Option<Other> {
+        Some(Other {
+            grant: said(v, "grant")?,
+            used_by: said(v, "used_by"),
+            health: v.get("health").and_then(|h| said(h, "words")),
+            since: said(v, "since").and_then(|d| d.parse().ok()),
+        })
+    }
+}
+
 /// What an app's own page holds, and its row's second line.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AppPage {
@@ -95,6 +116,8 @@ pub struct AppPage {
     /// None where tafs cloud sent no list: with no proof of this device it reads no connections, and none isn't "no taf uses it".
     pub connections: Option<Vec<Connection>>,
     pub unfinished: Vec<Unfinished>,
+    /// None said by a tafs cloud from before it, or where it couldn't read whose they are: then the app shows what no list names.
+    pub others: Vec<Other>,
 }
 
 impl AppPage {
@@ -105,6 +128,7 @@ impl AppPage {
             all.retain(|c| !over(&c.grant));
         }
         left.unfinished.retain(|u| !over(&u.grant));
+        left.others.retain(|o| !over(&o.grant));
         left
     }
 
@@ -116,13 +140,15 @@ impl AppPage {
                 .filter(|c| c.is_array())
                 .map(|_| rows(app, "connections", Connection::read)),
             unfinished: rows(app, "unfinished", Unfinished::read),
+            others: rows(app, "others", Other::read),
         }
     }
 
-    /// Whether this page already says that connection, as one of a taf's or as one that nobody finished.
+    /// Whether this page already says that connection: a taf's, one that nobody finished, or one that no taf keeps.
     pub fn names(&self, grant: &str) -> bool {
         self.connections.iter().flatten().any(|c| c.grant == grant)
             || self.unfinished.iter().any(|u| u.grant == grant)
+            || self.others.iter().any(|o| o.grant == grant)
     }
 
     /// The same app read on a further page: what this one doesn't name yet comes after its own, and its line stands.
@@ -139,6 +165,11 @@ impl AppPage {
         for u in other.unfinished {
             if !self.unfinished.iter().any(|x| x.grant == u.grant) {
                 self.unfinished.push(u);
+            }
+        }
+        for o in other.others {
+            if !self.others.iter().any(|x| x.grant == o.grant) {
+                self.others.push(o);
             }
         }
     }
@@ -240,6 +271,40 @@ mod tests {
             .unwrap()
             .extend(more.as_object().unwrap().clone());
         c
+    }
+
+    /// Attack: a connection that no taf keeps is hidden, so nobody can end it; or it stands twice, by the server's list and by this
+    /// computer's own; or one that was ended comes back from the list.
+    #[test]
+    fn a_connection_of_nobodys_is_named_once_and_goes_once_its_over() {
+        let page = |grants: &[&str]| {
+            AppPage::read(
+                &serde_json::json!({"connections": [], "others": grants.iter().map(|g| serde_json::json!({
+                "grant": g, "used_by": "Deposit links", "since": "2026-11-21",
+                "health": {"status": "pending", "words": "Waiting for your approval"}
+            })).collect::<Vec<_>>()}),
+            )
+        };
+        let mut all = page(&["g1", "g2"]);
+        assert_eq!(all.others[0].used_by.as_deref(), Some("Deposit links"));
+        assert_eq!(
+            all.others[0].health.as_deref(),
+            Some("Waiting for your approval")
+        );
+        assert!(all.names("g2") && !all.names("g9"));
+        all.take_in(page(&["g2", "g3"]));
+        let ids = |p: &AppPage| p.others.iter().map(|o| o.grant.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&all), ["g1", "g2", "g3"]);
+        assert_eq!(ids(&all.without(&|g| g == "g1")), ["g2", "g3"]);
+        // One with no name still stands, and one with no connection to end doesn't.
+        let bare =
+            AppPage::read(&serde_json::json!({"others": [{"grant": "g4"}, {"used_by": "x"}]}));
+        assert_eq!(ids(&bare), ["g4"]);
+        assert!(bare.others[0].used_by.is_none());
+        // A tafs cloud from before it says none.
+        assert!(AppPage::read(&serde_json::json!({"connections": []}))
+            .others
+            .is_empty());
     }
 
     /// Attack: the page sorts by name and the taf that's signed out lies under twenty that work, or one taf's two accounts stand apart.

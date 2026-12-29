@@ -334,8 +334,6 @@ pub struct NeedsYouLines {
     /// Runs waiting on their taf's question, after the refusals (`replies_waiting`): only those
     /// whose taf this computer lists, each with its row's key, since Open goes to its page.
     pub questions: Vec<crate::replies_waiting::ReplyWaiting>,
-    /// Questions nobody answered in time, after everything that waits (`ran_out`).
-    pub ran_out: Vec<crate::ran_out::RanOutLines>,
     /// "Did this happen?": money calls KIFF can't prove, after Coach's waits (`unproven`).
     pub happened: Vec<crate::unproven::HappenedLines>,
     /// Card unit requests, after "Did this happen?" (`cardUnitExceptions`).
@@ -539,7 +537,6 @@ pub fn lines(
         your_turns: vec![],
         refusals: vec![],
         questions: vec![],
-        ran_out: vec![],
         happened: vec![],
         card_units: vec![],
         replies: vec![],
@@ -641,39 +638,22 @@ pub fn with_waits(
     lines
 }
 
-/// The questions that ran out beside the rest: nothing waits on them, so they're in no count. When they couldn't be read, that's
-/// said in place of "Nothing is waiting.", which is true of what waits and hides what ran out.
-pub fn with_ran_out(
-    mut lines: NeedsYouLines,
+/// What nobody answered in time, for each taf's own chat, where it stays its week with "Do it now" and "Leave it". Never in Needs you nor in its
+/// number: a tap there changes something that still waits, and this waits no more. None where it couldn't be
+/// read: what stood in the chat stands.
+pub fn ran_out(
     w: &WordBook,
     home: &crate::home::Home,
     now: DateTime<Local>,
-) -> Result<NeedsYouLines, WordsError> {
-    for r in &home.ran_out {
-        let Some(taf) = home
-            .tafs
-            .iter()
-            .find(|t| t.id.as_deref() == Some(r.taf.as_str()))
-        else {
-            continue;
-        };
-        let mut l = crate::ran_out::lines(w, r, &now)?;
-        l.key = Some(taf.key());
-        lines.ran_out.push(l);
+) -> Result<Option<Vec<crate::ran_out::RanOutLines>>, WordsError> {
+    if home.ran_out_unread.as_bool() == Some(true) {
+        return Ok(None);
     }
-    if !lines.ran_out.is_empty() {
-        lines.empty = None;
-    }
-    if home.ran_out_unread.as_bool() == Some(true) && lines.held_unread.is_none() {
-        let what = w.line("needs_you.title")?;
-        let why = crate::signin::plain_words(w, 502)?;
-        lines.held_unread = Some(w.get(
-            "common.could_not_read_why",
-            &[("what", &what), ("why", &why)],
-        )?);
-        lines.empty = None;
-    }
-    Ok(lines)
+    home.ran_out
+        .iter()
+        .map(|r| crate::ran_out::lines(w, r, &now))
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 /// KIFF's "Did this happen?" calls beside the rest (`NeedsYouView`): after Coach's waits, before
@@ -736,10 +716,10 @@ pub fn with_none_read(
 mod tests {
     use super::*;
 
-    /// Attack: "Nothing is waiting." over a question that ran out in the night, or over a list nobody could read; or a row of a taf
-    /// that isn't here, whose "Do it now" leads nowhere.
+    /// Attack: what ran out stands in Needs you, or in its number, as if a tap could still answer it; it's gone from its taf's chat; or a
+    /// list that couldn't be read empties the chat.
     #[test]
-    fn what_ran_out_is_said_and_so_is_that_it_couldnt_be_read() {
+    fn what_ran_out_leaves_needs_you_and_stays_with_its_taf() {
         let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
         // Home as tafs cloud's own test wrote it (contracts/home.json), with what ran out beside it.
         let served: serde_json::Value = serde_json::from_slice(
@@ -764,20 +744,29 @@ mod tests {
             crate::home::Home::read(v.to_string().as_bytes()).expect("Home reads")
         };
         let now = Local::now();
-        let drawn = |more: serde_json::Value| {
-            let none = lines(&w, &[], &[], &MayAnswer::Yes, true, false, now).unwrap();
-            assert!(none.empty.is_some());
-            with_ran_out(none, &w, &home(more), now).unwrap()
-        };
-        let some = drawn(serde_json::json!({"ran_out": [row(&here), row("taf-gone")]}));
-        assert_eq!(some.ran_out.len(), 1);
-        assert!(some.ran_out[0].key.is_some() && some.empty.is_none());
-        let unread = drawn(serde_json::json!({"ran_out_unread": true}));
-        assert!(unread.held_unread.is_some() && unread.empty.is_none());
-        // tafs cloud of today says neither: nothing changes.
-        let before = drawn(serde_json::json!({}));
-        assert!(
-            before.empty.is_some() && before.held_unread.is_none() && before.ran_out.is_empty()
+        let ran = home(serde_json::json!({"ran_out": [row(&here)]}));
+        let page = with_waits(
+            lines(&w, &[], &[], &MayAnswer::Yes, true, false, now).unwrap(),
+            &ran,
+            true,
+            &|_| true,
+        );
+        let without = with_waits(
+            lines(&w, &[], &[], &MayAnswer::Yes, true, false, now).unwrap(),
+            &home(serde_json::json!({})),
+            true,
+            &|_| true,
+        );
+        assert_eq!(page, without);
+        assert_eq!(ran.waits(), home(serde_json::json!({})).waits());
+        let its = ran_out(&w, &ran, now).unwrap().unwrap();
+        assert_eq!(its.len(), 1);
+        assert_eq!(its[0].from.taf, here);
+        let unread = home(serde_json::json!({"ran_out_unread": true}));
+        assert_eq!(ran_out(&w, &unread, now).unwrap(), None);
+        assert_eq!(
+            ran_out(&w, &home(serde_json::json!({})), now).unwrap(),
+            Some(vec![])
         );
     }
 

@@ -489,6 +489,8 @@ pub struct Drafts<'a> {
     pub grants_failed: bool,
     /// Each dial card's taf's dial, by tafs cloud's id, as read.
     pub knobs: Option<&'a HashMap<String, crate::knob::Knob>>,
+    /// Why one of them couldn't be read, by the same id.
+    pub knob_errors: Option<&'a HashMap<String, String>>,
     /// The versions of each taf that a card names, by tafs cloud's id, as read.
     pub versions: Option<&'a HashMap<String, crate::versions::VersionState>>,
     /// This computer approves with its security key: an approval's Card step is offered here.
@@ -2390,6 +2392,28 @@ pub enum KnobBody {
     /// Its person said no to it: tafs cloud's word for that.
     Declined(String),
     Reading,
+    /// It couldn't be read, and why: said with Try again.
+    Unread(Unread),
+}
+
+/// A card's part that couldn't be read: the line, Try again's words, and the taf whose dial is asked for again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub line: String,
+    pub again: String,
+    pub taf: String,
+}
+
+/// That a taf's dial couldn't be read, once it was asked for and didn't come; none while it's being read.
+fn dial_unread(w: &WordBook, drafts: &Drafts, taf: &str) -> Result<Option<Unread>, WordsError> {
+    let Some(why) = drafts.knob_errors.and_then(|e| e.get(taf)) else {
+        return Ok(None);
+    };
+    Ok(Some(Unread {
+        line: w.get("connect.approve_not_read", &[("why", why)])?,
+        again: w.line("common.try_again")?,
+        taf: taf.to_string(),
+    }))
 }
 
 /// A draft's rings, as the iPad orders them: When, What, Where, each only with lines.
@@ -2520,8 +2544,18 @@ fn knob_card(
                 groups,
             }
         }
-        _ if knob.is_some() => KnobBody::Replaced(w.line("knob.replaced")?),
-        _ => KnobBody::Reading,
+        // The dial that was read is from before this card, so nothing of it says that the card was replaced.
+        (v, _, _)
+            if knob.is_some_and(|k| {
+                v.is_none_or(|v| k.version.max(k.draft.as_ref().map(|d| d.version)) >= Some(v))
+            }) =>
+        {
+            KnobBody::Replaced(w.line("knob.replaced")?)
+        }
+        _ => match dial_unread(w, &drafts, id)? {
+            Some(u) => KnobBody::Unread(u),
+            None => KnobBody::Reading,
+        },
     };
     Ok(Some(lines))
 }
@@ -2550,6 +2584,8 @@ pub struct AppEventLines {
 pub enum AppEventBody {
     /// The dial, or Home's list that names the taf, isn't read yet.
     Reading,
+    /// The dial couldn't be read, and why: said with Try again.
+    Unread(Unread),
     /// No version or stop named, another version live, no such stop, or a taf not on this
     /// computer's list: a newer dial replaced it, and nothing is answered from it.
     Replaced(String),
@@ -2611,7 +2647,13 @@ fn app_event_card(
         return replaced();
     };
     let Some(knob) = drafts.knobs.and_then(|k| k.get(id)) else {
-        return Ok(reading);
+        return Ok(match dial_unread(w, &drafts, id)? {
+            Some(u) => AppEventLines {
+                body: AppEventBody::Unread(u),
+                ..reading
+            },
+            None => reading,
+        });
     };
     let Some(stop) = app_event_stop(knob, c) else {
         return replaced();
@@ -2717,6 +2759,7 @@ pub fn lines(
                 grants: None,
                 grants_failed: false,
                 knobs: None,
+                knob_errors: None,
                 versions: None,
                 key_approves: false,
                 approving: None,
@@ -2796,6 +2839,7 @@ pub fn conversation_lines(
                 grants: c.grants.as_deref(),
                 grants_failed: c.grants_failed,
                 knobs: Some(&c.knobs),
+                knob_errors: Some(&c.knob_errors),
                 versions: Some(&c.versions),
                 key_approves: c.key_approves,
                 approving: c.approving.as_deref(),
@@ -5844,6 +5888,7 @@ mod tests {
             grants: None,
             grants_failed: false,
             knobs: None,
+            knob_errors: None,
             versions: None,
             key_approves: false,
             approving: None,
@@ -5884,6 +5929,7 @@ mod tests {
             grants: Some(&failed),
             grants_failed: false,
             knobs: None,
+            knob_errors: None,
             versions: None,
             key_approves: false,
             approving: None,
@@ -5949,6 +5995,7 @@ mod tests {
                 grants: None,
                 grants_failed: false,
                 knobs: None,
+                knob_errors: None,
                 versions: None,
                 key_approves: false,
                 approving: None,
@@ -6778,6 +6825,42 @@ mod tests {
         );
     }
 
+    /// Attack: a change's card for a taf made elsewhere stands with no name and no button till the app is opened again; or a taf that was
+    /// removed is looked for at every draw.
+    #[test]
+    fn a_card_for_a_taf_not_on_the_list_reads_the_list_once() {
+        let dial = |taf: &str| {
+            json!({"at": "2026-10-16T12:00:25.000Z", "session": "sess1", "run": "run2", "seq": 6, "key": format!("sess1#{taf}"),
+                "component": {"type": "knob", "id": format!("k-{taf}"), "title": "Its dial", "taf_id": taf, "version": 2}})
+        };
+        let listed = |keys: &[&str]| -> Vec<Listed> {
+            keys.iter()
+                .map(|k| Listed {
+                    approved: true,
+                    agent: format!("a-{k}"),
+                    key: k.to_string(),
+                    name: k.to_string(),
+                })
+                .collect()
+        };
+        let mut c = crate::coach_send::Conversation::default();
+        c.took(
+            read(&json!({"messages": [], "components": [dial("one")]})),
+            now(),
+        );
+        assert!(!c.list_to_read(&listed(&["one", "two"])), "it's known");
+        assert!(c.list_to_read(&listed(&["two"])));
+        assert!(!c.list_to_read(&listed(&["two"])), "once");
+        // Another one is looked for in its turn.
+        c.took(
+            read(&json!({"messages": [], "components": [dial("one"), dial("three")]})),
+            now(),
+        );
+        assert!(c.list_to_read(&listed(&["two"])));
+        assert!(!c.list_to_read(&listed(&["two"])));
+        assert!(!c.list_to_read(&listed(&["one", "three"])));
+    }
+
     #[test]
     fn a_dial_card_shows_its_draft_ring_by_ring() {
         let card = json!({
@@ -6813,6 +6896,14 @@ mod tests {
         let k = knob_of(&c);
         assert_eq!(k.eyebrow.as_deref(), Some("Refunds will work like this"));
         assert_eq!(k.body, KnobBody::Reading);
+        // It couldn't be read: that's said, with a way to try again, and it's still one to read.
+        c.knob_unread("taf-1", "You're offline.".into());
+        let KnobBody::Unread(u) = knob_of(&c).body else {
+            panic!("a spinner for good")
+        };
+        assert!(u.line.ends_with("You're offline.") && !u.again.is_empty());
+        assert_eq!(u.taf, "taf-1");
+        assert_eq!(c.knobs_to_read(), ["taf-1"]);
         let mut dial: serde_json::Value = serde_json::from_slice(
             &std::fs::read(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -6825,7 +6916,18 @@ mod tests {
         dial["draft"] =
             json!({"version": 8, "wakes": ["Every morning"], "what": [], "results": ["To Slack"]});
         let knob = crate::knob::read(&serde_json::to_vec(&dial).unwrap()).unwrap();
+        // A dial from before this card says nothing of it: neither that it was replaced, nor that it's on.
+        let mut before = knob.clone();
+        before.version = Some(7);
+        before.draft = None;
+        let mut old = crate::coach_send::Conversation::default();
+        old.thread = c.thread.clone();
+        old.took_knob("taf-1", before);
+        assert_eq!(knob_of(&old).body, KnobBody::Reading);
+        old.knob_unread("taf-1", "Try later.".into());
+        assert!(matches!(knob_of(&old).body, KnobBody::Unread(_)));
         c.took_knob("taf-1", knob.clone());
+        assert!(c.knob_errors.is_empty(), "a read takes the fault away");
         assert!(c.knobs_to_read().is_empty());
         let k = knob_of(&c);
         assert_eq!(

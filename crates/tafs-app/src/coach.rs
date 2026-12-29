@@ -1085,6 +1085,15 @@ impl Page {
         }
         // What a re-ask of Setup's reads shows: Setup's read Card by kind, from KIFF's preview.
         self.read_setup_reads().await;
+        // A card for a taf that this computer doesn't know yet has no name and no button: the list is read again for it, and the page
+        // hears of it as of every read of Home (`home_read`).
+        let unknown = {
+            let listed = self.listed.borrow().clone();
+            self.conv.borrow_mut().list_to_read(&listed)
+        };
+        if unknown {
+            crate::shell::home_moved();
+        }
         // What a dial card shows: its taf's dial, read again once the card's version is newer.
         let knobs = self.conv.borrow().knobs_to_read();
         if !knobs.is_empty() {
@@ -1133,7 +1142,7 @@ impl Page {
         }
     }
 
-    /// `loadKnob` for each dial card's taf, as the session; one that can't be read stays reading.
+    /// `loadKnob` for each dial card's taf, as the session; one that can't be read says so, with Try again.
     async fn read_knobs(self: &Rc<Self>, ids: Vec<String>) {
         let CoachSource::Cloud {
             kept, languages, ..
@@ -1147,20 +1156,28 @@ impl Page {
                 languages.clone(),
                 tafs_core::knob::path(&id, None),
             );
+            let w = (*self.w).clone();
             let read = gtk::gio::spawn_blocking(move || {
-                crate::kiff::cloud(&token, &languages, &path)
-                    .ok()
-                    .filter(|a| (200..300).contains(&a.status))
-                    .and_then(|a| tafs_core::knob::read(&a.body))
+                let plain = |status| tafs_core::signin::plain_words(&w, status).unwrap_or_default();
+                match crate::kiff::cloud(&token, &languages, &path) {
+                    Ok(a) if (200..300).contains(&a.status) => {
+                        tafs_core::knob::read(&a.body).ok_or_else(|| plain(502))
+                    }
+                    Ok(a) => Err(plain(a.status)),
+                    Err(_) => Err(plain(0)),
+                }
             })
             .await
-            .ok()
-            .flatten();
+            .unwrap_or_else(|_| {
+                Err(tafs_core::signin::plain_words(&self.w, 502).unwrap_or_default())
+            });
             if !self.open() {
                 return;
             }
-            if let Some(k) = read {
-                self.conv.borrow_mut().took_knob(&id, k);
+            let mut c = self.conv.borrow_mut();
+            match read {
+                Ok(k) => c.took_knob(&id, k),
+                Err(why) => c.knob_unread(&id, why),
             }
         }
     }
@@ -4825,6 +4842,7 @@ fn app_event_card(page: &Rc<Page>, e: &tafs_core::coach_lines::AppEventLines) ->
             s.set_halign(gtk::Align::Start);
             p.append(&s);
         }
+        AppEventBody::Unread(u) => p.append(&dial_unread(page, u)),
         AppEventBody::Replaced(l) => p.append(&text(l, 14, 400, &["tafs-dim"])),
         AppEventBody::Stated(Some(l)) => p.append(&text(l, 13, 600, &["tafs-soft"])),
         AppEventBody::Stated(None) => {}
@@ -4863,6 +4881,27 @@ fn decline(
     crate::versions::decline_button(&page.w, taf, no.version, &no.words, slot, done)
 }
 
+/// A dial that couldn't be read: why, and Try again, which reads that taf's alone.
+fn dial_unread(page: &Rc<Page>, u: &tafs_core::coach_lines::Unread) -> gtk::Box {
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    v.append(&text(&u.line, 14, 400, &["tafs-no"]));
+    let again = outline(&u.again);
+    again.set_halign(gtk::Align::Start);
+    again.set_widget_name("coach.dial-again");
+    let (page, taf) = (Rc::downgrade(page), u.taf.clone());
+    again.connect_clicked(move |b| {
+        let Some(p) = page.upgrade() else { return };
+        b.set_sensitive(false);
+        let taf = taf.clone();
+        glib::spawn_future_local(async move {
+            p.read_knobs(vec![taf]).await;
+            p.draw();
+        });
+    });
+    v.append(&again);
+    v
+}
+
 /// `KnobDraftCard`: whose dial it is, then its rings in tafs cloud's words, each connection's
 /// apart, under the ring's name in its colour; Change, which goes back to the message box, and
 /// the gate's line where Confirm would be; or that it's live, replaced, or still being read.
@@ -4881,6 +4920,7 @@ fn knob_card(page: &Rc<Page>, k: &tafs_core::coach_lines::KnobLines) -> gtk::Wid
             s.set_halign(gtk::Align::Center);
             p.append(&s);
         }
+        KnobBody::Unread(u) => p.append(&dial_unread(page, u)),
         KnobBody::Draft { groups, words } => {
             for (name, rings) in groups {
                 let g = gtk::Box::new(gtk::Orientation::Vertical, 6);

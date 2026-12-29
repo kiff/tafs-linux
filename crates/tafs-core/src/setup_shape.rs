@@ -171,6 +171,30 @@ pub fn grant_unread(c: &Conversation) -> Option<&str> {
     (matches!(card.kind, Kind::Approval | Kind::SignIn) && !id.is_empty() && !held).then_some(id)
 }
 
+/// A connection that failed, or was ended.
+fn over(g: &crate::connections::Grant) -> bool {
+    g.status == "failed" || g.status == "disconnected"
+}
+
+/// Whether the `later` card leaves what became of `g` behind: it asks for the same app anew, or it's the taf's Card with its yes.
+fn settles(
+    c: &Conversation,
+    grants: &[crate::connections::Grant],
+    g: &crate::connections::Grant,
+    later: &crate::coach::Component,
+) -> bool {
+    let anew = later.grant.as_ref().is_some_and(|id| {
+        *id != g.id
+            && grants
+                .iter()
+                .any(|x| x.id == *id && x.vendor() == g.vendor())
+    });
+    let its_card = later.kind == Kind::Approval
+        && later.draft.is_some()
+        && card_state(&c.thread, later, None) == CardState::Done;
+    anew || its_card
+}
+
 impl SetupShape {
     /// `isEmpty`.
     pub fn is_empty(&self) -> bool {
@@ -184,22 +208,33 @@ impl SetupShape {
     }
 
     /// The tools it connects (`tools`): the grants the conversation's cards name, in the order
-    /// they came, each once, by their state at planque. A request that another one took the place of isn't one of them.
+    /// they came, each once, by their state at planque. A request that another one took the place of isn't one of them, and
+    /// neither is one that failed before a later one for the same app, or before the yes to the taf's Card: tafs cloud marks
+    /// the first as over only while nobody answered it, and here its answer was the yes that failed.
     pub fn tools(c: &Conversation, grants: &[crate::connections::Grant]) -> Vec<ShapeTool> {
         let mut seen = std::collections::HashSet::new();
         c.thread
             .components
             .iter()
-            .filter(|s| !gave_way(&s.component))
-            .filter_map(|s| {
+            .enumerate()
+            .filter(|(_, s)| !gave_way(&s.component))
+            .filter_map(|(i, s)| {
                 let id = s.component.grant.as_ref()?;
                 let g = grants.iter().find(|g| &g.id == id)?;
+                if s.component.ended.is_none()
+                    && over(g)
+                    && c.thread.components[i + 1..]
+                        .iter()
+                        .any(|l| settles(c, grants, g, &l.component))
+                {
+                    return None;
+                }
                 if !seen.insert(id.clone()) {
                     return None;
                 }
                 let state = if g.connected() {
                     ToolState::Connected
-                } else if g.status == "failed" || g.status == "disconnected" {
+                } else if over(g) {
                     // planque's words for its state, never its `reason` (English, for the log).
                     ToolState::Failed(
                         g.status_words
@@ -1047,5 +1082,67 @@ mod tests {
         assert_eq!(l.1[2].why.as_deref(), Some("Shopify refused the sign-in"));
         // With no grants read, no tools, as before.
         assert!(SetupShape::new(&w, &c).unwrap().tools.is_empty());
+    }
+
+    /// Attack: a yes failed, Coach asked for the same calendar anew and it worked, and "Not connected" stood beside it for good.
+    #[test]
+    fn a_connection_that_failed_is_history_once_another_or_the_card_took_its_place() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let ask = |id: &str, seq: i64, grant: &str| {
+            card(
+                id,
+                seq,
+                json!({"type": "approval", "id": id, "grant": grant}),
+            )
+        };
+        let grants = |second: &str| {
+            crate::connections::Grant::read_all(
+                json!({"grants": [
+                    {"id": "g1", "status": "failed", "text": "t", "digest": "d", "events": [], "vendor": "Google Calendar", "request": {"server": "s", "agent": "a", "tools": []}},
+                    {"id": second, "status": "connected", "text": "t", "digest": "d", "events": [], "vendor": "Google Calendar", "request": {"server": "s", "agent": "a", "tools": []}},
+                    {"id": "g3", "status": "connected", "text": "t", "digest": "d", "events": [], "vendor": "Gmail", "request": {"server": "s", "agent": "a", "tools": []}}
+                ]})
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let ids = |cards: Vec<serde_json::Value>, second: &str| -> Vec<String> {
+            let c = conv(json!([]), json!(cards));
+            let shape = SetupShape::with_grants(&w, &c, &grants(second)).unwrap();
+            shape.tools.iter().map(|t| t.id.clone()).collect()
+        };
+        // Alone, it's said; another app's request changes nothing; one for the same app takes its place, and never an earlier one.
+        assert_eq!(ids(vec![ask("a1", 1, "g1")], "g2"), ["g1"]);
+        assert_eq!(
+            ids(vec![ask("a1", 1, "g1"), ask("a2", 2, "g3")], "g2"),
+            ["g1", "g3"]
+        );
+        assert_eq!(
+            ids(vec![ask("a1", 1, "g1"), ask("a2", 2, "g2")], "g2"),
+            ["g2"]
+        );
+        assert_eq!(
+            ids(vec![ask("a1", 1, "g2"), ask("a2", 2, "g1")], "g2"),
+            ["g2", "g1"]
+        );
+        // The taf's Card: while it waits, what failed is still said; with its yes it's history, the new connection listed or not.
+        let its_card = |answer: Option<&str>| {
+            let mut v = card(
+                "a2",
+                2,
+                json!({"type": "approval", "id": "a2", "grant": "unlisted", "draft": "d1"}),
+            );
+            if let Some(a) = answer {
+                v["answer"] = json!({"state": "answered", "words": "x", "answer": a, "at": "2026-10-16T12:01:00.000Z"});
+            }
+            v
+        };
+        assert_eq!(ids(vec![ask("a1", 1, "g1"), its_card(None)], "g2"), ["g1"]);
+        assert!(ids(vec![ask("a1", 1, "g1"), its_card(Some("approved"))], "g2").is_empty());
+        assert_eq!(
+            ids(vec![ask("a1", 1, "g1"), its_card(Some("declined"))], "g2"),
+            ["g1"]
+        );
     }
 }

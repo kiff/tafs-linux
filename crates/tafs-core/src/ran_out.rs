@@ -104,8 +104,6 @@ pub struct RanOutLines {
     pub ran_out: String,
     pub do_it_now: String,
     pub leave_it: String,
-    /// The taf's row on this computer: "Do it now" opens its chat.
-    pub key: Option<String>,
 }
 
 pub fn lines<T: TimeZone>(
@@ -138,7 +136,6 @@ pub fn lines<T: TimeZone>(
         ran_out: at("needs_you.ran_out.ran_out", &r.ran_out)?,
         do_it_now: w.line("needs_you.ran_out.do_it_now")?,
         leave_it: w.line("needs_you.ran_out.leave_it")?,
-        key: None,
         from: r.clone(),
     })
 }

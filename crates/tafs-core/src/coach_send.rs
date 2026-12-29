@@ -987,6 +987,10 @@ pub struct Conversation {
     pub grants_failed: bool,
     /// Each dial card's taf's dial as tafs cloud read it, by tafs cloud's id (`knobs`).
     pub knobs: HashMap<String, crate::knob::Knob>,
+    /// Why a taf's dial couldn't be read, by the same id, until a read gives it: said on its card, with Try again.
+    pub knob_errors: HashMap<String, String>,
+    /// The tafs that a card names and Home's list didn't, for which that list was read again: once each.
+    pub looked_for: std::collections::BTreeSet<String>,
     /// The versions of each taf that a change's card or a new version's names, by tafs cloud's id: whether that one waits still, or
     /// its person said no to it. With the chat they were read in, and how much stood there then (`versions_to_read`).
     pub versions: HashMap<String, crate::versions::VersionState>,
@@ -1246,7 +1250,39 @@ impl Conversation {
 
     /// `loadKnob`'s answer for a dial card's taf.
     pub fn took_knob(&mut self, taf: &str, knob: crate::knob::Knob) {
+        self.knob_errors.remove(taf);
         self.knobs.insert(taf.to_string(), knob);
+    }
+
+    /// A dial that couldn't be read. What was read before stays drawn.
+    pub fn knob_unread(&mut self, taf: &str, why: String) {
+        self.knob_errors.insert(taf.to_string(), why);
+    }
+
+    /// Whether Home's list is to be read again: a card here names a taf that it doesn't have, made since on another device or by a yes
+    /// given there. Once for each taf: one that isn't on the new list either was removed, and isn't looked for again and again.
+    pub fn list_to_read(&mut self, listed: &[crate::coach_lines::Listed]) -> bool {
+        let unknown: Vec<String> = self
+            .thread
+            .components
+            .iter()
+            .map(|c| &c.component)
+            .filter_map(|c| match c.kind {
+                Kind::Knob | Kind::AppEvent => c
+                    .taf_id
+                    .clone()
+                    .filter(|id| !id.is_empty() && !listed.iter().any(|l| l.key == *id)),
+                Kind::Result if crate::coach_lines::improved(c, listed).is_none() => {
+                    c.taf.as_ref()?.improves.clone()
+                }
+                _ => None,
+            })
+            .collect();
+        let mut new = false;
+        for id in unknown {
+            new |= self.looked_for.insert(id);
+        }
+        new
     }
 
     /// How much stands in the chat: a change of Coach's, or its yes, is something new there.
