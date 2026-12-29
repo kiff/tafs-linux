@@ -1,0 +1,448 @@
+{
+ "about": "Connect apps as drawn (design/connect-apps-mockup, 28 December), for a screenshot (--connect): two tafs signed out of an app, one that works, one request nobody finished, and the cloud browser's sites. Synthetic; nothing is sent.",
+ "answer": {
+  "apps": [
+   {
+    "entry": "connector:p:gmail",
+    "vendor": "gmail",
+    "title": "Gmail",
+    "name": "Gmail",
+    "how": "oauth",
+    "state": "needs_reconnect",
+    "connected": true,
+    "method": "sign_in",
+    "whose": "Company",
+    "used_by": [
+     {
+      "taf": "t1",
+      "name": "Follow-ups"
+     },
+     {
+      "taf": "t2",
+      "name": "Research"
+     },
+     {
+      "taf": "t3",
+      "name": "Inbox"
+     }
+    ],
+    "needed_by": [],
+    "needs": {
+     "n": 2,
+     "words": "2 tafs need you to sign in"
+    },
+    "connections": [
+     {
+      "grant": "g1",
+      "taf": {
+       "id": "t1",
+       "name": "Follow-ups"
+      },
+      "account": "sales@acme.example",
+      "route": {
+       "entry": "connector:p:gmail",
+       "how": "oauth",
+       "holder": "Composio",
+       "holder_words": "Sign-in · Composio holds it"
+      },
+      "health": {
+       "status": "needs_reconnect",
+       "words": "Signed out on 27 Dec"
+      },
+      "since": "2026-12-02",
+      "needs_you": true
+     },
+     {
+      "grant": "g2",
+      "taf": {
+       "id": "t2",
+       "name": "Research"
+      },
+      "account": "ana@acme.example",
+      "route": {
+       "entry": "connector:p:gmail",
+       "how": "oauth",
+       "holder": "Composio",
+       "holder_words": "Sign-in · Composio holds it"
+      },
+      "health": {
+       "status": "needs_reconnect",
+       "words": "Signed out on 28 Dec"
+      },
+      "since": "2026-12-02",
+      "needs_you": true
+     },
+     {
+      "grant": "g3",
+      "taf": {
+       "id": "t3",
+       "name": "Inbox"
+      },
+      "account": "ana@acme.example",
+      "route": {
+       "entry": "connector:p:gmail",
+       "how": "oauth",
+       "holder": "Composio",
+       "holder_words": "Sign-in · Composio holds it"
+      },
+      "health": {
+       "status": "connected",
+       "words": "Working"
+      },
+      "since": "2026-12-02"
+     }
+    ],
+    "unfinished": [
+     {
+      "grant": "g4",
+      "taf": {
+       "id": "t4",
+       "name": "Shopping"
+      },
+      "words": "Waiting for your approval"
+     }
+    ]
+   },
+   {
+    "entry": "sheets",
+    "vendor": "sheets",
+    "title": "Google Sheets",
+    "name": "Google Sheets",
+    "how": "oauth",
+    "state": "connected",
+    "connected": true,
+    "method": "sign_in",
+    "used_by": [
+     {
+      "taf": "t1",
+      "name": "Follow-ups"
+     }
+    ],
+    "needed_by": [],
+    "connections": []
+   },
+   {
+    "entry": "postmark",
+    "vendor": "postmark",
+    "title": "Postmark",
+    "name": "Postmark",
+    "how": "oauth",
+    "state": "connected",
+    "connected": true,
+    "method": "sign_in",
+    "used_by": [
+     {
+      "taf": "t1",
+      "name": "Follow-ups"
+     }
+    ],
+    "needed_by": [],
+    "connections": []
+   },
+   {
+    "entry": "github",
+    "vendor": "github",
+    "title": "GitHub",
+    "name": "GitHub",
+    "how": "oauth",
+    "state": "available",
+    "connected": false,
+    "method": "sign_in",
+    "used_by": [],
+    "needed_by": []
+   },
+   {
+    "entry": "notion",
+    "vendor": "notion",
+    "title": "Notion",
+    "name": "Notion",
+    "how": "oauth",
+    "state": "available",
+    "connected": false,
+    "method": "sign_in",
+    "used_by": [],
+    "needed_by": []
+   },
+   {
+    "entry": "hubspot",
+    "vendor": "hubspot",
+    "title": "HubSpot",
+    "name": "HubSpot",
+    "how": "oauth",
+    "state": "available",
+    "connected": false,
+    "method": "sign_in",
+    "used_by": [],
+    "needed_by": []
+   },
+   {
+    "entry": "calendly",
+    "vendor": "calendly",
+    "title": "Calendly",
+    "name": "Calendly",
+    "how": "oauth",
+    "state": "available",
+    "connected": false,
+    "method": "sign_in",
+    "used_by": [],
+    "needed_by": []
+   },
+   {
+    "entry": "airtable",
+    "vendor": "airtable",
+    "title": "Airtable",
+    "name": "Airtable",
+    "how": "oauth",
+    "state": "available",
+    "connected": false,
+    "method": "sign_in",
+    "used_by": [],
+    "needed_by": []
+   }
+  ],
+  "by_key": true,
+  "provider": "p",
+  "next_cursor": "c2",
+  "removed_tafs": [],
+  "ways": [
+   {
+    "way": "cloud",
+    "available": true,
+    "words": {
+     "title": "Cloud browser",
+     "line": "Works while your computer is off.",
+     "facts": [
+      "A fresh browser for each run, only on the sites you allow.",
+      "You sign in once, in a live view. Your password is never kept."
+     ]
+    }
+   },
+   {
+    "way": "chrome",
+    "paired": true,
+    "words": {
+     "title": "Chrome extension",
+     "line": "Works in your Chrome, where you're signed in.",
+     "facts": [
+      "Uses the sign-ins already in your Chrome. Your passwords stay there.",
+      "Banks and password managers stay blocked unless your phone allows each one."
+     ],
+     "status": "Paired with Work laptop"
+    }
+   }
+  ],
+  "cloud_sites": [
+   {
+    "site": "billing.example-market.com",
+    "tafs": [
+     {
+      "id": "t4",
+      "name": "Shopping",
+      "grant": "gc_t4",
+      "health": {
+       "state": "stopped",
+       "words": {
+        "line": "Signed out"
+       }
+      }
+     },
+     {
+      "id": "t2",
+      "name": "Research",
+      "grant": "gc_t2"
+     }
+    ],
+    "tafs_words": "Shopping and Research",
+    "needs": {
+     "n": 1,
+     "words": "Shopping needs you to sign in"
+    }
+   },
+   {
+    "site": "help.acme.example",
+    "tafs": [
+     {
+      "id": "t3",
+      "name": "Inbox",
+      "grant": "gc_t3"
+     },
+     {
+      "id": "t4",
+      "name": "Shopping",
+      "grant": "gc_t4"
+     }
+    ],
+    "tafs_words": "Inbox and Shopping"
+   },
+   {
+    "site": "shop.example",
+    "tafs": [
+     {
+      "id": "t4",
+      "name": "Shopping",
+      "grant": "gc_t4"
+     }
+    ],
+    "tafs_words": "Shopping"
+   }
+  ],
+  "cloud_sign_in": {
+   "title": "Sign in to a site",
+   "words": "You sign in yourself, in a live view of the taf's browser."
+  }
+ },
+ "grants": [
+  {
+   "id": "g1",
+   "status": "needs_reconnect",
+   "text": "Read mail · Draft a reply",
+   "digest": "sample",
+   "events": [
+    {
+     "at": "2026-11-12T09:10:00Z",
+     "what": "Connected from tafs on iPhone"
+    }
+   ],
+   "title": "Gmail",
+   "entry": "connector:p:gmail",
+   "vendor": "Gmail",
+   "account": "support@demo.shop",
+   "request": {
+    "server": "https://mail.example",
+    "agent": "a_g1",
+    "connector": {
+     "provider": "composio",
+     "toolkit": "gmail"
+    },
+    "tools": [
+     {
+      "tool": "fetch_emails",
+      "title": "Read mail",
+      "read_only": true
+     },
+     {
+      "tool": "create_draft",
+      "title": "Draft a reply"
+     }
+    ]
+   },
+   "used_by": [
+    "Support replies"
+   ]
+  },
+  {
+   "id": "g2",
+   "status": "needs_reconnect",
+   "text": "Read mail · Draft a reply",
+   "digest": "sample",
+   "events": [
+    {
+     "at": "2026-11-12T09:10:00Z",
+     "what": "Connected from tafs on iPhone"
+    }
+   ],
+   "title": "Gmail",
+   "entry": "connector:p:gmail",
+   "vendor": "Gmail",
+   "account": "support@demo.shop",
+   "request": {
+    "server": "https://mail.example",
+    "agent": "a_g2",
+    "connector": {
+     "provider": "composio",
+     "toolkit": "gmail"
+    },
+    "tools": [
+     {
+      "tool": "fetch_emails",
+      "title": "Read mail",
+      "read_only": true
+     },
+     {
+      "tool": "create_draft",
+      "title": "Draft a reply"
+     }
+    ]
+   },
+   "used_by": [
+    "Support replies"
+   ]
+  },
+  {
+   "id": "g3",
+   "status": "connected",
+   "text": "Read mail · Draft a reply",
+   "digest": "sample",
+   "events": [
+    {
+     "at": "2026-11-12T09:10:00Z",
+     "what": "Connected from tafs on iPhone"
+    }
+   ],
+   "title": "Gmail",
+   "entry": "connector:p:gmail",
+   "vendor": "Gmail",
+   "account": "support@demo.shop",
+   "request": {
+    "server": "https://mail.example",
+    "agent": "a_g3",
+    "connector": {
+     "provider": "composio",
+     "toolkit": "gmail"
+    },
+    "tools": [
+     {
+      "tool": "fetch_emails",
+      "title": "Read mail",
+      "read_only": true
+     },
+     {
+      "tool": "create_draft",
+      "title": "Draft a reply"
+     }
+    ]
+   },
+   "used_by": [
+    "Support replies"
+   ]
+  },
+  {
+   "id": "g4",
+   "status": "pending",
+   "text": "Read mail · Draft a reply",
+   "digest": "sample",
+   "events": [
+    {
+     "at": "2026-11-12T09:10:00Z",
+     "what": "Connected from tafs on iPhone"
+    }
+   ],
+   "title": "Gmail",
+   "entry": "connector:p:gmail",
+   "vendor": "Gmail",
+   "account": "support@demo.shop",
+   "request": {
+    "server": "https://mail.example",
+    "agent": "a_g4",
+    "connector": {
+     "provider": "composio",
+     "toolkit": "gmail"
+    },
+    "tools": [
+     {
+      "tool": "fetch_emails",
+      "title": "Read mail",
+      "read_only": true
+     },
+     {
+      "tool": "create_draft",
+      "title": "Draft a reply"
+     }
+    ]
+   },
+   "used_by": [
+    "Support replies"
+   ]
+  }
+ ]
+}

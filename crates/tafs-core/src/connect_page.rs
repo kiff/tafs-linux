@@ -109,6 +109,12 @@ impl AppPage {
         }
     }
 
+    /// Whether this page already says that connection, as one of a taf's or as one that nobody finished.
+    pub fn names(&self, grant: &str) -> bool {
+        self.connections.iter().flatten().any(|c| c.grant == grant)
+            || self.unfinished.iter().any(|u| u.grant == grant)
+    }
+
     /// The same app read on a further page: what this one doesn't name yet comes after its own, and its line stands.
     pub fn take_in(&mut self, other: AppPage) {
         self.needs = self.needs.take().or(other.needs);
@@ -263,6 +269,8 @@ mod tests {
         let names: Vec<&str> = p.by_taf().iter().map(|(t, _)| t.name.as_str()).collect();
         assert_eq!(names, ["AMY"]);
         assert_eq!(p.unfinished[0].taf.name, "BO");
+        // And neither comes once more under the app's other connections.
+        assert!(p.names("g1") && p.names("g2") && !p.names("g3"));
     }
 
     /// Attack: a search's second page names the app once more, and its connections stand twice, or the first page's go.

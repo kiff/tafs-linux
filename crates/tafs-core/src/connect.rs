@@ -715,6 +715,8 @@ pub struct Connectable {
     /// tafs cloud's id.
     pub id: String,
     pub name: String,
+    /// Its colour in every list, as Home says it.
+    pub color: i64,
 }
 
 /// `connectableTafs(for:)`: of the tafs an app can be connected for, the ones tafs cloud says need
@@ -1067,10 +1069,12 @@ mod tests {
         );
         let tafs = vec![
             Connectable {
+                color: 0,
                 id: "t1".into(),
                 name: "Refunds".into(),
             },
             Connectable {
+                color: 0,
                 id: "t2".into(),
                 name: "Bills".into(),
             },

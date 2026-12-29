@@ -7,6 +7,7 @@ mod alerts;
 mod align_check;
 mod allow_sheet;
 mod app_build;
+mod app_by_taf;
 mod app_event_sheet;
 mod app_page;
 mod app_sign_in;
@@ -3699,6 +3700,7 @@ impl App {
                         Some(tafs_core::connect::Connectable {
                             id: t.cloud_id.clone()?,
                             name: t.name.clone(),
+                            color: t.color,
                         })
                     })
                     .collect();

@@ -159,6 +159,17 @@ impl Ctx {
             .map(|(_, name)| name.clone())
     }
 
+    /// A taf's letter and colour, as every list draws it; a taf that this person doesn't manage keeps its letter alone.
+    pub(crate) fn face_of(&self, id: &str, name: &str) -> (String, i64) {
+        let color = self
+            .source
+            .connectable()
+            .iter()
+            .find(|t| t.id == id)
+            .map_or(0, |t| t.color);
+        (tafs_core::sidebar::initial(name), color)
+    }
+
     /// `lastFailure`: a connection's last failed call, its own taf's first.
     pub(crate) fn last_failure(&self, g: &Grant) -> Option<String> {
         let own = self
@@ -409,12 +420,23 @@ pub fn page(
                 .collect(),
         ),
         ConnectSource::Cloud { holders, .. } => (vec![], holders.clone()),
+        // A fixture's own connections, where it has some (`grants`), as this computer would have read them.
+        ConnectSource::File { path, .. } => (
+            file_part(path, "grants")
+                .and_then(|b| Grant::read_list(&b))
+                .unwrap_or_default(),
+            vec![],
+        ),
         _ => (vec![], vec![]),
     };
     let ctx = Rc::new(Ctx {
         w: w.clone(),
         source: source.clone(),
-        read: std::cell::Cell::new(matches!(source, ConnectSource::Sample { .. })),
+        read: std::cell::Cell::new(match &source {
+            ConnectSource::Sample { .. } => true,
+            ConnectSource::File { path, .. } => file_part(path, "grants").is_some(),
+            _ => false,
+        }),
         grants: RefCell::new(grants),
         holders,
         using: match &source {
@@ -479,9 +501,13 @@ pub fn page(
             }
         })
     };
+    // "Connect it for another taf" on an app's own page: filled below, by the way Connect goes.
+    type Connects = Rc<dyn Fn(App, gtk::Widget)>;
+    let another: Rc<RefCell<Option<Connects>>> = Rc::default();
     // An app's connections, over the list.
     let open_app: Rc<dyn Fn(App)> = {
         let (ctx, screens, state) = (ctx.clone(), screens.clone(), state.clone());
+        let another = another.clone();
         Rc::new(move |app: App| {
             let removed = state
                 .borrow()
@@ -489,7 +515,13 @@ pub fn page(
                 .as_ref()
                 .map(|a| a.removed_tafs.clone())
                 .unwrap_or_default();
-            let page = crate::connections::app_page(ctx.clone(), screens.clone(), app, removed);
+            let page = crate::connections::app_page(
+                ctx.clone(),
+                screens.clone(),
+                app,
+                removed,
+                another.borrow().clone(),
+            );
             screens.show("app", &page);
         })
     };
@@ -562,6 +594,7 @@ pub fn page(
             ConnectFor::NoTaf => {}
         })
     };
+    *another.borrow_mut() = Some(connect.clone());
     // Reads the first page for what was typed, or the next page for the same search.
     let load: Rc<dyn Fn(bool)> = {
         let (w, ctx, state, redraw, device) = (

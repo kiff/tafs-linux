@@ -122,6 +122,7 @@ pub(crate) fn app_page(
     screens: Rc<Screens>,
     app: App,
     removed_tafs: Vec<RemovedTaf>,
+    another: Option<Rc<dyn Fn(App, gtk::Widget)>>,
 ) -> gtk::Widget {
     let w = ctx.w.clone();
     let l = |k: &str| w.line(k).unwrap_or_default();
@@ -189,9 +190,28 @@ pub(crate) fn app_page(
         }
         g_box
     };
-    for t in &grouped.tafs {
-        sections.append(&section_header(&t.taf));
-        sections.append(&entries(&t.grants));
+    // As it's drawn, by taf and in tafs cloud's words, where it sent them; else this computer's own read, as before.
+    let under = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let drawn = crate::app_by_taf::sections(&ctx, &app, &under, {
+        let app = app.clone();
+        move |b| {
+            if let Some(another) = &another {
+                another(app.clone(), b.clone().upcast());
+            }
+        }
+    });
+    let by_taf = drawn.is_some();
+    match drawn {
+        Some(page) => {
+            sections.append(&page);
+            sections.append(&under);
+        }
+        None => {
+            for t in &grouped.tafs {
+                sections.append(&section_header(&t.taf));
+                sections.append(&entries(&t.grants));
+            }
+        }
     }
     // Removed tafs' connections, as tafs cloud names them: no Sign in again and no Remove access
     // each, one action that clears them.
@@ -240,11 +260,18 @@ pub(crate) fn app_page(
         }
         sections.append(&g_box);
     }
-    if !grouped.others.is_empty() {
+    // What tafs cloud's own list already names stands there: only what it left out comes here.
+    let others: Vec<&Grant> = grouped
+        .others
+        .iter()
+        .copied()
+        .filter(|g| !(by_taf && app.page.names(&g.id)))
+        .collect();
+    if !others.is_empty() {
         sections.append(&section_header(&l("connect.other_connections")));
-        sections.append(&entries(&grouped.others));
+        sections.append(&entries(&others));
     }
-    if shows_footer(manages, &grouped.tafs) {
+    if !by_taf && shows_footer(manages, &grouped.tafs) {
         sections.append(&crate::sheet::footer(&l("connect.apps.disconnect_why")));
     }
     let page = screen(&head, &column, crate::widgets::PageColumn::List);
@@ -627,6 +654,91 @@ fn take(ctx: &Rc<Ctx>, g: &Grant, action: &Action, b: &gtk::Button, slot_column:
             None,
         );
     }
+}
+
+/// What a press says it can't do here, or the key's own sheet, in a panel under the rows; once the act went the connections are read again.
+fn refuse_in(ctx: &Rc<Ctx>, under: &gtk::Box, act: Act, what: Option<String>) {
+    while let Some(c) = under.first_child() {
+        under.remove(&c);
+    }
+    let slot = crate::approval::refusal_slot();
+    let panel = crate::widgets::panel(false);
+    panel.append(&slot);
+    under.append(&panel);
+    crate::approval::refuse_then(&ctx.w, ctx.mode(), &act, what, vec![], &slot, ctx.again());
+    panel.set_visible(slot.get_visible());
+}
+
+/// Sign in again to this very connection: a key's on its sheet, a sign-in's asked where it's signed.
+pub(crate) fn sign_in_again(ctx: &Rc<Ctx>, g: &Grant, b: &gtk::Button, under: &gtk::Box) {
+    if g.takes_key() {
+        let start = ConnectStart {
+            grant: g.id.clone(),
+            needs_key: true,
+        };
+        approval_sheet(ctx, &start, b.upcast_ref());
+        return;
+    }
+    let act = Act::SignInAgain {
+        grant: g.id.clone(),
+    };
+    refuse_in(ctx, under, act, None);
+}
+
+/// A request that nobody finished: approved, its sign-in is what's left; else its own approval, whole, on its sheet.
+pub(crate) fn go_on(ctx: &Rc<Ctx>, g: &Grant, b: &gtk::Button, under: &gtk::Box) {
+    if g.waiting_sign_in() {
+        return sign_in_again(ctx, g, b, under);
+    }
+    let start = ConnectStart {
+        grant: g.id.clone(),
+        needs_key: g.takes_key(),
+    };
+    approval_sheet(ctx, &start, b.upcast_ref());
+}
+
+/// Remove access, or Cancel for what isn't finished: asked first, naming the one taf it ends and the others that stop with it.
+pub(crate) fn remove(ctx: &Rc<Ctx>, g: &Grant, b: &gtk::Button, under: &gtk::Box) {
+    let w = &ctx.w;
+    let act = Act::Disconnect {
+        grant: g.id.clone(),
+    };
+    let then = {
+        let (ctx, under) = (ctx.clone(), under.clone());
+        move |title: String| refuse_in(&ctx, &under, act.clone(), Some(title))
+    };
+    if g.cancellable() {
+        let title = cancel_title(w, g).unwrap_or_default();
+        ask(
+            b.upcast_ref(),
+            &title.clone(),
+            Some(
+                &w.get("connect.cancel_sign_in.body", &[("vendor", g.vendor())])
+                    .unwrap_or_default(),
+            ),
+            &cancel_word(w, g).unwrap_or_default(),
+            &w.line("connect.cancel_sign_in.keep_waiting")
+                .unwrap_or_default(),
+            move || then(title.clone()),
+        );
+        return;
+    }
+    let (taf, also) = (
+        ctx.taf_of(g),
+        tafs_core::connections::also_stops(g, &ctx.using),
+    );
+    let title = disconnect_title(w, g.vendor(), taf.as_deref(), &also).unwrap_or_default();
+    ask(
+        b.upcast_ref(),
+        &title.clone(),
+        Some(
+            &disconnect_message(w, g.vendor(), taf.as_deref(), &also, g.takes_key())
+                .unwrap_or_default(),
+        ),
+        &w.line("connect.disconnect_button").unwrap_or_default(),
+        &w.line("common.cancel").unwrap_or_default(),
+        move || then(title.clone()),
+    );
 }
 
 /// `ConnectApprovalSheet`: a connection's approval over the list, up to its signature. Its
