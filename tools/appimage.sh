@@ -12,7 +12,8 @@ appdir=target/AppDir
 
 fetch() { # url, file, sha256: downloaded once, and refused unless its checksum is the pinned one.
   if [ ! -f "$tools/$2" ] || ! echo "$3  $tools/$2" | sha256sum -c --quiet; then
-    curl -sSLf -o "$tools/$2" "$1"
+    # Its server can say no for a moment: tried again for a while. What comes is held against its checksum either way.
+    curl -sSLf --retry 5 --retry-delay 5 --retry-all-errors -o "$tools/$2" "$1"
     echo "$3  $tools/$2" | sha256sum -c --quiet
   fi
   chmod +x "$tools/$2"
