@@ -8,6 +8,7 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **Needs you stands in the server's one order, newest first** (`needs_you_order`). This computer drew its lists by kind, so the request just made could stand far down. It sorts nothing itself; without that order, the lists stand by kind as before.
 - **Your brief is never drawn over a list somebody reads.** A brief that couldn't be read was taken for none, so the list stood there and the next read laid the brief over it; and the other way round. One that couldn't be read leaves what stood, and a page that opened on the list stays on it until its tab is picked again.
 - **A connection asked for before the taf's Card had its yes waits for nobody after it.** Where a request had failed and its person wrote on instead of answering, Coach's chat went on saying "Needs you" for good.
+- **A request whose alert no phone took says where to answer it, and until when.** It said that no phone was told, though the request stood on the phone all along.
 
 ## v1.2.53
 

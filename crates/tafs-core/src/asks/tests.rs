@@ -1847,7 +1847,8 @@ fn the_other_phones_are_kiffs_and_only_once_it_ran_out() {
         .is_empty());
 }
 
-/// Attack: it says "Sent to" a phone, with the time left, where no phone was told; or says so where nobody knows.
+/// Attack: it says "Sent to" a phone that took no alert, or takes that phone to be out of reach, though the request stands on
+/// it and can be answered there; or says so where nobody knows.
 #[test]
 fn no_phone_told_is_said_as_it_is() {
     let w = words();
@@ -1861,9 +1862,11 @@ fn no_phone_told_is_said_as_it_is() {
     let nobody = w.line("approval.no_phone_told").unwrap();
     let (before, after) = (at("2026-12-15T01:08:00Z"), at("2026-12-15T01:20:00Z"));
     let open = shown(&w, Some(&read("open", json!(false))), before);
-    assert_eq!(
-        (open.line.as_ref(), &open.wait, open.cancel),
-        (Some(&nobody), &None, true)
+    assert_eq!(open.line, w.line("approval.no_alert_open_there").ok());
+    assert_ne!(open.line.as_ref(), Some(&nobody), "it isn't over yet");
+    assert!(
+        open.wait.is_some() && open.cancel,
+        "it can still be answered"
     );
     for card in [shown, |w: &WordBook, a: Option<&HeldAsk>, n| {
         shown_card(w, a, n, None)
