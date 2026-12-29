@@ -149,7 +149,42 @@
     "connected": false,
     "method": "sign_in",
     "used_by": [],
-    "needed_by": []
+    "needed_by": [
+     {
+      "taf": "taf-aaaa0000000000000000",
+      "name": "Rae"
+     },
+     {
+      "taf": "taf-bbbb0000000000000000",
+      "name": "Bo"
+     }
+    ],
+    "routes": [
+     {
+      "entry": "github",
+      "kind": "managed",
+      "how": "oauth",
+      "state": "available",
+      "name": "GitHub",
+      "holder_words": "Composio holds it"
+     },
+     {
+      "entry": "github@1",
+      "kind": "own",
+      "how": "oauth",
+      "state": "available",
+      "name": "GitHub",
+      "holder_words": "tafs keeps it encrypted"
+     },
+     {
+      "entry": "github-key@1",
+      "kind": "own",
+      "how": "key",
+      "state": "available",
+      "name": "GitHub",
+      "holder_words": "tafs keeps it encrypted"
+     }
+    ]
    },
    {
     "entry": "notion",

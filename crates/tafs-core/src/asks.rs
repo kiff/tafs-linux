@@ -267,6 +267,13 @@ pub struct Ask {
     body: Vec<u8>,
 }
 
+/// Another phone of the person's own, by their pick, for an ask that ran out: that ask's id and the phone's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OnTo {
+    pub ask: String,
+    pub phone: String,
+}
+
 /// The ask signed by the device key: its body and `KIFF-Device-Signature`'s value. Only
 /// [`Ask::sign`] makes one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,6 +359,15 @@ impl Ask {
             body: text,
         };
         let body = serde_json::to_vec(&wire).ok()?;
+        (body.len() <= MAX_ASK).then_some(Ask { body })
+    }
+
+    /// The very same request, going on to the phone its person picked (`other_phone`): its method, address and body to the byte.
+    pub fn on_to(&self, on: &OnTo) -> Option<Ask> {
+        let mut body = self.body.strip_suffix(b"}")?.to_vec();
+        body.extend_from_slice(b",\"other_phone\":");
+        body.extend_from_slice(&serde_json::to_vec(on).ok()?);
+        body.push(b'}');
         (body.len() <= MAX_ASK).then_some(Ask { body })
     }
 
@@ -457,6 +473,44 @@ pub struct Asked {
     /// KIFF's `phone_name`, words a phone chose, as drawn ([`phone_name`]); empty when KIFF sent
     /// none.
     pub phone_name: String,
+    /// Whether a phone was told of it, once KIFF knows: `false` is that none was. None is that nobody knows, and nothing is said.
+    pub told: Option<bool>,
+    /// Once it ran out: the person's own phones that it can go on to, as KIFF lists them. Nothing says which is likely.
+    pub others: Vec<OtherPhone>,
+}
+
+/// A phone an ask that ran out can go on to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherPhone {
+    pub id: String,
+    /// Its name as drawn ([`phone_name`]); empty when it has none.
+    pub name: String,
+    pub added_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Added in the last days. Unsaid means that it isn't.
+    pub new: bool,
+}
+
+impl OtherPhone {
+    fn read(v: &Value) -> Option<OtherPhone> {
+        Some(OtherPhone {
+            id: v
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())?
+                .to_string(),
+            name: v
+                .get("name")
+                .and_then(Value::as_str)
+                .map(phone_name)
+                .unwrap_or_default(),
+            added_at: v
+                .get("added_at")
+                .and_then(Value::as_str)
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| t.with_timezone(&chrono::Utc)),
+            new: v.get("new") == Some(&Value::Bool(true)),
+        })
+    }
 }
 
 /// The most of the phone's name drawn, in characters (a device name's limit), then an ellipsis.
@@ -503,6 +557,12 @@ impl Asked {
                 .get("phone_name")
                 .and_then(Value::as_str)
                 .map(phone_name)
+                .unwrap_or_default(),
+            told: v.get("told").and_then(Value::as_bool),
+            others: v
+                .get("other_phones")
+                .and_then(Value::as_array)
+                .map(|all| all.iter().filter_map(OtherPhone::read).collect())
                 .unwrap_or_default(),
         })
     }
@@ -642,10 +702,16 @@ pub enum Sent {
 
 /// Asks the phone for `act`: the ask made from the act's own request ([`Ask::of_act`]), signed by
 /// the device key with nothing asked of the person, and sent to KIFF. Nothing is sent for a
-/// session that may not ask, or an act no phone is asked for.
-pub fn ask(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) -> Sent {
+/// session that may not ask, or an act no phone is asked for. `on`: another phone, by its person's pick, for the one that ran out.
+pub fn ask(
+    w: &WordBook,
+    kept: &KeptSession,
+    act: &Act,
+    on: Option<&OnTo>,
+    calls: &mut impl Calls,
+) -> Sent {
     match Ask::of_act(act) {
-        Some(ask) => send(w, kept, &ask, calls),
+        Some(ask) => send(w, kept, &ask, on, calls),
         None => Sent::NotAsked,
     }
 }
@@ -681,8 +747,14 @@ impl SignedHere {
 
 /// An act the person pressed on its own screen: asked of the phone ([`ask`]), and where KIFF answers that this computer's own
 /// key signs it (`go_on: sign`), signed here and sent, once. The press is the act, so nothing more is asked of the person.
-pub fn press(w: &WordBook, kept: &KeptSession, act: &Act, calls: &mut impl Calls) -> Sent {
-    let asked = ask(w, kept, act, calls);
+pub fn press(
+    w: &WordBook,
+    kept: &KeptSession,
+    act: &Act,
+    on: Option<&OnTo>,
+    calls: &mut impl Calls,
+) -> Sent {
+    let asked = ask(w, kept, act, on, calls);
     if !matches!(asked, Sent::Refused(Refused::GoesOn(GoOn::Sign), _)) || act.at_cloud() {
         return asked;
     }
@@ -729,8 +801,14 @@ pub fn grant_approve_path(tenant: &str, grant: &str) -> String {
 /// Asks the phone for Coach's tools batch, its bytes exactly as tafs cloud served them
 /// (`CoachTools::phone_batch`): the phone sends it itself, with its own draft for a pair.
 /// Nothing is sent for a session that may not ask, or a batch KIFF wouldn't take as an ask.
-pub fn ask_batch(w: &WordBook, kept: &KeptSession, batch: &[u8], calls: &mut impl Calls) -> Sent {
-    ask_for(w, kept, "POST", BATCH, batch, calls)
+pub fn ask_batch(
+    w: &WordBook,
+    kept: &KeptSession,
+    batch: &[u8],
+    on: Option<&OnTo>,
+    calls: &mut impl Calls,
+) -> Sent {
+    ask_for(w, kept, BATCH, batch, on, calls)
 }
 
 /// Asks the phone for planque's approve of one of this account's grants (`path`), its body the
@@ -741,12 +819,13 @@ pub fn ask_grant(
     kept: &KeptSession,
     path: &str,
     body: &[u8],
+    on: Option<&OnTo>,
     calls: &mut impl Calls,
 ) -> Sent {
     if !is_grant_approve("POST", path) {
         return Sent::NotAsked;
     }
-    ask_for(w, kept, "POST", path, body, calls)
+    ask_for(w, kept, path, body, on, calls)
 }
 
 /// Every ask is sent here: a grant's approve, whatever asked for it, only for one of the session's
@@ -755,27 +834,41 @@ pub fn ask_grant(
 fn ask_for(
     w: &WordBook,
     kept: &KeptSession,
-    method: &str,
     path: &str,
     body: &[u8],
+    on: Option<&OnTo>,
     calls: &mut impl Calls,
 ) -> Sent {
     let tenant = kept.tenant.as_deref().unwrap_or("");
-    if is_grant_approve(method, path) && !grant_approve_askable(path, tenant, body) {
+    if is_grant_approve("POST", path) && !grant_approve_askable(path, tenant, body) {
         return Sent::NotAsked;
     }
-    match Ask::of(method, path, body) {
-        Some(ask) => send(w, kept, &ask, calls),
+    match Ask::of("POST", path, body) {
+        Some(ask) => send(w, kept, &ask, on, calls),
         None => Sent::NotAsked,
     }
 }
 
 /// `ask` signed and sent, for a session that may ask ([`may_ask`]).
-fn send(w: &WordBook, kept: &KeptSession, ask: &Ask, calls: &mut impl Calls) -> Sent {
+fn send(
+    w: &WordBook,
+    kept: &KeptSession,
+    ask: &Ask,
+    on: Option<&OnTo>,
+    calls: &mut impl Calls,
+) -> Sent {
     let (true, Some(tenant), Some(key)) = (may_ask(kept), kept.tenant.as_deref(), kept.key())
     else {
         return Sent::NotAsked;
     };
+    let gone_on = match on {
+        Some(on) => match ask.on_to(on) {
+            Some(ask) => Some(ask),
+            None => return Sent::NotAsked,
+        },
+        None => None,
+    };
+    let ask = gone_on.as_ref().unwrap_or(ask);
     let Some(signed) = ask.sign(tenant, &key, &calls.signed_at()) else {
         return Sent::NotAsked;
     };
@@ -1008,6 +1101,8 @@ pub struct Shown {
     pub approved: bool,
     /// The ask went, or KIFF won't take one: its line stands in the buttons' place.
     pub in_place: bool,
+    /// Ran out: the person's own phones it can go on to, by their tap alone. None listed, no such button.
+    pub others: Vec<OtherPhone>,
 }
 
 /// The card's ask lines in `w`'s words at `now`. No ask, or this computer's own Cancel: the button
@@ -1068,6 +1163,11 @@ fn stands(asked: &Asked, now: chrono::DateTime<chrono::Utc>) -> Status {
     }
 }
 
+/// It ran out, and no phone was ever told of it: "no answer" would be said of somebody who wasn't asked.
+fn untold(asked: &Asked, status: Status) -> bool {
+    status == Status::Expired && asked.told == Some(false)
+}
+
 /// [`shown_for`] for a card in Coach's chat. The phone has that chat too, and its card there can still be answered once this
 /// computer's ask ran out: a yes to it counts, so the line doesn't say that nothing was approved.
 pub fn shown_card(
@@ -1078,10 +1178,14 @@ pub fn shown_card(
 ) -> Shown {
     let shown = shown_for(w, ask, now, what);
     match ask {
-        Some(HeldAsk::Asked(asked)) if stands(asked, now) == Status::Expired => Shown {
-            line: phone_line(w, "approval.ask_no_answer_in_chat", &asked.phone_name),
-            ..shown
-        },
+        Some(HeldAsk::Asked(asked))
+            if stands(asked, now) == Status::Expired && !untold(asked, Status::Expired) =>
+        {
+            Shown {
+                line: phone_line(w, "approval.ask_no_answer_in_chat", &asked.phone_name),
+                ..shown
+            }
+        }
         _ => shown,
     }
 }
@@ -1108,9 +1212,16 @@ pub fn shown_for(
             }
             let status = stands(asked, now);
             if !status.is_over() && status != Status::Finishing {
+                // Nobody was told: said as it is, and never as waiting for an answer.
+                let told = asked.told != Some(false);
                 return Shown {
-                    line: phone_line(w, "approval.sent_to_device", phone),
+                    line: if told {
+                        phone_line(w, "approval.sent_to_device", phone)
+                    } else {
+                        w.line("approval.no_phone_told").ok()
+                    },
                     wait: left(asked, now)
+                        .filter(|_| told)
                         .and_then(|t| w.get("approval.ask_wait_left", &[("time", &t)]).ok()),
                     cancel: true,
                     in_place: true,
@@ -1118,7 +1229,16 @@ pub fn shown_for(
                 };
             }
             Shown {
-                line: end_key(status).and_then(|k| phone_line(w, k, phone)),
+                line: if untold(asked, status) {
+                    w.line("approval.no_phone_told").ok()
+                } else {
+                    end_key(status).and_then(|k| phone_line(w, k, phone))
+                },
+                others: if status == Status::Expired {
+                    asked.others.clone()
+                } else {
+                    vec![]
+                },
                 ask_again: offers_again(status),
                 // Not over one nobody knows of: it may have been done.
                 decline: offers_again(status) && status != Status::Unsure,

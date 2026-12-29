@@ -22,6 +22,7 @@ pub mod calendar;
 pub mod call_lock;
 pub mod call_outputs;
 pub mod card;
+pub mod card_in_force;
 pub mod cards;
 pub mod chat_links;
 pub mod chat_time;

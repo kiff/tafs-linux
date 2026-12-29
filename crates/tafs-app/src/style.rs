@@ -339,6 +339,14 @@ entry.tafs-record-search { background-color: @tafs_panel; border: 1px solid @taf
 .tafs-kind-dot.ok { background-color: @tafs_ok; }
 .tafs-kind-dot.amber { background-color: @tafs_amber; }
 .tafs-kind-dot.no { background-color: @tafs_no; }
+/* The Card tab's band: warm where something asks, calm where nothing does. */
+.tafs-band { background-color: alpha(@tafs_amber, 0.12); border: 1.5px solid alpha(@tafs_amber, 0.5); border-radius: 18px; padding: 16px; }
+.tafs-band.calm { background-color: @tafs_panel; border-color: @tafs_line; }
+.tafs-band-meter { background-color: @tafs_panel; border-radius: 12px; padding: 12px; }
+.tafs-band.calm .tafs-band-meter { background-color: alpha(@tafs_ink, 0.05); }
+progressbar.tafs-meter trough { min-height: 8px; border-radius: 4px; background-color: @tafs_line; background-image: none; border: none; }
+progressbar.tafs-meter progress { min-height: 8px; border-radius: 4px; background-color: @tafs_ok; background-image: none; border: none; }
+.tafs-foot-label { font-size: 13px; font-weight: 700; color: @tafs_soft; }
 /* The Card's lines by category (design/card-lines-apple-mockup): a 7-point dot in the group's
    tone, each line on the panel, its category's name a chip on the raised. */
 .tafs-may-do-dot { border-radius: 4px; min-width: 7px; min-height: 7px; }

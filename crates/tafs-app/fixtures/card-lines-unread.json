@@ -1,0 +1,9 @@
+{
+ "about": "Synthetic answer for KIFF's GET /v1/me/agents/{agent}/card-lines?include=use (--card-lines): the lines couldn't be read.",
+ "answer": {
+  "agent": "rae",
+  "cards": 1,
+  "unread": "not_read",
+  "unread_words": "What it may do couldn't be read just now. Try again."
+ }
+}

@@ -54,16 +54,27 @@ pub struct App {
 
 /// One route to an app (`routes[]`, the iPhone's `ConnectApps.Route`): our own registered app
 /// (`own`) or the managed sign-in (`managed`), with where it stands and its grant.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Route {
     pub entry: String,
     /// `own` or `managed`; empty when unsaid.
     pub kind: String,
     pub state: String,
     pub grant: Option<String>,
+    /// oauth or key; empty from a tafs cloud that doesn't say.
+    pub how: String,
+    /// What this way connects, as its own row would read.
+    pub name: Option<String>,
+    /// Who keeps its sign-in or key, in tafs cloud's words; none where it names nobody.
+    pub holder_words: Option<String>,
 }
 
 impl Route {
+    /// A key of the app's own, typed on the phone, and no sign-in.
+    pub fn takes_key(&self) -> bool {
+        self.how == "key"
+    }
+
     /// Read on its own, as the iPhone's `LenientItem<Route>`: none without its entry; a field of
     /// another shape is unsaid.
     fn read(v: &Value) -> Option<Route> {
@@ -84,6 +95,13 @@ impl Route {
                 .and_then(Value::as_str)
                 .filter(|g| !g.is_empty())
                 .map(str::to_string),
+            how: v
+                .get("how")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            name: words(v, "name"),
+            holder_words: words(v, "holder_words"),
         })
     }
 }
@@ -323,6 +341,8 @@ impl App {
                 kind: String::new(),
                 state: self.state.clone(),
                 grant: self.grant.clone(),
+                how: self.how.clone(),
+                ..Route::default()
             }]
         } else {
             self.routes.clone()
@@ -336,6 +356,15 @@ impl App {
     pub fn connected(&self) -> bool {
         self.state == "connected" || self.connected_flag
     }
+    /// The ways to connect it, the leading one first, as tafs cloud orders them: those that can be connected today. A tafs cloud that
+    /// lists no routes has the row's own entry.
+    pub fn ways(&self) -> Vec<Route> {
+        self.routes_or_own()
+            .into_iter()
+            .filter(|r| r.state != "needs_setup")
+            .collect()
+    }
+
     /// Connects with a key, by `method` where tafs cloud sends it, else `how`.
     pub fn takes_key(&self) -> bool {
         self.method.as_deref().unwrap_or(&self.how) == "key"
@@ -1395,13 +1424,14 @@ mod one_row_tests {
                     entry: "gmail@1".into(),
                     kind: "own".into(),
                     state: "connected".into(),
-                    grant: Some("g1".into())
+                    grant: Some("g1".into()),
+                    ..Route::default()
                 },
                 Route {
                     entry: "connector:p:gmail".into(),
                     kind: String::new(),
                     state: "available".into(),
-                    grant: None
+                    ..Route::default()
                 },
             ]
         );
@@ -1438,6 +1468,37 @@ mod one_row_tests {
                 json!({"state": "needs_setup", "connected": false, "used_by": [], "words": "Ask tafs to enable it."})
             ),
             ("Ask tafs to enable it.".into(), false)
+        );
+    }
+
+    /// Attack: a way that can't be connected here is offered, a key is taken for a sign-in, or somebody is named as its keeper on a guess.
+    #[test]
+    fn an_apps_ways_are_those_that_can_be_connected() {
+        let ways = App::read(&serde_json::json!({"entry": "c:github", "how": "oauth", "routes": [
+            {"entry": "c:github", "kind": "managed", "how": "oauth", "state": "available", "holder_words": "Composio holds it"},
+            {"entry": "github@1", "kind": "own", "how": "oauth", "state": "needs_setup"},
+            {"entry": "github-key@1", "kind": "own", "how": "key", "state": "available"}
+        ]}))
+        .unwrap()
+        .ways();
+        let read: Vec<_> = ways
+            .iter()
+            .map(|r| (r.entry.as_str(), r.takes_key(), r.holder_words.as_deref()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("c:github", false, Some("Composio holds it")),
+                ("github-key@1", true, None)
+            ]
+        );
+        // From a tafs cloud that lists no routes: the row's own.
+        let own = App::read(&serde_json::json!({"entry": "k@1", "how": "key"}))
+            .unwrap()
+            .ways();
+        assert_eq!(
+            (own.len(), own[0].entry.as_str(), own[0].takes_key()),
+            (1, "k@1", true)
         );
     }
 }

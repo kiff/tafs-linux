@@ -1035,14 +1035,25 @@ fn card_pane(
     let stack_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     stack_box.set_halign(gtk::Align::Center);
     let lines_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // As the owner chose it, where KIFF says all of it; the wallet stands until then, and where KIFF can't.
+    let signed_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    pane.append(&crate::card_band::place(w, t, open_coach, {
+        let (stack_box, signed_box) = (stack_box.clone(), signed_box.clone());
+        move || {
+            stack_box.set_visible(false);
+            signed_box.set_visible(false);
+        }
+    }));
     pane.append(&stack_box);
+    pane.append(&signed_box);
     pane.append(&lines_box);
     let (color, issued_by, revoked) = (t.color, t.issued_by.clone(), t.revoked);
     let draw: Rc<RefCell<Option<Redraw>>> = Rc::new(RefCell::new(None));
     *draw.borrow_mut() = Some(Rc::new({
-        let (w, stack_box, lines_box, cards, front, draw, reconnect) = (
+        let (w, stack_box, signed_box, lines_box, cards, front, draw, reconnect) = (
             w.clone(),
             stack_box.clone(),
+            signed_box.clone(),
             lines_box.clone(),
             cards.clone(),
             front.clone(),
@@ -1052,6 +1063,9 @@ fn card_pane(
         move || {
             while let Some(c) = stack_box.first_child() {
                 stack_box.remove(&c);
+            }
+            while let Some(c) = signed_box.first_child() {
+                signed_box.remove(&c);
             }
             while let Some(c) = lines_box.first_child() {
                 lines_box.remove(&c);
@@ -1086,7 +1100,7 @@ fn card_pane(
             let shown = order.last().map(|(i, _)| &cards[*i]);
             if let Some(card) = shown {
                 if !card.extra.signed.is_empty() {
-                    lines_box.append(&signed_blocks(&card.extra.signed));
+                    signed_box.append(&signed_blocks(&card.extra.signed));
                 } else if !card.rules.is_empty() {
                     let panel = crate::widgets::panel(false);
                     for rule in &card.rules {
@@ -1112,7 +1126,7 @@ fn card_pane(
                         row.append(&summary);
                         panel.append(&row);
                     }
-                    lines_box.append(&panel);
+                    signed_box.append(&panel);
                 }
                 card_own_lines(&w, card, &lines_box, reconnect.as_ref());
             }

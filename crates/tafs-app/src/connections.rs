@@ -131,6 +131,27 @@ pub(crate) fn chrome_page(
     screen(&head, &column, crate::widgets::PageColumn::List)
 }
 
+/// The page to connect an app, beside the list or over it.
+pub(crate) fn connect_page(
+    ctx: &Rc<Ctx>,
+    screens: &Rc<Screens>,
+    app: &App,
+    tafs: &[tafs_core::connect::Connectable],
+    does: crate::connect_app::Does,
+    picked: bool,
+) -> gtk::Widget {
+    let back = {
+        let screens = screens.clone();
+        Rc::new(move || screens.back("apps"))
+    };
+    let title = ctx.w.line("connect.apps.title").unwrap_or_default();
+    let head = head(&title, tafs_core::connect::called(app), back);
+    screens.only_over_the_list(&head);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    column.append(&crate::connect_app::page(ctx, app, tafs, does, picked));
+    screen(&head, &column, crate::widgets::PageColumn::List)
+}
+
 /// The cloud browser's page, beside the list or over it.
 pub(crate) fn sites_page(
     ctx: &Rc<Ctx>,

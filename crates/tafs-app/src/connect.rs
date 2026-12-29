@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use adw::prelude::*;
 use tafs_core::connect::{
-    ask_coach_first_message, called, connect_for, connectable_for, path, says_make_a_taf,
+    ask_coach_first_message, connect_for, connectable_for, path, says_make_a_taf,
     says_why_through_coach, split, App, ConnectApps, ConnectFor, Connectable, Row,
 };
 use tafs_core::connections::{connections_of, opens_connections, Grant};
@@ -426,6 +426,35 @@ pub(crate) struct Screens {
     detail: gtk::Stack,
     narrow: std::cell::Cell<bool>,
     chosen: std::cell::Cell<bool>,
+    /// The row that opened the page, by its name: where the keyboard goes back to.
+    from: RefCell<Option<String>>,
+}
+
+/// A row's name in the list, one for each thing it opens.
+fn row_name(of: &str) -> String {
+    format!("connect.row.{of}")
+}
+
+/// The row under `inside` that has the keyboard, by its name.
+fn row_held(inside: &impl IsA<gtk::Widget>) -> Option<String> {
+    let held = inside.as_ref().root()?.focus()?;
+    let name = held.widget_name().to_string();
+    (held.is_ancestor(inside) && name.starts_with("connect.row.")).then_some(name)
+}
+
+/// Gives the keyboard to the row of that name, where it still stands.
+fn hold_row(inside: &gtk::Widget, name: &str) -> bool {
+    if inside.widget_name() == name {
+        return inside.grab_focus();
+    }
+    let mut c = inside.first_child();
+    while let Some(w) = c {
+        if hold_row(&w, name) {
+            return true;
+        }
+        c = w.next_sibling();
+    }
+    false
 }
 
 /// The list's width beside a chosen page, as drawn.
@@ -451,6 +480,7 @@ impl Screens {
             detail,
             narrow: Default::default(),
             chosen: Default::default(),
+            from: RefCell::default(),
         }
     }
 
@@ -488,6 +518,13 @@ impl Screens {
 
     /// Shows `page` as `name`, replacing the one there.
     pub(crate) fn show(&self, name: &str, page: &gtk::Widget) {
+        let row = self.list.borrow().as_ref().and_then(row_held);
+        // Its page drawn anew, or a page further in: the keyboard was in the page, and stays there.
+        let within = self
+            .root
+            .root()
+            .and_then(|r| r.focus())
+            .is_some_and(|f| f.is_ancestor(&self.detail));
         if let Some(old) = self.detail.child_by_name(name) {
             self.detail.remove(&old);
         }
@@ -495,6 +532,13 @@ impl Screens {
         self.detail.set_visible_child_name(name);
         self.chosen.set(true);
         self.lay();
+        // Over the list, the row that was pressed is out of sight: the page's first control has the keyboard then.
+        if within || row.is_some() && self.narrow.get() {
+            page.child_focus(gtk::DirectionType::TabForward);
+        }
+        if row.is_some() {
+            *self.from.borrow_mut() = row;
+        }
     }
 
     /// The page that stands beside the list, by its name.
@@ -510,6 +554,9 @@ impl Screens {
             self.chosen.set(false);
             self.detail.set_visible_child_name("none");
             self.lay();
+            if let (Some(list), Some(from)) = (&*self.list.borrow(), &*self.from.borrow()) {
+                hold_row(list, from);
+            }
         } else {
             self.detail.set_visible_child_name(name);
         }
@@ -614,10 +661,17 @@ pub fn page(
     let draw: Rc<RefCell<Option<Redraw>>> = Rc::new(RefCell::new(None));
     let redraw: Redraw = {
         let draw = draw.clone();
+        let list = column.downgrade();
         Rc::new(move || {
             let f = draw.borrow().clone();
+            let held = list
+                .upgrade()
+                .and_then(|l| row_held(&l).map(|row| (l, row)));
             if let Some(f) = f {
                 f();
+            }
+            if let Some((list, row)) = held {
+                hold_row(list.upcast_ref(), &row);
             }
         })
     };
@@ -649,72 +703,47 @@ pub fn page(
             redraw_rows();
         })
     };
-    // Where Connect's tap says this computer can't approve, over the list, once a taf is
-    // picked: hidden until then.
-    let refused = crate::approval::refusal_slot();
-    let refused_panel = crate::widgets::panel(false);
-    refused_panel.append(&refused);
-    refused_panel.set_visible(false);
-    column.insert_child_after(&refused_panel, Some(&head));
-    // Connect for one taf, once picked: the iPad starts the connection only to approve it on its
-    // sheet behind Face ID. This computer can't approve, so it says so and starts nothing: a
-    // request left at planque could never be approved from here.
-    let connect_for_taf: Rc<dyn Fn(App, String)> = {
-        let (ctx, refused, refused_panel) = (ctx.clone(), refused.clone(), refused_panel.clone());
-        Rc::new(move |app: App, taf: String| {
-            let act = Act::Connect {
-                entry: app.entry.clone(),
-                taf,
-            };
-            crate::approval::refuse(&ctx.w, ctx.mode(), &act, &refused, ctx.again());
-            refused_panel.set_visible(refused.get_visible());
+    // Ask Coach for a taf that has the app: a new conversation with its first message in the box, not sent (`askCoachFirstMessage`).
+    let ask_coach: Rc<dyn Fn(&App)> = {
+        let (w, open_coach) = (w.clone(), open_coach.clone());
+        Rc::new(move |app: &App| match ask_coach_first_message(&w, app) {
+            Ok(first) if crate::coach_start::opens() => crate::coach_start::hand(&first),
+            _ => open_coach(),
         })
     };
-    // "Which taf is this for?": the tafs that can have the app, then Cancel.
-    let which_taf: Rc<dyn Fn(App, gtk::Widget)> = {
-        let (ctx, connect_for_taf) = (ctx.clone(), connect_for_taf.clone());
-        Rc::new(move |app: App, over: gtk::Widget| {
-            let w = &ctx.w;
+    // The page to connect an app (`desktop-2`): the taf first, the person's pick, then the way. The iPad starts the connection only to
+    // approve it on its sheet behind Face ID. This computer can't approve, so it says so and starts nothing: a request left at planque
+    // could never be approved from here.
+    let connect_page: Rc<dyn Fn(App, bool)> = {
+        let (ctx, screens, state) = (ctx.clone(), screens.clone(), state.clone());
+        let (ask_coach, redraw) = (ask_coach.clone(), redraw.clone());
+        Rc::new(move |app: App, picked: bool| {
             let tafs = connectable_for(ctx.source.connectable(), app.needed_by.as_deref());
-            let ask = adw::AlertDialog::new(
-                Some(&w.line("connect.which_taf").unwrap_or_default()),
-                Some(
-                    &w.get("connect.one_taf", &[("app", called(&app))])
-                        .unwrap_or_default(),
-                ),
-            );
-            for (i, t) in tafs.iter().enumerate() {
-                ask.add_response(&format!("t{i}"), &t.name);
-            }
-            ask.add_response("cancel", &w.line("common.cancel").unwrap_or_default());
-            ask.set_close_response("cancel");
-            let connect_for_taf = connect_for_taf.clone();
-            ask.connect_response(None, move |_, r| {
-                if let Some(i) = r.strip_prefix('t').and_then(|i| i.parse::<usize>().ok()) {
-                    if let Some(t) = tafs.get(i) {
-                        connect_for_taf(app.clone(), t.id.clone());
-                    }
-                }
-            });
-            ask.present(Some(&over));
+            let does = crate::connect_app::Does {
+                connect: {
+                    let ctx = ctx.clone();
+                    Rc::new(move |entry: String, taf: String, said: &gtk::Box| {
+                        let act = Act::Connect { entry, taf };
+                        crate::approval::refuse(&ctx.w, ctx.mode(), &act, said, ctx.again());
+                    })
+                },
+                new_taf: {
+                    let (ask_coach, app) = (ask_coach.clone(), app.clone());
+                    Rc::new(move || ask_coach(&app))
+                },
+            };
+            let page = crate::connections::connect_page(&ctx, &screens, &app, &tafs, does, picked);
+            screens.show("connect", &page);
+            state.borrow_mut().drawn = Some((app, ctx.standing()));
+            redraw();
         })
     };
-    // Connect: the taf first, the person's pick (`ConnectRow.connectFor`); Ask Coach where no
-    // taf needs it, in a new conversation with its first message for the app in the box, not
-    // sent (`askCoachFirstMessage`).
+    // Connect: its page, where a taf that needs the app can be picked; Ask Coach where none does.
     let connect: Rc<dyn Fn(App, gtk::Widget)> = {
-        let (w, ctx, which_taf, open_coach) = (
-            w.clone(),
-            ctx.clone(),
-            which_taf.clone(),
-            open_coach.clone(),
-        );
-        Rc::new(move |app: App, over: gtk::Widget| match route(&ctx, &app) {
-            ConnectFor::Taf(_) | ConnectFor::Ask => which_taf(app, over),
-            ConnectFor::AskCoach => match ask_coach_first_message(&w, &app) {
-                Ok(first) if crate::coach_start::opens() => crate::coach_start::hand(&first),
-                _ => open_coach(),
-            },
+        let (ctx, connect_page) = (ctx.clone(), connect_page.clone());
+        Rc::new(move |app: App, _: gtk::Widget| match route(&ctx, &app) {
+            ConnectFor::Taf(_) | ConnectFor::Ask => connect_page(app, false),
+            ConnectFor::AskCoach => ask_coach(&app),
             ConnectFor::NoTaf => {}
         })
     };
@@ -945,7 +974,7 @@ pub fn page(
                 };
                 let chosen = screens
                     .shown()
-                    .is_some_and(|n| n == "app" || n == "connection")
+                    .is_some_and(|n| n == "app" || n == "connection" || n == "connect")
                     && s.drawn.as_ref().is_some_and(|(a, _)| a.key() == app.key());
                 row(&ctx, app, &used, chosen, &connect, &open_app)
             };
@@ -966,6 +995,7 @@ pub fn page(
             let ways: Vec<gtk::Widget> = if browsers {
                 apps.ways
                     .iter()
+                    .filter(|way| theirs(way, apps.cloud_sites.is_some(), !s.chromes.is_empty()))
                     .flat_map(|way| {
                         // Each paired Chrome by its own name; until planque said them, the one line that tafs cloud has.
                         if way.way == "chrome" && !s.chromes.is_empty() {
@@ -973,14 +1003,11 @@ pub fn page(
                                 .chromes
                                 .iter()
                                 .map(|c| chrome_line(&ctx, c, &screens, &read_chromes))
-                                .collect();
+                                .collect::<Vec<_>>();
                         }
-                        vec![browser_row(
-                            &ctx,
-                            way,
-                            apps.cloud_sites.as_deref(),
-                            &screens,
-                        )]
+                        browser_row(&ctx, way, apps.cloud_sites.as_deref(), &screens)
+                            .into_iter()
+                            .collect()
                     })
                     .collect()
             } else {
@@ -998,6 +1025,27 @@ pub fn page(
                     group.append(&r);
                 }
                 list.append(&group);
+            }
+            if browsers {
+                let adds: Vec<gtk::Widget> = apps
+                    .ways
+                    .iter()
+                    .filter_map(|way| {
+                        let has = theirs(way, apps.cloud_sites.is_some(), !s.chromes.is_empty());
+                        add_row(&ctx, way, has, &open_coach)
+                    })
+                    .collect();
+                if !adds.is_empty() {
+                    list.append(&section_header(&l("door.add_short")));
+                    let group = group();
+                    for (i, r) in adds.iter().enumerate() {
+                        if i > 0 {
+                            group.append(&separator());
+                        }
+                        group.append(r);
+                    }
+                    list.append(&group);
+                }
             }
             if !apps_too {
                 return;
@@ -1133,18 +1181,7 @@ pub fn page(
                         .find(|a| route(&ctx, a) == ConnectFor::Ask)
                         .cloned();
                     if let Some(app) = asks {
-                        let over: gtk::Widget = outer.clone().upcast();
-                        if open == "connect-which-taf" {
-                            let which_taf = which_taf.clone();
-                            gtk::glib::idle_add_local_once(move || which_taf(app, over));
-                        } else {
-                            let tafs =
-                                connectable_for(ctx.source.connectable(), app.needed_by.as_deref());
-                            if let Some(t) = tafs.first() {
-                                let (connect_for_taf, id) = (connect_for_taf.clone(), t.id.clone());
-                                gtk::glib::idle_add_local_once(move || connect_for_taf(app, id));
-                            }
-                        }
+                        connect_page(app, open == "connect-approve");
                     }
                 }
                 _ => {}
@@ -1192,47 +1229,78 @@ pub(crate) fn section_header(words: &str) -> gtk::Label {
     h
 }
 
-/// One of the two ways (the iPad's `BrowserWayRow`): its title, its state on this account as a
-/// pill when tafs cloud has one, its line, and its facts. The cloud browser not offered on this
-/// account says tafs cloud's reason, where Connect would be; with no Chrome paired, the Chrome way
-/// offers "Pair a Chrome" (Account › Chrome), only once planque lists Chromes, as Account's row.
-fn way_row(ctx: &Ctx, way: &tafs_core::browser_ways::Way) -> gtk::Box {
+/// Whether a way is the person's already: the cloud browser once a taf uses it on a site, Chrome once one is paired.
+fn theirs(way: &tafs_core::browser_ways::Way, has_sites: bool, has_chromes: bool) -> bool {
+    match way.way.as_str() {
+        "cloud" => has_sites,
+        _ => has_chromes || way.paired == Some(true),
+    }
+}
+
+/// A browser to add, as drawn (`desktop-3`): Chrome is paired on the phone, and the press says where there; the cloud browser is asked of
+/// Coach, for a taf. One that isn't offered on this account says tafs cloud's reason in the button's place. None where there's nothing to
+/// add: the cloud browser that's theirs already.
+fn add_row(
+    ctx: &Rc<Ctx>,
+    way: &tafs_core::browser_ways::Way,
+    has: bool,
+    open_coach: &Rc<dyn Fn()>,
+) -> Option<gtk::Widget> {
+    let cloud = way.way == "cloud";
+    if has && (cloud || ctx.pair_chrome.is_none()) {
+        return None;
+    }
+    let l = |k: &str| ctx.w.line(k).unwrap_or_default();
     let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
     row.set_margin_top(12);
     row.set_margin_bottom(12);
-    row.set_margin_start(16);
-    row.set_margin_end(16);
+    row.set_margin_start(8);
+    row.set_margin_end(8);
     row.set_widget_name(&format!("connect.way.{}", way.way));
-    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    head.append(&text(&way.title, 15, 600, &["tafs-ink"]));
-    if let Some(status) = &way.status {
-        let pill = gtk::Label::new(Some(status));
-        pill.add_css_class("tafs-way-pill");
-        pill.set_valign(gtk::Align::Center);
-        head.append(&pill);
-    }
-    row.append(&head);
-    row.append(&text(&way.line, 13, 400, &["tafs-soft"]));
-    for fact in &way.facts {
-        row.append(&text(&format!("· {fact}"), 12, 400, &["tafs-dim"]));
-    }
+    let h = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let letters = tafs_core::browser_ways::initials(&way.title);
+    h.append(&crate::cloud_sites::tile(&letters, 32));
+    let v = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    v.set_hexpand(true);
+    v.set_valign(gtk::Align::Center);
+    v.append(&text(&way.title, 16, 500, &["tafs-ink"]));
+    let line = if !cloud && has {
+        l("connect.v2.add_another")
+    } else {
+        way.line.clone()
+    };
+    v.append(&text(&line, 13, 400, &["tafs-soft"]));
+    h.append(&v);
+    row.append(&h);
+    let button = |words: &str, name: &str| {
+        let b = crate::widgets::outline(words);
+        b.set_hexpand(false);
+        b.set_valign(gtk::Align::Center);
+        b.set_widget_name(name);
+        b
+    };
     if let Some(reason) = way.not_offered() {
         let said = text(reason, 13, 600, &["tafs-soft"]);
         said.set_widget_name(&format!("connect.way.reason.{}", way.way));
         row.append(&said);
+    } else if cloud {
+        let b = button(&l("connect.v2.use_it"), "connect.way.use_cloud");
+        let open_coach = open_coach.clone();
+        b.connect_clicked(move |_| open_coach());
+        h.append(&b);
+    } else if let Some((source, _)) = &ctx.pair_chrome {
+        let b = button(&l("connect.v2.pair_on_phone"), "connect.way.pair_chrome");
+        let path = text(&l("connect.v2.pair_path"), 13, 400, &["tafs-soft"]);
+        path.set_visible(false);
+        {
+            let path = path.clone();
+            b.connect_clicked(move |_| path.set_visible(true));
+        }
+        crate::chrome::show_when_offered(ctx.w.clone(), source.clone(), b.upcast_ref());
+        h.append(&b);
+        row.append(&path);
     }
-    if let (true, Some((source, open))) = (way.unpaired_chrome(), &ctx.pair_chrome) {
-        let pair = crate::widgets::outline(&ctx.w.line("chrome.pair").unwrap_or_default());
-        pair.set_hexpand(false);
-        pair.set_halign(gtk::Align::Start);
-        pair.set_margin_top(4);
-        pair.set_widget_name("connect.way.pair_chrome");
-        let open = open.clone();
-        pair.connect_clicked(move |_| open());
-        crate::chrome::show_when_offered(ctx.w.clone(), source.clone(), pair.upcast_ref());
-        row.append(&pair);
-    }
-    row
+    Some(row.upcast())
 }
 
 /// The inset list's group: a white panel with corners of 18.
@@ -1307,6 +1375,7 @@ fn row(
         needs,
         chosen,
     );
+    b.set_widget_name(&row_name(app.key()));
     let opens = app.yours() || opens_connections(app, &ctx.grants.borrow());
     b.set_sensitive(opens || !(app.needs_setup() || route(ctx, app) == ConnectFor::NoTaf));
     let (connect, open_app, app) = (connect.clone(), open_app.clone(), app.clone());
@@ -1336,6 +1405,7 @@ fn chrome_line(
         false,
         screens.shown().as_deref() == Some(page_name.as_str()),
     );
+    b.set_widget_name(&row_name(&page_name));
     let (ctx, c, screens, read_again) =
         (ctx.clone(), c.clone(), screens.clone(), read_again.clone());
     b.connect_clicked(move |_| {
@@ -1345,14 +1415,14 @@ fn chrome_line(
     b.upcast()
 }
 
-/// A browser of the person's own: the cloud browser opens its sites, a paired Chrome its page in Account. One that isn't theirs yet says
-/// what it does, and how it's joined.
+/// A browser of the person's own: the cloud browser opens its sites, a paired Chrome that
+/// planque didn't list its page in Account.
 fn browser_row(
     ctx: &Rc<Ctx>,
     way: &tafs_core::browser_ways::Way,
     sites: Option<&[tafs_core::connect_page::CloudSite]>,
     screens: &Rc<Screens>,
-) -> gtk::Widget {
+) -> Option<gtk::Widget> {
     let w = &ctx.w;
     let tile = |s: &str| Some(crate::cloud_sites::tile(s, 32).upcast::<gtk::Widget>());
     if let (true, Some(sites)) = (way.way == "cloud", sites) {
@@ -1369,12 +1439,13 @@ fn browser_row(
             needs.is_some(),
             chosen,
         );
+        b.set_widget_name(&row_name("sites"));
         let (ctx, screens, sites) = (ctx.clone(), screens.clone(), sites.to_vec());
         b.connect_clicked(move |_| {
             let page = crate::connections::sites_page(&ctx, &screens, &sites);
             screens.show("sites", &page);
         });
-        return b.upcast();
+        return Some(b.upcast());
     }
     if let (true, Some((_, open))) = (way.paired == Some(true), &ctx.pair_chrome) {
         let line = way.status.as_deref().unwrap_or(&way.line);
@@ -1385,11 +1456,12 @@ fn browser_row(
             false,
             false,
         );
+        b.set_widget_name(&row_name("chrome"));
         let open = open.clone();
         b.connect_clicked(move |_| open());
-        return b.upcast();
+        return Some(b.upcast());
     }
-    way_row(ctx, way).upcast()
+    None
 }
 
 #[cfg(test)]
@@ -1439,6 +1511,52 @@ mod watch_tests {
         assert!(code.contains("let apps_too = s.tab != Tab::Browsers;"));
         // Every row is a button: met by Tab and pressed by the keyboard, the whole of it.
         assert!(!code.contains("GestureClick"));
+    }
+
+    /// Attack: Enter on a row draws the list anew, and the keyboard is on nothing, or on the sidebar's first row.
+    #[test]
+    fn every_row_can_be_found_again_by_the_keyboard() {
+        let code = code(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/connect.rs"));
+        let made = code.matches("= pressed_row(").count();
+        assert_eq!(
+            (made, code.matches("b.set_widget_name(&row_name(").count()),
+            (4, 4)
+        );
+        let show =
+            &code[code.find("pub(crate) fn show(").unwrap()..code.find("fn shown(").unwrap()];
+        assert!(show.find("row_held").unwrap() < show.find("self.lay()").unwrap());
+        assert!(code.contains("hold_row(list, from);"));
+        assert!(code.contains("hold_row(list.upcast_ref(), &row);"));
+    }
+
+    /// Attack: a browser that's nobody's yet stands under Yours, or a button to add one does nothing.
+    #[test]
+    fn a_browser_to_add_stands_under_add_and_its_button_answers() {
+        let way = |way: &str, paired| tafs_core::browser_ways::Way {
+            way: way.into(),
+            title: "T".into(),
+            line: "L".into(),
+            facts: vec![],
+            status: None,
+            available: None,
+            paired,
+            reason: None,
+        };
+        assert!(!super::theirs(&way("cloud", None), false, true));
+        assert!(super::theirs(&way("cloud", None), true, false));
+        assert!(!super::theirs(&way("chrome", Some(false)), true, false));
+        assert!(!super::theirs(&way("chrome", None), true, false));
+        assert!(super::theirs(&way("chrome", Some(true)), false, false));
+        assert!(super::theirs(&way("chrome", None), false, true));
+        let code = code(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/connect.rs"));
+        let row = &code
+            [code.find("fn add_row(").unwrap()..code.find("/// The inset list's group").unwrap()];
+        assert!(row.contains("b.connect_clicked(move |_| open_coach());"));
+        assert!(row.contains("b.connect_clicked(move |_| path.set_visible(true));"));
+        assert_eq!(
+            row.matches("= button(").count(),
+            row.matches("b.connect_clicked(").count()
+        );
     }
 
     /// Attack: a page stands beside the list from before its taf was signed in again, and goes on asking.

@@ -1933,14 +1933,14 @@ mod tests {
         assert!(asking.contains("fn send(b: glib::WeakRef<gtk::Box>, w: Rc<WordBook>, act: What, "));
         assert!(asking.contains("    Held(PhoneAsk),\n    Tools {\n        batch: String,"));
         assert_eq!(asking.matches("asks::ask(").count(), 2);
-        assert!(asking.contains("asks::ask(&words, &kept, &card, &mut calls)"));
+        assert!(asking.contains("asks::ask(&words, &kept, &card, on.as_ref(), &mut calls)"));
         assert_eq!(asking.matches("act: Some(act),").count(), 1);
         let coach = include_str!("coach.rs");
         assert_eq!(coach.matches("ask_phone::ask_card(").count(), 1);
         let card = coach.find("ask_phone::ask_card(").unwrap();
         let act = coach[..card].rfind("let Some(act) = ").unwrap();
         assert!(coach[act..].starts_with("let Some(act) = tafs_core::signed::Act::confirm_draft("));
-        assert!(asking.contains("asks::ask(&words, &kept, act2.act(), &mut calls)"));
+        assert!(asking.contains("asks::ask(&words, &kept, act2.act(), on.as_ref(), &mut calls)"));
     }
 
     /// The phone is asked only when this computer can't approve the hold itself: the gate takes

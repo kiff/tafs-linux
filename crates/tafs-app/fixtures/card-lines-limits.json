@@ -1,0 +1,112 @@
+{
+ "about": "Synthetic answer for KIFF's GET /v1/me/agents/{agent}/card-lines?include=use (--card-lines): two limits and ten lines that go ahead.",
+ "answer": {
+  "agent": "rae",
+  "cards": 1,
+  "category_lines": [
+   {
+    "group": "asks_first",
+    "group_words": "Asks you first",
+    "category": "c",
+    "words": "A refund over €50, or past €200 in 7 days"
+   },
+   {
+    "group": "asks_first",
+    "group_words": "Asks you first",
+    "category": "c",
+    "words": "More than 20 emails to customers in a day"
+   },
+   {
+    "group": "asks_first",
+    "group_words": "Asks you first",
+    "category": "c",
+    "words": "If you don't answer within 1 day, nothing is done.",
+    "folded": true
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Looks up an order and its customer"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Answers a customer by email"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Refunds an order, within the limits above"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Updates a product's stock"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Lists new orders"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Reads a product"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Lists a customer's orders"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Reads a shipping label"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Lists refunds"
+   },
+   {
+    "group": "goes_ahead",
+    "group_words": "Goes ahead",
+    "category": "c",
+    "words": "Reads the shop's opening hours"
+   },
+   {
+    "group": "cant",
+    "group_words": "Can't",
+    "category": "c",
+    "words": "It can't delete anything or write to anyone else."
+   }
+  ],
+  "limits": [
+   {
+    "status": "ok",
+    "limit": 20000,
+    "remaining": 12000,
+    "used": 8000,
+    "left_words": "€120 of €200 left, counting the last 7 days",
+    "of_words": "Refunds, up to €50 each, by itself"
+   },
+   {
+    "status": "ok",
+    "limit": 20,
+    "remaining": 14,
+    "used": 6,
+    "left_words": "14 of 20 left today",
+    "of_words": "Emails to customers, by itself"
+   }
+  ]
+ }
+}
