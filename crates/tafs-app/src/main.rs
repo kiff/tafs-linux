@@ -3819,8 +3819,8 @@ impl App {
                             .filter_map(|h| Some((tafs_core::home::taf(words, h).ok()?, h)))
                             .map(|(t, h)| tafs_core::coach_lines::Listed {
                                 approved: h.card.issued,
-                                // Coach opens its chat only where KIFF says this person may use it.
-                                uses: c.access.get(&t.agent).is_some_and(|a| a.use_),
+                                // Coach opens its chat only where tafs cloud says this person may ask it.
+                                uses: h.may_ask == Some(true),
                                 cloud: h.id.clone(),
                                 agent: t.agent,
                                 key: t.key,
@@ -4682,6 +4682,18 @@ fn view_only_as_read(cloud: &Cloud, kept: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Coach's card that opens a taf's chat goes by tafs cloud's word for who may ask the taf
+    /// (`may_ask`), and by no rule of this app's: the access KIFF gives isn't read for it here.
+    #[test]
+    fn who_may_ask_a_taf_is_tafs_clouds_word_and_no_rule_of_ours() {
+        let main = include_str!("main.rs");
+        let from = &main[main.find("coach_listed: Rc::new(").unwrap()..];
+        let listed = &from[..from.find(".collect()").unwrap()];
+        assert!(listed.contains("uses: h.may_ask == Some(true),"), "{listed}");
+        assert!(!listed.contains("use_"), "{listed}");
+        assert!(!listed.contains("c.access"), "{listed}");
+    }
+
     /// Attack: Coach, or any screen, is opened while the account is still being read, and the first read throws the window away
     /// with it. The window that opened is the one that takes the read, whether it came or failed.
     #[test]

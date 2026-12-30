@@ -422,6 +422,11 @@ pub struct HomeTaf {
     /// it. None from a tafs cloud that doesn't send it.
     #[serde(default)]
     pub relevant_now: Option<bool>,
+    /// Whether this person may ask it in its own chat, by tafs cloud's word (`may_ask`, KIFF's
+    /// `use` as a message there is held to). None from a tafs cloud that doesn't send it: then
+    /// nothing offers to ask it, since this app works out no rule of its own for it.
+    #[serde(default)]
+    pub may_ask: Option<bool>,
     pub color: i64,
     /// working, paused, waiting, halted, idle (an agent tafs doesn't run) or stopped.
     pub state: String,
@@ -1812,5 +1817,31 @@ mod lists_tests {
         ] {
             assert_eq!(view(part), none);
         }
+    }
+}
+
+#[cfg(test)]
+mod may_ask_tests {
+    use super::*;
+
+    /// The contract's Home with its one taf's `may_ask` set to `said`, or left out for None.
+    fn home_with(said: Option<Value>) -> Home {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../shared/contracts/home.json");
+        let v: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut h = v.get("answer").cloned().unwrap_or(v);
+        let t = h["tafs"][0].as_object_mut().unwrap();
+        t.remove("may_ask");
+        if let Some(said) = said {
+            t.insert("may_ask".into(), said);
+        }
+        Home::read(&serde_json::to_vec(&h).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn who_may_ask_a_taf_is_tafs_clouds_word_as_it_sent_it() {
+        assert_eq!(home_with(Some(Value::Bool(true))).tafs[0].may_ask, Some(true));
+        assert_eq!(home_with(Some(Value::Bool(false))).tafs[0].may_ask, Some(false));
+        // An older tafs cloud says nothing, and nothing is made up for it.
+        assert_eq!(home_with(None).tafs[0].may_ask, None);
     }
 }
