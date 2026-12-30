@@ -68,6 +68,12 @@ fn ran_out<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::ran_out::RanOut
 
 /// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
 /// fails the read, as the iPad's date decoding does.
+/// A yes or no as sent, and anything else, of whatever shape, as none: one odd value costs only
+/// what it says, never the whole Home.
+fn flag_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    Ok(Value::deserialize(d)?.as_bool())
+}
+
 fn time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
     let s: Option<String> = Option::deserialize(d)?;
     match s {
@@ -425,7 +431,7 @@ pub struct HomeTaf {
     /// Whether this person may ask it in its own chat, by tafs cloud's word (`may_ask`, KIFF's
     /// `use` as a message there is held to). None from a tafs cloud that doesn't send it: then
     /// nothing offers to ask it, since this app works out no rule of its own for it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flag_or_none")]
     pub may_ask: Option<bool>,
     pub color: i64,
     /// working, paused, waiting, halted, idle (an agent tafs doesn't run) or stopped.
@@ -1852,5 +1858,9 @@ mod may_ask_tests {
         );
         // An older tafs cloud says nothing, and nothing is made up for it.
         assert_eq!(home_with(None).tafs[0].may_ask, None);
+        // Any other shape is none, and the rest of Home is read as sent.
+        for odd in [Value::from("true"), Value::from(1), Value::Null] {
+            assert_eq!(home_with(Some(odd)).tafs[0].may_ask, None);
+        }
     }
 }
