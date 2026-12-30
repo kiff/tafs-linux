@@ -707,18 +707,23 @@ pub fn reason_breach(e: &CardException) -> Option<&Breach> {
 /// or object written out in full below its name, each item (1, 2, ...) or field on its own line, two
 /// spaces deeper each level, keys in code point order at every level (contracts/held-arguments.json).
 /// Nothing the call carries is ever folded to "…": a held browser call's `steps` are what the owner
-/// signs (red-team, 27 Nov). Every argument KIFF keeps is written, a number it also lists as a
-/// parameter too: the amount line draws only a sum of money, so a percent or a count left out here
-/// would show nowhere. Not KIFF's own; an empty string at the top says nothing.
+/// signs (red-team, 27 Nov). Every argument KIFF keeps is written but the one parameter the amount
+/// line draws above (`amount_key`), and that one only when it's drawn: a percent or a month count KIFF
+/// also lists as a parameter is written, or it would show nowhere. Not KIFF's own; an empty string at
+/// the top says nothing.
 pub fn details(e: &CardException) -> Vec<String> {
     let Some(arguments) = &e.arguments else {
         return vec![];
     };
+    let drawn = amount(e).and(amount_key(e)).map(|k| k.to_lowercase());
     arguments
         .iter()
         .flat_map(|(key, v)| {
             let k = key.to_lowercase();
-            if KIFF_OWN_ARGUMENTS.contains(&k.as_str()) || *v == Arg::Text(String::new()) {
+            if drawn.as_deref() == Some(k.as_str())
+                || KIFF_OWN_ARGUMENTS.contains(&k.as_str())
+                || *v == Arg::Text(String::new())
+            {
                 return vec![];
             }
             argument_lines(&visible(key), v, 0)
@@ -977,6 +982,33 @@ pub fn visible(text: &str) -> String {
 
 /// `amount(of:)`: a parameter KIFF declares a unit for, in that unit; else the parameter a
 /// breach sums, as a bare number; else none.
+/// The one parameter the amount line draws: the first, in code point order, that KIFF declares a
+/// unit for, else the one a breach sums; else none. Details leaves out that one alone, and only
+/// when the amount line draws it.
+pub fn amount_key(e: &CardException) -> Option<&str> {
+    let parameters = e.parameters.as_ref().filter(|p| !p.is_empty())?;
+    let units: Vec<String> = e
+        .parameter_units
+        .iter()
+        .flatten()
+        .map(|(k, _)| k.to_lowercase())
+        .collect();
+    if let Some(k) = parameters.keys().find(|k| units.contains(&k.to_lowercase())) {
+        return Some(k);
+    }
+    let summed: Vec<String> = e
+        .breaches
+        .iter()
+        .filter_map(|b| b.quantity.as_deref())
+        .filter_map(summed)
+        .map(|s| s.to_lowercase())
+        .collect();
+    parameters
+        .keys()
+        .find(|k| summed.contains(&k.to_lowercase()))
+        .map(String::as_str)
+}
+
 pub fn amount(e: &CardException) -> Option<Money> {
     let parameters = e.parameters.as_ref().filter(|p| !p.is_empty())?;
     let units: BTreeMap<String, &ParameterUnit> = e
@@ -1532,11 +1564,11 @@ mod tests {
         }
     }
 
-    /// A number KIFF also lists as a parameter is still written under Details: the amount line
-    /// draws only a sum of money, so a percent or a count left out here would show nowhere, and a
-    /// person would say yes to a figure they can't read.
+    /// A number KIFF also lists as a parameter is still written under Details, but the one the
+    /// amount line draws above: a percent or a count left out here would show nowhere, and a person
+    /// would say yes to a figure they can't read. An amount the line can't draw is written below.
     #[test]
-    fn a_number_kiff_also_lists_as_a_parameter_is_still_written() {
+    fn every_figure_is_written_but_the_one_the_amount_line_draws() {
         let held = r#"{"exceptions": [{"id": "ce_p", "subject": "a", "action": "x", "entity_id": "e",
             "status": "held", "breaches": [], "created_at": "2026-11-27T16:00:00Z",
             "expires_at": null, "accounting_version": 1,
@@ -1547,8 +1579,13 @@ mod tests {
         let e = &read_held(held.as_bytes()).unwrap()[0];
         assert_eq!(
             details(e),
-            ["amount: 1500", "duration_in_months: 2", "name: A coupon", "percent_off: 50"]
+            ["duration_in_months: 2", "name: A coupon", "percent_off: 50"]
         );
+        // The amount line can't draw a unit it can't read: then the amount is written below.
+        let unread = held.replace(r#""scale": 2"#, r#""scale": 99"#);
+        let e = &read_held(unread.as_bytes()).unwrap()[0];
+        assert!(amount(e).is_none());
+        assert!(details(e).contains(&"amount: 1500".to_string()));
     }
 
     /// The held-shown table's B2i: words of only the other characters tafs cloud's own check
