@@ -976,6 +976,20 @@ pub fn work_summary(work: &WorkLines) -> gtk::Box {
     v
 }
 
+thread_local! {
+    /// The work line a screen reader was last told.
+    static LIVE_SAID: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// What to say of the work line now: the line when it isn't the one said last, and then it's the
+/// one said; nothing for a line said already, or one with no words.
+fn to_say(last: &mut String, now: &str) -> Option<String> {
+    (now.trim() != last.as_str() && !now.trim().is_empty()).then(|| {
+        *last = now.trim().to_owned();
+        last.clone()
+    })
+}
+
 /// The work of the answer streaming now (`LiveWork`): a spinner and the live line, then the steps
 /// done so far.
 pub fn live_work(work: &tafs_core::coach_lines::LiveWorkLines) -> gtk::Box {
@@ -987,7 +1001,13 @@ pub fn live_work(work: &tafs_core::coach_lines::LiveWorkLines) -> gtk::Box {
     spinner.add_css_class("tafs-dim");
     spinner.set_size_request(12, 12);
     h.append(&spinner);
-    h.append(&text(&work.line, 13, 400, &["tafs-dim"]));
+    let line = text(&work.line, 13, 400, &["tafs-dim"]);
+    // A screen reader hears each new step as it comes, once: the block is drawn again at every
+    // redraw, so only a line that changed is said, once it's on screen (as the voice lines are).
+    if let Some(say) = LIVE_SAID.with(|l| to_say(&mut l.borrow_mut(), &work.line)) {
+        line.connect_map(move |l| l.announce(&say, gtk::AccessibleAnnouncementPriority::Medium));
+    }
+    h.append(&line);
     h.set_accessible_role(gtk::AccessibleRole::Status);
     v.append(&h);
     if !work.steps.is_empty() {
@@ -1920,5 +1940,26 @@ mod tests {
         letters.set_width_chars(54);
         let room = letters.measure(gtk::Orientation::Horizontal, -1).0 + 2 * 16;
         assert!(wide <= room, "{wide} in {room}");
+    }
+
+    /// Coach's work line is said to a screen reader as it changes, once each: drawn again at every
+    /// redraw, the same line isn't said again, and a line with no words is never said.
+    #[test]
+    fn the_work_line_is_said_once_each_time_it_changes() {
+        use super::to_say;
+        let mut last = String::new();
+        assert_eq!(to_say(&mut last, "Reading your mail"), Some("Reading your mail".into()));
+        assert_eq!(to_say(&mut last, "Reading your mail"), None, "a redraw says nothing");
+        assert_eq!(to_say(&mut last, " Reading your mail "), None);
+        assert_eq!(to_say(&mut last, "   "), None, "no words, nothing said");
+        assert_eq!(to_say(&mut last, "Writing the list"), Some("Writing the list".into()));
+        assert_eq!(to_say(&mut last, "Reading your mail"), Some("Reading your mail".into()));
+        // The live block says it only through that rule, once its line is on screen.
+        let page = include_str!("chat.rs").split("mod tests").next().unwrap();
+        let block = &page[page.find("pub fn live_work(").unwrap()..];
+        let block = &block[..block.find("\n}\n").unwrap()];
+        assert!(block.contains("LIVE_SAID.with(|l| to_say(&mut l.borrow_mut(), &work.line))"));
+        assert!(block.contains("line.connect_map(move |l| l.announce(&say, gtk::AccessibleAnnouncementPriority::Medium));"));
+        assert_eq!(block.matches(".announce(").count(), 1);
     }
 }
