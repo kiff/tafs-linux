@@ -486,6 +486,25 @@ pub fn in_sight(lines: &[MayDoLine]) -> Vec<String> {
     out
 }
 
+/// The face of a new taf's card above Approve: KIFF's marks, or the whole card where nobody said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Face {
+    /// KIFF hasn't said where the mark is due (`says_in_sight` isn't its own `true`: a change's card, or a KIFF before it): every
+    /// line is drawn, as before.
+    Whole,
+    /// KIFF said: what it marks stands above Approve, and none is nothing that has to stay in sight.
+    Marked(Vec<String>),
+}
+
+/// A draft's face (`says_in_sight` and its `category_lines`): "said, and nothing marked" is never read as "nobody said".
+pub fn face(draft: &Value) -> Face {
+    if draft.get("says_in_sight") == Some(&Value::Bool(true)) {
+        Face::Marked(in_sight(&may_do_lines(draft.get("category_lines"))))
+    } else {
+        Face::Whole
+    }
+}
+
 /// Whether a line of KIFF's shows something once drawn (`held::shown`).
 fn shows(line: &str) -> bool {
     crate::held::shown(Some(line)).is_some()
@@ -1312,6 +1331,33 @@ mod tests {
         assert_ne!(signed, newer);
         assert!(!read(&signed).words_missing());
         assert_eq!(read(&signed).no_yes_here(&w).unwrap(), None);
+    }
+
+    /// Attack: a card that KIFF never said anything of drawn as one with nothing to keep in sight, its lines folded behind
+    /// a tap. Only KIFF's own `true` on the draft says it; without it, the whole card stands, marks or none.
+    #[test]
+    fn a_card_kiff_said_nothing_of_is_drawn_whole() {
+        let marked = serde_json::json!([
+            {"group": "goes_ahead", "category": "change", "words": "Delete something in Diary", "in_sight": true},
+            {"group": "goes_ahead", "category": "read", "words": "Read in Diary"}]);
+        let plain = serde_json::json!([{"group": "goes_ahead", "category": "read", "words": "Read in Diary"}]);
+        let draft = |says: serde_json::Value, lines: &serde_json::Value| {
+            let mut d = serde_json::json!({"category_lines": lines});
+            if !says.is_null() {
+                d["says_in_sight"] = says;
+            }
+            face(&d)
+        };
+        assert_eq!(draft(serde_json::Value::Null, &marked), Face::Whole, "nobody said, marks or not");
+        assert_eq!(draft(serde_json::Value::Null, &plain), Face::Whole);
+        for not_kiffs in [serde_json::json!("true"), serde_json::json!(1), serde_json::json!(false)] {
+            assert_eq!(draft(not_kiffs, &plain), Face::Whole);
+        }
+        assert_eq!(draft(serde_json::json!(true), &plain), Face::Marked(vec![]), "said, and nothing to keep in sight");
+        assert_eq!(
+            draft(serde_json::json!(true), &marked),
+            Face::Marked(vec!["Delete something in Diary".into()])
+        );
     }
 
     /// The one-sentence approval: what stands above Approve is what KIFF marks, and only that. Attack: a line that moves
