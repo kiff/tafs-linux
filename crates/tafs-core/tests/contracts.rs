@@ -223,7 +223,10 @@ fn a_held_call_from_kiff_reads_as_the_ipad_shows_it() {
     // the iPhone. The rest of this card reads the served hold.
     assert!(call.partly_read && !call.approvable_once);
     let call = held(&w, &with_text[0], "taf-rae").unwrap();
-    assert_eq!(call.details, ["payment_intent: pi_123"]);
+    // Every argument KIFF keeps is written under Details, the one it also lists as a parameter
+    // too (contracts/held-arguments.json): the amount line is its own, and no app leaves a figure
+    // out on its own reading. KIFF's own `kiff_about` is left out.
+    assert_eq!(call.details, ["amount: 15000", "payment_intent: pi_123"]);
     assert_eq!(call.taf_reason.as_deref(), Some("Box arrived crushed"));
     let rae = [Holder {
         key: "taf-rae",

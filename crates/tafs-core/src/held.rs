@@ -707,30 +707,18 @@ pub fn reason_breach(e: &CardException) -> Option<&Breach> {
 /// or object written out in full below its name, each item (1, 2, ...) or field on its own line, two
 /// spaces deeper each level, keys in code point order at every level (contracts/held-arguments.json).
 /// Nothing the call carries is ever folded to "…": a held browser call's `steps` are what the owner
-/// signs (red-team, 27 Nov). Not the amount, not KIFF's own; an empty string at the top says nothing.
+/// signs (red-team, 27 Nov). Every argument KIFF keeps is written, a number it also lists as a
+/// parameter too: the amount line draws only a sum of money, so a percent or a count left out here
+/// would show nowhere. Not KIFF's own; an empty string at the top says nothing.
 pub fn details(e: &CardException) -> Vec<String> {
     let Some(arguments) = &e.arguments else {
         return vec![];
     };
-    let mut shown: Vec<String> = e
-        .parameter_units
-        .as_ref()
-        .map(|u| u.keys().map(|k| k.to_lowercase()).collect())
-        .unwrap_or_default();
-    shown.extend(
-        e.parameters
-            .as_ref()
-            .map(|p| p.keys().map(|k| k.to_lowercase()).collect::<Vec<_>>())
-            .unwrap_or_default(),
-    );
     arguments
         .iter()
         .flat_map(|(key, v)| {
             let k = key.to_lowercase();
-            if shown.contains(&k)
-                || KIFF_OWN_ARGUMENTS.contains(&k.as_str())
-                || *v == Arg::Text(String::new())
-            {
+            if KIFF_OWN_ARGUMENTS.contains(&k.as_str()) || *v == Arg::Text(String::new()) {
                 return vec![];
             }
             argument_lines(&visible(key), v, 0)
@@ -1542,6 +1530,25 @@ mod tests {
             let e = &read_held(held.as_bytes()).unwrap()[0];
             assert_eq!(details(e), case.lines, "{}", case.name);
         }
+    }
+
+    /// A number KIFF also lists as a parameter is still written under Details: the amount line
+    /// draws only a sum of money, so a percent or a count left out here would show nowhere, and a
+    /// person would say yes to a figure they can't read.
+    #[test]
+    fn a_number_kiff_also_lists_as_a_parameter_is_still_written() {
+        let held = r#"{"exceptions": [{"id": "ce_p", "subject": "a", "action": "x", "entity_id": "e",
+            "status": "held", "breaches": [], "created_at": "2026-11-27T16:00:00Z",
+            "expires_at": null, "accounting_version": 1,
+            "parameters": {"percent_off": 50, "duration_in_months": 2, "amount": 1500},
+            "parameter_units": {"amount": {"unit": "EUR", "scale": 2}},
+            "arguments": {"amount": 1500, "duration_in_months": 2, "kiff_reason": "r",
+                "name": "A coupon", "percent_off": 50}}]}"#;
+        let e = &read_held(held.as_bytes()).unwrap()[0];
+        assert_eq!(
+            details(e),
+            ["amount: 1500", "duration_in_months: 2", "name: A coupon", "percent_off: 50"]
+        );
     }
 
     /// The held-shown table's B2i: words of only the other characters tafs cloud's own check
