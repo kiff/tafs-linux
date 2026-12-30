@@ -7,6 +7,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 - **A yes to the AI consent at an earlier version is asked again once** (`given_version`, `upgrade`). This computer read `given` alone, so a yes to older wording counted as nothing to ask. What's new stands first, then the current lines; Allow answers the current version, and Not now keeps the earlier yes and tells tafs cloud (`upgrade-seen`), so no device asks again. Closed with nothing sent, it's put off for the session.
 - **A screen reader hears Coach's work line as it changes.** The line was drawn in a box with the Status role and never announced. Each new line is now said once, through the window, which the reader already knows: said through the label just made, it was lost.
+- **The first Card's page is tafs cloud's word** (`first_card.show` in the welcome): it showed by this computer's own count of approved tafs, which a taf approved on another device or a list read late made wrong. This computer's list counts only where tafs cloud gives no word, and a "done" is kept for the session.
+- **Coach's `ask_taf` card is drawn** (no line in the notes: Coach isn't given it yet): the taf's name, the person's words, and Open in the taf's chat, which puts them in its box and sends nothing.
 - **The one-sentence approval's reader** (no screen yet): what KIFF marks `in_sight` is what will stand above Approve, and a draft without KIFF's `says_in_sight` is drawn whole, never as one with nothing to keep in sight.
 
 ## v1.2.55
