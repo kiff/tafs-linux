@@ -403,8 +403,11 @@ impl CallScreen {
                 let line = call_outputs::only_one_line(w, current.as_ref());
                 self.only_one.set_label(&line);
                 self.only_one.set_visible(true);
-                self.root
-                    .announce(&line, gtk::AccessibleAnnouncementPriority::Medium);
+                crate::reader::say(
+                    &self.root,
+                    &line,
+                    gtk::AccessibleAnnouncementPriority::Medium,
+                );
                 let shown = self.only_one_shown.get() + 1;
                 self.only_one_shown.set(shown);
                 let weak = Rc::downgrade(self);
@@ -511,15 +514,17 @@ impl CallScreen {
         }
         if self.status.label() != status {
             self.status.set_label(&status);
-            self.root
-                .announce(&status, gtk::AccessibleAnnouncementPriority::Medium);
+            crate::reader::say(
+                &self.root,
+                &status,
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
         }
         let words = call.words.clone().unwrap_or_default();
         self.words.set_label(&words);
         self.words.set_visible(!words.is_empty());
         if call.words != before.words && !words.is_empty() {
-            self.root
-                .announce(&words, gtk::AccessibleAnnouncementPriority::Low);
+            crate::reader::say(&self.root, &words, gtk::AccessibleAnnouncementPriority::Low);
         }
         // The voice's note under its label, so it's never read as the person's or the taf's: the
         // label upright, then the note in italics (the mockup's `.vnote`).
@@ -533,8 +538,11 @@ impl CallScreen {
                 // Ended, it says why in the status's place.
                 self.status.set_visible(false);
                 if before.ended.is_none() {
-                    self.root
-                        .announce(&line, gtk::AccessibleAnnouncementPriority::High);
+                    crate::reader::say(
+                        &self.root,
+                        &line,
+                        gtk::AccessibleAnnouncementPriority::High,
+                    );
                 }
                 self.face.set_state(State::Idle);
             }
@@ -649,7 +657,9 @@ mod tests {
             src.contains("match call_outputs::on_tap(&all) {\n            AudioTap::Nothing => {}")
         );
         assert!(src.contains("glib::timeout_add_local_once(call_outputs::ONLY_ONE_SHOWN"));
-        assert!(src.contains(".announce(&line, gtk::AccessibleAnnouncementPriority::Medium);"));
+        assert!(src.contains(
+            "crate::reader::say(&self.root, &line, gtk::AccessibleAnnouncementPriority::Medium);"
+        ));
         assert!(src.contains("row.set_active(in_use);"));
         // A pick a read lists others without goes back to the default; a failed or empty read
         // never reaches it.

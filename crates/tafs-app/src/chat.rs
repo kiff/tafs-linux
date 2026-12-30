@@ -1009,9 +1009,11 @@ pub fn live_work(work: &tafs_core::coach_lines::LiveWorkLines) -> gtk::Box {
     if let Some(say) = LIVE_SAID.with(|l| to_say(&mut l.borrow_mut(), &work.line)) {
         line.connect_map(move |l| {
             if let Some(window) = l.root() {
-                window
-                    .upcast_ref::<gtk::Widget>()
-                    .announce(&say, gtk::AccessibleAnnouncementPriority::Medium);
+                crate::reader::say(
+                    window.upcast_ref::<gtk::Widget>(),
+                    &say,
+                    gtk::AccessibleAnnouncementPriority::Medium,
+                );
             }
         });
     }
@@ -1956,12 +1958,25 @@ mod tests {
     fn the_work_line_is_said_once_each_time_it_changes() {
         use super::to_say;
         let mut last = String::new();
-        assert_eq!(to_say(&mut last, "Reading your mail"), Some("Reading your mail".into()));
-        assert_eq!(to_say(&mut last, "Reading your mail"), None, "a redraw says nothing");
+        assert_eq!(
+            to_say(&mut last, "Reading your mail"),
+            Some("Reading your mail".into())
+        );
+        assert_eq!(
+            to_say(&mut last, "Reading your mail"),
+            None,
+            "a redraw says nothing"
+        );
         assert_eq!(to_say(&mut last, " Reading your mail "), None);
         assert_eq!(to_say(&mut last, "   "), None, "no words, nothing said");
-        assert_eq!(to_say(&mut last, "Writing the list"), Some("Writing the list".into()));
-        assert_eq!(to_say(&mut last, "Reading your mail"), Some("Reading your mail".into()));
+        assert_eq!(
+            to_say(&mut last, "Writing the list"),
+            Some("Writing the list".into())
+        );
+        assert_eq!(
+            to_say(&mut last, "Reading your mail"),
+            Some("Reading your mail".into())
+        );
         // The live block says it only through that rule, once its line is on screen.
         let page = include_str!("chat.rs").split("mod tests").next().unwrap();
         let block = &page[page.find("pub fn live_work(").unwrap()..];
@@ -1969,8 +1984,10 @@ mod tests {
         assert!(block.contains("LIVE_SAID.with(|l| to_say(&mut l.borrow_mut(), &work.line))"));
         // Through the window, never the label just made, which a screen reader doesn't know yet.
         assert!(block.contains("if let Some(window) = l.root() {"));
-        assert!(block.contains(".announce(&say, gtk::AccessibleAnnouncementPriority::Medium);"));
+        assert!(block.contains(
+            "crate::reader::say(\n                    window.upcast_ref::<gtk::Widget>(),"
+        ));
         assert!(!block.contains("l.announce("));
-        assert_eq!(block.matches(".announce(").count(), 1);
+        assert_eq!(block.matches("crate::reader::say(").count(), 1);
     }
 }

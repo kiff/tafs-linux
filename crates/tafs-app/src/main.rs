@@ -60,6 +60,7 @@ mod people;
 mod photos;
 mod pictures;
 mod pin_sheet;
+mod reader;
 mod ready;
 mod receipt_sheet;
 mod receipts;
