@@ -68,12 +68,21 @@ impl AIConsent {
     /// answers the current version; Not now keeps the earlier yes. None for a first consent, a yes
     /// at the current version, or less than a whole screen.
     pub fn upgrade_drawable(&self) -> Option<&Upgrade> {
-        let earlier = self.given && self.given_version.as_deref().is_some_and(|v| v != self.version);
+        let earlier = self.given
+            && self
+                .given_version
+                .as_deref()
+                .is_some_and(|v| v != self.version);
         let u = self.upgrade.as_ref()?;
         (earlier
-            && [&self.words.title, &self.words.allow, &self.words.not_now, &u.whats_new]
-                .iter()
-                .all(|w| crate::held::has_words(w))
+            && [
+                &self.words.title,
+                &self.words.allow,
+                &self.words.not_now,
+                &u.whats_new,
+            ]
+            .iter()
+            .all(|w| crate::held::has_words(w))
             && u.lines.iter().any(|l| crate::held::has_words(l)))
         .then_some(u)
     }

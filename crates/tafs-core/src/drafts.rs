@@ -1348,12 +1348,24 @@ mod tests {
             }
             face(&d)
         };
-        assert_eq!(draft(serde_json::Value::Null, &marked), Face::Whole, "nobody said, marks or not");
+        assert_eq!(
+            draft(serde_json::Value::Null, &marked),
+            Face::Whole,
+            "nobody said, marks or not"
+        );
         assert_eq!(draft(serde_json::Value::Null, &plain), Face::Whole);
-        for not_kiffs in [serde_json::json!("true"), serde_json::json!(1), serde_json::json!(false)] {
+        for not_kiffs in [
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            serde_json::json!(false),
+        ] {
             assert_eq!(draft(not_kiffs, &plain), Face::Whole);
         }
-        assert_eq!(draft(serde_json::json!(true), &plain), Face::Marked(vec![]), "said, and nothing to keep in sight");
+        assert_eq!(
+            draft(serde_json::json!(true), &plain),
+            Face::Marked(vec![]),
+            "said, and nothing to keep in sight"
+        );
         assert_eq!(
             draft(serde_json::json!(true), &marked),
             Face::Marked(vec!["Delete something in Diary".into()])

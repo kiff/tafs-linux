@@ -1418,10 +1418,19 @@ fn a_yes_at_an_earlier_version_is_asked_again_once_with_whats_new() {
         read_consent(&serde_json::to_vec(&b).unwrap()).map(|c| c.upgrade_drawable().is_some())
     };
     assert_eq!(drawn(&|_| {}), Some(true));
-    assert_eq!(drawn(&|c| c["upgrade"]["whats_new"] = " ".into()), Some(false));
-    assert_eq!(drawn(&|c| c["upgrade"]["lines"] = serde_json::json!([])), Some(false));
+    assert_eq!(
+        drawn(&|c| c["upgrade"]["whats_new"] = " ".into()),
+        Some(false)
+    );
+    assert_eq!(
+        drawn(&|c| c["upgrade"]["lines"] = serde_json::json!([])),
+        Some(false)
+    );
     assert_eq!(drawn(&|c| c["words"]["not_now"] = "".into()), Some(false));
-    assert_eq!(drawn(&|c| c["given_version"] = c["version"].clone()), Some(false));
+    assert_eq!(
+        drawn(&|c| c["given_version"] = c["version"].clone()),
+        Some(false)
+    );
     assert_eq!(drawn(&|c| c["given"] = false.into()), Some(false));
     // An upgrade of another shape is none, and the consent still reads.
     assert_eq!(drawn(&|c| c["upgrade"] = "new".into()), Some(false));
