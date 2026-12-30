@@ -188,6 +188,20 @@ thread_local! {
     static OPEN: RefCell<HashMap<String, std::rc::Weak<Page>>> = RefCell::new(HashMap::new());
 }
 
+/// Coach's card hands this taf the person's words (`ask_taf`): ahead of what's in its box, never
+/// twice, and nothing is sent; its chat, if it's open, shows them at once.
+pub fn bring(taf: &str, words: &str) {
+    let now = DRAFTS.with(|d| {
+        let mut d = d.borrow_mut();
+        let now = tafs_core::taf_chat::brought(words, d.get(taf).map_or("", String::as_str));
+        d.insert(taf.to_string(), now.clone());
+        now
+    });
+    if let Some(page) = OPEN.with(|o| o.borrow().get(taf).and_then(|p| p.upgrade())) {
+        page.composer.set_draft(&now);
+    }
+}
+
 /// An approval given on a held card landed after its run had ended (`runEndedAfterApproval`):
 /// tafs cloud's words in the taf's chat, with Retry on the owner's last message, drawn again if
 /// it's open. A chat not opened yet reads its thread when it opens, as before.

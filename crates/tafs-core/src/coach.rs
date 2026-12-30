@@ -528,6 +528,9 @@ pub enum Kind {
     Drive,
     /// An app event a live version still waits on (approvals in Coach), drawn from the taf's dial.
     AppEvent,
+    /// Coach hands the person's words to one of their tafs (`ask_taf`): its chat opens with them in
+    /// its box, and nothing is sent. Nobody waits on it.
+    AskTaf,
     /// A kind this app doesn't know: kept, never left out, since it may wait on the person, and
     /// drawn as "this needs a newer tafs" while unanswered (Android's `UnknownCard`, tafs#3607).
     Other,
@@ -546,6 +549,7 @@ impl Kind {
             "knob" => Kind::Knob,
             "drive" => Kind::Drive,
             "app_event" => Kind::AppEvent,
+            "ask_taf" => Kind::AskTaf,
             _ => return None,
         })
     }
@@ -568,6 +572,7 @@ impl Kind {
             Kind::Knob => "knob",
             Kind::Drive => "drive",
             Kind::AppEvent => "app_event",
+            Kind::AskTaf => "ask_taf",
             Kind::Other => "other",
         }
     }

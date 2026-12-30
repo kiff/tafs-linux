@@ -647,6 +647,8 @@ pub enum Card {
     AppEvent(AppEventLines),
     /// A dial card: its title alone, until it's ported.
     Title(String),
+    /// Coach hands the person's words to one of their tafs (`ask_taf`).
+    AskTaf(AskTafLines),
     /// A card of a kind this app can't draw, while it waits (Android's `UnknownCard`): that it's
     /// there, to open on another device or after an update, and "answer by" its time when it
     /// carries one.
@@ -945,6 +947,70 @@ pub struct Listed {
     pub name: String,
     /// Whether KIFF ever issued it a Card (`CardSummary::issued`): one the person approved before.
     pub approved: bool,
+    /// Its id in tafs cloud, as a Coach card names it (`taf_id`), where Home gives one.
+    pub cloud: Option<String>,
+    /// Whether this person may use it (KIFF's `use`): only then may Coach open its chat for them.
+    pub uses: bool,
+}
+
+/// Coach's card handing the person's words to one of their tafs (`ask_taf`): the taf's name above
+/// them, and the button that opens its chat with them in its box, which sends nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskTafLines {
+    /// The taf's name, where the account's list holds it.
+    pub name: Option<String>,
+    /// The person's words, as Coach gave them.
+    pub text: String,
+    /// "Open in the taf's chat", only for a taf this person may use.
+    pub open: Option<OpenTaf>,
+    /// tafs cloud's words where the list holds no such taf: "This taf is gone."
+    pub gone: Option<String>,
+}
+
+/// The button of an `ask_taf` card: its words, and the taf, by its id in tafs cloud (its chat's box)
+/// and by the app's key (its page).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTaf {
+    pub words: String,
+    pub cloud: String,
+    pub key: String,
+}
+
+/// An `ask_taf` card's face, from the account's list of tafs: a taf it holds and the person may
+/// use opens; one it holds that they may not use is named with nothing to press; one it doesn't
+/// hold is said to be gone, never drawn as Coach's promise. A card with no words is none.
+pub fn ask_taf(
+    w: &WordBook,
+    taf_id: Option<&str>,
+    text: Option<&str>,
+    listed: &[Listed],
+) -> Result<Option<AskTafLines>, WordsError> {
+    let Some(text) = nonblank(text) else {
+        return Ok(None);
+    };
+    let id = taf_id.map(str::trim).filter(|i| !i.is_empty());
+    let taf = id.and_then(|i| listed.iter().find(|l| l.cloud.as_deref() == Some(i)));
+    Ok(Some(match taf {
+        Some(t) => AskTafLines {
+            name: Some(t.name.clone()),
+            text,
+            open: match (t.uses, &t.cloud) {
+                (true, Some(cloud)) => Some(OpenTaf {
+                    words: w.line("record.open_taf_chat")?,
+                    cloud: cloud.clone(),
+                    key: t.key.clone(),
+                }),
+                _ => None,
+            },
+            gone: None,
+        },
+        None => AskTafLines {
+            name: None,
+            text,
+            open: None,
+            gone: Some(w.line("taf.gone")?),
+        },
+    }))
 }
 
 /// Where an approval or a sign-in stands (`AppModel.CardState`), from the thread and, once read,
@@ -2341,6 +2407,10 @@ fn card(
                 Some(t) => Card::Title(t),
                 None => return Ok(None),
             },
+        },
+        Kind::AskTaf => match ask_taf(w, c.taf_id.as_deref(), c.text.as_deref(), listed)? {
+            Some(card) => Card::AskTaf(card),
+            None => return Ok(None),
         },
         // Never nothing while it waits, since it may wait on the person; once answered, it's
         // left out.
@@ -4636,6 +4706,8 @@ mod tests {
         // Listed, its button opens it.
         let listed = [Listed {
             approved: true,
+            cloud: None,
+            uses: false,
             agent: "refunds-x".into(),
             key: "taf-1".into(),
             name: "Refunds".into(),
@@ -4678,6 +4750,8 @@ mod tests {
         // Listed by its id at tafs cloud: See version, opening that taf's Versions.
         let listed = [Listed {
             approved: true,
+            cloud: None,
+            uses: false,
             agent: "refunds-x".into(),
             key: "taf-1".into(),
             name: "Refunds".into(),
@@ -6854,6 +6928,8 @@ mod tests {
             keys.iter()
                 .map(|k| Listed {
                     approved: true,
+                    cloud: None,
+                    uses: false,
                     agent: format!("a-{k}"),
                     key: k.to_string(),
                     name: k.to_string(),
@@ -6890,6 +6966,8 @@ mod tests {
         c.took(read(&json!({"messages": [], "components": [card]})), now());
         let listed = [Listed {
             approved: true,
+            cloud: None,
+            uses: false,
             agent: "a1".into(),
             key: "taf-1".into(),
             name: "Refunds".into(),
@@ -7074,6 +7152,8 @@ mod tests {
         );
         let listed = [Listed {
             approved: true,
+            cloud: None,
+            uses: false,
             agent: "a1".into(),
             key: "taf-1".into(),
             name: "Refunds".into(),
@@ -7149,6 +7229,8 @@ mod tests {
         // Home's list read, and the taf not on it: never drawn under another's name.
         let other = [Listed {
             approved: true,
+            cloud: None,
+            uses: false,
             agent: "a2".into(),
             key: "taf-2".into(),
             name: "Billing".into(),
@@ -7391,5 +7473,79 @@ mod tests {
         // The app draws each part, never the line again.
         let app = include_str!("../../tafs-app/src/coach.rs");
         assert!(app.contains("for part in &line.parts {\n                row.append(&text(part, 14, 400, &[\"tafs-ink\"]));"));
+    }
+
+    /// Attack: Coach's card opening a chat the person may not use, or reading a taf the account
+    /// doesn't hold as Coach's promise. Each of the four ends has its own face.
+    #[test]
+    fn coachs_card_opens_a_tafs_chat_only_for_a_taf_the_person_may_use() {
+        let w = book();
+        let taf = |cloud: &str, uses: bool| Listed {
+            agent: format!("agent-{cloud}"),
+            key: format!("key-{cloud}"),
+            name: format!("Invoices {cloud}"),
+            approved: true,
+            cloud: Some(cloud.into()),
+            uses,
+        };
+        let listed = [taf("t1", true), taf("t2", false)];
+        let open = w.line("record.open_taf_chat").unwrap();
+        let gone = w.line("taf.gone").unwrap();
+
+        let yes = ask_taf(&w, Some("t1"), Some("Send the invoice"), &listed)
+            .unwrap()
+            .unwrap();
+        assert_eq!(yes.name.as_deref(), Some("Invoices t1"));
+        assert_eq!(yes.text, "Send the invoice");
+        assert_eq!(
+            yes.open,
+            Some(OpenTaf {
+                words: open,
+                cloud: "t1".into(),
+                key: "key-t1".into()
+            })
+        );
+        assert_eq!(yes.gone, None);
+
+        let no_use = ask_taf(&w, Some("t2"), Some("Send it"), &listed)
+            .unwrap()
+            .unwrap();
+        assert_eq!(no_use.name.as_deref(), Some("Invoices t2"));
+        assert_eq!(
+            (no_use.open, no_use.gone),
+            (None, None),
+            "named, nothing to press"
+        );
+
+        for missing in [Some("t9"), Some("  "), None] {
+            let none = ask_taf(&w, missing, Some("Send it"), &listed)
+                .unwrap()
+                .unwrap();
+            assert_eq!((none.name, none.open), (None, None));
+            assert_eq!(none.gone.as_deref(), Some(gone.as_str()), "{missing:?}");
+        }
+        // A taf the list holds with no cloud id can't be opened, even where it may be used.
+        let mut bare = taf("t3", true);
+        bare.cloud = None;
+        assert_eq!(
+            ask_taf(&w, Some("t3"), Some("Send it"), &[bare])
+                .unwrap()
+                .unwrap()
+                .open,
+            None
+        );
+        // No words, no card.
+        assert_eq!(ask_taf(&w, Some("t1"), Some("  "), &listed).unwrap(), None);
+        assert_eq!(ask_taf(&w, Some("t1"), None, &listed).unwrap(), None);
+    }
+
+    /// `ask_taf` is a kind this app draws: never "answer it on another device".
+    #[test]
+    fn ask_taf_is_a_kind_this_app_knows() {
+        assert_eq!(
+            crate::coach::Kind::read("ask_taf"),
+            crate::coach::Kind::AskTaf
+        );
+        assert_eq!(crate::coach::Kind::AskTaf.raw(), "ask_taf");
     }
 }

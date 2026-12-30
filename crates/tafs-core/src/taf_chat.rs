@@ -2508,5 +2508,18 @@ pub fn refused(
     })
 }
 
+/// The person's words that Coach hands a taf, in its box ahead of what they'd typed there, and
+/// never twice: a box that already starts with them stays as it is.
+pub fn brought(words: &str, draft: &str) -> String {
+    let words = words.trim();
+    if words.is_empty() || draft.starts_with(words) {
+        return draft.to_string();
+    }
+    if draft.trim().is_empty() {
+        return words.to_string();
+    }
+    format!("{words}\n{draft}")
+}
+
 #[cfg(test)]
 mod tests;

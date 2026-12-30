@@ -3816,11 +3816,12 @@ impl App {
                         c.home
                             .tafs
                             .iter()
-                            .filter_map(|h| {
-                                Some((tafs_core::home::taf(words, h).ok()?, h.card.issued))
-                            })
-                            .map(|(t, approved)| tafs_core::coach_lines::Listed {
-                                approved,
+                            .filter_map(|h| Some((tafs_core::home::taf(words, h).ok()?, h)))
+                            .map(|(t, h)| tafs_core::coach_lines::Listed {
+                                approved: h.card.issued,
+                                // Coach opens its chat only where KIFF says this person may use it.
+                                uses: c.access.get(&t.agent).is_some_and(|a| a.use_),
+                                cloud: h.id.clone(),
                                 agent: t.agent,
                                 key: t.key,
                                 name: t.name,

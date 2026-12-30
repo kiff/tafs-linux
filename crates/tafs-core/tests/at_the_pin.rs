@@ -1832,6 +1832,8 @@ fn coachs_thread_reads_in_every_language() {
     ];
     let listed = [Listed {
         approved: true,
+        cloud: None,
+        uses: false,
         agent: "refunds-x".into(),
         key: "taf-1".into(),
         name: "Refunds".into(),
