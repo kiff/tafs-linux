@@ -223,6 +223,8 @@ fn a_held_call_from_kiff_reads_as_the_ipad_shows_it() {
     // the iPhone. The rest of this card reads the served hold.
     assert!(call.partly_read && !call.approvable_once);
     let call = held(&w, &with_text[0], "taf-rae").unwrap();
+    // The amount the line draws above (€150) isn't written again below; every other argument is,
+    // and KIFF's own `kiff_about` is left out.
     assert_eq!(call.details, ["payment_intent: pi_123"]);
     assert_eq!(call.taf_reason.as_deref(), Some("Box arrived crushed"));
     let rae = [Holder {
