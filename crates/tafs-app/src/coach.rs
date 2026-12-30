@@ -2671,12 +2671,9 @@ impl Page {
             Some(own),
         ) = (
             self.source.clone(),
-            shown
-                .filter(|_| {
-                    let approved = self.listed.borrow().iter().filter(|t| t.approved).count();
-                    tafs_core::first_pages::card_goes(approved, false).is_some()
-                })
-                .and_then(|d| own_card(&self.w, d)),
+            // Whether it's their first is tafs cloud's word, read as the page opens; this
+            // app's own list counts only where tafs cloud gave none (`first_yes::card`).
+            shown.and_then(|d| own_card(&self.w, d)),
         )
         else {
             // Not their first taf, or nothing of its Card to show: a phone's yes has its own page
@@ -2721,6 +2718,10 @@ impl Page {
             &languages,
             signer,
             own,
+            {
+                let approved = self.listed.borrow().iter().filter(|t| t.approved).count();
+                tafs_core::first_pages::card_goes(approved, false).is_some()
+            },
             move || {
                 change.composer.view.grab_focus();
             },
