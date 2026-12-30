@@ -717,11 +717,15 @@ pub fn details(e: &CardException) -> Vec<String> {
     };
     // The one argument the amount line stands for: its exact name, else the first in code point
     // order that differs in case alone. Any other spelling of it is written, since one is drawn.
+    // And only while it carries exactly the figure drawn above: any other value is what goes to the
+    // vendor, so it's written, whatever its name.
     let drawn: Option<&str> = amount(e).and(amount_key(e)).and_then(|key| {
+        let figure = e.parameters.as_ref()?.get(key)?.to_string();
         arguments
             .keys()
             .find(|k| k.as_str() == key)
             .or_else(|| arguments.keys().find(|k| k.to_lowercase() == key.to_lowercase()))
+            .filter(|k| arguments.get(k.as_str()) == Some(&Arg::Number(figure.clone())))
             .map(String::as_str)
     });
     arguments
@@ -1596,6 +1600,10 @@ mod tests {
             details(e2),
             ["Amount: 9999", "duration_in_months: 2", "name: A coupon", "percent_off: 50"]
         );
+        // An argument whose value isn't the figure drawn above goes to the vendor, so it's written.
+        let differs = held.replace(r#""arguments": {"amount": 1500"#, r#""arguments": {"amount": 9999"#);
+        let e3 = &read_held(differs.as_bytes()).unwrap()[0];
+        assert!(details(e3).contains(&"amount: 9999".to_string()));
         // The amount line can't draw a unit it can't read: then the amount is written below.
         let unread = held.replace(r#""scale": 2"#, r#""scale": 99"#);
         let e = &read_held(unread.as_bytes()).unwrap()[0];
