@@ -1003,9 +1003,17 @@ pub fn live_work(work: &tafs_core::coach_lines::LiveWorkLines) -> gtk::Box {
     h.append(&spinner);
     let line = text(&work.line, 13, 400, &["tafs-dim"]);
     // A screen reader hears each new step as it comes, once: the block is drawn again at every
-    // redraw, so only a line that changed is said, once it's on screen (as the voice lines are).
+    // redraw, so only a line that changed is said. It's said through the window, which a screen
+    // reader already knows: a label just made isn't known to it yet, and what it says is lost (the
+    // voice lines say theirs through a widget that stays, for the same reason).
     if let Some(say) = LIVE_SAID.with(|l| to_say(&mut l.borrow_mut(), &work.line)) {
-        line.connect_map(move |l| l.announce(&say, gtk::AccessibleAnnouncementPriority::Medium));
+        line.connect_map(move |l| {
+            if let Some(window) = l.root() {
+                window
+                    .upcast_ref::<gtk::Widget>()
+                    .announce(&say, gtk::AccessibleAnnouncementPriority::Medium);
+            }
+        });
     }
     h.append(&line);
     h.set_accessible_role(gtk::AccessibleRole::Status);
@@ -1959,7 +1967,10 @@ mod tests {
         let block = &page[page.find("pub fn live_work(").unwrap()..];
         let block = &block[..block.find("\n}\n").unwrap()];
         assert!(block.contains("LIVE_SAID.with(|l| to_say(&mut l.borrow_mut(), &work.line))"));
-        assert!(block.contains("line.connect_map(move |l| l.announce(&say, gtk::AccessibleAnnouncementPriority::Medium));"));
+        // Through the window, never the label just made, which a screen reader doesn't know yet.
+        assert!(block.contains("if let Some(window) = l.root() {"));
+        assert!(block.contains(".announce(&say, gtk::AccessibleAnnouncementPriority::Medium);"));
+        assert!(!block.contains("l.announce("));
         assert_eq!(block.matches(".announce(").count(), 1);
     }
 }
