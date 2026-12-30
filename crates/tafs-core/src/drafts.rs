@@ -391,6 +391,9 @@ pub struct MayDoLine {
     /// The line's own terms, where KIFF lists them beside it (a Card that buys): exactly its words, in order. None: the line
     /// is one.
     pub terms: Vec<MayDoTerm>,
+    /// KIFF says it stands above Approve, on the face of a new taf's card (`in_sight`): what it does by itself that moves
+    /// money, sends, deletes or can't be undone, and its figure. KIFF decides it from the tool's class; nothing here does.
+    pub in_sight: bool,
 }
 
 /// One term of a line that says several.
@@ -399,6 +402,8 @@ pub struct MayDoTerm {
     pub words: String,
     /// KIFF's mark, kept only on how it buys (`fills_in`): it stands under Details, on the same card and word for word.
     pub folded: bool,
+    /// KIFF says this term stands above Approve (`in_sight`), as a line can.
+    pub in_sight: bool,
 }
 
 /// A line's terms (`terms [{kind, words, folded}]`), only where together they're `line` word for word, as KIFF joins them. The
@@ -417,6 +422,7 @@ fn line_terms(v: Option<&Value>, line: &str) -> Vec<MayDoTerm> {
             shows(&words).then(|| MayDoTerm {
                 folded: t.get("kind").and_then(Value::as_str) == Some("fills_in")
                     && t.get("folded").and_then(Value::as_bool) == Some(true),
+                in_sight: t.get("in_sight").and_then(Value::as_bool) == Some(true),
                 words,
             })
         })
@@ -449,6 +455,7 @@ pub fn may_do_lines(v: Option<&Value>) -> Vec<MayDoLine> {
             category,
             folded: o.get("folded").and_then(Value::as_bool) == Some(true),
             terms: line_terms(o.get("terms"), &words),
+            in_sight: o.get("in_sight").and_then(Value::as_bool) == Some(true),
             words,
         })
     };
@@ -457,6 +464,45 @@ pub fn may_do_lines(v: Option<&Value>) -> Vec<MayDoLine> {
         .map(read)
         .collect::<Option<Vec<_>>>()
         .unwrap_or_default()
+}
+
+/// What stands above Approve on a new taf's card (the one-sentence approval): each line KIFF marks `in_sight`, whole, and
+/// each term it marks so on a line that isn't, in KIFF's order. Only KIFF's own `true` puts one there; nothing here judges a
+/// line by its words. None: the face is the sentence, the apps and Approve.
+pub fn in_sight(lines: &[MayDoLine]) -> Vec<String> {
+    let mut out = vec![];
+    for l in lines {
+        if l.in_sight {
+            out.push(l.words.clone());
+        } else {
+            out.extend(
+                l.terms
+                    .iter()
+                    .filter(|t| t.in_sight)
+                    .map(|t| t.words.clone()),
+            );
+        }
+    }
+    out
+}
+
+/// The face of a new taf's card above Approve: KIFF's marks, or the whole card where nobody said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Face {
+    /// KIFF hasn't said where the mark is due (`says_in_sight` isn't its own `true`: a change's card, or a KIFF before it): every
+    /// line is drawn, as before.
+    Whole,
+    /// KIFF said: what it marks stands above Approve, and none is nothing that has to stay in sight.
+    Marked(Vec<String>),
+}
+
+/// A draft's face (`says_in_sight` and its `category_lines`): "said, and nothing marked" is never read as "nobody said".
+pub fn face(draft: &Value) -> Face {
+    if draft.get("says_in_sight") == Some(&Value::Bool(true)) {
+        Face::Marked(in_sight(&may_do_lines(draft.get("category_lines"))))
+    } else {
+        Face::Whole
+    }
 }
 
 /// Whether a line of KIFF's shows something once drawn (`held::shown`).
@@ -1285,5 +1331,99 @@ mod tests {
         assert_ne!(signed, newer);
         assert!(!read(&signed).words_missing());
         assert_eq!(read(&signed).no_yes_here(&w).unwrap(), None);
+    }
+
+    /// Attack: a card that KIFF never said anything of drawn as one with nothing to keep in sight, its lines folded behind
+    /// a tap. Only KIFF's own `true` on the draft says it; without it, the whole card stands, marks or none.
+    #[test]
+    fn a_card_kiff_said_nothing_of_is_drawn_whole() {
+        let marked = serde_json::json!([
+            {"group": "goes_ahead", "category": "change", "words": "Delete something in Diary", "in_sight": true},
+            {"group": "goes_ahead", "category": "read", "words": "Read in Diary"}]);
+        let plain = serde_json::json!([{"group": "goes_ahead", "category": "read", "words": "Read in Diary"}]);
+        let draft = |says: serde_json::Value, lines: &serde_json::Value| {
+            let mut d = serde_json::json!({"category_lines": lines});
+            if !says.is_null() {
+                d["says_in_sight"] = says;
+            }
+            face(&d)
+        };
+        assert_eq!(
+            draft(serde_json::Value::Null, &marked),
+            Face::Whole,
+            "nobody said, marks or not"
+        );
+        assert_eq!(draft(serde_json::Value::Null, &plain), Face::Whole);
+        for not_kiffs in [
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            serde_json::json!(false),
+        ] {
+            assert_eq!(draft(not_kiffs, &plain), Face::Whole);
+        }
+        assert_eq!(
+            draft(serde_json::json!(true), &plain),
+            Face::Marked(vec![]),
+            "said, and nothing to keep in sight"
+        );
+        assert_eq!(
+            draft(serde_json::json!(true), &marked),
+            Face::Marked(vec!["Delete something in Diary".into()])
+        );
+    }
+
+    /// The one-sentence approval: what stands above Approve is what KIFF marks, and only that. Attack: a line that moves
+    /// money by itself is left behind the tap; a line is put on the face by its words; a mark that isn't KIFF's own `true`
+    /// counts.
+    #[test]
+    fn what_stands_above_approve_is_what_kiff_marks_in_sight() {
+        let read = |v: serde_json::Value| in_sight(&may_do_lines(Some(&v)));
+        // A plain card: a read, a change; nothing marked, so the face is the sentence, the apps and Approve.
+        assert!(read(serde_json::json!([
+            {"group": "goes_ahead", "category": "read", "words": "Read in Google Calendar and Outlook"},
+            {"group": "goes_ahead", "category": "change", "words": "Add or change something in Google Calendar"},
+            {"group": "cant", "category": "send", "words": "It can't send anything"}]))
+        .is_empty());
+        // Deletes by itself, 20 a day: its line and its figure, in KIFF's order, whatever else is there.
+        assert_eq!(
+            read(serde_json::json!([
+                {"group": "goes_ahead", "category": "read", "words": "Read in Diary"},
+                {"group": "goes_ahead", "category": "change", "words": "Delete something in Diary", "in_sight": true},
+                {"group": "goes_ahead", "category": "change", "words": "20 calls a day, then it asks you", "in_sight": true}])),
+            [
+                "Delete something in Diary",
+                "20 calls a day, then it asks you"
+            ]
+        );
+        // Buys by itself: the one term KIFF marks, not the line around it, nor how it buys.
+        let (buys, fills, week) = (
+            "Buys up to €30 each",
+            "it fills in the shop's pages",
+            "at most €100 in any 7 days",
+        );
+        let line = [buys, fills, week].join(" · ");
+        assert_eq!(
+            read(
+                serde_json::json!([{"group": "goes_ahead", "category": "money", "words": line, "terms": [
+                {"kind": "buys", "words": buys, "in_sight": true},
+                {"kind": "fills_in", "words": fills, "folded": true},
+                {"kind": "limit", "words": week, "in_sight": true}]}])
+            ),
+            [buys, week]
+        );
+        // Only KIFF's own true: a string, a number, or nothing at all leaves the face as it is.
+        for mark in [
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            serde_json::Value::Null,
+        ] {
+            assert!(read(serde_json::json!([{"group": "goes_ahead", "category": "money", "words": "Refunds by itself", "in_sight": mark}])).is_empty());
+        }
+        // One line that doesn't read and none is kept, so no line is left off the face by a half list: the Card is drawn
+        // from its Cards, as before.
+        assert!(read(serde_json::json!([
+            {"group": "goes_ahead", "category": "money", "words": "Refunds by itself", "in_sight": true},
+            {"group": "maybe", "category": "send", "words": "Not a group"}]))
+        .is_empty());
     }
 }

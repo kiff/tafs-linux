@@ -7,6 +7,9 @@ use serde_json::Value;
 
 /// `GET`, `POST` (allow) and `DELETE` (withdraw): the consent's route.
 pub const CONSENT_PATH: &str = "/v1/me/ai-consent";
+/// `POST`: Not now on what's new, for a yes at an earlier version (tafs cloud's `markUpgradeSeen`),
+/// with the current version, as Allow's body: no device shows that what's new again.
+pub const UPGRADE_SEEN_PATH: &str = "/v1/me/ai-consent/upgrade-seen";
 /// `GET` and `PUT`: the account's "Show suggestions".
 pub const SUGGESTIONS_PATH: &str = "/v1/me/suggestions";
 
@@ -31,6 +34,24 @@ pub struct AIConsent {
     /// The words' version: a yes is sent with the version it was given to.
     pub version: String,
     pub words: ConsentWords,
+    /// The version the yes was given to, when it's an earlier one that still lets tafs work.
+    #[serde(default)]
+    pub given_version: Option<String>,
+    /// For a yes at an earlier version: what's new and the current version's lines, shown once.
+    /// One that can't be read is none, and the consent is read as before.
+    #[serde(default, deserialize_with = "lenient_upgrade")]
+    pub upgrade: Option<Upgrade>,
+}
+
+/// What's new since the version a yes was given to (`AIConsentView.upgrade`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Upgrade {
+    pub whats_new: String,
+    pub lines: Vec<String>,
+}
+
+fn lenient_upgrade<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Upgrade>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).ok())
 }
 
 impl AIConsent {
@@ -40,6 +61,30 @@ impl AIConsent {
             .iter()
             .all(|w| crate::held::has_words(w))
             && self.words.lines.iter().any(|l| crate::held::has_words(l))
+    }
+
+    /// A yes at an earlier version with a whole screen to show (Android's and Windows'
+    /// `upgradeDrawable`): what's new and a line, under the title, with Allow and Not now. Allow
+    /// answers the current version; Not now keeps the earlier yes. None for a first consent, a yes
+    /// at the current version, or less than a whole screen.
+    pub fn upgrade_drawable(&self) -> Option<&Upgrade> {
+        let earlier = self.given
+            && self
+                .given_version
+                .as_deref()
+                .is_some_and(|v| v != self.version);
+        let u = self.upgrade.as_ref()?;
+        (earlier
+            && [
+                &self.words.title,
+                &self.words.allow,
+                &self.words.not_now,
+                &u.whats_new,
+            ]
+            .iter()
+            .all(|w| crate::held::has_words(w))
+            && u.lines.iter().any(|l| crate::held::has_words(l)))
+        .then_some(u)
     }
 
     /// Withdraw, in Account, when tafs cloud sent words for it.
@@ -154,6 +199,8 @@ mod tests {
                 withdraw: " ".into(),
                 given: "AI use: allowed".into(),
             },
+            given_version: None,
+            upgrade: None,
         };
         assert!(c.drawable());
         assert_eq!(c.withdraw(), None);

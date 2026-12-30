@@ -3,6 +3,12 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.56
+
+- **A yes to the AI consent at an earlier version is asked again once** (`given_version`, `upgrade`). This computer read `given` alone, so a yes to older wording counted as nothing to ask. What's new stands first, then the current lines; Allow answers the current version, and Not now keeps the earlier yes and tells tafs cloud (`upgrade-seen`), so no device asks again. Closed with nothing sent, it's put off for the session.
+- **A screen reader hears Coach's work line as it changes.** The line was drawn in a box with the Status role and never announced. Each new line is now said once, through the window, which the reader already knows: said through the label just made, it was lost.
+- **The one-sentence approval's reader** (no screen yet): what KIFF marks `in_sight` is what will stand above Approve, and a draft without KIFF's `says_in_sight` is drawn whole, never as one with nothing to keep in sight.
+
 ## v1.2.55
 
 - **The shorter card: a line that buys is drawn term by term.** KIFF lists a buying line's `terms` beside it; this computer drew the line whole, so how it buys stood in sight among the figures. Each term now stands on its own line, and only how it buys (`fills_in`) folds under Details. The terms count only when together they're the line word for word: otherwise it's drawn whole, as before.

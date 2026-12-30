@@ -175,8 +175,11 @@ impl CallBar {
             self.mute.remove_css_class("on");
         }
         if call.muted != self.shown.borrow().muted {
-            self.root
-                .announce(&status, gtk::AccessibleAnnouncementPriority::Medium);
+            crate::reader::say(
+                &self.root,
+                &status,
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
         }
         *self.shown.borrow_mut() = call.clone();
     }
