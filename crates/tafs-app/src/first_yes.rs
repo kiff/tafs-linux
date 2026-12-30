@@ -21,6 +21,9 @@ const WAIT: Duration = Duration::from_millis(1500);
 thread_local! {
     /// The session tafs cloud has said has read the page: not asked again at its next yes.
     static READ: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The session tafs cloud has said has approved a Card (`first_card.show` false): its later
+    /// yeses show no first Card's page, and don't wait to ask again.
+    static FIRST_DONE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// A yes is on its way through here: a second click meanwhile opens nothing.
     static BUSY: Cell<bool> = const { Cell::new(false) };
     /// When somebody last went on from the page on the yes: the guide after it doesn't say the same again.
@@ -146,6 +149,13 @@ fn first(
             end(now.unwrap_or(End::Back))
         }
     };
+    // tafs cloud has said this session's person approved a Card: no first Card's page, and no read
+    // for it; a key's yes page comes with its own sheet.
+    let had_card = own.is_some();
+    let own = own.filter(|_| FIRST_DONE.with(|f| f.borrow().as_deref() != Some(token)));
+    if had_card && own.is_none() && signer == Signer::Key {
+        return end(End::Approve);
+    }
     // With no Card to show, a yes read already needs no read; with one, tafs cloud is asked
     // whether it's their first.
     if own.is_none() && READ.with(|r| r.borrow().as_deref() == Some(token)) {
@@ -166,6 +176,9 @@ fn first(
             !yes_shows(read.as_ref()) || READ.with(|r| r.borrow().as_deref() == Some(&*token));
         let had_card = own.is_some();
         let said = tafs_core::first_welcome::first_card(read.as_ref());
+        if said == tafs_core::first_welcome::FirstCard::Done {
+            FIRST_DONE.with(|f| *f.borrow_mut() = Some(token.clone()));
+        }
         let own = own.filter(|_| tafs_core::first_welcome::first_card_goes(said, list_first));
         // Not their first: a key's yes page comes with the key's own sheet, after this.
         if had_card && own.is_none() && signer == Signer::Key {
@@ -505,6 +518,10 @@ mod tests {
             .unwrap();
         assert!(read < said && said < goes);
         assert!(first.contains("if had_card && own.is_none() && signer == Signer::Key {\n            return end(End::Approve);"));
+        // Once tafs cloud said "done", the session asks no more, before any read.
+        let mark = first.find("let own = own.filter(|_| FIRST_DONE.with(|f| f.borrow().as_deref() != Some(token)));").unwrap();
+        assert!(mark < read);
+        assert!(first.contains("if said == tafs_core::first_welcome::FirstCard::Done {\n            FIRST_DONE.with(|f| *f.borrow_mut() = Some(token.clone()));"));
         // With a Card to show, no shortcut skips the read.
         assert!(first
             .contains("if own.is_none() && READ.with(|r| r.borrow().as_deref() == Some(token)) {"));
