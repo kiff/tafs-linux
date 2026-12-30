@@ -4689,7 +4689,10 @@ mod tests {
         let main = include_str!("main.rs");
         let from = &main[main.find("coach_listed: Rc::new(").unwrap()..];
         let listed = &from[..from.find(".collect()").unwrap()];
-        assert!(listed.contains("uses: h.may_ask == Some(true),"), "{listed}");
+        assert!(
+            listed.contains("uses: h.may_ask == Some(true),"),
+            "{listed}"
+        );
         assert!(!listed.contains("use_"), "{listed}");
         assert!(!listed.contains("c.access"), "{listed}");
     }

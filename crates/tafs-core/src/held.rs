@@ -724,7 +724,11 @@ pub fn details(e: &CardException) -> Vec<String> {
         arguments
             .keys()
             .find(|k| k.as_str() == key)
-            .or_else(|| arguments.keys().find(|k| k.to_lowercase() == key.to_lowercase()))
+            .or_else(|| {
+                arguments
+                    .keys()
+                    .find(|k| k.to_lowercase() == key.to_lowercase())
+            })
             .filter(|k| arguments.get(k.as_str()) == Some(&Arg::Number(figure.clone())))
             .map(String::as_str)
     });
@@ -1005,7 +1009,10 @@ pub fn amount_key(e: &CardException) -> Option<&str> {
         .flatten()
         .map(|(k, _)| k.to_lowercase())
         .collect();
-    if let Some(k) = parameters.keys().find(|k| units.contains(&k.to_lowercase())) {
+    if let Some(k) = parameters
+        .keys()
+        .find(|k| units.contains(&k.to_lowercase()))
+    {
         return Some(k);
     }
     let summed: Vec<String> = e
@@ -1594,14 +1601,25 @@ mod tests {
             ["duration_in_months: 2", "name: A coupon", "percent_off: 50"]
         );
         // Only the one the amount line stands for is left out: an "Amount" beside it is written.
-        let twice = held.replace(r#""amount": 1500, "duration"#, r#""Amount": 9999, "amount": 1500, "duration"#);
+        let twice = held.replace(
+            r#""amount": 1500, "duration"#,
+            r#""Amount": 9999, "amount": 1500, "duration"#,
+        );
         let e2 = &read_held(twice.as_bytes()).unwrap()[0];
         assert_eq!(
             details(e2),
-            ["Amount: 9999", "duration_in_months: 2", "name: A coupon", "percent_off: 50"]
+            [
+                "Amount: 9999",
+                "duration_in_months: 2",
+                "name: A coupon",
+                "percent_off: 50"
+            ]
         );
         // An argument whose value isn't the figure drawn above goes to the vendor, so it's written.
-        let differs = held.replace(r#""arguments": {"amount": 1500"#, r#""arguments": {"amount": 9999"#);
+        let differs = held.replace(
+            r#""arguments": {"amount": 1500"#,
+            r#""arguments": {"amount": 9999"#,
+        );
         let e3 = &read_held(differs.as_bytes()).unwrap()[0];
         assert!(details(e3).contains(&"amount: 9999".to_string()));
         // The amount line can't draw a unit it can't read: then the amount is written below.
