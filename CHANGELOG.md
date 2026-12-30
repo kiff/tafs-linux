@@ -3,6 +3,13 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.57
+
+- **Needs you holds only what your answer can still change** (in the notes: seen whole on v1.2.56's signed file, from v1.2.55's code). A request that ran out leaves Needs you at its end, and a question nobody answered in time stays a week in its taf's chat.
+- **A held call's Details write every argument KIFF keeps** (no line in the notes until it's seen). This computer left out any argument KIFF also listed as a parameter, on the reading that the amount line draws it; the amount line draws only a sum of money, so a percent or a count would have shown nowhere. What KIFF sends is drawn, as `contracts/held-arguments.json` has it, and no figure is left out on this computer's own reading.
+- **Who may ask a taf is tafs cloud's word** (`may_ask` on each taf in Home; no line in the notes, nothing changes on screen). Coach's card that opens a taf's chat went by KIFF's `use` read on this computer; it now goes by the word tafs cloud's chat holds a message to, and a tafs cloud that doesn't send it offers nothing.
+- **v1.2.56's notes file says what went out:** the screen reader's line alone; the six others wait for what their looks need.
+
 ## v1.2.56
 
 - **A yes to the AI consent at an earlier version is asked again once** (`given_version`, `upgrade`). This computer read `given` alone, so a yes to older wording counted as nothing to ask. What's new stands first, then the current lines; Allow answers the current version, and Not now keeps the earlier yes and tells tafs cloud (`upgrade-seen`), so no device asks again. Closed with nothing sent, it's put off for the session.
