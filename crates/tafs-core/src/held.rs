@@ -715,12 +715,20 @@ pub fn details(e: &CardException) -> Vec<String> {
     let Some(arguments) = &e.arguments else {
         return vec![];
     };
-    let drawn = amount(e).and(amount_key(e)).map(|k| k.to_lowercase());
+    // The one argument the amount line stands for: its exact name, else the first in code point
+    // order that differs in case alone. Any other spelling of it is written, since one is drawn.
+    let drawn: Option<&str> = amount(e).and(amount_key(e)).and_then(|key| {
+        arguments
+            .keys()
+            .find(|k| k.as_str() == key)
+            .or_else(|| arguments.keys().find(|k| k.to_lowercase() == key.to_lowercase()))
+            .map(String::as_str)
+    });
     arguments
         .iter()
         .flat_map(|(key, v)| {
             let k = key.to_lowercase();
-            if drawn.as_deref() == Some(k.as_str())
+            if drawn == Some(key.as_str())
                 || KIFF_OWN_ARGUMENTS.contains(&k.as_str())
                 || *v == Arg::Text(String::new())
             {
@@ -1580,6 +1588,13 @@ mod tests {
         assert_eq!(
             details(e),
             ["duration_in_months: 2", "name: A coupon", "percent_off: 50"]
+        );
+        // Only the one the amount line stands for is left out: an "Amount" beside it is written.
+        let twice = held.replace(r#""amount": 1500, "duration"#, r#""Amount": 9999, "amount": 1500, "duration"#);
+        let e2 = &read_held(twice.as_bytes()).unwrap()[0];
+        assert_eq!(
+            details(e2),
+            ["Amount: 9999", "duration_in_months: 2", "name: A coupon", "percent_off: 50"]
         );
         // The amount line can't draw a unit it can't read: then the amount is written below.
         let unread = held.replace(r#""scale": 2"#, r#""scale": 99"#);
