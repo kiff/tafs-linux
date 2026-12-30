@@ -5221,7 +5221,9 @@ pub(crate) fn may_do_section(m: &tafs_core::coach_lines::MayDoShown) -> gtk::Box
             let row = gtk::Box::new(gtk::Orientation::Vertical, 5);
             row.add_css_class("tafs-may-do-line");
             row.set_widget_name(&format!("may-do.{}.{}", g.group.id(), line.category));
-            row.append(&text(&line.words, 14, 400, &["tafs-ink"]));
+            for part in &line.parts {
+                row.append(&text(part, 14, 400, &["tafs-ink"]));
+            }
             v.append(&row);
         }
     }

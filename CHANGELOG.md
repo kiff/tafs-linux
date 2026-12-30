@@ -3,6 +3,11 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.55
+
+- **The shorter card: a line that buys is drawn term by term.** KIFF lists a buying line's `terms` beside it; this computer drew the line whole, so how it buys stood in sight among the figures. Each term now stands on its own line, and only how it buys (`fills_in`) folds under Details. The terms count only when together they're the line word for word: otherwise it's drawn whole, as before.
+- **A held call or a Card request that tafs cloud's order doesn't name yet stands first.** KIFF's list is read beside Home, so such a call is newer than the order; it stood last.
+
 ## v1.2.54
 
 - **Needs you stands in the server's one order, newest first** (`needs_you_order`). This computer drew its lists by kind, so the request just made could stand far down. It sorts nothing itself; without that order, the lists stand by kind as before.

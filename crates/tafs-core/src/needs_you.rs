@@ -379,8 +379,9 @@ pub fn order(sent: &serde_json::Value) -> Vec<Place> {
         .collect()
 }
 
-/// The parts, by their index, as they're drawn: in tafs cloud's order, which nothing here sorts. What it doesn't name stands
-/// after it, by kind as before; with no order, all of it does.
+/// The parts, by their index, as they're drawn: in tafs cloud's order, which nothing here sorts. A held call or a Card request
+/// that it doesn't name stands first: KIFF's list is read beside Home, so it's newer than the order. Whatever else it doesn't
+/// name stands after it, by kind as before; with no order, all of it does.
 pub fn placed(parts: &[(&str, &str)], order: &[Place]) -> Vec<usize> {
     let mut all: Vec<usize> = (0..parts.len()).collect();
     if order.is_empty() {
@@ -393,6 +394,7 @@ pub fn placed(parts: &[(&str, &str)], order: &[Place]) -> Vec<usize> {
         }
         match order.iter().position(|p| p.list == list && p.id == id) {
             Some(at) => (1, at),
+            None if matches!(list, "kiff_held" | "card_unit_exceptions") => (0, 1),
             None => (2, 0),
         }
     });
@@ -1224,6 +1226,16 @@ mod tests {
             ("kiff_held", "exc_1"),
         ];
         assert_eq!(placed(&parts, &order), [5, 3, 6, 0, 2, 1, 4]);
+        // A held call or a Card request KIFF lists and the order doesn't name yet is newer than the order: it stands first,
+        // after what may have happened; anything else unnamed stands after.
+        let newer = [
+            ("your_steps", "h1"),
+            ("kiff_held", "new"),
+            (HAPPENED, "c1"),
+            ("card_unit_exceptions", "unit_new"),
+            ("sign_ins", "s9"),
+        ];
+        assert_eq!(placed(&newer, &order), [2, 1, 3, 0, 4]);
         // Each once, whatever the order says; and with none, by kind as before.
         assert_eq!(placed(&parts, &[]), [0, 1, 2, 3, 4, 5, 6]);
         for none in [

@@ -388,6 +388,45 @@ pub struct MayDoLine {
     pub words: String,
     /// KIFF says that it stands under Details, on the same card (`folded`).
     pub folded: bool,
+    /// The line's own terms, where KIFF lists them beside it (a Card that buys): exactly its words, in order. None: the line
+    /// is one.
+    pub terms: Vec<MayDoTerm>,
+}
+
+/// One term of a line that says several.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MayDoTerm {
+    pub words: String,
+    /// KIFF's mark, kept only on how it buys (`fills_in`): it stands under Details, on the same card and word for word.
+    pub folded: bool,
+}
+
+/// A line's terms (`terms [{kind, words, folded}]`), only where together they're `line` word for word, as KIFF joins them. The
+/// line is what's signed, so it's never cut here: terms that say anything else are none, and it's drawn whole. Only how it buys
+/// (`fills_in`) may fold: a figure, a total, a way to pay, a shop, an address or what asks stays in sight whatever its mark.
+fn line_terms(v: Option<&Value>, line: &str) -> Vec<MayDoTerm> {
+    let Some(list) = v.and_then(Value::as_array) else {
+        return vec![];
+    };
+    let read: Vec<MayDoTerm> = list
+        .iter()
+        .filter_map(|t| {
+            let words = crate::held::visible(t.get("words")?.as_str()?)
+                .trim()
+                .to_string();
+            shows(&words).then(|| MayDoTerm {
+                folded: t.get("kind").and_then(Value::as_str) == Some("fills_in")
+                    && t.get("folded").and_then(Value::as_bool) == Some(true),
+                words,
+            })
+        })
+        .collect();
+    let joined: Vec<&str> = read.iter().map(|t| t.words.as_str()).collect();
+    if joined.join(" · ") == line {
+        read
+    } else {
+        vec![]
+    }
 }
 
 /// A draft's `category_lines`, read whole or not at all: if one line has a group KIFF doesn't name, no
@@ -408,8 +447,9 @@ pub fn may_do_lines(v: Option<&Value>) -> Vec<MayDoLine> {
         (!category.is_empty() && !words.is_empty()).then_some(MayDoLine {
             group,
             category,
-            words,
             folded: o.get("folded").and_then(Value::as_bool) == Some(true),
+            terms: line_terms(o.get("terms"), &words),
+            words,
         })
     };
     // One line that doesn't read and none are kept: never a list with a permission missing.
