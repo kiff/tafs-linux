@@ -2671,12 +2671,9 @@ impl Page {
             Some(own),
         ) = (
             self.source.clone(),
-            shown
-                .filter(|_| {
-                    let approved = self.listed.borrow().iter().filter(|t| t.approved).count();
-                    tafs_core::first_pages::card_goes(approved, false).is_some()
-                })
-                .and_then(|d| own_card(&self.w, d)),
+            // Whether it's their first is tafs cloud's word, read as the page opens; this
+            // app's own list counts only where tafs cloud gave none (`first_yes::card`).
+            shown.and_then(|d| own_card(&self.w, d)),
         )
         else {
             // Not their first taf, or nothing of its Card to show: a phone's yes has its own page
@@ -2721,6 +2718,10 @@ impl Page {
             &languages,
             signer,
             own,
+            {
+                let approved = self.listed.borrow().iter().filter(|t| t.approved).count();
+                tafs_core::first_pages::card_goes(approved, false).is_some()
+            },
             move || {
                 change.composer.view.grab_focus();
             },
@@ -4817,7 +4818,38 @@ fn card_view(page: &Rc<Page>, card_ref: &str, card: &Card) -> gtk::Widget {
         }
         Card::Knob(k) => knob_card(page, k),
         Card::AppEvent(e) => app_event_card(page, e),
+        Card::AskTaf(l) => ask_taf_card(open, l),
     }
+}
+
+/// Coach hands the person's words to one of their tafs (`ask_taf`): the taf's name, the words, and
+/// "Open in the taf's chat", which opens that taf on its chat with the words in its box, ahead of
+/// what was typed there, and sends nothing. A taf the person may not use has no button; one the
+/// account doesn't hold says so, in tafs cloud's words.
+fn ask_taf_card(
+    open: &Rc<dyn Fn(Selection)>,
+    l: &tafs_core::coach_lines::AskTafLines,
+) -> gtk::Widget {
+    let p = card_panel(Tone::Dim);
+    p.set_widget_name("coach-ask-taf-card");
+    if let Some(name) = &l.name {
+        p.append(&text(name, 14, 600, &["tafs-ink"]));
+    }
+    p.append(&text(&l.text, 14, 400, &["tafs-ink"]));
+    if let Some(gone) = &l.gone {
+        p.append(&text(gone, 13, 400, &["tafs-soft"]));
+    }
+    if let Some(o) = &l.open {
+        let b = primary(&o.words);
+        let (open, o, words) = (open.clone(), o.clone(), l.text.clone());
+        b.connect_clicked(move |_| {
+            crate::taf_chat::bring(&o.cloud, &words);
+            crate::taf::open_on_chat(&o.cloud);
+            open(Selection::Taf(o.key.clone()));
+        });
+        p.append(&b);
+    }
+    p.upcast()
 }
 
 /// `AppEventCard`: the dial's stop the card names, its label in amber, the taf by its own name and
@@ -7741,5 +7773,20 @@ mod tests {
         assert_eq!(s.matches("p.delete_button(").count(), 2);
         assert!(s.contains("p.read_chats(coach::chats_path(&setup))"));
         assert!(s.contains("p.read_chats(coach_send::archived_path(&setup))"));
+    }
+
+    /// Coach's `ask_taf` button puts the words in that taf's box, opens the taf on its chat, and
+    /// sends nothing: no path from it reaches a send.
+    #[test]
+    fn coachs_ask_taf_button_opens_the_tafs_chat_and_sends_nothing() {
+        let src = include_str!("coach.rs");
+        let start = src.find("fn ask_taf_card(").unwrap();
+        let card = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        assert!(card.contains("crate::taf_chat::bring(&o.cloud, &words);"));
+        assert!(card.contains("crate::taf::open_on_chat(&o.cloud);"));
+        assert!(card.contains("open(Selection::Taf(o.key.clone()));"));
+        for send in ["send", "deliver", "post(", "submit"] {
+            assert!(!card.contains(send), "{send}");
+        }
     }
 }

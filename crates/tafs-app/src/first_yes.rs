@@ -21,6 +21,9 @@ const WAIT: Duration = Duration::from_millis(1500);
 thread_local! {
     /// The session tafs cloud has said has read the page: not asked again at its next yes.
     static READ: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The session tafs cloud has said has approved a Card (`first_card.show` false): its later
+    /// yeses show no first Card's page, and don't wait to ask again.
+    static FIRST_DONE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// A yes is on its way through here: a second click meanwhile opens nothing.
     static BUSY: Cell<bool> = const { Cell::new(false) };
     /// When somebody last went on from the page on the yes: the guide after it doesn't say the same again.
@@ -62,6 +65,7 @@ pub fn before(
         languages,
         signer,
         None,
+        false,
         move |end| match end {
             End::Approve => go(),
             End::Coach | End::Back => not_now(),
@@ -70,7 +74,9 @@ pub fn before(
 }
 
 /// Approve on the Card of their first taf: its `own` Card, then the page on the yes when it isn't
-/// read, then `go`. `change` is the Card's second button, to Coach's box.
+/// read, then `go`. `change` is the Card's second button, to Coach's box. Whether it's their first
+/// is tafs cloud's word (`first_card`); `list_first`, this app's own list, counts only where tafs
+/// cloud gave none.
 #[allow(clippy::too_many_arguments)]
 pub fn card(
     w: &Rc<WordBook>,
@@ -79,6 +85,7 @@ pub fn card(
     languages: &[&'static str],
     signer: Signer,
     own: gtk::Widget,
+    list_first: bool,
     change: impl FnOnce() + 'static,
     go: impl FnOnce() + 'static,
 ) {
@@ -89,6 +96,7 @@ pub fn card(
         languages,
         signer,
         Some(own),
+        list_first,
         move |end| match end {
             End::Approve => go(),
             End::Coach => change(),
@@ -111,6 +119,7 @@ fn no_internet(w: &WordBook, parent: &gtk::Widget) {
 }
 
 /// Asks tafs cloud whether the page on the yes was read, and shows what comes before it when not.
+#[allow(clippy::too_many_arguments)]
 fn first(
     w: &Rc<WordBook>,
     parent: &impl IsA<gtk::Widget>,
@@ -118,6 +127,7 @@ fn first(
     languages: &[&'static str],
     signer: Signer,
     own: Option<gtk::Widget>,
+    list_first: bool,
     end: impl FnOnce(End) + 'static,
 ) {
     // An approval never waits and never goes by itself: with no internet nothing is asked, and it's said.
@@ -139,11 +149,17 @@ fn first(
             end(now.unwrap_or(End::Back))
         }
     };
-    if READ.with(|r| r.borrow().as_deref() == Some(token)) {
-        return match own {
-            Some(own) => show(w, parent, signer, Some(own), true, end),
-            None => end(End::Approve),
-        };
+    // tafs cloud has said this session's person approved a Card: no first Card's page, and no read
+    // for it; a key's yes page comes with its own sheet.
+    let had_card = own.is_some();
+    let own = own.filter(|_| FIRST_DONE.with(|f| f.borrow().as_deref() != Some(token)));
+    if had_card && own.is_none() && signer == Signer::Key {
+        return end(End::Approve);
+    }
+    // With no Card to show, a yes read already needs no read; with one, tafs cloud is asked
+    // whether it's their first.
+    if own.is_none() && READ.with(|r| r.borrow().as_deref() == Some(token)) {
+        return end(End::Approve);
     }
     let (w, parent) = (w.clone(), parent.clone().upcast::<gtk::Widget>());
     let (token, languages) = (token.to_string(), languages.to_vec());
@@ -156,7 +172,18 @@ fn first(
             .await
             .ok()
             .and_then(Result::ok);
-        let yes_read = !yes_shows(read.as_ref());
+        let yes_read =
+            !yes_shows(read.as_ref()) || READ.with(|r| r.borrow().as_deref() == Some(&*token));
+        let had_card = own.is_some();
+        let said = tafs_core::first_welcome::first_card(read.as_ref());
+        if said == tafs_core::first_welcome::FirstCard::Done {
+            FIRST_DONE.with(|f| *f.borrow_mut() = Some(token.clone()));
+        }
+        let own = own.filter(|_| tafs_core::first_welcome::first_card_goes(said, list_first));
+        // Not their first: a key's yes page comes with the key's own sheet, after this.
+        if had_card && own.is_none() && signer == Signer::Key {
+            return end(End::Approve);
+        }
         if yes_read {
             READ.with(|r| *r.borrow_mut() = Some(token.clone()));
             if own.is_none() {
@@ -470,5 +497,39 @@ mod tests {
         // What was drawn is taken from the button's own Card, at each way to the press.
         assert_eq!(this.matches("Tap::Drawn(drawn)").count(), 3);
         assert_eq!(this.matches("Tap::Drawn(shown.cloned())").count(), 1);
+    }
+
+    /// Attack: the first Card's page decided by this app's own count where tafs cloud said, or
+    /// before tafs cloud was asked; a key's yes page shown twice once the Card's page drops out.
+    #[test]
+    fn the_first_cards_page_waits_for_tafs_clouds_word() {
+        let code = include_str!("first_yes.rs");
+        let code = &code[..code.find("#[cfg(test)]").unwrap()];
+        let start = code.find("fn first(").unwrap();
+        let first = &code[start..];
+        let read = first
+            .find("let read = glib::future_with_timeout(WAIT, asked)")
+            .unwrap();
+        let said = first
+            .find("let said = tafs_core::first_welcome::first_card(read.as_ref());")
+            .unwrap();
+        let goes = first
+            .find("let own = own.filter(|_| tafs_core::first_welcome::first_card_goes(said, list_first));")
+            .unwrap();
+        assert!(read < said && said < goes);
+        assert!(first.contains("if had_card && own.is_none() && signer == Signer::Key {\n            return end(End::Approve);"));
+        // Once tafs cloud said "done", the session asks no more, before any read.
+        let mark = first.find("let own = own.filter(|_| FIRST_DONE.with(|f| f.borrow().as_deref() != Some(token)));").unwrap();
+        assert!(mark < read);
+        assert!(first.contains("if said == tafs_core::first_welcome::FirstCard::Done {\n            FIRST_DONE.with(|f| *f.borrow_mut() = Some(token.clone()));"));
+        // With a Card to show, no shortcut skips the read.
+        assert!(first
+            .contains("if own.is_none() && READ.with(|r| r.borrow().as_deref() == Some(token)) {"));
+        // Coach hands its count over, and no longer decides by it.
+        let coach = include_str!("coach.rs");
+        let coach = &coach[coach.find("    fn first_card(").unwrap()..];
+        let coach = &coach[..coach.find("\n    }\n").unwrap()];
+        assert!(coach.contains("shown.and_then(|d| own_card(&self.w, d)),"));
+        assert_eq!(coach.matches("card_goes(").count(), 1);
     }
 }

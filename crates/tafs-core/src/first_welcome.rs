@@ -35,6 +35,46 @@ pub fn yes_shows(read: Option<&Result<Answer, KiffError>>) -> bool {
             .is_ok_and(|v| v.get("yes").and_then(|y| y.get("show")) == Some(&Value::Bool(false))))
 }
 
+/// What tafs cloud says of the first Card's page (`first_card.show`): whether this person has
+/// approved a Card yet, kept by tafs cloud from KIFF's word of each yes, whatever app gave it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstCard {
+    /// `show: true`: they've approved none yet.
+    Show,
+    /// `show: false`: they have.
+    Done,
+    /// No word: no answer, a refusal, an older tafs cloud, or another shape.
+    NotSaid,
+}
+
+/// `first_card.show` in a 200's body, exactly `true` or `false`; anything else is no word.
+pub fn first_card(read: Option<&Result<Answer, KiffError>>) -> FirstCard {
+    let Some(Ok(answer)) = read else {
+        return FirstCard::NotSaid;
+    };
+    if answer.status != 200 {
+        return FirstCard::NotSaid;
+    }
+    match serde_json::from_slice::<Value>(&answer.body)
+        .ok()
+        .and_then(|v| v.get("first_card")?.get("show")?.as_bool())
+    {
+        Some(true) => FirstCard::Show,
+        Some(false) => FirstCard::Done,
+        None => FirstCard::NotSaid,
+    }
+}
+
+/// Whether the first Card's page shows: tafs cloud's word where it gave one, and only where it
+/// gave none, what this app's own list says (`list_first`: no taf of theirs approved on it).
+pub fn first_card_goes(said: FirstCard, list_first: bool) -> bool {
+    match said {
+        FirstCard::Show => true,
+        FirstCard::Done => false,
+        FirstCard::NotSaid => list_first,
+    }
+}
+
 /// What the window does once the read is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
@@ -117,5 +157,42 @@ mod tests {
         assert_eq!(decide(None, true), Next::App);
         assert_eq!(decide(Some(&Err(KiffError::Offline)), true), Next::App);
         assert_eq!(SEEN_BODY, b"{}");
+    }
+
+    /// Attack: the first Card's page shown again after a yes given on another device, or held back
+    /// before the first, because this app counted its own list where tafs cloud had said.
+    #[test]
+    fn the_first_cards_page_is_tafs_clouds_word_and_the_list_only_where_it_gave_none() {
+        let read = |status: u16, body: &str| Some(Ok(answer(status, body)));
+        let said = |r: Option<Result<Answer, KiffError>>| first_card(r.as_ref());
+        assert_eq!(
+            said(read(200, r#"{"first_card":{"show":true}}"#)),
+            FirstCard::Show
+        );
+        assert_eq!(
+            said(read(
+                200,
+                r#"{"first_card":{"show":false,"approved_at":"2026-12-30T10:00:00Z"}}"#
+            )),
+            FirstCard::Done
+        );
+        for none in [
+            r#"{"welcome":{"show":true}}"#,
+            r#"{"first_card":{"show":"false"}}"#,
+            r#"{"first_card":true}"#,
+            "not json",
+        ] {
+            assert_eq!(said(read(200, none)), FirstCard::NotSaid, "{none}");
+        }
+        assert_eq!(
+            said(read(404, r#"{"first_card":{"show":false}}"#)),
+            FirstCard::NotSaid
+        );
+        assert_eq!(said(None), FirstCard::NotSaid);
+        // tafs cloud's word wins over the list both ways; the list counts only where it's silent.
+        assert!(first_card_goes(FirstCard::Show, false));
+        assert!(!first_card_goes(FirstCard::Done, true));
+        assert!(first_card_goes(FirstCard::NotSaid, true));
+        assert!(!first_card_goes(FirstCard::NotSaid, false));
     }
 }

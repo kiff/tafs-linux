@@ -22,6 +22,29 @@ type Redraw = Rc<dyn Fn()>;
 type CardsAgain = (String, Rc<dyn Fn(&TafPage)>);
 
 thread_local! {
+    /// The taf, by its id in tafs cloud, that Coach's card just opened with words in its box: its
+    /// page opens on its chat, once.
+    static ON_CHAT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The next page of this taf, by its id in tafs cloud, opens on its chat (Coach's `ask_taf`).
+pub fn open_on_chat(cloud: &str) {
+    ON_CHAT.with(|o| *o.borrow_mut() = Some(cloud.to_string()));
+}
+
+/// Whether Coach's card asked for this taf's chat; asked once, it's taken.
+fn opened_for_chat(cloud: &str) -> bool {
+    ON_CHAT.with(|o| {
+        let mut o = o.borrow_mut();
+        let asked = o.as_deref() == Some(cloud);
+        if asked {
+            *o = None;
+        }
+        asked
+    })
+}
+
+thread_local! {
     static CARDS_AGAIN: RefCell<Option<CardsAgain>> = const { RefCell::new(None) };
 }
 
@@ -957,7 +980,11 @@ pub fn page(
             None => doors.close_case(),
         }
     }
-    if t.opens_on_setup && has_setup {
+    // Opened by Coach's card with the person's words in its box (`ask_taf`): on its chat, once.
+    let brought = t.cloud_id.as_deref().is_some_and(opened_for_chat);
+    if brought && has_chat {
+        chat_tab.set_active(true);
+    } else if t.opens_on_setup && has_setup {
         setup_tab.set_active(true);
     } else if t.opens_on_card {
         card_tab.set_active(true);
@@ -2303,5 +2330,15 @@ mod tests {
         assert_eq!(pages(), 2);
         window.close();
         let _ = std::fs::remove_file(file);
+    }
+
+    /// Attack: a taf page opened on its chat by Coach's card again later, by itself, or another
+    /// taf's page taking the chat meant for this one.
+    #[test]
+    fn coachs_card_opens_that_taf_on_its_chat_once() {
+        super::open_on_chat("taf-1");
+        assert!(!super::opened_for_chat("taf-2"), "another taf's page");
+        assert!(super::opened_for_chat("taf-1"));
+        assert!(!super::opened_for_chat("taf-1"), "once");
     }
 }

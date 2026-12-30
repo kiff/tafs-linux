@@ -2914,3 +2914,26 @@ fn a_taf_s_question_answered_or_with_no_chat_sends_nothing_and_one_with_no_choic
     assert!(t[2].options.is_empty());
     assert!(c.answer_question("q3", "fnac").is_none());
 }
+
+/// Attack: the person's words that Coach hands a taf written over what they'd typed there, or put
+/// in twice when Coach's card is tapped again.
+#[test]
+fn coachs_words_go_ahead_of_what_was_typed_and_never_twice() {
+    assert_eq!(brought("Send the invoice", ""), "Send the invoice");
+    assert_eq!(brought("  Send the invoice \n", "  "), "Send the invoice");
+    assert_eq!(
+        brought("Send the invoice", "and copy me"),
+        "Send the invoice\nand copy me"
+    );
+    let once = brought("Send the invoice", "and copy me");
+    assert_eq!(
+        brought("Send the invoice", &once),
+        once,
+        "a second tap adds nothing"
+    );
+    assert_eq!(
+        brought("   ", "and copy me"),
+        "and copy me",
+        "no words, the box as it was"
+    );
+}
