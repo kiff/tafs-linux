@@ -343,8 +343,9 @@ fn withdraw(c: &Rc<Consent>) {
     });
 }
 
-/// After sign-in (`loadAIConsent`): the consent, read; not given, its screen over the window, unless
-/// Not now was answered this session.
+/// After sign-in (`loadAIConsent`): the consent, read; not given, or given at an earlier version
+/// with what's new to show (`upgrade_drawable`), its screen over the window, unless Not now was
+/// answered this session.
 pub fn ask_after_sign_in(w: Rc<WordBook>, source: Source, window: gtk::Widget) {
     if PUT_OFF.with(Cell::get) {
         return;
@@ -353,7 +354,7 @@ pub fn ask_after_sign_in(w: Rc<WordBook>, source: Source, window: gtk::Widget) {
         let Some(read) = get(&source, ai_consent::CONSENT_PATH, "consent")
             .await
             .and_then(|b| ai_consent::read_consent(&b))
-            .filter(|c| c.drawable() && !c.given)
+            .filter(|c| c.drawable() && (!c.given || c.upgrade_drawable().is_some()))
         else {
             return;
         };
@@ -432,8 +433,15 @@ fn present(c: &Rc<Consent>, parent: &gtk::Widget) {
             let title = text(&now.words.title, 24, 700, &["tafs-ink"]);
             title.set_widget_name("consent.title");
             column.append(&title);
+            // A yes at an earlier version: what's new on top, then the current version's lines.
+            let upgrade = now.upgrade_drawable().cloned();
+            if let Some(u) = &upgrade {
+                let new = text(&u.whats_new, 16, 700, &["tafs-ink"]);
+                new.set_widget_name("consent.whats-new");
+                column.append(&new);
+            }
             let lines = gtk::Box::new(gtk::Orientation::Vertical, 12);
-            for line in &now.words.lines {
+            for line in upgrade.as_ref().map_or(&now.words.lines, |u| &u.lines) {
                 lines.append(&text(line, 16, 400, &["tafs-ink"]));
             }
             column.append(&lines);
@@ -457,6 +465,22 @@ fn present(c: &Rc<Consent>, parent: &gtk::Widget) {
                 not_now.connect_clicked(move |_| {
                     PUT_OFF.with(|p| p.set(true));
                     *c.error.borrow_mut() = None;
+                    // On what's new, the earlier yes stays, and tafs cloud keeps the answer, so no
+                    // device asks again. Unsent, it's asked at the next session.
+                    if c.now.borrow().upgrade_drawable().is_some() {
+                        let version = c.now.borrow().version.clone();
+                        let (w, source) = (c.w.clone(), c.source.clone());
+                        glib::spawn_future_local(async move {
+                            let _ = send(
+                                &w,
+                                &source,
+                                "POST",
+                                ai_consent::UPGRADE_SEEN_PATH,
+                                Some(ai_consent::allow_body(&version)),
+                            )
+                            .await;
+                        });
+                    }
                     dialog.close();
                 });
             }
@@ -471,7 +495,8 @@ fn present(c: &Rc<Consent>, parent: &gtk::Widget) {
         dialog.connect_closed(move |_| {
             // Breaks the screen's own cycle once it's gone.
             fill.borrow_mut().take();
-            if !c.now.borrow().given {
+            // Closed with nothing sent: put off for this session alone, what's new included.
+            if !c.now.borrow().given || c.now.borrow().upgrade_drawable().is_some() {
                 PUT_OFF.with(|p| p.set(true));
             }
             c.redraw();

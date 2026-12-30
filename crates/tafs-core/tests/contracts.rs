@@ -1388,6 +1388,50 @@ fn every_ai_consent_answer_reads_as_the_ipad_reads_it() {
     }
 }
 
+/// A yes at an earlier version is asked again once (Android's and Windows' `upgradeDrawable`): only
+/// tafs cloud's "an earlier yes, with what's new" puts up a screen; after Not now or at the current
+/// version none does. Less than a whole screen is none, and an upgrade that can't be read leaves
+/// the consent read as before.
+#[test]
+fn a_yes_at_an_earlier_version_is_asked_again_once_with_whats_new() {
+    use tafs_core::ai_consent::{allow_body, read_consent, UPGRADE_SEEN_PATH};
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shared/contracts/ai-consent.json");
+    let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut earlier = None;
+    for case in file["cases"].as_array().unwrap() {
+        let c = read_consent(&serde_json::to_vec(&case["body"]).unwrap()).unwrap();
+        let asks = case["name"] == "an earlier yes, with what's new";
+        assert_eq!(c.upgrade_drawable().is_some(), asks, "{}", case["name"]);
+        if asks {
+            let u = c.upgrade_drawable().unwrap();
+            assert_eq!(u.whats_new, case["body"]["consent"]["upgrade"]["whats_new"]);
+            assert!(c.given);
+            assert_ne!(c.given_version.as_deref(), Some(c.version.as_str()));
+            earlier = Some(case["body"].clone());
+        }
+    }
+    let earlier = earlier.expect("tafs cloud's contract has an earlier yes");
+    let drawn = |edit: &dyn Fn(&mut Value)| {
+        let mut b = earlier.clone();
+        edit(&mut b["consent"]);
+        read_consent(&serde_json::to_vec(&b).unwrap()).map(|c| c.upgrade_drawable().is_some())
+    };
+    assert_eq!(drawn(&|_| {}), Some(true));
+    assert_eq!(drawn(&|c| c["upgrade"]["whats_new"] = " ".into()), Some(false));
+    assert_eq!(drawn(&|c| c["upgrade"]["lines"] = serde_json::json!([])), Some(false));
+    assert_eq!(drawn(&|c| c["words"]["not_now"] = "".into()), Some(false));
+    assert_eq!(drawn(&|c| c["given_version"] = c["version"].clone()), Some(false));
+    assert_eq!(drawn(&|c| c["given"] = false.into()), Some(false));
+    // An upgrade of another shape is none, and the consent still reads.
+    assert_eq!(drawn(&|c| c["upgrade"] = "new".into()), Some(false));
+    // Not now's answer is the current version, at its own route.
+    assert_eq!(UPGRADE_SEEN_PATH, "/v1/me/ai-consent/upgrade-seen");
+    let version = earlier["consent"]["version"].as_str().unwrap();
+    let sent: Value = serde_json::from_slice(&allow_body(version)).unwrap();
+    assert_eq!(sent, serde_json::json!({ "version": version }));
+}
+
 #[test]
 fn the_setup_tab_reads_as_the_ipad_reads_it() {
     use tafs_core::setup::read;
