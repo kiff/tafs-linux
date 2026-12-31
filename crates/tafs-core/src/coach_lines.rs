@@ -2293,7 +2293,7 @@ fn card(
         },
         // Settled with no answer to read on it, as tafs cloud serves it: one line, folded, with nothing left to tap, since its
         // choices would ask again what the person's words already said. Each state says itself: a card taken back says tafs
-        // cloud's own words, and with none, that it stopped waiting, since Coach takes a card back for any reason; one written
+        // cloud's own words, and with none, that Coach changed it, since Coach takes a card back for any reason; one written
         // past says the person answered in their own words; one let go, that it stopped waiting.
         Kind::Questions
             if shown
@@ -2306,6 +2306,9 @@ fn card(
             let served = a.words.trim();
             let text = if a.taken_back && !served.is_empty() {
                 served.to_string()
+            } else if a.taken_back {
+                // Taken back with no words of tafs cloud's: what's true whatever Coach's reason, never that nobody answered.
+                w.line("coach.setup_changed_request_see_below")?
             } else if wrote {
                 w.line("coach.answer.wrote")?
             } else {
@@ -3956,7 +3959,7 @@ mod tests {
             (
                 "taken back, none",
                 json!({"state": "no_answer", "words": "", "at": at, "taken_back": true}),
-                "It stopped waiting, with no answer.",
+                "Coach changed this request: see below",
             ),
             (
                 "let go",
