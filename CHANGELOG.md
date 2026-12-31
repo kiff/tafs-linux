@@ -3,6 +3,11 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.58
+
+- **A waiting connect card names its taf as tafs cloud does** (in the notes once seen). Once planque's grant was read, this computer dropped tafs cloud's text for the card and kept only its title, "Connect Stripe" say, which names no taf. Only planque's line named it then, and planque's line is to name the app alone. Now tafs cloud's text stays above planque's line, so the card says which taf asks, by its name now.
+- **home.rs's doc comments each above their own function.**
+
 ## v1.2.57
 
 - **Needs you holds only what your answer can still change** (in the notes: seen whole on v1.2.56's signed file, from v1.2.55's code). A request that ran out leaves Needs you at its end, and a question nobody answered in time stays a week in its taf's chat.
