@@ -1044,12 +1044,22 @@ pub struct CardAnswer {
     pub by: Option<String>,
     pub outcome: Option<Outcome>,
     pub at: Option<DateTime<Utc>>,
+    /// tafs cloud's mark that Coach took the card back (`taken_back`), served with `no_answer` once the person's own message
+    /// answered it. Only a JSON `true` counts: anything else, and an older tafs cloud, is no mark.
+    pub taken_back: bool,
 }
 
 impl CardAnswer {
+    /// Whether the card ended with no answer on it to read, as tafs cloud serves it: answered in the person's own message
+    /// (`wrote`), taken back by Coach (`taken_back`), or let go (`no_answer`). Nothing is left on it to answer.
+    pub fn settled_without_answer(&self) -> bool {
+        self.taken_back || matches!(self.state.as_str(), "wrote" | "no_answer")
+    }
+
     fn read(v: &Value) -> Read<CardAnswer> {
         let c = object(v)?;
         Ok(CardAnswer {
+            taken_back: matches!(field(c, "taken_back"), Some(Value::Bool(true))),
             state: text_if(c, "state")?.unwrap_or_else(|| "answered".into()),
             words: text_if(c, "words")?.unwrap_or_default(),
             settled: text_lenient(c, "answer").filter(|a| !a.trim().is_empty()),
@@ -2198,6 +2208,7 @@ mod tests {
             by: None,
             outcome: None,
             at: None,
+            taken_back: false,
         };
         assert_eq!(
             SetupThread::recorded(&recorded("Approved · it didn't go through: no"), &c)

@@ -3,6 +3,11 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.58
+
+- **A question card settled with no answer on it folds to one line** (in the notes). A card the person answered in their own message (`wrote`) says "You answered in your own words."; one Coach took back says tafs cloud's own words for it, and with none, that it stopped waiting, since Coach takes a card back for any reason; one let go (`no_answer`) says it stopped waiting. None leaves a choice to tap. This computer read only `answered`, so each was drawn live, its choices beside the words that answered it.
+- **Each doc comment in `home.rs` stands above its own function** (no line in the notes).
+
 ## v1.2.57
 
 - **Needs you holds only what your answer can still change** (in the notes: seen whole on v1.2.56's signed file, from v1.2.55's code). A request that ran out leaves Needs you at its end, and a question nobody answered in time stays a week in its taf's chat.

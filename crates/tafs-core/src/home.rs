@@ -66,14 +66,14 @@ fn ran_out<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::ran_out::RanOut
     Ok(crate::ran_out::read_list(&Value::deserialize(d)?))
 }
 
-/// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
-/// fails the read, as the iPad's date decoding does.
 /// A yes or no as sent, and anything else, of whatever shape, as none: one odd value costs only
 /// what it says, never the whole Home.
 fn flag_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
     Ok(Value::deserialize(d)?.as_bool())
 }
 
+/// An ISO time as tafs cloud writes it, with or without fractions of a second; anything else
+/// fails the read, as the iPad's date decoding does.
 fn time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
     let s: Option<String> = Option::deserialize(d)?;
     match s {
