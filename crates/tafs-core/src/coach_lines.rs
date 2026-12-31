@@ -2291,6 +2291,34 @@ fn card(
                 }
             }
         },
+        // Settled with no answer to read on it, as tafs cloud serves it: one line, folded, with nothing left to tap, since its
+        // choices would ask again what the person's words already said. Each state says itself: a card taken back says tafs
+        // cloud's own words, and with none, that it stopped waiting, since Coach takes a card back for any reason; one written
+        // past says the person answered in their own words; one let go, that it stopped waiting.
+        Kind::Questions
+            if shown
+                .answer
+                .as_ref()
+                .is_some_and(crate::coach::CardAnswer::settled_without_answer) =>
+        {
+            let a = shown.answer.as_ref().expect("matched above");
+            let wrote = a.state == "wrote" && !a.taken_back;
+            let served = a.words.trim();
+            let text = if a.taken_back && !served.is_empty() {
+                served.to_string()
+            } else if wrote {
+                w.line("coach.answer.wrote")?
+            } else {
+                w.line("coach.answer.no_answer")?
+            };
+            Card::Outcome(Outcome {
+                text,
+                tone: Tone::Dim,
+                mark: if wrote { Mark::Check } else { Mark::Minus },
+                more: false,
+                hint: None,
+            })
+        }
         Kind::Questions => {
             let questions = c.questions.clone().unwrap_or_default();
             match thread.answer_to(&c.id) {
@@ -3885,6 +3913,100 @@ mod tests {
             .unwrap()
     }
 
+    /// A question card settled with no answer on it (written past, taken back, or let go) is one folded line by its state,
+    /// with no choice left to tap; one answered by its choices reads as before; one waiting draws its choices.
+    #[test]
+    fn a_question_card_written_past_folds_to_one_line() {
+        let card_of = |answer: serde_json::Value| {
+            let card = json!({
+                "at": "2026-10-16T12:00:05.000Z", "session": "sess1", "run": "run2", "seq": 4,
+                "component": {"type": "questions", "id": "limits", "title": "Refunds' limits",
+                              "questions": [{"id": "per_refund", "text": "Most for one refund?",
+                                             "options": [{"value": "50", "label": "€50"}]}],
+                              "waits": "owner"},
+                "answer": answer,
+                "key": "sess1#limits"
+            });
+            let mut c = crate::coach_send::Conversation::default();
+            c.took(read(&json!({"messages": [], "components": [card]})), now());
+            let l = conversation_lines(&book(), &c, &[], Mode::Kiff, now()).unwrap();
+            l.lines
+                .into_iter()
+                .find_map(|l| match l {
+                    Line::Card { card, .. } => Some(card),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // As tafs cloud serves each state, its line: written past is the person's own words; taken back is tafs cloud's words,
+        // and with none, never the person's, since Coach takes a card back for any reason; let go says it stopped waiting.
+        // A mark that isn't a JSON true is no mark.
+        let at = "2026-10-16T12:00:20.000Z";
+        for (form, answer, line) in [
+            (
+                "wrote",
+                json!({"state": "wrote", "words": "Up to €5 each, €50 a day", "at": at}),
+                "You answered in your own words.",
+            ),
+            (
+                "taken back, words",
+                json!({"state": "no_answer", "words": "Taken back by Coach", "at": at, "taken_back": true}),
+                "Taken back by Coach",
+            ),
+            (
+                "taken back, none",
+                json!({"state": "no_answer", "words": "", "at": at, "taken_back": true}),
+                "It stopped waiting, with no answer.",
+            ),
+            (
+                "let go",
+                json!({"state": "no_answer", "words": "", "at": at}),
+                "It stopped waiting, with no answer.",
+            ),
+            (
+                "not true",
+                json!({"state": "no_answer", "words": "Taken back by Coach", "at": at, "taken_back": "yes"}),
+                "It stopped waiting, with no answer.",
+            ),
+        ] {
+            match card_of(answer) {
+                Card::Outcome(o) => {
+                    assert_eq!(o.text, line, "{form}");
+                    assert!(!o.more, "{form}: nothing under it to open");
+                }
+                other => panic!("{form}: a settled question card is drawn live: {other:?}"),
+            }
+        }
+        // Answered by its choices: what was chosen, as before.
+        match card_of(
+            json!({"state": "answered", "words": "€50", "answer": "[questions limits] per_refund=50",
+                             "at": "2026-10-16T12:00:20.000Z"}),
+        ) {
+            Card::Outcome(o) => assert_ne!(o.text, "You answered in your own words."),
+            other => panic!("an answered question card: {other:?}"),
+        }
+        // Still waiting: its choices.
+        let mut waiting = crate::coach_send::Conversation::default();
+        waiting.took(
+            read(&json!({"messages": [], "components": [{
+                "at": "2026-10-16T12:00:05.000Z", "session": "sess1", "run": "run2", "seq": 4,
+                "component": {"type": "questions", "id": "limits",
+                              "questions": [{"id": "per_refund", "text": "Most for one refund?",
+                                             "options": [{"value": "50", "label": "€50"}]}],
+                              "waits": "owner"},
+                "key": "sess1#limits"}]})),
+            now(),
+        );
+        let l = conversation_lines(&book(), &waiting, &[], Mode::Kiff, now()).unwrap();
+        assert!(l.lines.iter().any(|l| matches!(
+            l,
+            Line::Card {
+                card: Card::Questions { .. },
+                ..
+            }
+        )));
+    }
+
     fn draft(status: &str) -> AgentDraft {
         AgentDraft::read(
             json!({"id": "drf_s1", "agent_id": "refunds-x", "status": status, "version": "v1",
@@ -4655,22 +4777,17 @@ mod tests {
         let work = work.as_ref().unwrap();
         assert_eq!(work.summary, "Worked for 1 min 1 s");
         assert_eq!(work.steps[0].words, "Working on the connection");
+        // The contract's question card is written past (`wrote`): one folded line, never its choices beside the words
+        // that answered it.
         let Line::Card {
-            card:
-                Card::Questions {
-                    eyebrow,
-                    count,
-                    questions,
-                    ..
-                },
+            card: Card::Outcome(folded),
             ..
         } = &l.lines[3]
         else {
             panic!("{:?}", l.lines[3])
         };
-        assert_eq!(eyebrow, "Refunds' limits");
-        assert_eq!(count, "0 of 1 answered");
-        assert_eq!(questions[0].title, "1. Most for one refund?");
+        assert_eq!(folded.text, "You answered in your own words.");
+        assert!(!folded.more);
         assert_eq!(
             l.lines[4],
             Line::Owner {
@@ -5571,6 +5688,7 @@ mod tests {
             by: None,
             outcome: None,
             at: None,
+            taken_back: false,
         });
         assert_ne!(c.moved_by(), working, "answered");
         assert_eq!(c.followed_for(), COACH_WINDOW);
