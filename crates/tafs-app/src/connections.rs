@@ -504,7 +504,10 @@ fn row(ctx: &Rc<Ctx>, app: &App, g: &Grant, refuse: &Refuse) -> gtk::Widget {
         fix.set_halign(gtk::Align::Start);
         let (ctx, grant, slot) = (ctx.clone(), g.clone(), slot.clone());
         fix.connect_clicked(move |b| {
-            if grant.takes_key() {
+            if crate::fresh_sign_in::applies(&ctx, &grant) {
+                // A new sign-in, handed to the phone over the list it brings back: never the old approve beside it.
+                crate::fresh_sign_in::start(&ctx, &grant, &slot);
+            } else if grant.takes_key() {
                 // A new key, on the key's sheet: its button is `ApprovalGate`'s.
                 let start = ConnectStart {
                     grant: grant.id.clone(),
@@ -761,6 +764,10 @@ fn refuse_in(ctx: &Rc<Ctx>, under: &gtk::Box, act: Act, what: Option<String>) {
 
 /// Sign in again to this very connection: a key's on its sheet, a sign-in's asked where it's signed.
 pub(crate) fn sign_in_again(ctx: &Rc<Ctx>, g: &Grant, b: &gtk::Button, under: &gtk::Box) {
+    if crate::fresh_sign_in::applies(ctx, g) {
+        // A new sign-in, handed to the phone over the list it brings back: never the old approve beside it.
+        return crate::fresh_sign_in::start(ctx, g, under);
+    }
     if g.takes_key() {
         let start = ConnectStart {
             grant: g.id.clone(),

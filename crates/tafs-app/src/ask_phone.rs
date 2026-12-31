@@ -170,7 +170,39 @@ pub fn grant_box(
 ) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
     b.set_widget_name("approval.phone-ask");
-    let what = What::Grant { ask, decline, done };
+    let what = What::Grant {
+        ask,
+        decline,
+        done,
+        fresh: None,
+    };
+    draw(&b, w, &what, &languages);
+    b
+}
+
+/// Reads the grant alone again, off the main thread, and says whether it still makes the very ask the person was shown.
+pub type FreshCheck = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// A fresh sign-in of a connection that signed out (`tafs_core::fresh_moves::ready`), asked of the phone as a grant's
+/// approve is ([`grant_box`]), but read again first: asked only while the grant still makes the ask shown (`check`), and
+/// otherwise nothing is asked and `changed` shows the list as it is now.
+pub fn fresh_box(
+    w: &Rc<WordBook>,
+    ask: tafs_core::coach_lines::GrantAsk,
+    check: FreshCheck,
+    changed: Rc<dyn Fn()>,
+    decline: Decline,
+    done: Rc<dyn Fn()>,
+    languages: Vec<String>,
+) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.set_widget_name("approval.phone-ask");
+    let what = What::Grant {
+        ask,
+        decline,
+        done,
+        fresh: Some((check, changed)),
+    };
     draw(&b, w, &what, &languages);
     b
 }
@@ -231,6 +263,8 @@ pub enum What {
         ask: tafs_core::coach_lines::GrantAsk,
         decline: Decline,
         done: Rc<dyn Fn()>,
+        /// A fresh sign-in's: what reads the grant again before it's asked, and what shows a list that changed.
+        fresh: Option<(FreshCheck, Rc<dyn Fn()>)>,
     },
     /// A taf's own Card; `act` once tafs cloud let it be asked.
     Card {
@@ -942,6 +976,14 @@ fn ask(
         What::Grant { ask, .. } => (None, None, Some(ask.clone())),
         What::Card { .. } | What::Act { .. } => (None, None, None),
     };
+    // A fresh sign-in's own read again, made inside the ask: nothing is asked over a list the person didn't read.
+    let check = match &act {
+        What::Grant {
+            fresh: Some((check, _)),
+            ..
+        } => Some(check.clone()),
+        _ => None,
+    };
     let card = match &act {
         What::Card { act, .. } => act.clone(),
         What::Act { act, .. } => Some(act.clone()),
@@ -972,10 +1014,16 @@ fn ask(
                     asks::ask_batch(&words, &kept, batch.as_bytes(), on.as_ref(), &mut calls)
                 }
                 (None, None, Some(grant)) => {
-                    let path = asks::grant_approve_path(
-                        kept.tenant.as_deref().unwrap_or(""),
-                        &grant.grant,
-                    );
+                    let tenant = kept.tenant.as_deref().unwrap_or("");
+                    let path = if grant.fresh {
+                        // Read again first: asked only while it's the list shown, and never with no check.
+                        if !check.as_ref().is_some_and(|c| c()) {
+                            return Sent::NotAsked;
+                        }
+                        asks::grant_fresh_path(tenant, &grant.grant)
+                    } else {
+                        asks::grant_approve_path(tenant, &grant.grant)
+                    };
                     asks::ask_grant(&words, &kept, &path, &grant.body, on.as_ref(), &mut calls)
                 }
                 (None, None, None) => Sent::NotAsked,
@@ -1021,6 +1069,14 @@ fn ask(
             Sent::SignedOut | Sent::NotAsked => {
                 set(&call, None);
                 redraw(&b, &w, &act, &languages);
+                // A fresh sign-in whose list changed, or that couldn't be read again: shown as it is now.
+                if let What::Grant {
+                    fresh: Some((_, changed)),
+                    ..
+                } = &act
+                {
+                    changed();
+                }
             }
         }
     });
@@ -1484,6 +1540,7 @@ mod tools_key_tests {
         let ask = tafs_core::coach_lines::GrantAsk {
             grant: "grt_yes".into(),
             body: b"{}".to_vec(),
+            fresh: false,
         };
         YESES.with(|y| y.borrow_mut().insert(ask.grant.clone(), ask.clone()));
         assert_eq!(yes_on("grt_yes"), None, "no ask stands");
@@ -1774,6 +1831,7 @@ mod tools_key_tests {
         let ask = |grant: &str, body: &str| GrantAsk {
             grant: grant.into(),
             body: body.as_bytes().to_vec(),
+            fresh: false,
         };
         let one = ask("grt_AAAAAAAAAAAAAAAA", r#"{"digest":"a"}"#);
         assert_eq!(grant_key(Some(&a), &one), grant_key(Some(&a), &one));
@@ -1797,6 +1855,7 @@ mod tools_key_tests {
             ask: one,
             decline: None,
             done: Rc::new(|| {}),
+            fresh: None,
         };
         assert_eq!(
             what.name("held.ask-line", "coach-tools.ask-line"),

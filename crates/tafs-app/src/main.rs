@@ -39,6 +39,7 @@ mod fido_key;
 mod files;
 mod first_yes;
 mod fold;
+mod fresh_sign_in;
 mod guide;
 mod halt;
 mod illustrations;
