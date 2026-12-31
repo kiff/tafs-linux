@@ -251,6 +251,14 @@ pub struct Grant {
     /// planque says that signing in here gives nothing by itself, so the person's own tap opens it (`crate::sign_in_tap`).
     /// Anything but its own `true` is no.
     pub sign_in_tap: bool,
+    /// How planque signs it in again (`reconnect`): "fresh" where only a new sign-in brings it back, which moves the
+    /// connections that shared its old one (`fresh_moves`). None where planque doesn't say.
+    pub reconnect: Option<String>,
+    /// What a new sign-in brings back, as planque gives it on the grant read alone, to the person's own read only
+    /// (`fresh_moves`): none on the list, or where it doesn't read.
+    pub fresh_moves: Option<Vec<crate::fresh_moves::FreshMove>>,
+    /// Whether `fresh_moves` is planque's list whole: an entry with no id leaves it not whole, and nothing is asked over it.
+    pub fresh_moves_whole: bool,
 }
 
 /// A file a connection reaches when only picked ones (`picked[]`), as the Mac's `Grant.Picked`.
@@ -349,6 +357,7 @@ impl Grant {
     fn read(v: &Value) -> Read<Grant> {
         let o: &Map<String, Value> = object(v)?;
         let health = field(o, "health").map(Health::read);
+        let fresh = crate::fresh_moves::read(field(o, "fresh_moves"));
         let actions = match field(o, "actions") {
             None => None,
             Some(Value::Array(a)) => Some(a.iter().map(Action::read).collect()),
@@ -388,6 +397,11 @@ impl Grant {
             profile: None,
             setup_reads_ask: SetupReadsAsk::read(field(o, "setup_reads_ask")),
             sign_in_tap: field(o, "sign_in_tap") == Some(&Value::Bool(true)),
+            reconnect: field(o, "reconnect")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            fresh_moves: fresh.as_ref().map(|(m, _)| m.clone()),
+            fresh_moves_whole: fresh.is_none_or(|(_, whole)| whole),
         })
     }
 
@@ -411,6 +425,22 @@ impl Grant {
                 .is_some_and(|d| d == g.digest);
         }
         Some(grants)
+    }
+
+    /// One grant read alone (`planque::Safe::Grant`), its entry as sent: read as a list of one by the list's own key, so its
+    /// digest is checked by the very rule the list's entries are. None where it doesn't read, or isn't the grant `id`.
+    pub fn read_one(body: &[u8], id: &str) -> Option<Grant> {
+        let entry: Value = serde_json::from_slice(body).ok()?;
+        let wrapped = serde_json::to_vec(&serde_json::json!({ "grants": [entry] })).ok()?;
+        Grant::read_all(&wrapped)?
+            .into_iter()
+            .next()
+            .filter(|g| g.id == id)
+    }
+
+    /// Whether planque marks it to be signed in again as a new sign-in.
+    pub fn reconnects_fresh(&self) -> bool {
+        self.reconnect.as_deref() == Some("fresh")
     }
 
     /// A list of grants as the iPad's sample keeps them (`SampleScreens.grants`).

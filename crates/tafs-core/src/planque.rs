@@ -102,6 +102,10 @@ pub fn is_planque(link: &str) -> bool {
 pub enum Safe<'a> {
     /// `GET …/grants`.
     Grants,
+    /// `GET …/grants/{grant}`: one connection read alone, for what the list doesn't carry: what a new
+    /// sign-in of one that signed out brings back (`fresh_moves`), which planque gives a person's own
+    /// read alone. It only reads, and is signed as the list's read is.
+    Grant(&'a str),
     /// `GET …/chromes`: the Chromes paired to the account.
     Chromes,
     /// `DELETE …/chromes/{chrome}`: one unpaired. It only takes authority away.
@@ -147,6 +151,7 @@ impl Safe<'_> {
     pub fn method(self) -> &'static str {
         match self {
             Safe::Grants
+            | Safe::Grant(_)
             | Safe::Chromes
             | Safe::Shots(_)
             | Safe::Shot(_)
@@ -173,6 +178,7 @@ impl Safe<'_> {
     pub fn path(self, tenant: &str) -> String {
         match self {
             Safe::Grants => grants_path(tenant),
+            Safe::Grant(grant) => format!("{}/{}", grants_path(tenant), segment(grant)),
             Safe::Chromes => format!("/v1/accounts/{}/chromes", segment(tenant)),
             Safe::Unpair(chrome) => {
                 format!(
@@ -585,8 +591,15 @@ mod tests {
         assert_eq!(all.method(), "PUT");
         assert_eq!(all.path("t 1"), "/v1/accounts/t%201/chromes/pictures");
         assert_eq!(all.body(), br#"{"off":true}"#);
+        assert_eq!(Safe::Grant("g/1").method(), "GET");
+        assert_eq!(
+            Safe::Grant("g/1").path("t 1"),
+            "/v1/accounts/t%201/grants/g%2F1"
+        );
+        assert!(Safe::Grant("g").body().is_empty());
         for route in [
             Safe::Grants,
+            Safe::Grant("g"),
             Safe::Chromes,
             Safe::Unpair("c"),
             Safe::Disconnect("g"),

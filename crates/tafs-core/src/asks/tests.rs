@@ -1445,7 +1445,8 @@ fn a_grants_approve_in_any_other_form_or_for_another_grant_is_never_asked() {
         assert!(Ask::of("POST", &path, &body).is_none(), "{id}");
     }
     // planque's other grant routes are never asked: the phone's own approve covers a site change,
-    // scope or Setup's kinds.
+    // scope or Setup's kinds. A fresh sign-in is asked only with its list's hash (below), never with
+    // an approve's body.
     for route in [
         "connect-fresh",
         "confirm",
@@ -1886,4 +1887,104 @@ fn no_phone_told_is_said_as_it_is() {
     }
     let unknown = shown(&w, Some(&read("open", json!(null))), before);
     assert!(unknown.line.unwrap().contains("Pixel") && unknown.wait.is_some());
+}
+
+const FRESH: &str = "/v1/accounts/t1/grants/grt_AbCd-_0123456789/connect-fresh";
+const LIST: &str = "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4";
+
+/// A fresh sign-in of a connection that signed out, asked of the phone (KIFF's `GrantApproveAskable`
+/// with `freshSignIn`): planque's `connect-fresh` on the account's own grant, its body the approve's and
+/// the hash of the list it brings back, in JCS bytes.
+#[test]
+fn a_fresh_sign_in_is_asked_at_planque_with_its_lists_hash() {
+    let plain = grant_fresh_body(DIGEST, None, LIST).unwrap();
+    assert_eq!(
+        plain,
+        format!(r#"{{"digest":"{DIGEST}","with_sha256":"{LIST}"}}"#).into_bytes()
+    );
+    let profiled = grant_fresh_body(DIGEST, Some(PROFILE), LIST).unwrap();
+    assert_eq!(
+        profiled,
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}"}},"with_sha256":"{LIST}"}}"#
+        )
+        .into_bytes()
+    );
+    assert_eq!(grant_fresh_path("t1", "grt_AbCd-_0123456789"), FRESH);
+    assert!(is_grant_fresh("POST", FRESH) && is_grant_approve("POST", FRESH));
+    assert!(!is_grant_fresh("POST", GRANT) && !is_grant_fresh("GET", FRESH));
+    for body in [&plain, &profiled] {
+        assert!(grant_approve_askable(FRESH, "t1", body));
+        let ask = Ask::of("POST", FRESH, body).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
+        assert_eq!(v["url"], format!("https://planque.kiff.dev{FRESH}"));
+        assert_eq!(v["body"], std::str::from_utf8(body).unwrap());
+    }
+}
+
+/// Attack: a fresh sign-in's list hash rides on an approve, or a fresh sign-in goes with none, another
+/// account's, an upper-case hash or a key of its own. Each is refused, as KIFF refuses it.
+#[test]
+fn a_fresh_sign_in_in_any_other_form_is_never_asked_and_no_approve_carries_a_list() {
+    assert!(grant_fresh_body(DIGEST, None, &LIST.to_uppercase()).is_none());
+    assert!(grant_fresh_body(DIGEST, None, &LIST[..63]).is_none());
+    let with = format!(r#"{{"digest":"{DIGEST}","with_sha256":"{LIST}"}}"#);
+    // An approve with a list: no.
+    assert!(!grant_approve_askable(GRANT, "t1", with.as_bytes()));
+    assert!(Ask::of("POST", GRANT, with.as_bytes()).is_none());
+    let bad: Vec<String> = vec![
+        // A fresh sign-in with no list, or one that isn't a hash.
+        format!(r#"{{"digest":"{DIGEST}"}}"#),
+        format!(r#"{{"digest":"{DIGEST}","with_sha256":null}}"#),
+        format!(r#"{{"digest":"{DIGEST}","with_sha256":7}}"#),
+        format!(
+            r#"{{"digest":"{DIGEST}","with_sha256":"{}"}}"#,
+            LIST.to_uppercase()
+        ),
+        format!(r#"{{"digest":"{DIGEST}","with_sha256":"{}"}}"#, &LIST[..63]),
+        // Out of JCS order, twice, or with a key of its own.
+        format!(r#"{{"with_sha256":"{LIST}","digest":"{DIGEST}"}}"#),
+        format!(r#"{{"digest":"{DIGEST}","with_sha256":"{LIST}","with_sha256":"{LIST}"}}"#),
+        format!(r#"{{"digest":"{DIGEST}","with_sha256":"{LIST}","moves":[]}}"#),
+        format!(r#"{{"digest":"{DIGEST}","with_sha256":"{LIST}","fresh_moves_sha256":"{LIST}"}}"#),
+    ];
+    for b in &bad {
+        assert!(!grant_approve_askable(FRESH, "t1", b.as_bytes()), "{b}");
+        assert!(Ask::of("POST", FRESH, b.as_bytes()).is_none(), "{b}");
+    }
+    let body = grant_fresh_body(DIGEST, None, LIST).unwrap();
+    // Another account's grant, none, or an id that isn't planque's shape, is never asked.
+    assert!(!grant_approve_askable(FRESH, "t2", &body));
+    assert!(!grant_approve_askable(FRESH, "", &body));
+    let other = "/v1/accounts/t1/grants/grt_short/connect-fresh";
+    assert!(!grant_approve_askable(other, "t1", &body));
+    assert!(Ask::of("POST", other, &body).is_none());
+    // Another route with the same body, or another method: no.
+    for route in ["connect-freshly", "fresh", "connect-fresh/x"] {
+        let path = format!("/v1/accounts/t1/grants/grt_AbCd-_0123456789/{route}");
+        assert!(Ask::of("POST", &path, &body).is_none(), "{route}");
+    }
+    assert!(Ask::of("PUT", FRESH, &body).is_none());
+}
+
+#[test]
+fn a_fresh_sign_in_is_asked_only_for_the_sessions_own_account() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Phone, Some("t1"), &key.to_kept());
+    let body = grant_fresh_body(DIGEST, None, LIST).unwrap();
+    let mut other = Fake::answering(vec![]);
+    let path = "/v1/accounts/t2/grants/grt_AbCd-_0123456789/connect-fresh";
+    assert_eq!(
+        ask_grant(&w, &kept, path, &body, None, &mut other),
+        Sent::NotAsked
+    );
+    assert!(other.sent.is_empty());
+    let mut kiff = Fake::answering(vec![Ok((201, open()))]);
+    assert!(matches!(
+        ask_grant(&w, &kept, FRESH, &body, None, &mut kiff),
+        Sent::Asked(_)
+    ));
+    let v: serde_json::Value = serde_json::from_slice(kiff.sent[0].body()).unwrap();
+    assert_eq!(v["url"], format!("https://planque.kiff.dev{FRESH}"));
 }
