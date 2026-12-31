@@ -57,6 +57,10 @@ impl Service {
 /// planque's approve of a grant.
 const GRANT_APPROVE: &str = "/v1/accounts/{tenant}/grants/{id}/approve";
 
+/// planque's fresh sign-in of a connection that signed out: its body names, as `with_sha256`, the hash of the list of
+/// connections that come back with it (`crate::fresh_moves`), and no other approve may (KIFF's `asks.GrantApproveAskable`).
+const GRANT_FRESH: &str = "/v1/accounts/{tenant}/grants/{id}/connect-fresh";
+
 /// Coach's tools batch at KIFF's gateway.
 const BATCH: &str = "/v1/connections/batch";
 
@@ -161,15 +165,35 @@ impl<'de> serde::de::Visitor<'de> for OnceEachVisitor {
     }
 }
 
-/// Whether `method` and `path` are planque's approve of a grant, asked only as
+/// Whether `method` and `path` are planque's approve of a grant, or its fresh sign-in, asked only as
 /// [`grant_approve_askable`].
 pub fn is_grant_approve(method: &str, path: &str) -> bool {
-    let (form, named): (Vec<_>, Vec<_>) = (
-        GRANT_APPROVE.split('/').collect(),
-        path.split('/').collect(),
-    );
-    let fits = |(f, n): (&&str, &&str)| if f.starts_with('{') { is_id(n) } else { f == n };
-    method == "POST" && form.len() == named.len() && form.iter().zip(&named).all(fits)
+    grant_route(method, path).is_some()
+}
+
+/// Whether `method` and `path` are planque's fresh sign-in of a grant ([`GRANT_FRESH`]).
+pub fn is_grant_fresh(method: &str, path: &str) -> bool {
+    grant_route(method, path) == Some(true)
+}
+
+/// Which of planque's two grant routes `path` is, by its form: `Some(false)` for the approve, `Some(true)` for the fresh
+/// sign-in, none for any other.
+fn grant_route(method: &str, path: &str) -> Option<bool> {
+    let named: Vec<&str> = path.split('/').collect();
+    let fits = |form: &str| {
+        let form: Vec<&str> = form.split('/').collect();
+        let one = |(f, n): (&&str, &&str)| if f.starts_with('{') { is_id(n) } else { f == n };
+        form.len() == named.len() && form.iter().zip(&named).all(one)
+    };
+    if method != "POST" {
+        None
+    } else if fits(GRANT_APPROVE) {
+        Some(false)
+    } else if fits(GRANT_FRESH) {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 /// The approve this computer asks the phone for, in its JCS bytes: `{"digest":…}`, with
@@ -178,12 +202,37 @@ pub fn is_grant_approve(method: &str, path: &str) -> bool {
 /// signs: this computer never sends one. None when a hash isn't 64 lowercase hex. Its values are
 /// hex, so nothing in it is escaped.
 pub fn grant_approve_body(digest: &str, profile_sha256: Option<&str>) -> Option<Vec<u8>> {
-    if !hex_sha256(digest) || profile_sha256.is_some_and(|p| !hex_sha256(p)) {
+    grant_ask_body(digest, profile_sha256, None)
+}
+
+/// A fresh sign-in's body, in its JCS bytes: the approve's ([`grant_approve_body`]) and `"with_sha256"`, the hash of the
+/// list of connections it brings back as this computer drew it (`crate::fresh_moves::sha256`). None when a hash isn't 64
+/// lowercase hex.
+pub fn grant_fresh_body(
+    digest: &str,
+    profile_sha256: Option<&str>,
+    with_sha256: &str,
+) -> Option<Vec<u8>> {
+    grant_ask_body(digest, profile_sha256, Some(with_sha256))
+}
+
+fn grant_ask_body(
+    digest: &str,
+    profile_sha256: Option<&str>,
+    with_sha256: Option<&str>,
+) -> Option<Vec<u8>> {
+    if !hex_sha256(digest)
+        || profile_sha256.is_some_and(|p| !hex_sha256(p))
+        || with_sha256.is_some_and(|w| !hex_sha256(w))
+    {
         return None;
     }
     let mut text = format!("{{\"digest\":\"{digest}\"");
     if let Some(p) = profile_sha256 {
         text += &format!(",\"kiff_profile\":{{\"profile_sha256\":\"{p}\"}}");
+    }
+    if let Some(w) = with_sha256 {
+        text += &format!(",\"with_sha256\":\"{w}\"");
     }
     text.push('}');
     Some(text.into_bytes())
@@ -195,15 +244,14 @@ pub fn grant_approve_body(digest: &str, profile_sha256: Option<&str>) -> Option<
 /// bytes ([`grant_approve_body`]). Hashes only, so this computer can't show the phone words of its
 /// own.
 /// Any other form of the same values KIFF refuses as not askable, since the phone rebuilds these
-/// bytes and signs only when they're the same.
+/// bytes and signs only when they're the same. A fresh sign-in's ([`GRANT_FRESH`]) also names
+/// `with_sha256`, and has to; any other approve may not.
 pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
-    if parts.len() != 7
-        || tenant.is_empty()
-        || parts[3] != tenant
-        || !is_grant_id(parts[5])
-        || !is_grant_approve("POST", path)
-    {
+    let Some(fresh) = grant_route("POST", path) else {
+        return false;
+    };
+    if parts.len() != 7 || tenant.is_empty() || parts[3] != tenant || !is_grant_id(parts[5]) {
         return false;
     }
     let Ok(text) = std::str::from_utf8(body) else {
@@ -215,9 +263,16 @@ pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
     let Ok(Value::Object(o)) = serde_json::from_str::<Value>(text) else {
         return false;
     };
-    if o.keys().any(|k| k != "digest" && k != "kiff_profile") {
+    if o.keys()
+        .any(|k| k != "digest" && k != "kiff_profile" && !(fresh && k == "with_sha256"))
+    {
         return false;
     }
+    let with = match (fresh, o.get("with_sha256")) {
+        (false, _) => None,
+        (true, Some(Value::String(w))) => Some(w.as_str()),
+        (true, _) => return false,
+    };
     let Some(digest) = o.get("digest").and_then(Value::as_str) else {
         return false;
     };
@@ -234,7 +289,7 @@ pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
         }
         Some(_) => return false,
     };
-    grant_approve_body(digest, profile.as_deref()).is_some_and(|canonical| canonical == body)
+    grant_ask_body(digest, profile.as_deref(), with).is_some_and(|canonical| canonical == body)
 }
 
 /// planque's grant id: `grt_` and 16 base64url characters.
@@ -794,6 +849,13 @@ pub fn press(
 /// planque's approve of `grant` on `tenant`'s account: the path an ask for it names.
 pub fn grant_approve_path(tenant: &str, grant: &str) -> String {
     GRANT_APPROVE
+        .replace("{tenant}", tenant)
+        .replace("{id}", grant)
+}
+
+/// planque's fresh sign-in of `grant` on `tenant`'s account: the path an ask for it names.
+pub fn grant_fresh_path(tenant: &str, grant: &str) -> String {
+    GRANT_FRESH
         .replace("{tenant}", tenant)
         .replace("{id}", grant)
 }
