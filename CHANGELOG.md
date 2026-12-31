@@ -3,6 +3,11 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.60
+
+- **Sign in again on a connection that only a new sign-in brings back is handed to the phone** (in the notes, once it's seen on this version's signed file). planque marks such a connection `reconnect: "fresh"`: this computer reads it alone, shows the other connections the new sign-in brings back by their taf's name, and asks the phone for planque's `connect-fresh` over that list, read again inside the ask. It asked for the plain approve before, which planque doesn't take there.
+- **v1.2.59 was drafted and signed, and not published**: this version carries its question card's line in its place, seen on this version's signed file.
+
 ## v1.2.59
 
 - **v1.2.58's line about a question card answered in your own words is left out of these notes** (no line in the notes). No look today met such a card, so it waits for a later version's notes once it's seen; its code and its test stand.
