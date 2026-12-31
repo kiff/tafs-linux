@@ -5,11 +5,12 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 
 ## v1.2.59
 
+- **v1.2.58's line about a question card answered in your own words is left out of these notes** (no line in the notes). No look today met such a card, so it waits for a later version's notes once it's seen; its code and its test stand.
 - **A question card Coach took back, with no words of tafs cloud's for it, says "Coach changed this request: see below"** (in the notes). v1.2.58 said "It stopped waiting, with no answer." there, which reads as nobody having answered, when Coach takes a card back for any reason, a person's answer among them. Every app now draws the same line; tafs cloud serves "Taken back by Coach" in a taken-back card's words, and that is drawn as it comes.
 
 ## v1.2.58
 
-- **A question card settled with no answer on it folds to one line** (in the notes). A card the person answered in their own message (`wrote`) says "You answered in your own words."; one Coach took back says tafs cloud's own words for it, and with none, that it stopped waiting, since Coach takes a card back for any reason; one let go (`no_answer`) says it stopped waiting. None leaves a choice to tap. This computer read only `answered`, so each was drawn live, its choices beside the words that answered it.
+- **A question card settled with no answer on it folds to one line** (no line in the notes: v1.2.58 isn't published, and v1.2.59 carries it only once a person has seen a card answered in words). A card the person answered in their own message (`wrote`) says "You answered in your own words."; one Coach took back says tafs cloud's own words for it, and with none, that it stopped waiting, since Coach takes a card back for any reason; one let go (`no_answer`) says it stopped waiting. None leaves a choice to tap. This computer read only `answered`, so each was drawn live, its choices beside the words that answered it.
 - **Each doc comment in `home.rs` stands above its own function** (no line in the notes).
 
 ## v1.2.57
