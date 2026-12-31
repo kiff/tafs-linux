@@ -1897,7 +1897,9 @@ fn approval_lines(
             }
         },
         title: if done.is_some() { None } else { title },
-        text: if done.is_some() || grant.is_some() {
+        // tafs cloud's words stay above planque's line once it's read: they name the taf as tafs cloud
+        // names it now, where planque's line may name only the app.
+        text: if done.is_some() {
             None
         } else {
             nonblank(c.text.as_deref())
@@ -6345,10 +6347,11 @@ mod tests {
         let a = approval_of(&c);
         assert_eq!(a.text.as_deref(), Some("Coach's own words."));
         assert_eq!((a.request, a.connected, a.card_next), (None, None, None));
-        // Read and waiting: planque's words, its terms under Details, the digest line.
+        // Read and waiting: tafs cloud's own words still above, since they name the taf where planque's
+        // line may name only the app; then planque's words, its terms under Details, the digest line.
         c.grants = Some(vec![grant("pending", json!({}))]);
         let a = approval_of(&c);
-        assert_eq!(a.text, None);
+        assert_eq!(a.text.as_deref(), Some("Coach's own words."));
         let r = a.request.unwrap();
         assert_eq!(r.text, "Read and send your mail.");
         assert_eq!(r.terms, ["mail.read", "mail.send"]);
