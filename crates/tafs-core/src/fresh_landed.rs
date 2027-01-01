@@ -147,6 +147,49 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn vectors() -> Value {
+        let path = format!(
+            "{}/../../shared/vectors/fresh-landed.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// Each shared case, as planque and every app work it out: the list's own hash, then the landed one over it.
+    #[test]
+    fn hashes_each_shared_case_as_every_app_does() {
+        let v = vectors();
+        let cases = v["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for c in cases {
+            let list: Vec<FreshMove> = c["moves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| FreshMove {
+                    id: m["id"].as_str().unwrap().into(),
+                    taf: m["taf"].as_str().unwrap().into(),
+                })
+                .collect();
+            let name = c["name"].as_str().unwrap();
+            assert_eq!(
+                crate::fresh_moves::sha256(&list),
+                c["list_sha256"],
+                "{name}"
+            );
+            let l = Landed {
+                account_name: String::new(),
+                vendor_account: c["account"].as_str().unwrap().into(),
+                mode: Mode::read(c["mode"].as_str().unwrap()).unwrap(),
+                list,
+                list_whole: true,
+                served_sha256: None,
+                until: None,
+            };
+            assert_eq!(sha256(&l).unwrap(), c["sha256"].as_str().unwrap(), "{name}");
+        }
+    }
+
     fn served() -> Value {
         json!({"account_name": "Desk test shop", "vendor_account": "acct_1Synthetic0A", "mode": "test",
                "list": [{"id": "grt_a1", "taf": "Office pens buyer"}, {"id": "grt_b2", "taf": ""}],
