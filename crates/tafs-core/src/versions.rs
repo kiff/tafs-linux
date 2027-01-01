@@ -29,10 +29,20 @@ fn optional_time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>
     }
 }
 
+/// A version's note as every screen draws it, read once here: the marks that hide or turn text taken out and its line breaks
+/// kept (`held::as_drawn`), and one that shows nothing once drawn is no note (`held::has_words`), as the iPhone's
+/// `askNote`, Android's and the Mac's.
+fn drawn_note<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?
+        .filter(|n| crate::held::has_words(n))
+        .map(|n| crate::held::as_drawn(&n)))
+}
+
 /// One version of a taf (`TafsCloud.Version`), kept like an app build.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Version {
     pub n: i64,
+    #[serde(default, deserialize_with = "drawn_note")]
     pub note: Option<String>,
     pub by: Option<String>,
     /// Who made it, in tafs cloud's words; none for one kiff/agents wrote itself.
@@ -1125,6 +1135,38 @@ mod tests {
 
     /// Attack: a no to an older version than the live one, to one that ran, to one being switched to, or taken from an answer that
     /// doesn't name it.
+    #[test]
+    /// Attack: a version's note that turns its words around with a direction mark, or shows nothing but marks, is drawn as
+    /// sent above an install's yes. Read once, it's drawn as KIFF's lines, and marks alone are no note.
+    fn a_versions_note_is_drawn_as_kiffs_lines_and_marks_alone_are_no_note() {
+        let note = |said: &str| {
+            let body = format!(
+                r#"{{"versions":[{{"n":2,"created":"2026-10-20T09:00:00Z","live":false,"note":{said}}}]}}"#
+            );
+            read_versions(body.as_bytes()).unwrap().versions[0]
+                .note
+                .clone()
+        };
+        assert_eq!(note(r#""\u200b\u202e""#), None);
+        assert_eq!(note(r#""  ""#), None);
+        assert_eq!(note(r#""""#), None);
+        assert_eq!(note("null"), None);
+        assert_eq!(
+            note(r#""Refunds\u202e up to 30""#).as_deref(),
+            Some("Refunds up to 30")
+        );
+        assert_eq!(
+            note(r#""Line one\r\nLine two""#).as_deref(),
+            Some("Line one\nLine two")
+        );
+        // A note left out reads as none, as before.
+        let body = r#"{"versions":[{"n":1,"created":"2026-10-20T09:00:00Z","live":true}]}"#;
+        assert_eq!(
+            read_versions(body.as_bytes()).unwrap().versions[0].note,
+            None
+        );
+    }
+
     #[test]
     fn only_a_version_that_waits_takes_a_no() {
         let v = |n: i64, live: bool, why: &str| {
