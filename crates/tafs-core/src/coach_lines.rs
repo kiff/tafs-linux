@@ -194,9 +194,18 @@ pub struct ApprovalLines {
 pub struct GrantAsk {
     pub grant: String,
     pub body: Vec<u8>,
-    /// planque's fresh sign-in (`connect-fresh`, `crate::fresh_moves::ready`) in place of its approve: a connection that
-    /// signed out and comes back only by a new sign-in.
-    pub fresh: bool,
+    /// Which of planque's grant routes it asks (`crate::asks::is_grant_approve`).
+    pub route: GrantAskRoute,
+}
+
+/// planque's grant route an ask names: its approve; its fresh sign-in (`connect-fresh`, `crate::fresh_moves::ready`), for a
+/// connection that signed out and comes back only by a new sign-in; or the yes over the account that sign-in landed on
+/// (`connect-landed`, `crate::fresh_landed::ready`). The last two are asked only with the grant read again inside the ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantAskRoute {
+    Approve,
+    Fresh,
+    Landed,
 }
 
 /// The ask a connection's card gives (3.1): only for an approval waiting on the person, not
@@ -237,7 +246,7 @@ fn grant_ask(
     crate::asks::is_grant_id(&g.id).then(|| GrantAsk {
         grant: g.id.clone(),
         body,
-        fresh: false,
+        route: GrantAskRoute::Approve,
     })
 }
 
