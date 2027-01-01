@@ -168,6 +168,8 @@ pub struct TafQuestion {
     pub at: DateTime<Utc>,
     /// The chat it waits in: kiff/agents takes a choice only from there.
     pub session: String,
+    /// The run that asked it, as the thread serves each card (`run`); none where it names none.
+    pub run: Option<String>,
     pub title: String,
     pub text: String,
     /// One button each, in the taf's own labels; none for a question answered in words.
@@ -222,6 +224,10 @@ impl TafQuestion {
             id,
             at,
             session: session.unwrap_or_default(),
+            run: text_if(shown, "run")
+                .ok()
+                .flatten()
+                .filter(|r| !r.is_empty()),
             title: words("title"),
             text: words("text"),
             options,
@@ -260,6 +266,24 @@ pub struct TafThread {
     /// What the taf is handling, and the chat's one line for it (`handling_count`); none with
     /// nothing open.
     pub handling: Option<HandlingCount>,
+}
+
+impl TafThread {
+    /// The taf's question that a line typed now answers, as `answers` names it: its run and its
+    /// card's id. Only a question still open that stands last above the input, with no message,
+    /// card or result drawn after it; none otherwise, and the line goes as any other.
+    pub fn answers(&self) -> Option<(String, String)> {
+        let q = self.questions.iter().max_by_key(|q| q.at)?;
+        let later = self.messages.iter().any(|m| m.at > q.at)
+            || self.questions.iter().any(|o| o.at > q.at)
+            || self.ask_coach.iter().any(|c| c.at > q.at)
+            || self.loop_cards.iter().any(|c| c.at > q.at)
+            || self.results.iter().any(|r| r.at > q.at);
+        if later || q.answered.is_some() {
+            return None;
+        }
+        Some((q.run.clone()?, q.id.clone()))
+    }
 }
 
 /// What a taf is handling, as its conversation says it (`handling_count`, the running list): how

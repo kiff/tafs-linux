@@ -2937,3 +2937,33 @@ fn coachs_words_go_ahead_of_what_was_typed_and_never_twice() {
         "no words, the box as it was"
     );
 }
+
+/// A line typed under a taf's question names it (`answers`), so it reaches the run that asked:
+/// only the question still open and drawn last above the input, with its run and its card's id;
+/// none under an answered one, one with anything drawn after it, or one that names no run.
+#[test]
+fn a_line_typed_under_a_tafs_open_question_names_it_and_under_none_names_nothing() {
+    let asked = taf("Is she staying?", "2026-12-09T09:00:00Z", "s1");
+    let q = |answer: &str| question("q1", "2026-12-09T09:00:05Z", "s1", "", answer);
+    let read = |messages: &str, components: &str| {
+        thread(&format!(
+            r#"{{"messages":[{messages}],"components":[{components}]}}"#
+        ))
+        .unwrap()
+    };
+    assert_eq!(
+        read(&asked, &q("")).answers(),
+        Some(("run1".to_string(), "q1".to_string()))
+    );
+    // Answered already: a line typed now answers nothing.
+    let answered = q(r#","answer":{"words":"Yes"}"#);
+    assert_eq!(read(&asked, &answered).answers(), None);
+    // Something drawn after it: the question no longer stands last above the input.
+    let after = taf("Anything else?", "2026-12-09T09:01:00Z", "s1");
+    assert_eq!(read(&format!("{asked},{after}"), &q("")).answers(), None);
+    // No question at all.
+    assert_eq!(read(&asked, "").answers(), None);
+    // A question that names no run is never named.
+    let no_run = q("").replace(r#""run":"run1","#, "");
+    assert_eq!(read(&asked, &no_run).answers(), None);
+}
