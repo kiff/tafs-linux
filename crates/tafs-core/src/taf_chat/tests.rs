@@ -2967,3 +2967,63 @@ fn a_line_typed_under_a_tafs_open_question_names_it_and_under_none_names_nothing
     let no_run = q("").replace(r#""run":"run1","#, "");
     assert_eq!(read(&asked, &no_run).answers(), None);
 }
+
+/// A line typed under the taf's open question carries it (`answers`) on the message route, even
+/// with a run at work, so it never goes to that run's `steer`; one under no open question goes as
+/// before, and one with files carries none.
+#[test]
+fn a_line_under_the_tafs_open_question_is_sent_as_its_answer_and_any_other_as_before() {
+    let w = en();
+    let now = at("2026-12-09T09:02:00Z");
+    let asked = taf("Is she staying?", "2026-12-09T09:00:00Z", "s1");
+    let chat = |components: &str| {
+        let mut c = TafChat::new("taf-1");
+        c.took(
+            &w,
+            thread(&format!(
+                r#"{{"messages":[{asked}],"components":[{components}],"working":{{"session":"s9","run":"run9"}}}}"#
+            ))
+            .unwrap(),
+            now,
+        );
+        c
+    };
+    let open = question("q1", "2026-12-09T09:00:05Z", "s1", "", "");
+    let mut c = chat(&open);
+    assert!(c.thinking());
+    match c.submit(&w, "Greta, the one you named.", now).unwrap() {
+        Submit::Send(d) => assert_eq!(d.answers, Some(("run1".into(), "q1".into()))),
+        other => panic!("{other:?}"),
+    }
+    // No open question: a run at work takes the line, as before.
+    let mut c = chat("");
+    assert!(matches!(
+        c.submit(&w, "and 4411", now).unwrap(),
+        Submit::Steer { run, .. } if run == "run9"
+    ));
+    // With files, it's a message of its own, answering nothing.
+    let mut c = chat(&open);
+    let file = crate::coach::Attachment {
+        id: "file_1".into(),
+        kind: "file".into(),
+        media_type: "application/pdf".into(),
+        name: "a.pdf".into(),
+        size: 1,
+    };
+    let d = c.deliver_with("here it is", vec![file], now).unwrap();
+    assert_eq!(d.answers, None);
+    // The body carries it as tafs cloud reads it, and only when there's one.
+    let body = crate::coach_send::answered_body(
+        br#"{"text":"t"}"#.to_vec(),
+        Some(&("run1".into(), "q1".into())),
+    );
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        v["answers"],
+        serde_json::json!({"run": "run1", "card": "q1"})
+    );
+    assert_eq!(
+        crate::coach_send::answered_body(br#"{"text":"t"}"#.to_vec(), None),
+        br#"{"text":"t"}"#.to_vec()
+    );
+}

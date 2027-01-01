@@ -678,7 +678,8 @@ impl TafChat {
             self.error = Some(w.count("chat.too_long", CHAT_LIMIT as i64, &[])?);
             return Ok(Submit::Stay);
         }
-        if self.thinking() || self.sending {
+        // Under the taf's open question, the line answers it, whatever run is at work.
+        if (self.thinking() || self.sending) && (self.sending || self.thread.answers().is_none()) {
             // The message that starts it is still on its way: no run yet, so it stays in the box.
             return Ok(match self.thread.working_run.clone() {
                 Some(run) => Submit::Steer {
@@ -715,6 +716,8 @@ impl TafChat {
         if self.sending {
             return None;
         }
+        // Read before the line itself is drawn: words alone answer the question that stands last.
+        let answers = files.is_empty().then(|| self.thread.answers()).flatten();
         self.sending = true;
         self.error = None;
         self.ended = None;
@@ -748,6 +751,7 @@ impl TafChat {
             generation: 0,
             files,
             client_id: self.message_id(),
+            answers,
         })
     }
 

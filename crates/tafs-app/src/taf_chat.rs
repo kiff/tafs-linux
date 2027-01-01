@@ -1906,17 +1906,21 @@ impl Page {
         } else {
             (
                 coach_send::messages_path(&self.taf.id),
-                coach_send::message_body(
-                    &d.text,
-                    &d.target,
-                    &d.files,
-                    (!self.taf.trial).then_some(d.client_id.as_str()),
+                coach_send::answered_body(
+                    coach_send::message_body(
+                        &d.text,
+                        &d.target,
+                        &d.files,
+                        (!self.taf.trial).then_some(d.client_id.as_str()),
+                    ),
+                    d.answers.as_ref(),
                 ),
             )
         };
         // Streamed, so the taf's words show as it writes them; sent plainly when the stream can't
-        // open. A trial's turn runs in the background, and its chat is read as it goes.
-        let streamed = match (&self.source, self.taf.trial) {
+        // open. A trial's turn runs in the background, and its chat is read as it goes. A line
+        // that answers the taf's question goes plainly alone: the run that asked it takes it.
+        let streamed = match (&self.source, self.taf.trial || d.answers.is_some()) {
             (
                 ChatSource::Cloud {
                     token, languages, ..

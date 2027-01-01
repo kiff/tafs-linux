@@ -248,6 +248,21 @@ pub fn message_body(
     Value::Object(body).to_string().into_bytes()
 }
 
+/// A message's body with the taf's question it answers (`answers: {run, card}`); the body as it
+/// was with none. tafs cloud takes it on the plain message route alone.
+pub fn answered_body(body: Vec<u8>, answers: Option<&(String, String)>) -> Vec<u8> {
+    let Some((run, card)) = answers else {
+        return body;
+    };
+    match serde_json::from_slice::<Value>(&body) {
+        Ok(Value::Object(mut m)) => {
+            m.insert("answers".into(), json!({"run": run, "card": card}));
+            Value::Object(m).to_string().into_bytes()
+        }
+        _ => body,
+    }
+}
+
 /// `steer`'s body: the run, the words, and `hold`, so what the run doesn't take tafs cloud keeps.
 pub fn steer_body(run: &str, text: &str, id: Option<&str>) -> Vec<u8> {
     let mut body = json!({"run": run, "text": text, "hold": true});
@@ -893,6 +908,9 @@ pub struct Delivery {
     pub files: Vec<Attachment>,
     /// Its `client_message_id`.
     pub client_id: String,
+    /// The taf's open question it answers (`answers`): the card's run and its id. Such a line goes
+    /// on the plain message route alone, never streamed.
+    pub answers: Option<(String, String)>,
 }
 
 /// What Submit does with the composer's words (`submitSetup`).
@@ -1681,6 +1699,7 @@ impl Conversation {
             generation: self.generation,
             files,
             client_id: self.message_id(),
+            answers: None,
         })
     }
 
