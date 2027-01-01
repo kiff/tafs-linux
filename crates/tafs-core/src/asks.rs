@@ -61,6 +61,11 @@ const GRANT_APPROVE: &str = "/v1/accounts/{tenant}/grants/{id}/approve";
 /// connections that come back with it (`crate::fresh_moves`), and no other approve may (KIFF's `asks.GrantApproveAskable`).
 const GRANT_FRESH: &str = "/v1/accounts/{tenant}/grants/{id}/connect-fresh";
 
+/// planque's yes over the account a held fresh sign-in landed on: its body names, as `landed_sha256`, the hash of that
+/// account, its mode and the list that goes back to work on it (`crate::fresh_landed`), and no other approve may (KIFF's
+/// `asks.GrantApproveAskable`, its `drawnHash`).
+const GRANT_LANDED: &str = "/v1/accounts/{tenant}/grants/{id}/connect-landed";
+
 /// Coach's tools batch at KIFF's gateway.
 const BATCH: &str = "/v1/connections/batch";
 
@@ -165,20 +170,43 @@ impl<'de> serde::de::Visitor<'de> for OnceEachVisitor {
     }
 }
 
-/// Whether `method` and `path` are planque's approve of a grant, or its fresh sign-in, asked only as
-/// [`grant_approve_askable`].
+/// Whether `method` and `path` are planque's approve of a grant, its fresh sign-in, or the yes over the account that
+/// sign-in landed on, asked only as [`grant_approve_askable`].
 pub fn is_grant_approve(method: &str, path: &str) -> bool {
     grant_route(method, path).is_some()
 }
 
 /// Whether `method` and `path` are planque's fresh sign-in of a grant ([`GRANT_FRESH`]).
 pub fn is_grant_fresh(method: &str, path: &str) -> bool {
-    grant_route(method, path) == Some(true)
+    grant_route(method, path) == Some(GrantRoute::Fresh)
 }
 
-/// Which of planque's two grant routes `path` is, by its form: `Some(false)` for the approve, `Some(true)` for the fresh
-/// sign-in, none for any other.
-fn grant_route(method: &str, path: &str) -> Option<bool> {
+/// Whether `method` and `path` are planque's yes over the account a fresh sign-in landed on ([`GRANT_LANDED`]).
+pub fn is_grant_landed(method: &str, path: &str) -> bool {
+    grant_route(method, path) == Some(GrantRoute::Landed)
+}
+
+/// planque's grant routes that the phone is asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum GrantRoute {
+    Approve,
+    Fresh,
+    Landed,
+}
+
+impl GrantRoute {
+    /// The hash its body names beside the digests, of what the phone drew: each route its own, the approve none.
+    fn drawn(self) -> Option<&'static str> {
+        match self {
+            GrantRoute::Approve => None,
+            GrantRoute::Fresh => Some("with_sha256"),
+            GrantRoute::Landed => Some("landed_sha256"),
+        }
+    }
+}
+
+/// Which of planque's grant routes `path` is, by its form; none for any other.
+fn grant_route(method: &str, path: &str) -> Option<GrantRoute> {
     let named: Vec<&str> = path.split('/').collect();
     let fits = |form: &str| {
         let form: Vec<&str> = form.split('/').collect();
@@ -188,9 +216,11 @@ fn grant_route(method: &str, path: &str) -> Option<bool> {
     if method != "POST" {
         None
     } else if fits(GRANT_APPROVE) {
-        Some(false)
+        Some(GrantRoute::Approve)
     } else if fits(GRANT_FRESH) {
-        Some(true)
+        Some(GrantRoute::Fresh)
+    } else if fits(GRANT_LANDED) {
+        Some(GrantRoute::Landed)
     } else {
         None
     }
@@ -205,6 +235,21 @@ pub fn grant_approve_body(digest: &str, profile_sha256: Option<&str>) -> Option<
     grant_ask_body(digest, profile_sha256, None)
 }
 
+/// The yes over the account a fresh sign-in landed on, in its JCS bytes: the approve's ([`grant_approve_body`]) and
+/// `"landed_sha256"`, the hash of the account, its mode and the list as this computer drew them
+/// (`crate::fresh_landed::sha256`). None when a hash isn't 64 lowercase hex.
+pub fn grant_landed_body(
+    digest: &str,
+    profile_sha256: Option<&str>,
+    landed_sha256: &str,
+) -> Option<Vec<u8>> {
+    grant_ask_body(
+        digest,
+        profile_sha256,
+        Some(("landed_sha256", landed_sha256)),
+    )
+}
+
 /// A fresh sign-in's body, in its JCS bytes: the approve's ([`grant_approve_body`]) and `"with_sha256"`, the hash of the
 /// list of connections it brings back as this computer drew it (`crate::fresh_moves::sha256`). None when a hash isn't 64
 /// lowercase hex.
@@ -213,17 +258,18 @@ pub fn grant_fresh_body(
     profile_sha256: Option<&str>,
     with_sha256: &str,
 ) -> Option<Vec<u8>> {
-    grant_ask_body(digest, profile_sha256, Some(with_sha256))
+    grant_ask_body(digest, profile_sha256, Some(("with_sha256", with_sha256)))
 }
 
+/// `drawn` is the route's own hash, by its key and value ([`GrantRoute::drawn`]): the last key, as JCS orders them.
 fn grant_ask_body(
     digest: &str,
     profile_sha256: Option<&str>,
-    with_sha256: Option<&str>,
+    drawn: Option<(&str, &str)>,
 ) -> Option<Vec<u8>> {
     if !hex_sha256(digest)
         || profile_sha256.is_some_and(|p| !hex_sha256(p))
-        || with_sha256.is_some_and(|w| !hex_sha256(w))
+        || drawn.is_some_and(|(_, h)| !hex_sha256(h))
     {
         return None;
     }
@@ -231,8 +277,8 @@ fn grant_ask_body(
     if let Some(p) = profile_sha256 {
         text += &format!(",\"kiff_profile\":{{\"profile_sha256\":\"{p}\"}}");
     }
-    if let Some(w) = with_sha256 {
-        text += &format!(",\"with_sha256\":\"{w}\"");
+    if let Some((key, h)) = drawn {
+        text += &format!(",\"{key}\":\"{h}\"");
     }
     text.push('}');
     Some(text.into_bytes())
@@ -245,12 +291,14 @@ fn grant_ask_body(
 /// own.
 /// Any other form of the same values KIFF refuses as not askable, since the phone rebuilds these
 /// bytes and signs only when they're the same. A fresh sign-in's ([`GRANT_FRESH`]) also names
-/// `with_sha256`, and has to; any other approve may not.
+/// `with_sha256`, and the yes over the account it landed on ([`GRANT_LANDED`]) `landed_sha256`: each its own, and has to;
+/// no other approve may name either.
 pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
-    let Some(fresh) = grant_route("POST", path) else {
+    let Some(route) = grant_route("POST", path) else {
         return false;
     };
+    let drawn = route.drawn();
     if parts.len() != 7 || tenant.is_empty() || parts[3] != tenant || !is_grant_id(parts[5]) {
         return false;
     }
@@ -264,14 +312,14 @@ pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
         return false;
     };
     if o.keys()
-        .any(|k| k != "digest" && k != "kiff_profile" && !(fresh && k == "with_sha256"))
+        .any(|k| k != "digest" && k != "kiff_profile" && Some(k.as_str()) != drawn)
     {
         return false;
     }
-    let with = match (fresh, o.get("with_sha256")) {
-        (false, _) => None,
-        (true, Some(Value::String(w))) => Some(w.as_str()),
-        (true, _) => return false,
+    let said = match drawn.map(|key| (key, o.get(key))) {
+        None => None,
+        Some((key, Some(Value::String(h)))) => Some((key, h.as_str())),
+        Some(_) => return false,
     };
     let Some(digest) = o.get("digest").and_then(Value::as_str) else {
         return false;
@@ -289,7 +337,7 @@ pub fn grant_approve_askable(path: &str, tenant: &str, body: &[u8]) -> bool {
         }
         Some(_) => return false,
     };
-    grant_ask_body(digest, profile.as_deref(), with).is_some_and(|canonical| canonical == body)
+    grant_ask_body(digest, profile.as_deref(), said).is_some_and(|canonical| canonical == body)
 }
 
 /// planque's grant id: `grt_` and 16 base64url characters.
@@ -856,6 +904,13 @@ pub fn grant_approve_path(tenant: &str, grant: &str) -> String {
 /// planque's fresh sign-in of `grant` on `tenant`'s account: the path an ask for it names.
 pub fn grant_fresh_path(tenant: &str, grant: &str) -> String {
     GRANT_FRESH
+        .replace("{tenant}", tenant)
+        .replace("{id}", grant)
+}
+
+/// planque's yes over the account `grant`'s fresh sign-in landed on, on `tenant`'s account: the path an ask for it names.
+pub fn grant_landed_path(tenant: &str, grant: &str) -> String {
+    GRANT_LANDED
         .replace("{tenant}", tenant)
         .replace("{id}", grant)
 }
