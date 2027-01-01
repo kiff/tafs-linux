@@ -3,6 +3,14 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.61
+
+- **Sign in again that lands on an account names it and asks the phone for the yes over it.** planque holds such a sign-in (`fresh_landed`): this computer reads it alone, shows the account, its mode and the connections it brings back, and asks the phone for planque's `connect-landed` over the hash of what it drew, read again inside the ask. A hold that ended, a list not whole or a connection that doesn't match asks nothing.
+- **A line typed under a taf's open question is sent as its answer** (`answers: {run, card}`), on the plain message route, when that question is the last thing the taf drew above the box, the person's own lines skipped. Any other line goes as before.
+- **A version's note is drawn as KIFF's lines,** and a note of marks alone is no note.
+- **A first taf whose draft has no Card gets no Card page,** and Approve goes straight on, as the shared welcome flow has it.
+- **v1.2.60 was drafted and signed, and not published**: this version carries its two lines in its place, each seen on this version's signed file.
+
 ## v1.2.60
 
 - **Sign in again on a connection that only a new sign-in brings back is handed to the phone** (in the notes, once it's seen on this version's signed file). planque marks such a connection `reconnect: "fresh"`: this computer reads it alone, shows the other connections the new sign-in brings back by their taf's name, and asks the phone for planque's `connect-fresh` over that list, read again inside the ask. It asked for the plain approve before, which planque doesn't take there.
