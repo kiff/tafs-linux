@@ -84,6 +84,64 @@ pub fn read(v: Option<&Value>) -> Option<Landed> {
     })
 }
 
+/// The hash the yes over the account names (`landed_sha256`): SHA-256, lowercase hex, of the JCS bytes of
+/// `{"account": the vendor's id or login, "list": the list's own hash (`fresh_moves::sha256`), "mode": its mode}`, worked
+/// out from what this computer drew, as planque and every phone work it out.
+pub fn sha256(l: &Landed) -> Option<String> {
+    crate::jcs::digest(&serde_json::json!({
+        "account": l.vendor_account,
+        "list": crate::fresh_moves::sha256(&l.list),
+        "mode": l.mode.as_str(),
+    }))
+    .ok()
+}
+
+/// The yes over the account a held fresh sign-in landed on, handed to the phone: the ask, and what the person reads before
+/// it. The phone reads the grant itself and signs over its own read; this computer shows the account and the list, and asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ready {
+    /// planque's `connect-landed` on the account's own grant (`asks::grant_landed_path`).
+    pub path: String,
+    /// Its body: the grant's digest, its profile's hash where it has one, and the landed hash as this computer drew it.
+    pub body: Vec<u8>,
+    /// What the person reads: the account, its mode and the list, as the hash names them.
+    pub landed: Landed,
+}
+
+/// None where nothing may be asked: no grant, one planque doesn't mark fresh, or one with no held sign-in; a digest that
+/// doesn't match what it covers; a list that's empty or not read whole; a hold past its end at `now`; no account. The hash
+/// is worked out here from what's shown, never taken from planque's answer.
+pub fn ready(
+    grant: Option<&crate::connections::Grant>,
+    tenant: &str,
+    now: DateTime<Utc>,
+) -> Option<Ready> {
+    let g = grant?;
+    let l = g.fresh_landed.as_ref()?;
+    if !g.reconnects_fresh()
+        || !g.digest_matches
+        || !l.list_whole
+        || l.list.is_empty()
+        || tenant.is_empty()
+    {
+        return None;
+    }
+    if l.until.is_none_or(|until| until <= now) {
+        return None;
+    }
+    let profile = match &g.profile {
+        Some(p) => Some(crate::jcs::digest(p).ok()?),
+        None => None,
+    };
+    let body = crate::asks::grant_landed_body(&g.digest, profile.as_deref(), &sha256(l)?)?;
+    let path = crate::asks::grant_landed_path(tenant, &g.id);
+    crate::asks::grant_approve_askable(&path, tenant, &body).then(|| Ready {
+        path,
+        body,
+        landed: l.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +221,74 @@ mod tests {
         let covered = crate::connections::digest_covers(&g).unwrap();
         g["digest"] = json!(crate::jcs::digest(&covered).unwrap());
         serde_json::to_vec(&g).unwrap()
+    }
+
+    fn at(t: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(t).unwrap().with_timezone(&Utc)
+    }
+
+    const BEFORE: &str = "2027-01-01T01:50:00Z";
+
+    #[test]
+    fn asks_the_yes_over_the_account_it_landed_on_by_the_hash_of_what_it_drew() {
+        let id = "grt_AbCd-_0123456789";
+        let g = crate::connections::Grant::read_one(&held(served()), id).unwrap();
+        let r = ready(Some(&g), "t1", at(BEFORE)).unwrap();
+        assert_eq!(
+            r.path,
+            format!("/v1/accounts/t1/grants/{id}/connect-landed")
+        );
+        let mine = sha256(&r.landed).unwrap();
+        assert_eq!(
+            r.body,
+            format!(r#"{{"digest":"{}","landed_sha256":"{mine}"}}"#, g.digest).into_bytes()
+        );
+        // Another account, mode or list is another hash: the yes names this one alone.
+        let mut other = r.landed.clone();
+        other.vendor_account = "acct_1Synthetic0B".into();
+        assert_ne!(sha256(&other).unwrap(), mine);
+        let mut other = r.landed.clone();
+        other.mode = Mode::Unread;
+        assert_ne!(sha256(&other).unwrap(), mine);
+        let mut other = r.landed.clone();
+        other.list.pop();
+        assert_ne!(sha256(&other).unwrap(), mine);
+        // The name shown isn't in the hash: two accounts can share one.
+        let mut other = r.landed.clone();
+        other.account_name = "Another shop".into();
+        assert_eq!(sha256(&other).unwrap(), mine);
+    }
+
+    /// Nothing is asked over a grant not marked fresh, a digest that doesn't match, no held account, a list empty or not
+    /// whole, a hold past its end or with none, another grant's answer, or no account of the session's.
+    #[test]
+    fn asks_nothing_over_a_hold_that_ended_a_list_not_whole_or_a_grant_that_doesnt_match() {
+        let id = "grt_AbCd-_0123456789";
+        let read = |v: Value| crate::connections::Grant::read_one(&held(v), id).unwrap();
+        let g = read(served());
+        assert!(ready(Some(&g), "t1", at(BEFORE)).is_some());
+        assert!(ready(None, "t1", at(BEFORE)).is_none());
+        assert!(ready(Some(&g), "", at(BEFORE)).is_none());
+        assert!(ready(Some(&g), "t1", at("2027-01-01T02:00:00Z")).is_none());
+        assert!(ready(Some(&g), "t1", at("2027-01-01T02:00:01Z")).is_none());
+        let mut v = served();
+        v.as_object_mut().unwrap().remove("until");
+        assert!(ready(Some(&read(v)), "t1", at(BEFORE)).is_none());
+        let mut v = served();
+        v["list"] = json!([]);
+        assert!(ready(Some(&read(v)), "t1", at(BEFORE)).is_none());
+        let mut v = served();
+        v["list"] = json!([{"id": id, "taf": "x"}, {"taf": "y"}]);
+        assert!(ready(Some(&read(v)), "t1", at(BEFORE)).is_none());
+        let mut g2 = g.clone();
+        g2.reconnect = None;
+        assert!(ready(Some(&g2), "t1", at(BEFORE)).is_none());
+        let mut g2 = g.clone();
+        g2.digest_matches = false;
+        assert!(ready(Some(&g2), "t1", at(BEFORE)).is_none());
+        let mut g2 = g.clone();
+        g2.fresh_landed = None;
+        assert!(ready(Some(&g2), "t1", at(BEFORE)).is_none());
     }
 
     #[test]
