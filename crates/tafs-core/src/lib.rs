@@ -51,6 +51,7 @@ pub mod files;
 pub mod first_pages;
 pub mod first_welcome;
 pub mod follow;
+pub mod fresh_landed;
 pub mod fresh_moves;
 pub mod go_on;
 pub mod grant_reads;
