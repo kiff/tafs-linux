@@ -338,15 +338,12 @@ fn the_welcome_follows_the_file() {
     let (mut shown, mut tapped) = (0, 0);
     for c in file["first_card"].as_array().unwrap() {
         let (id, given) = (c["id"].as_str().unwrap(), &c["given"]);
-        let goes = tafs_core::first_pages::card_goes(
+        let (shows, goes) = tafs_core::first_pages::card(
             given["tafs_approved"].as_u64().unwrap() as usize,
             given["yes_read"].as_bool().unwrap(),
+            given["no_card"].as_bool().unwrap_or(false),
         );
-        assert_eq!(
-            goes.is_some(),
-            c["expect"]["shows"].as_bool().unwrap(),
-            "{id}"
-        );
+        assert_eq!(shows, c["expect"]["shows"].as_bool().unwrap(), "{id}");
         let to = c["expect"]["goes_to"].as_str();
         assert_eq!(goes.cloned(), to.map(|t| t.to_string().into()), "{id}");
     }

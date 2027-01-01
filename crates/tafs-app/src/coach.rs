@@ -2646,6 +2646,18 @@ impl Page {
         }
     }
 
+    /// Whether approval `id`'s draft is one KIFF reads with no Card to issue (`no_tools`).
+    fn no_card(&self, id: &str) -> bool {
+        let c = self.conv.borrow();
+        c.thread
+            .components
+            .iter()
+            .rev()
+            .find(|s| s.component.id == id)
+            .and_then(|s| c.drafts.get(s.component.draft.as_ref()?))
+            .is_some_and(|d| !d.holds_tools())
+    }
+
     /// Whether this computer's own key signs the Card of approval `id`. One yes for a whole job, its apps with it, takes the
     /// phone's key.
     fn signs_here(&self, id: &str) -> bool {
@@ -2672,8 +2684,11 @@ impl Page {
         ) = (
             self.source.clone(),
             // Whether it's their first is tafs cloud's word, read as the page opens; this
-            // app's own list counts only where tafs cloud gave none (`first_yes::card`).
-            shown.and_then(|d| own_card(&self.w, d)),
+            // app's own list counts only where tafs cloud gave none (`first_yes::card`). A
+            // draft KIFF reads with no Card to issue gets no page (`first_pages::card`).
+            shown
+                .filter(|_| first_pages_shows(self.no_card(id)))
+                .and_then(|d| own_card(&self.w, d)),
         )
         else {
             // Not their first taf, or nothing of its Card to show: a phone's yes has its own page
@@ -5143,6 +5158,12 @@ fn draft_shown(page: &Rc<Page>, d: &DraftShown) -> gtk::Widget {
 
 /// The taf's own Card for its page before the first yes: the same lines as the approval's, KIFF's
 /// and never an example. None while it isn't read, or isn't the one approved now.
+/// Whether a taf's own Card may get its page at all: never for a draft with no Card to issue. Its
+/// first-taf rule is `first_yes::card`'s.
+fn first_pages_shows(no_card: bool) -> bool {
+    !no_card || tafs_core::first_pages::card(0, false, true).0
+}
+
 fn own_card(w: &WordBook, d: &DraftShown) -> Option<gtk::Widget> {
     let DraftShown::Card {
         title,
