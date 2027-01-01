@@ -529,7 +529,9 @@ mod tests {
         let coach = include_str!("coach.rs");
         let coach = &coach[coach.find("    fn first_card(").unwrap()..];
         let coach = &coach[..coach.find("\n    }\n").unwrap()];
-        assert!(coach.contains("shown.and_then(|d| own_card(&self.w, d)),"));
+        assert!(coach.contains(".and_then(|d| own_card(&self.w, d)),"));
+        // A draft with no Card to issue gets no page, whoever's first it is.
+        assert!(coach.contains(".filter(|_| first_pages_shows(self.no_card(id)))"));
         assert_eq!(coach.matches("card_goes(").count(), 1);
     }
 }

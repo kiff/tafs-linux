@@ -2943,29 +2943,49 @@ fn coachs_words_go_ahead_of_what_was_typed_and_never_twice() {
 /// none under an answered one, one with anything drawn after it, or one that names no run.
 #[test]
 fn a_line_typed_under_a_tafs_open_question_names_it_and_under_none_names_nothing() {
+    let w = en();
+    let now = at("2026-12-09T09:30:00Z");
     let asked = taf("Is she staying?", "2026-12-09T09:00:00Z", "s1");
     let q = |answer: &str| question("q1", "2026-12-09T09:00:05Z", "s1", "", answer);
     let read = |messages: &str, components: &str| {
-        thread(&format!(
-            r#"{{"messages":[{messages}],"components":[{components}]}}"#
-        ))
-        .unwrap()
+        let mut c = TafChat::new("taf-1");
+        c.took(
+            &w,
+            thread(&format!(
+                r#"{{"messages":[{messages}],"components":[{components}]}}"#
+            ))
+            .unwrap(),
+            now,
+        );
+        c
     };
-    assert_eq!(
-        read(&asked, &q("")).answers(),
-        Some(("run1".to_string(), "q1".to_string()))
-    );
+    let named = Some(("run1".to_string(), "q1".to_string()));
+    assert_eq!(read(&asked, &q("")).answers(now), named);
     // Answered already: a line typed now answers nothing.
     let answered = q(r#","answer":{"words":"Yes"}"#);
-    assert_eq!(read(&asked, &answered).answers(), None);
-    // Something drawn after it: the question no longer stands last above the input.
+    assert_eq!(read(&asked, &answered).answers(now), None);
+    // The taf's own words after it: the question no longer stands last above the input.
     let after = taf("Anything else?", "2026-12-09T09:01:00Z", "s1");
-    assert_eq!(read(&format!("{asked},{after}"), &q("")).answers(), None);
+    assert_eq!(read(&format!("{asked},{after}"), &q("")).answers(now), None);
+    // The person's own line after it, a first try of the answer: skipped, so the next still names it.
+    let mine = asked
+        .replace(r#""from":"taf""#, r#""from":"owner""#)
+        .replace("Is she staying?", "She's staying.")
+        .replace("2026-12-09T09:00:00Z", "2026-12-09T09:01:00Z");
+    assert!(mine.contains(r#""from":"owner""#), "{mine}");
+    assert_eq!(read(&format!("{asked},{mine}"), &q("")).answers(now), named);
+    // A held call drawn after it, the person's line between or not: it names nothing.
+    let mut held = read(&format!("{asked},{mine}"), &q(""));
+    held.held_drawn = vec![("held-1".into(), at("2026-12-09T09:00:30Z"))];
+    assert_eq!(held.answers(now), None);
+    // One held before it leaves it last.
+    held.held_drawn = vec![("held-1".into(), at("2026-12-09T08:59:00Z"))];
+    assert_eq!(held.answers(now), named);
     // No question at all.
-    assert_eq!(read(&asked, "").answers(), None);
+    assert_eq!(read(&asked, "").answers(now), None);
     // A question that names no run is never named.
     let no_run = q("").replace(r#""run":"run1","#, "");
-    assert_eq!(read(&asked, &no_run).answers(), None);
+    assert_eq!(read(&asked, &no_run).answers(now), None);
 }
 
 /// A line typed under the taf's open question carries it (`answers`) on the message route, even
