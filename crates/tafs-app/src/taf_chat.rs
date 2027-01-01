@@ -1906,17 +1906,21 @@ impl Page {
         } else {
             (
                 coach_send::messages_path(&self.taf.id),
-                coach_send::message_body(
-                    &d.text,
-                    &d.target,
-                    &d.files,
-                    (!self.taf.trial).then_some(d.client_id.as_str()),
+                coach_send::answered_body(
+                    coach_send::message_body(
+                        &d.text,
+                        &d.target,
+                        &d.files,
+                        (!self.taf.trial).then_some(d.client_id.as_str()),
+                    ),
+                    d.answers.as_ref(),
                 ),
             )
         };
         // Streamed, so the taf's words show as it writes them; sent plainly when the stream can't
-        // open. A trial's turn runs in the background, and its chat is read as it goes.
-        let streamed = match (&self.source, self.taf.trial) {
+        // open. A trial's turn runs in the background, and its chat is read as it goes. A line
+        // that answers the taf's question goes plainly alone: the run that asked it takes it.
+        let streamed = match (&self.source, self.taf.trial || d.answers.is_some()) {
             (
                 ChatSource::Cloud {
                     token, languages, ..
@@ -2962,6 +2966,20 @@ impl Page {
             .filter_map(|h| Some((h.kiff_id.clone()?, h.record.clone())))
             .collect();
         self.chat.borrow_mut().know_held(known);
+        let held: Vec<(String, chrono::DateTime<chrono::Utc>)> = self
+            .held
+            .borrow()
+            .iter()
+            .map(|h| (h.record.clone(), h.held_at.with_timezone(&chrono::Utc)))
+            // One nobody answered in time stands where it was asked.
+            .chain(
+                crate::needs_you::ran_out_of(&self.taf.id)
+                    .into_iter()
+                    .map(|r| (r.from.id, r.from.asked)),
+            )
+            .collect();
+        // What a typed line answers is read back over the held cards as drawn here.
+        self.chat.borrow_mut().held_drawn = held.clone();
         let c = self.chat.borrow();
         self.running
             .show_line(c.thread.handling.as_ref(), self.taf.trial);
@@ -2977,18 +2995,6 @@ impl Page {
         if !c.loaded && c.error.is_none() && c.unsent.is_empty() {
             return;
         }
-        let held: Vec<(String, chrono::DateTime<chrono::Utc>)> = self
-            .held
-            .borrow()
-            .iter()
-            .map(|h| (h.record.clone(), h.held_at.with_timezone(&chrono::Utc)))
-            // One nobody answered in time stands where it was asked.
-            .chain(
-                crate::needs_you::ran_out_of(&self.taf.id)
-                    .into_iter()
-                    .map(|r| (r.from.id, r.from.asked)),
-            )
-            .collect();
         let whose = Whose {
             name: Some(&self.taf.name),
             ask_coach: self.taf.ask_coach,

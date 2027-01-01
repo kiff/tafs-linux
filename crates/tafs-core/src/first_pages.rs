@@ -156,8 +156,26 @@ pub fn at(when: When) -> Vec<&'static Page> {
 /// Where "Looks right" leads on a taf's own Card, when that page shows: only for the first taf they approve, whatever
 /// they've read before it. `tafs_approved`: how many the app's list says they approved already.
 pub fn card_goes(tafs_approved: usize, yes_read: bool) -> Option<&'static To> {
-    let card = at(When::FirstCard).into_iter().next()?;
-    (tafs_approved == 0).then(|| card.go.leads(yes_read))
+    match card(tafs_approved, yes_read, false) {
+        (true, to) => to,
+        _ => None,
+    }
+}
+
+static APPROVE: To = To::Approve;
+
+/// Whether a taf's own Card gets its page, and where Approve goes (the shared flow's `first_card`):
+/// a draft KIFF reads with no Card to issue (its `no_tools`, a taf with no app) gets no page, and
+/// Approve goes straight to the approval, whose own words say it has none. Otherwise the page is
+/// the first taf's alone, as `card_goes`.
+pub fn card(tafs_approved: usize, yes_read: bool, no_card: bool) -> (bool, Option<&'static To>) {
+    if no_card {
+        return (false, Some(&APPROVE));
+    }
+    match at(When::FirstCard).into_iter().next() {
+        Some(page) if tafs_approved == 0 => (true, Some(page.go.leads(yes_read))),
+        _ => (false, None),
+    }
 }
 
 /// A page by its id.

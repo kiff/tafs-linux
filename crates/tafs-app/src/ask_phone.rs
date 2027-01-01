@@ -1015,14 +1015,17 @@ fn ask(
                 }
                 (None, None, Some(grant)) => {
                     let tenant = kept.tenant.as_deref().unwrap_or("");
-                    let path = if grant.fresh {
-                        // Read again first: asked only while it's the list shown, and never with no check.
-                        if !check.as_ref().is_some_and(|c| c()) {
+                    use tafs_core::coach_lines::GrantAskRoute;
+                    let path = match grant.route {
+                        GrantAskRoute::Approve => asks::grant_approve_path(tenant, &grant.grant),
+                        // Read again first: asked only while it's what was shown, and never with no check.
+                        GrantAskRoute::Fresh | GrantAskRoute::Landed
+                            if !check.as_ref().is_some_and(|c| c()) =>
+                        {
                             return Sent::NotAsked;
                         }
-                        asks::grant_fresh_path(tenant, &grant.grant)
-                    } else {
-                        asks::grant_approve_path(tenant, &grant.grant)
+                        GrantAskRoute::Fresh => asks::grant_fresh_path(tenant, &grant.grant),
+                        GrantAskRoute::Landed => asks::grant_landed_path(tenant, &grant.grant),
                     };
                     asks::ask_grant(&words, &kept, &path, &grant.body, on.as_ref(), &mut calls)
                 }
@@ -1540,7 +1543,7 @@ mod tools_key_tests {
         let ask = tafs_core::coach_lines::GrantAsk {
             grant: "grt_yes".into(),
             body: b"{}".to_vec(),
-            fresh: false,
+            route: tafs_core::coach_lines::GrantAskRoute::Approve,
         };
         YESES.with(|y| y.borrow_mut().insert(ask.grant.clone(), ask.clone()));
         assert_eq!(yes_on("grt_yes"), None, "no ask stands");
@@ -1831,7 +1834,7 @@ mod tools_key_tests {
         let ask = |grant: &str, body: &str| GrantAsk {
             grant: grant.into(),
             body: body.as_bytes().to_vec(),
-            fresh: false,
+            route: tafs_core::coach_lines::GrantAskRoute::Approve,
         };
         let one = ask("grt_AAAAAAAAAAAAAAAA", r#"{"digest":"a"}"#);
         assert_eq!(grant_key(Some(&a), &one), grant_key(Some(&a), &one));

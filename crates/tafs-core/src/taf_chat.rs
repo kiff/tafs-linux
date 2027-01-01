@@ -168,6 +168,8 @@ pub struct TafQuestion {
     pub at: DateTime<Utc>,
     /// The chat it waits in: kiff/agents takes a choice only from there.
     pub session: String,
+    /// The run that asked it, as the thread serves each card (`run`); none where it names none.
+    pub run: Option<String>,
     pub title: String,
     pub text: String,
     /// One button each, in the taf's own labels; none for a question answered in words.
@@ -222,6 +224,10 @@ impl TafQuestion {
             id,
             at,
             session: session.unwrap_or_default(),
+            run: text_if(shown, "run")
+                .ok()
+                .flatten()
+                .filter(|r| !r.is_empty()),
             title: words("title"),
             text: words("text"),
             options,
@@ -469,6 +475,9 @@ pub struct TafChat {
     /// Each held call's card key by KIFF's decision id (`heldKeys`), once KIFF was read: a call
     /// held in a streamed answer stays placed after it's answered and no longer held.
     pub held_keys: HashMap<String, String>,
+    /// The held calls' cards as the page last drew them, each by its key and where it was held:
+    /// what `answers` walks back over, as the person saw it.
+    pub held_drawn: Vec<(String, DateTime<Utc>)>,
     /// Where each held call was made (`anchors`, kiff/tafs#206): the item it came after, by its
     /// card's key. Its card stays there.
     pub anchors: HashMap<String, String>,
@@ -513,6 +522,26 @@ fn steering_key(s: &Steering, m: &SteeringMessage) -> String {
 }
 
 impl TafChat {
+    /// The taf's question that a line typed now answers, as `answers: {run, card}` names it.
+    /// Walked back from the input over what's drawn: the person's own lines are skipped, so a
+    /// second try of an answer still names it, and the first item of the taf's side (its words,
+    /// a card, a held call, a result) must be its own question, still open. None otherwise, and
+    /// the line goes as any other.
+    pub fn answers(&self, now: DateTime<Utc>) -> Option<(String, String)> {
+        let held = self.held_drawn.clone();
+        let items = items_of(self, &held, now);
+        for item in items.iter().rev() {
+            match item {
+                Item::Message(m) if m.from == From::Owner => continue,
+                Item::Question(q) if q.answered.is_none() => {
+                    return Some((q.run.clone()?, q.id.clone()));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     pub fn new(taf: &str) -> TafChat {
         TafChat {
             taf: Some(taf.into()),
@@ -654,7 +683,8 @@ impl TafChat {
             self.error = Some(w.count("chat.too_long", CHAT_LIMIT as i64, &[])?);
             return Ok(Submit::Stay);
         }
-        if self.thinking() || self.sending {
+        // Under the taf's open question, the line answers it, whatever run is at work.
+        if (self.thinking() || self.sending) && (self.sending || self.answers(now).is_none()) {
             // The message that starts it is still on its way: no run yet, so it stays in the box.
             return Ok(match self.thread.working_run.clone() {
                 Some(run) => Submit::Steer {
@@ -691,6 +721,8 @@ impl TafChat {
         if self.sending {
             return None;
         }
+        // Read before the line itself is drawn: words alone answer the question that stands last.
+        let answers = files.is_empty().then(|| self.answers(now)).flatten();
         self.sending = true;
         self.error = None;
         self.ended = None;
@@ -724,6 +756,7 @@ impl TafChat {
             generation: 0,
             files,
             client_id: self.message_id(),
+            answers,
         })
     }
 

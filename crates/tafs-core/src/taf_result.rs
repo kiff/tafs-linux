@@ -852,6 +852,7 @@ mod tests {
             id: "q1".into(),
             at,
             session: "s1".into(),
+            run: None,
             title: String::new(),
             text: "Which list?".into(),
             options: vec![],

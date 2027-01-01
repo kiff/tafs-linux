@@ -259,6 +259,9 @@ pub struct Grant {
     pub fresh_moves: Option<Vec<crate::fresh_moves::FreshMove>>,
     /// Whether `fresh_moves` is planque's list whole: an entry with no id leaves it not whole, and nothing is asked over it.
     pub fresh_moves_whole: bool,
+    /// The account a held fresh sign-in landed on, for its person's yes over it (`fresh_landed`, read alone by their own
+    /// session): none where planque holds none, or where what the yes would bind doesn't read.
+    pub fresh_landed: Option<crate::fresh_landed::Landed>,
 }
 
 /// A file a connection reaches when only picked ones (`picked[]`), as the Mac's `Grant.Picked`.
@@ -402,6 +405,7 @@ impl Grant {
                 .map(str::to_owned),
             fresh_moves: fresh.as_ref().map(|(m, _)| m.clone()),
             fresh_moves_whole: fresh.is_none_or(|(_, whole)| whole),
+            fresh_landed: crate::fresh_landed::read(field(o, "fresh_landed")),
         })
     }
 

@@ -2937,3 +2937,113 @@ fn coachs_words_go_ahead_of_what_was_typed_and_never_twice() {
         "no words, the box as it was"
     );
 }
+
+/// A line typed under a taf's question names it (`answers`), so it reaches the run that asked:
+/// only the question still open and drawn last above the input, with its run and its card's id;
+/// none under an answered one, one with anything drawn after it, or one that names no run.
+#[test]
+fn a_line_typed_under_a_tafs_open_question_names_it_and_under_none_names_nothing() {
+    let w = en();
+    let now = at("2026-12-09T09:30:00Z");
+    let asked = taf("Is she staying?", "2026-12-09T09:00:00Z", "s1");
+    let q = |answer: &str| question("q1", "2026-12-09T09:00:05Z", "s1", "", answer);
+    let read = |messages: &str, components: &str| {
+        let mut c = TafChat::new("taf-1");
+        c.took(
+            &w,
+            thread(&format!(
+                r#"{{"messages":[{messages}],"components":[{components}]}}"#
+            ))
+            .unwrap(),
+            now,
+        );
+        c
+    };
+    let named = Some(("run1".to_string(), "q1".to_string()));
+    assert_eq!(read(&asked, &q("")).answers(now), named);
+    // Answered already: a line typed now answers nothing.
+    let answered = q(r#","answer":{"words":"Yes"}"#);
+    assert_eq!(read(&asked, &answered).answers(now), None);
+    // The taf's own words after it: the question no longer stands last above the input.
+    let after = taf("Anything else?", "2026-12-09T09:01:00Z", "s1");
+    assert_eq!(read(&format!("{asked},{after}"), &q("")).answers(now), None);
+    // The person's own line after it, a first try of the answer: skipped, so the next still names it.
+    let mine = asked
+        .replace(r#""from":"taf""#, r#""from":"owner""#)
+        .replace("Is she staying?", "She's staying.")
+        .replace("2026-12-09T09:00:00Z", "2026-12-09T09:01:00Z");
+    assert!(mine.contains(r#""from":"owner""#), "{mine}");
+    assert_eq!(read(&format!("{asked},{mine}"), &q("")).answers(now), named);
+    // A held call drawn after it, the person's line between or not: it names nothing.
+    let mut held = read(&format!("{asked},{mine}"), &q(""));
+    held.held_drawn = vec![("held-1".into(), at("2026-12-09T09:00:30Z"))];
+    assert_eq!(held.answers(now), None);
+    // One held before it leaves it last.
+    held.held_drawn = vec![("held-1".into(), at("2026-12-09T08:59:00Z"))];
+    assert_eq!(held.answers(now), named);
+    // No question at all.
+    assert_eq!(read(&asked, "").answers(now), None);
+    // A question that names no run is never named.
+    let no_run = q("").replace(r#""run":"run1","#, "");
+    assert_eq!(read(&asked, &no_run).answers(now), None);
+}
+
+/// A line typed under the taf's open question carries it (`answers`) on the message route, even
+/// with a run at work, so it never goes to that run's `steer`; one under no open question goes as
+/// before, and one with files carries none.
+#[test]
+fn a_line_under_the_tafs_open_question_is_sent_as_its_answer_and_any_other_as_before() {
+    let w = en();
+    let now = at("2026-12-09T09:02:00Z");
+    let asked = taf("Is she staying?", "2026-12-09T09:00:00Z", "s1");
+    let chat = |components: &str| {
+        let mut c = TafChat::new("taf-1");
+        c.took(
+            &w,
+            thread(&format!(
+                r#"{{"messages":[{asked}],"components":[{components}],"working":{{"session":"s9","run":"run9"}}}}"#
+            ))
+            .unwrap(),
+            now,
+        );
+        c
+    };
+    let open = question("q1", "2026-12-09T09:00:05Z", "s1", "", "");
+    let mut c = chat(&open);
+    assert!(c.thinking());
+    match c.submit(&w, "Greta, the one you named.", now).unwrap() {
+        Submit::Send(d) => assert_eq!(d.answers, Some(("run1".into(), "q1".into()))),
+        other => panic!("{other:?}"),
+    }
+    // No open question: a run at work takes the line, as before.
+    let mut c = chat("");
+    assert!(matches!(
+        c.submit(&w, "and 4411", now).unwrap(),
+        Submit::Steer { run, .. } if run == "run9"
+    ));
+    // With files, it's a message of its own, answering nothing.
+    let mut c = chat(&open);
+    let file = crate::coach::Attachment {
+        id: "file_1".into(),
+        kind: "file".into(),
+        media_type: "application/pdf".into(),
+        name: "a.pdf".into(),
+        size: 1,
+    };
+    let d = c.deliver_with("here it is", vec![file], now).unwrap();
+    assert_eq!(d.answers, None);
+    // The body carries it as tafs cloud reads it, and only when there's one.
+    let body = crate::coach_send::answered_body(
+        br#"{"text":"t"}"#.to_vec(),
+        Some(&("run1".into(), "q1".into())),
+    );
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        v["answers"],
+        serde_json::json!({"run": "run1", "card": "q1"})
+    );
+    assert_eq!(
+        crate::coach_send::answered_body(br#"{"text":"t"}"#.to_vec(), None),
+        br#"{"text":"t"}"#.to_vec()
+    );
+}

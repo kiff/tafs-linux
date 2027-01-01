@@ -1445,10 +1445,11 @@ fn a_grants_approve_in_any_other_form_or_for_another_grant_is_never_asked() {
         assert!(Ask::of("POST", &path, &body).is_none(), "{id}");
     }
     // planque's other grant routes are never asked: the phone's own approve covers a site change,
-    // scope or Setup's kinds. A fresh sign-in is asked only with its list's hash (below), never with
-    // an approve's body.
+    // scope or Setup's kinds. A fresh sign-in is asked only with its list's hash, and the yes over the
+    // account it landed on only with that account's hash (below), never with an approve's body.
     for route in [
         "connect-fresh",
+        "connect-landed",
         "confirm",
         "picking",
         "picked",
@@ -1987,4 +1988,121 @@ fn a_fresh_sign_in_is_asked_only_for_the_sessions_own_account() {
     ));
     let v: serde_json::Value = serde_json::from_slice(kiff.sent[0].body()).unwrap();
     assert_eq!(v["url"], format!("https://planque.kiff.dev{FRESH}"));
+}
+
+const LANDED: &str = "/v1/accounts/t1/grants/grt_AbCd-_0123456789/connect-landed";
+const ACCOUNT: &str = "0f1e2d3c0f1e2d3c0f1e2d3c0f1e2d3c0f1e2d3c0f1e2d3c0f1e2d3c0f1e2d3c";
+
+/// The yes over the account a fresh sign-in landed on, asked of the phone (KIFF's `GrantApproveAskable`, its
+/// `drawnHash`): planque's `connect-landed` on the account's own grant, its body the approve's and the hash of the
+/// account, its mode and the list, in JCS bytes.
+#[test]
+fn the_yes_over_the_account_a_sign_in_landed_on_is_asked_at_planque_with_its_hash() {
+    let plain = grant_landed_body(DIGEST, None, ACCOUNT).unwrap();
+    assert_eq!(
+        plain,
+        format!(r#"{{"digest":"{DIGEST}","landed_sha256":"{ACCOUNT}"}}"#).into_bytes()
+    );
+    let profiled = grant_landed_body(DIGEST, Some(PROFILE), ACCOUNT).unwrap();
+    assert_eq!(
+        profiled,
+        format!(
+            r#"{{"digest":"{DIGEST}","kiff_profile":{{"profile_sha256":"{PROFILE}"}},"landed_sha256":"{ACCOUNT}"}}"#
+        )
+        .into_bytes()
+    );
+    assert_eq!(grant_landed_path("t1", "grt_AbCd-_0123456789"), LANDED);
+    assert!(is_grant_landed("POST", LANDED) && is_grant_approve("POST", LANDED));
+    assert!(!is_grant_fresh("POST", LANDED) && !is_grant_landed("POST", FRESH));
+    assert!(!is_grant_landed("POST", GRANT) && !is_grant_landed("GET", LANDED));
+    for body in [&plain, &profiled] {
+        assert!(grant_approve_askable(LANDED, "t1", body));
+        let ask = Ask::of("POST", LANDED, body).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(ask.body()).unwrap();
+        assert_eq!(v["url"], format!("https://planque.kiff.dev{LANDED}"));
+        assert_eq!(v["body"], std::str::from_utf8(body).unwrap());
+    }
+}
+
+/// Attack: the landed account's hash rides on an approve or a fresh sign-in, a fresh sign-in's list hash rides on the
+/// landed yes, or the landed yes goes with none, another account's, an upper-case hash or a key of its own. Each is
+/// refused, as KIFF refuses it.
+#[test]
+fn the_landed_yes_in_any_other_form_is_never_asked_and_no_other_route_carries_its_hash() {
+    assert!(grant_landed_body(DIGEST, None, &ACCOUNT.to_uppercase()).is_none());
+    assert!(grant_landed_body(DIGEST, None, &ACCOUNT[..63]).is_none());
+    let landed = format!(r#"{{"digest":"{DIGEST}","landed_sha256":"{ACCOUNT}"}}"#);
+    // An approve, or a fresh sign-in, with the landed hash: no.
+    for path in [GRANT, FRESH] {
+        assert!(
+            !grant_approve_askable(path, "t1", landed.as_bytes()),
+            "{path}"
+        );
+        assert!(Ask::of("POST", path, landed.as_bytes()).is_none(), "{path}");
+    }
+    let both =
+        format!(r#"{{"digest":"{DIGEST}","landed_sha256":"{ACCOUNT}","with_sha256":"{LIST}"}}"#);
+    assert!(!grant_approve_askable(FRESH, "t1", both.as_bytes()));
+    let bad: Vec<String> = vec![
+        // The landed yes with no hash, a fresh sign-in's list in its place, or one that isn't a hash.
+        format!(r#"{{"digest":"{DIGEST}"}}"#),
+        format!(r#"{{"digest":"{DIGEST}","with_sha256":"{LIST}"}}"#),
+        both.clone(),
+        format!(r#"{{"digest":"{DIGEST}","landed_sha256":null}}"#),
+        format!(r#"{{"digest":"{DIGEST}","landed_sha256":7}}"#),
+        format!(
+            r#"{{"digest":"{DIGEST}","landed_sha256":"{}"}}"#,
+            ACCOUNT.to_uppercase()
+        ),
+        format!(
+            r#"{{"digest":"{DIGEST}","landed_sha256":"{}"}}"#,
+            &ACCOUNT[..63]
+        ),
+        // Out of JCS order, twice, or with a key of its own: the account's name or id never goes in the ask.
+        format!(r#"{{"landed_sha256":"{ACCOUNT}","digest":"{DIGEST}"}}"#),
+        format!(
+            r#"{{"digest":"{DIGEST}","landed_sha256":"{ACCOUNT}","landed_sha256":"{ACCOUNT}"}}"#
+        ),
+        format!(r#"{{"digest":"{DIGEST}","landed_sha256":"{ACCOUNT}","vendor_account":"acct_1"}}"#),
+        format!(r#"{{"digest":"{DIGEST}","landed_sha256":"{ACCOUNT}","mode":"test"}}"#),
+    ];
+    for b in &bad {
+        assert!(!grant_approve_askable(LANDED, "t1", b.as_bytes()), "{b}");
+        assert!(Ask::of("POST", LANDED, b.as_bytes()).is_none(), "{b}");
+    }
+    let body = grant_landed_body(DIGEST, None, ACCOUNT).unwrap();
+    // Another account's grant, none, or an id that isn't planque's shape, is never asked.
+    assert!(!grant_approve_askable(LANDED, "t2", &body));
+    assert!(!grant_approve_askable(LANDED, "", &body));
+    let other = "/v1/accounts/t1/grants/grt_short/connect-landed";
+    assert!(!grant_approve_askable(other, "t1", &body));
+    assert!(Ask::of("POST", other, &body).is_none());
+    // Another route with the same body, or another method: no.
+    for route in ["connect-landedly", "landed", "connect-landed/x"] {
+        let path = format!("/v1/accounts/t1/grants/grt_AbCd-_0123456789/{route}");
+        assert!(Ask::of("POST", &path, &body).is_none(), "{route}");
+    }
+    assert!(Ask::of("PUT", LANDED, &body).is_none());
+}
+
+#[test]
+fn the_landed_yes_is_asked_only_for_the_sessions_own_account() {
+    let w = words();
+    let key = DeviceKey::generate();
+    let kept = session(ApprovalMode::Phone, Some("t1"), &key.to_kept());
+    let body = grant_landed_body(DIGEST, None, ACCOUNT).unwrap();
+    let mut other = Fake::answering(vec![]);
+    let path = "/v1/accounts/t2/grants/grt_AbCd-_0123456789/connect-landed";
+    assert_eq!(
+        ask_grant(&w, &kept, path, &body, None, &mut other),
+        Sent::NotAsked
+    );
+    assert!(other.sent.is_empty());
+    let mut kiff = Fake::answering(vec![Ok((201, open()))]);
+    assert!(matches!(
+        ask_grant(&w, &kept, LANDED, &body, None, &mut kiff),
+        Sent::Asked(_)
+    ));
+    let v: serde_json::Value = serde_json::from_slice(kiff.sent[0].body()).unwrap();
+    assert_eq!(v["url"], format!("https://planque.kiff.dev{LANDED}"));
 }
