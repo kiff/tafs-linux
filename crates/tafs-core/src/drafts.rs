@@ -544,6 +544,13 @@ impl AgentDraft {
     /// Something in force goes with this draft, and no line of KIFF's says what: a Card it retires has no line of its own here, since
     /// a limit that goes takes its Card along while the tool stays. KIFF's lines (`may_do`) are kept whole or not at all, so one in a
     /// form this app doesn't know leaves none. KIFF sends them until the yes is given, and one that's signed is asked for no more.
+    /// A draft that connects apps (`connections`) drawn from its Cards' own lines, since none of KIFF's read (`may_do` empty):
+    /// those lines name no connection, so a yes over them would connect an app its person never read. KIFF holds that the
+    /// lines it serves name every connection; this computer holds only what it drew instead of them. A signed one is none.
+    pub fn connects_over_card_lines(&self) -> bool {
+        !self.signed() && self.may_do.is_empty() && !self.connections.is_empty()
+    }
+
     pub fn goes_unsaid(&self) -> bool {
         !self.signed()
             && self.may_do.is_empty()
@@ -582,6 +589,7 @@ impl AgentDraft {
         // A job is signed with the draft: one that can't be shown is words missing from what's signed.
         self.job.is_some() && self.title_with_job().is_none()
             || self.goes_unsaid()
+            || self.connects_over_card_lines()
             || cards.iter().any(|c| c.unworded())
             || cards
                 .iter()
@@ -898,6 +906,44 @@ impl DraftCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: KIFF's lines for a change don't read here, so the Versions sheet or the change's own card falls back to each
+    /// Card's lines, which name no connection, and a yes connects an app its person never read. No yes here and nothing signed
+    /// over the fallback; with KIFF's lines read, KIFF's own words say what connects and the yes goes; what was signed stays.
+    #[test]
+    fn no_yes_connects_an_app_over_the_cards_own_lines() {
+        let w = WordBook::load(&WordBook::default_root(), "en").unwrap();
+        let read = |lines: serde_json::Value, status: &str| {
+            let d = serde_json::json!({"id": "drf_1", "agent_id": "a", "status": status, "version": "v2",
+                "label": "Orders", "cards": [{"lines": ["Reads an email"], "actions": ["read"]}],
+                "category_lines": lines, "connections": [{"grant": "g1", "digest": "d1"}]});
+            AgentDraft::read(&serde_json::to_vec(&d).unwrap()).unwrap()
+        };
+        let kiffs = serde_json::json!([{"group": "goes_ahead", "category": "read", "words": "Read in Outlook"},
+            {"group": "goes_ahead", "category": "connection", "words": "Connects laposte.fr"}]);
+        let signs = |d: &AgentDraft| crate::signed::Act::confirm_draft(d, false).is_some();
+        let missing = Some(w.line("approval.card_words_missing").unwrap());
+        for (form, lines) in [
+            ("none", serde_json::json!([])),
+            (
+                "one unread",
+                serde_json::json!([{"group": "later", "category": "connection", "words": "Connects laposte.fr"}]),
+            ),
+        ] {
+            let d = read(lines, "draft");
+            assert!(
+                d.may_do.is_empty() && d.connects_over_card_lines(),
+                "{form}"
+            );
+            assert!(d.words_missing() && !signs(&d), "{form}");
+            assert_eq!(d.no_yes_here(&w).unwrap(), missing, "{form}");
+        }
+        let d = read(kiffs.clone(), "draft");
+        assert!(!d.connects_over_card_lines() && !d.words_missing() && signs(&d));
+        assert_eq!(d.no_yes_here(&w).unwrap(), None);
+        let signed = read(serde_json::json!([]), "confirmed");
+        assert!(!signed.connects_over_card_lines() && signed.no_yes_here(&w).unwrap().is_none());
+    }
 
     /// Attack: somebody signs what the taf is for, and never read it. The words over the lines are KIFF's, with the job in them word
     /// for word; any title that shows something else leaves the draft unsigned.
