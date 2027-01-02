@@ -925,10 +925,16 @@ mod tests {
         let missing = Some(w.line("approval.card_words_missing").unwrap());
         for (form, lines) in [
             ("none", serde_json::json!([])),
-            ("one unread", serde_json::json!([{"group": "later", "category": "connection", "words": "Connects laposte.fr"}])),
+            (
+                "one unread",
+                serde_json::json!([{"group": "later", "category": "connection", "words": "Connects laposte.fr"}]),
+            ),
         ] {
             let d = read(lines, "draft");
-            assert!(d.may_do.is_empty() && d.connects_over_card_lines(), "{form}");
+            assert!(
+                d.may_do.is_empty() && d.connects_over_card_lines(),
+                "{form}"
+            );
             assert!(d.words_missing() && !signs(&d), "{form}");
             assert_eq!(d.no_yes_here(&w).unwrap(), missing, "{form}");
         }
