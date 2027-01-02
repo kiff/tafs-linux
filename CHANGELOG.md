@@ -9,7 +9,8 @@ languages, are in `packaging/release-notes/` and on its GitHub release page.
 - **A line typed under a taf's open question is sent as its answer** (`answers: {run, card}`), on the plain message route, when that question is the last thing the taf drew above the box, the person's own lines skipped. tafs cloud takes it only on an account that's one person's. Any other line goes as before.
 - **A version's note is drawn as KIFF's lines,** and a note of marks alone is no note.
 - **A first taf whose draft has no Card gets no Card page,** and Approve goes straight on, as the shared welcome flow has it.
-- **v1.2.60 was drafted and signed, and not published**: this version carries its two lines in its place, each seen on this version's signed file.
+- **v1.2.60 was drafted and signed, and not published**: this version carries its code in its place.
+- **Its notes carry one line, seen on this version's signed file:** a line typed under a taf's question with buttons to choose from reaches that question. The others wait for a later version's notes, said once seen: a question card Coach took back, Sign in again that shows what it brings back, and the account a new sign-in lands on.
 
 ## v1.2.60
 
