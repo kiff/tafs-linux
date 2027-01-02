@@ -541,9 +541,6 @@ impl AgentDraft {
             || self.job.is_some()
     }
 
-    /// Something in force goes with this draft, and no line of KIFF's says what: a Card it retires has no line of its own here, since
-    /// a limit that goes takes its Card along while the tool stays. KIFF's lines (`may_do`) are kept whole or not at all, so one in a
-    /// form this app doesn't know leaves none. KIFF sends them until the yes is given, and one that's signed is asked for no more.
     /// A draft that connects apps (`connections`) drawn from its Cards' own lines, since none of KIFF's read (`may_do` empty):
     /// those lines name no connection, so a yes over them would connect an app its person never read. KIFF holds that the
     /// lines it serves name every connection; this computer holds only what it drew instead of them. A signed one is none.
@@ -551,6 +548,9 @@ impl AgentDraft {
         !self.signed() && self.may_do.is_empty() && !self.connections.is_empty()
     }
 
+    /// Something in force goes with this draft, and no line of KIFF's says what: a Card it retires has no line of its own here, since
+    /// a limit that goes takes its Card along while the tool stays. KIFF's lines (`may_do`) are kept whole or not at all, so one in a
+    /// form this app doesn't know leaves none. KIFF sends them until the yes is given, and one that's signed is asked for no more.
     pub fn goes_unsaid(&self) -> bool {
         !self.signed()
             && self.may_do.is_empty()
