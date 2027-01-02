@@ -3,6 +3,11 @@
 What changed in each release of tafs for Linux, newest first. Each release's notes, in its eight
 languages, are in `packaging/release-notes/` and on its GitHub release page.
 
+## v1.2.62
+
+- **Nothing changes that you'll see.** No yes connects an app or a site over lines that aren't KIFF's: where none of KIFF's lines for a draft read, the draft's Cards' own lines name no connection, so a draft that connects an app takes no yes and nothing is signed (kiff/tafs-linux#442).
+- **Its notes carry that one line,** true as written, and no line for something to see.
+
 ## v1.2.61
 
 - **Sign in again that lands on an account names it and asks the phone for the yes over it.** planque holds such a sign-in (`fresh_landed`): this computer reads it alone, shows the account, its mode and the connections it brings back, and asks the phone for planque's `connect-landed` over the hash of what it drew, read again inside the ask. A hold that ended, a list not whole or a connection that doesn't match asks nothing.
